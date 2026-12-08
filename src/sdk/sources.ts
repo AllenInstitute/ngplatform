@@ -34,15 +34,16 @@ export function layerSourceUrl(spec: unknown): string | undefined {
 }
 
 /** The sign-in a data source's reads need, as its URL's scheme says. */
-export type SourceSignInNeed = { kind: "google" } | { kind: "middleauth"; app: string } | { kind: "ngauth"; server: string; bucket: string };
+export type SourceSignInNeed = { kind: "google" } | { kind: "aws" } | { kind: "middleauth"; app: string } | { kind: "ngauth"; server: string; bucket: string };
 
 /**
  * Where a segmentation's meshes are read from: `volume`, the volume's
  * http(s) URL ending in "/" (`graphene+https://…/` for a graphene one,
  * whose manifests come from its meshing server), and the sign-in its reads
  * need, if any.  For `precomputed://` and `graphene://` sources, with the
- * sign-in schemes Neuroglancer takes: `gs+google://` (read through the
- * app's own signed-in route under `base`, `gcs-google/`),
+ * sign-in schemes Neuroglancer takes: `gs+google://` and `s3+aws://` (read
+ * through the app's own signed-in routes under `base`, `gcs-google/` and
+ * `s3-aws/`),
  * `gs+ngauth+https://server/`, and `middleauth+https://`.  Undefined for
  * other sources.
  */
@@ -56,6 +57,9 @@ export function meshSourceOf(source: string | undefined, base: string = defaultB
   if ((g = /^gs\+google:\/\/(.+)$/.exec(url)) !== null) {
     url = `${base}gcs-google/${g[1]}`;
     signIn = { kind: "google" };
+  } else if ((g = /^s3\+aws:\/\/(.+)$/.exec(url)) !== null) {
+    url = `${base}s3-aws/${g[1]}`;
+    signIn = { kind: "aws" };
   } else if ((g = /^gs\+ngauth\+(https?:\/\/[^/]+)\/([^/]+)\/?(.*)$/.exec(url)) !== null) {
     url = `https://storage.googleapis.com/${g[2]}/${g[3]}`;
     signIn = { kind: "ngauth", server: g[1], bucket: g[2] };

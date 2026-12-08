@@ -8,11 +8,13 @@
 import { describeError, isStaleChunkError, reloadOnceForStaleChunk } from "./core/errors.js";
 import { Engine } from "./engine/engine.js";
 import { watchGpuMemory } from "./engine/memory.js";
+import { registerAwsCredentials } from "./engine/aws_credentials.js";
 import { registerGoogleCredentials } from "./engine/google_credentials.js";
 import { urlSafeParse } from "./engine/neuroglancer.js";
 import { loadDataTypePlugins } from "./engine/plugins.js";
 import { revalidateFetches } from "./engine/workers/plugins.js";
 import { exposeForDebugging } from "./platform/debug.js";
+import { AwsSignIn, browserAwsEnvironment, builtInAwsConfig, serveServiceWorker } from "./platform/aws_auth.js";
 import { browserGoogleEnvironment, GoogleSignIn, googleTokens } from "./platform/google_auth.js";
 import { SignInRules } from "./platform/sign_in_rules.js";
 import { loadChoices, loadThisTab, resolveEnabled, returningVisitor } from "./platform/plugin_switches.js";
@@ -82,6 +84,10 @@ async function boot(): Promise<void> {
   const google = new GoogleSignIn(googleEnvironment, import.meta.env.VITE_GOOGLE_CLIENT_ID);
   const rules = new SignInRules(localStorage, googleEnvironment.onStorage);
   registerGoogleCredentials(googleTokens(google, rules));
+  // The AWS sign-in, behind s3+aws:// data (keys per invited folder).
+  const aws = new AwsSignIn(browserAwsEnvironment(), builtInAwsConfig());
+  registerAwsCredentials(aws);
+  serveServiceWorker(aws);
 
   const shell = new Shell(document.getElementById("app")!);
   const engine = new Engine(shell.engineHost);
@@ -96,6 +102,7 @@ async function boot(): Promise<void> {
     { catalogue: CATALOGUE, choices, resolution, thisTab, returning, failed },
     google,
     rules,
+    aws,
   );
   const log = shell.activity;
   // A hint, in Activity and as a toast, when what the views need no longer fits in GPU memory.

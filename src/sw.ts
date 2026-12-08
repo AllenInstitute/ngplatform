@@ -24,6 +24,13 @@
  *   it again (it does so with an idle worker), or Google answers 401, it
  *   asks the open tabs for them again (`google-tokens-ask`).
  *
+ * - <app>/s3-aws/<bucket>/<key>: S3 read with the AWS sign-in, for readers
+ *   that use `fetch` (the Zarr Vectors tools, filtered views, meshes): the
+ *   worker asks an open tab of the app to sign the request (`aws-sign`;
+ *   the tab in use first), then fetches the signed URL, ranges passed on.
+ *   The keys stay in the page; a listing (`?list-type=2&prefix=…`) is
+ *   signed the same way.  Keys S3 calls expired are replaced once.
+ *
  * - The app itself, so it opens offline once it has been opened online:
  *   its page and startup code are kept when the worker is installed (the
  *   list the build writes in, `__SW_PRECACHE__`), the other files of the
@@ -38,7 +45,7 @@
  */
 import { relay } from "chunkmirage-web/relay";
 import { type GoogleTokenTable, tokenFromTable } from "./core/sign_in_rules.js";
-import { ask, cacheName, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
+import { ask, type AwsSignAnswer, awsRouteParts, cacheName, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
 
 declare const self: ServiceWorkerGlobalScope;
 /** This build's version (vite.config.ts): the package's version and when it was built. */
@@ -178,6 +185,7 @@ self.addEventListener("fetch", (event) => {
   const route = routeOf(url.pathname, PREFIXES);
   const reads = request.method === "GET" || request.method === "HEAD";
   if (route === "google" && reads) event.respondWith(google(request, url));
+  else if (route === "aws" && reads) event.respondWith(aws(request, url));
   else if (route === "local" && reads) event.respondWith(local(request, url));
   else if (route === "virtual") event.respondWith(computed(request, url));
   else if (request.method === "GET" && !request.headers.has("range")) {
@@ -259,6 +267,36 @@ async function google(request: Request, url: URL): Promise<Response> {
   await askForTokens();
   const again = tokenFromTable(googleTokens, bucket, object);
   return again !== null && again !== googleToken ? fetchWith(again) : response;
+}
+
+/** S3's error codes meaning the keys (or the signature's time) are no longer good. */
+const AWS_RENEWABLE = /<Code>(ExpiredToken|InvalidToken|TokenRefreshRequired|RequestExpired|InvalidAccessKeyId)<\/Code>/;
+
+/** A signed URL for an S3 request, from the open tabs (the one in use first). */
+async function awsSigned(parts: { bucket: string; key: string; query: string }, renew: boolean): Promise<AwsSignAnswer> {
+  const windows = await self.clients.matchAll({ type: "window" });
+  const ordered = [...windows.filter((c) => c.id === active), ...windows.filter((c) => c.id !== active)];
+  for (const client of ordered) {
+    const answer = await ask<AwsSignAnswer>(client, { type: "aws-sign", ...parts, renew }, 60_000);
+    if (answer !== undefined && answer !== null) return answer;
+  }
+  return { status: 401, message: "No tab of the app is open to sign this AWS request." };
+}
+
+/** An S3 object (or listing) read with the AWS sign-in of an open tab. */
+async function aws(request: Request, url: URL): Promise<Response> {
+  const parts = awsRouteParts(url, PREFIXES.aws);
+  const headers: Record<string, string> = {};
+  const range = request.headers.get("range");
+  if (range !== null) headers.range = range;
+  for (let attempt = 0; ; attempt++) {
+    const signed = await awsSigned(parts, attempt > 0);
+    if (!("url" in signed)) return new Response(signed.message, { status: signed.status });
+    const response = await fetch(signed.url, { method: request.method, headers });
+    if (attempt > 0 || (response.status !== 400 && response.status !== 403)) return response;
+    const body = await response.clone().text().catch(() => "");
+    if (!AWS_RENEWABLE.test(body)) return response;
+  }
 }
 
 /**

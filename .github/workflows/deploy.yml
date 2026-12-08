@@ -82,6 +82,12 @@ jobs:
           # a repository variable, empty when it is not set.
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID }}
           VITE_DEFAULT_EXAMPLE: ${{ vars.VITE_DEFAULT_EXAMPLE }}
+          # The AWS sign-in (tools/aws/setup.sh prints these); empty: not set up.
+          VITE_AWS_REGION: ${{ vars.VITE_AWS_REGION }}
+          VITE_AWS_USER_POOL_ID: ${{ vars.VITE_AWS_USER_POOL_ID }}
+          VITE_AWS_CLIENT_ID: ${{ vars.VITE_AWS_CLIENT_ID }}
+          VITE_AWS_COGNITO_DOMAIN: ${{ vars.VITE_AWS_COGNITO_DOMAIN }}
+          VITE_AWS_KEY_SERVICE_URL: ${{ vars.VITE_AWS_KEY_SERVICE_URL }}
       # The built app replaces the branch's contents (.git aside).  Tabs left
       # open on the old build reload once when they next ask for a file it
       # replaced (src/main.ts).

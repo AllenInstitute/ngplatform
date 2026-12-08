@@ -9,18 +9,20 @@
 export interface Prefixes {
   local: string;
   google: string;
+  aws: string;
   virtual: string;
 }
 
 /** The worker's paths under the app at `scope` (the page's folder). */
 export function prefixesOf(scope: string): Prefixes {
   const path = (sub: string) => new URL(sub, scope).pathname;
-  return { local: path("./local/"), google: path("./gcs-google/"), virtual: path("./virtual/") };
+  return { local: path("./local/"), google: path("./gcs-google/"), aws: path("./s3-aws/"), virtual: path("./virtual/") };
 }
 
 /** Which of the worker's jobs a path is for, if any: each only under the app's own folder. */
 export function routeOf(pathname: string, prefixes: Prefixes): keyof Prefixes | undefined {
   if (pathname.startsWith(prefixes.google)) return "google";
+  if (pathname.startsWith(prefixes.aws)) return "aws";
   if (pathname.startsWith(prefixes.local)) return "local";
   if (pathname.startsWith(prefixes.virtual)) return "virtual";
   return undefined;
@@ -84,6 +86,18 @@ export function ask<T>(client: { postMessage(message: unknown, transfer: Transfe
   });
   client.postMessage(request, [channel.port2]);
   return answer;
+}
+
+/** What a page answers the worker's `aws-sign`: a signed URL, or why there is none. */
+export type AwsSignAnswer = { url: string } | { status: number; message: string };
+
+/** `<scope>s3-aws/<bucket>/<key>?<query>` → its bucket, key (decoded) and query (as sent). */
+export function awsRouteParts(url: URL, prefix: string): { bucket: string; key: string; query: string } {
+  const rest = url.pathname.slice(prefix.length);
+  const slash = rest.indexOf("/");
+  const bucket = decodeURIComponent(slash === -1 ? rest : rest.slice(0, slash));
+  const key = slash === -1 ? "" : decodeURIComponent(rest.slice(slash + 1));
+  return { bucket, key, query: url.search.replace(/^\?/, "") };
 }
 
 // ---------------------------------------------------------------- the app shell

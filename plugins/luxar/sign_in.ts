@@ -41,7 +41,8 @@ function serverOf(text: string): string | undefined {
 
 /** The headers a source's reads carry for its sign-in (none when it needs none, or has no token yet). */
 export async function signInHeaders(need: SourceSignInNeed | undefined, env: SignInEnvironment = browserSignIn()): Promise<AuthHeader[]> {
-  if (need === undefined || need.kind === "google") return [];
+  // Google and AWS reads go through the app's own signed-in routes: no header.
+  if (need === undefined || need.kind === "google" || need.kind === "aws") return [];
   try {
     if (need.kind === "middleauth") {
       // The data server names its sign-in server; the token is kept under that.

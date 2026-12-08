@@ -5,21 +5,24 @@ Data behind a sign-in is read with the sign-ins in **Settings › Sign-in**
 link someone else opens asks them to sign in themselves, and never names
 your accounts.
 
-Settings › Sign-in has six cards:
+Settings › Sign-in has these cards:
 
 1. **Google accounts**: each Google account signed in here, with its state
    and buttons, and the **Sign in with Google** button that adds one.
-2. **Other sign-ins**: the middleauth and ngauth servers (and plugins'
+2. **AWS**: the AWS sign-in, for private S3 folders you have been invited
+   to, with those folders and their datasets.
+3. **Other sign-ins**: the middleauth and ngauth servers (and plugins'
    sign-ins) this workspace uses or that you added, with whether you are
    signed in, as whom, and buttons to sign in, sign out and check.
-3. **Rules**: which sign-in, and which Google account, reads the data under
+4. **Rules**: which sign-in, and which Google account, reads the data under
    a bucket, a folder or a web address.
-4. **Add a sign-in server**: a CAVE, CATMAID or ngauth server, to sign in
+5. **Add a sign-in server**: a CAVE, CATMAID or ngauth server, to sign in
    before opening its data.
-5. **Layers in this scene**: each layer of the active scene that reads from
+6. **Layers in this scene**: each layer of the active scene that reads from
    a bucket or a web server, with a drop-down of the sign-ins that apply to
    it.
-6. **Google sign-in setup**: the Google sign-in's OAuth client ID.
+7. **Google sign-in setup**: the Google sign-in's OAuth client ID.
+8. **AWS sign-in setup**: the AWS project this site signs in to.
 
 ## The kinds of sign-in
 
@@ -31,6 +34,8 @@ so the sign-in a layer uses is part of its source:
 | `gs://bucket/path` | nothing: a public Google Cloud Storage bucket |
 | `gs+google://bucket/path` | a **Google** account of Settings › Sign-in |
 | `gs+ngauth+https://server/bucket/path` | a token from an **ngauth** server |
+| `s3://bucket/path` | nothing: a public S3 bucket |
+| `s3+aws://bucket/path` | the **AWS** sign-in, for an S3 folder you are invited to |
 | `https://host/path` | nothing: a public web server |
 | `middleauth+https://host/path` | a **middleauth** sign-in (CAVE, and CATMAID set up for it) |
 
@@ -73,6 +78,37 @@ The accounts apply to every tab of this site in this browser, and to data
 already open: a layer waiting for an account loads as soon as it is signed
 in.
 
+### AWS
+
+For private data in S3. Nobody signs up: the data's owner invites you, by
+email, to one or more folders of a bucket (a dataset, or a folder of
+datasets), and you can read those folders and nothing else. Your first
+invitation comes by email from the AWS project's sign-in service, with a
+temporary password that you change on your first sign-in.
+
+**Sign in** in the AWS card opens the project's sign-in page in a window.
+Once you are signed in, the card shows:
+
+- **Signed in** and your email, with **Sign out** and **Check** (asks
+  again which folders you are invited to);
+- **Invited to:** each folder, with **Open**, which shows what the folder
+  holds. **Open** goes into a folder and **Up** back out; a dataset
+  (an OME-Zarr, Zarr or N5 folder, a Zarr Vectors store, or a folder
+  Neuroglancer can read) has **Add**, which adds it to the scene as
+  `s3+aws://bucket/folder/…`.
+
+Each folder is read with its own keys, which last an hour and are renewed
+by themselves while you stay signed in, so datasets from several
+invitations open side by side. The sign-in itself lasts 30 days on this
+browser (every tab, and after a reload), then shows **Expired** with **Sign
+in again**; data waits for it, as it does for Google, with a **Sign in to
+AWS** button in the status line.
+
+A link to a folder you are not invited to opens with the layer marked as
+failed, and its message names your account and the folder: ask the data's
+owner to invite you. An invitation taken back stops new keys at once; keys
+already given last until they expire, at most an hour.
+
 ### Middleauth (CAVE, CATMAID)
 
 Middleauth is the Google-backed sign-in that CAVE servers, and CATMAID
@@ -114,10 +150,12 @@ bucket, a folder in one, or a web address:
 |---|---|
 | `gs://bucket/` | everything in the bucket |
 | `gs://bucket/folder/` | that folder and everything under it |
+| `s3://bucket/` or `s3://bucket/folder/` | an S3 bucket, or a folder in one |
 | `https://host/` or `https://host/path/` | a web server, or part of one |
 
 The sign-in is **None (public)**, a **Google** account (or **the default
-account**), an ngauth server or **Middleauth**, or a plugin's. An address
+account**), **AWS** (for `s3://` addresses), an ngauth server or
+**Middleauth**, or a plugin's. An address
 covers itself and what is under it, folder by folder: `gs://b/data/`
 covers `gs://b/data/x.zarr` but not `gs://b/data2/`. When several rules
 cover a source, the one with the longest address wins. A typed address is
@@ -164,6 +202,7 @@ Under **Layers in this scene**, each layer has a drop-down:
 
 - for a bucket (`gs://`): **None (public)**, each **Google** account
   signed in here, and each ngauth server listed above;
+- for an S3 bucket (`s3://`): **None (public)** and **AWS**;
 - for a web server (`https://`): **None (public)** and **Middleauth**.
 
 Choosing **None**, an ngauth server or **Middleauth** rewrites the layer's
@@ -232,3 +271,33 @@ JSON API, so the bucket needs no CORS settings.
 Nothing more is needed in the console for several accounts: each account
 signs in with the same client ID. While the consent screen is in
 *Testing*, each account must be one of its test users.
+
+## Setting up the AWS sign-in
+
+The AWS sign-in needs an AWS project with its sign-in service, the table of
+invitations and the key service that hands out keys for invited folders.
+`tools/aws/setup.sh` makes them all in one go and prints the five settings
+the site needs; `tools/aws/README.md` says how, and how to invite people
+(`tools/aws/invite.py`).
+
+None of the settings is a secret. Give them to the site in either of two
+ways:
+
+- **Built in**, for everyone: set them when building, in `.env.local` or
+  as repository variables of the workflow that builds the site:
+
+    ```
+    VITE_AWS_REGION=eu-north-1
+    VITE_AWS_USER_POOL_ID=eu-north-1_…
+    VITE_AWS_CLIENT_ID=…
+    VITE_AWS_COGNITO_DOMAIN=https://….auth.eu-north-1.amazoncognito.com
+    VITE_AWS_KEY_SERVICE_URL=https://….execute-api.eu-north-1.amazonaws.com
+    ```
+
+- **In this browser**: type them in the **AWS sign-in setup** card and press
+  **Save** (this signs out). Fields left empty use the built-in ones.
+
+The project's sign-in page returns to `aws-signed-in.html` beside the app's
+page; each address the site is served from must be among the app client's
+return addresses (`tools/aws/sign-in.yaml` lists the live site, `/dev/`,
+and `localhost:5173` and `:4173`).

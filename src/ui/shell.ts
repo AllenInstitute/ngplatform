@@ -14,6 +14,7 @@ import { prefersReducedMotion } from "../engine/momentum.js";
 import { AuthRegistry, browserAuthEnvironment, middleauthProvider, ngauthProvider } from "../platform/auth.js";
 import { exposeForDebugging } from "../platform/debug.js";
 import { watchRunnerVersions } from "./about.js";
+import { type AwsSignIn, awsProvider } from "../platform/aws_auth.js";
 import { accountLabel, type GoogleSignIn, googleProvider } from "../platform/google_auth.js";
 import { googleTokenTable, sourceWithRules } from "../core/sign_in_rules.js";
 import { applyRulesToNewLayers, type SignInRules } from "../platform/sign_in_rules.js";
@@ -243,6 +244,7 @@ export class Shell {
     },
     google: GoogleSignIn,
     rules: SignInRules,
+    aws?: AwsSignIn,
   ): void {
     const log = new ActivityLog();
     const commands = new CommandRegistry();
@@ -259,6 +261,10 @@ export class Shell {
     auth.register(googleProvider(google), "platform");
     auth.register(middleauthProvider(authEnvironment), "platform");
     auth.register(ngauthProvider(authEnvironment), "platform");
+    if (aws !== undefined) {
+      auth.register(awsProvider(aws), "platform");
+      aws.onChanged(() => auth.changed());
+    }
     this.google = google;
     // Data waiting for a Google account says so once per account, and gets the sign-in ready for the click.
     const told = new Set<string>();
@@ -296,6 +302,7 @@ export class Shell {
       services,
       auth,
       google,
+      aws,
       rules,
       plugins: undefined as unknown as PluginHost,
       pluginSwitches: {

@@ -24,7 +24,9 @@ back).
 
 `gs://` and `s3://` buckets are read directly. Private Google Cloud buckets
 are read with a sign-in from **Settings › Sign-in** (`gs+google://` with a
-Google account, or `gs+ngauth+https://` with an ngauth server), and CAVE-style servers with
+Google account, or `gs+ngauth+https://` with an ngauth server), private S3
+folders you are invited to with the AWS sign-in (`s3+aws://`; the AWS card
+lists your folders and adds their datasets), and CAVE-style servers with
 middleauth (`middleauth+https://`): see [Signing in](signing-in.md).
 
 ## Data on your computer

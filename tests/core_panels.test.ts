@@ -282,6 +282,9 @@ describe("a layer's kind on its row", () => {
   it("is Neuroglancer's layer type, vectors for a Zarr Vectors store, nothing until typed", () => {
     expect(layerKind({ type: "image", sources: ["zarr3://https://example.org/brain.ome.zarr/"] })).toBe("image");
     expect(layerKind({ type: "segmentation", sources: ["https://example.org/S-21-46.zarrvectors/"] })).toBe("vectors");
+    expect(layerKind({ type: "segmentation", sources: ["s3+aws://b/x.zarrvectors/|zarr-vectors:"] })).toBe("vectors");
+    // A bucket named for the format is not the format.
+    expect(layerKind({ type: "image", sources: ["s3+aws://zarr-vectors-test-aws/private/A/sphere.ome.zarr/"] })).toBe("image");
     expect(layerKind({ type: "new", sources: [] })).toBe("");
     expect(layerKind(undefined)).toBe("");
   });

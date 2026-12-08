@@ -1085,8 +1085,8 @@ export interface SourceSignIn {
   id: string;
   /** Its name in the drop-down. */
   title: string;
-  /** What it reads: Google Cloud Storage buckets (`gs://`) or web servers (`https://`). */
-  storage: "gs" | "http";
+  /** What it reads: Google Cloud Storage buckets (`gs://`), S3 buckets (`s3://`) or web servers (`https://`). */
+  storage: "gs" | "s3" | "http";
   /** The address that reads a plain one (`gs://bucket/path`, `https://host/path`) with this sign-in. */
   wrap(plain: string): string;
   /** The plain address of one that uses this sign-in, or undefined when it does not. */

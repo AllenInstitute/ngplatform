@@ -6,6 +6,8 @@
  *   gs://bucket/path                        Google Cloud Storage, anonymous
  *   gs+google://bucket/path                 … with a Google account of Settings › Sign-in
  *   gs+ngauth+https://server/bucket/path    … with a token from an ngauth server
+ *   s3://bucket/path                        S3, anonymous
+ *   s3+aws://bucket/path                    … with the AWS sign-in (folders one is invited to)
  *   https://host/path                       a web server, anonymous
  *   middleauth+https://host/path            … with a middleauth sign-in
  *
@@ -39,6 +41,23 @@ export const PUBLIC_HTTP: SourceSignIn = {
   storage: "http",
   wrap: (plain) => plain,
   unwrap: (address) => (/^https?:\/\/[^/]/.test(address) ? address : undefined),
+};
+
+export const PUBLIC_S3: SourceSignIn = {
+  id: "public",
+  title: "None (public)",
+  storage: "s3",
+  wrap: (plain) => plain,
+  unwrap: (address) => (/^s3:\/\/[^/]/.test(address) ? address : undefined),
+};
+
+/** The AWS sign-in of Settings › Sign-in, for S3 folders one is invited to (`s3+aws://`). */
+export const AWS_SIGN_IN: SourceSignIn = {
+  id: "aws",
+  title: "AWS",
+  storage: "s3",
+  wrap: (plain) => plain.replace(/^s3:\/\//, "s3+aws://"),
+  unwrap: (address) => (/^s3\+aws:\/\/[^/]/.test(address) ? address.replace(/^s3\+aws:/, "s3:") : undefined),
 };
 
 /** The Google sign-in of Settings › Sign-in, for buckets (`gs+google://`). */
@@ -84,7 +103,7 @@ export function ngauthSignIn(server: string): SourceSignIn {
 /** The built-in sign-ins an address may already use (any ngauth server), most specific first. */
 function builtIn(address: string): SourceSignIn[] {
   const server = ngauthServerOf(address);
-  return [GOOGLE_SIGN_IN, MIDDLEAUTH_SIGN_IN, ...(server !== undefined ? [ngauthSignIn(server)] : []), PUBLIC_GS, PUBLIC_HTTP];
+  return [GOOGLE_SIGN_IN, AWS_SIGN_IN, MIDDLEAUTH_SIGN_IN, ...(server !== undefined ? [ngauthSignIn(server)] : []), PUBLIC_GS, PUBLIC_S3, PUBLIC_HTTP];
 }
 
 /**

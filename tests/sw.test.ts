@@ -10,9 +10,11 @@ import { ask, cacheName, parseRange, prefixesOf, routeOf, staleCaches } from "..
 afterEach(() => vi.useRealTimers());
 
 describe("the service worker's routes", () => {
-  it("answers /virtual/, /local/ and /gcs-google/ only under the app's folder", () => {
+  it("answers /virtual/, /local/, /gcs-google/ and /s3-aws/ only under the app's folder", () => {
     const prefixes = prefixesOf("https://example.org/app/");
-    expect(prefixes).toEqual({ local: "/app/local/", google: "/app/gcs-google/", virtual: "/app/virtual/" });
+    expect(prefixes).toEqual({ local: "/app/local/", google: "/app/gcs-google/", aws: "/app/s3-aws/", virtual: "/app/virtual/" });
+    expect(routeOf("/app/s3-aws/bucket/a/b", prefixes)).toBe("aws");
+    expect(routeOf("/app/data/s3-aws/bucket/a", prefixes)).toBeUndefined();
     expect(routeOf("/app/virtual/ngp/v1/zarr.json", prefixes)).toBe("virtual");
     expect(routeOf("/app/local/abc/brain.nii.gz", prefixes)).toBe("local");
     expect(routeOf("/app/gcs-google/bucket/a/b", prefixes)).toBe("google");

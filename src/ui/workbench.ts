@@ -9,6 +9,7 @@ import type { FragmentParser } from "../core/state_io.js";
 import type { ContextKeys } from "../core/when.js";
 import type { Engine } from "../engine/engine.js";
 import type { AuthRegistry } from "../platform/auth.js";
+import type { AwsSignIn } from "../platform/aws_auth.js";
 import type { GoogleSignIn } from "../platform/google_auth.js";
 import type { SignInRules } from "../platform/sign_in_rules.js";
 import type { JobService } from "../platform/jobs.js";
@@ -45,6 +46,8 @@ export interface Workbench {
   auth: AuthRegistry;
   /** The Google accounts of this browser. */
   google: GoogleSignIn;
+  /** The AWS sign-in of this browser (none when the app was built without one, as in tests). */
+  aws?: AwsSignIn;
   /** This browser's sign-in rules: which sign-in (and Google account) reads which bucket or server. */
   rules: SignInRules;
   plugins: PluginHost;

@@ -1,6 +1,6 @@
 /**
  * Sign-in rules: which sign-in reads the data under an address.  A rule is
- * an address prefix (`gs://bucket/`, `gs://bucket/path/`,
+ * an address prefix (`gs://bucket/`, `gs://bucket/path/`, `s3://bucket/path/`,
  * `https://host/path/`) and a sign-in (one of ./source_auth.ts's, by id,
  * and for Google the account).  The rule with the longest prefix that
  * covers an address wins.
@@ -12,7 +12,7 @@
  * functions of strings.
  */
 import type { SourceSignIn } from "../sdk/types.js";
-import { GOOGLE_SIGN_IN, ngauthSignIn, PUBLIC_GS, PUBLIC_HTTP, signInOf, splitSource, withoutSignIn, withSignIn } from "./source_auth.js";
+import { AWS_SIGN_IN, GOOGLE_SIGN_IN, ngauthSignIn, PUBLIC_GS, PUBLIC_HTTP, PUBLIC_S3, signInOf, splitSource, withoutSignIn, withSignIn } from "./source_auth.js";
 
 export interface SignInRule {
   /** An address prefix ending in `/`, as `normalisePrefix` gives it. */
@@ -23,9 +23,10 @@ export interface SignInRule {
   account?: string;
 }
 
-/** Whether an address prefix is for buckets (`gs://`) or web servers (`https://`). */
-export function storageOf(prefix: string): "gs" | "http" | undefined {
+/** Whether an address prefix is for buckets (`gs://`, `s3://`) or web servers (`https://`). */
+export function storageOf(prefix: string): "gs" | "s3" | "http" | undefined {
   if (prefix.startsWith("gs://")) return "gs";
+  if (prefix.startsWith("s3://")) return "s3";
   if (/^https?:\/\//.test(prefix)) return "http";
   return undefined;
 }
@@ -39,8 +40,8 @@ export function plainAddress(url: string, signIns: SourceSignIn[] = []): string 
   let base = splitSource(url.trim()).base;
   const found = signIns.length > 0 ? signInOf(base, signIns) : undefined;
   base = found?.plain ?? withoutSignIn(base);
-  const gs = base.match(/^gs:\/\/([^/?#]+)(\/[^?#]*)?/i);
-  if (gs !== null) return `gs://${gs[1].toLowerCase()}${gs[2] ?? "/"}`;
+  const bucket = base.match(/^(gs|s3):\/\/([^/?#]+)(\/[^?#]*)?/i);
+  if (bucket !== null) return `${bucket[1].toLowerCase()}://${bucket[2].toLowerCase()}${bucket[3] ?? "/"}`;
   if (!/^https?:\/\/[^/]/i.test(base)) return undefined;
   try {
     const u = new URL(base);
@@ -93,8 +94,9 @@ export function googleAccountFor(rules: readonly SignInRule[], url: string, defa
 /** The sign-in a rule names, among those offered (an ngauth server not listed is made). */
 export function ruleSignIn(rule: SignInRule, signIns: SourceSignIn[]): SourceSignIn | undefined {
   const storage = storageOf(rule.prefix);
-  if (rule.signIn === "public") return storage === "gs" ? PUBLIC_GS : storage === "http" ? PUBLIC_HTTP : undefined;
+  if (rule.signIn === "public") return storage === "gs" ? PUBLIC_GS : storage === "s3" ? PUBLIC_S3 : storage === "http" ? PUBLIC_HTTP : undefined;
   if (rule.signIn === GOOGLE_SIGN_IN.id) return storage === "gs" ? GOOGLE_SIGN_IN : undefined;
+  if (rule.signIn === AWS_SIGN_IN.id) return storage === "s3" ? AWS_SIGN_IN : undefined;
   const listed = signIns.find((s) => s.id === rule.signIn && s.storage === storage);
   if (listed !== undefined) return listed;
   if (storage === "gs" && rule.signIn.startsWith("ngauth:")) return ngauthSignIn(rule.signIn.slice("ngauth:".length));

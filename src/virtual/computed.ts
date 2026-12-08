@@ -134,7 +134,7 @@ export function engineSource(source: string): string {
  * it works on any host).
  */
 export function readableSource(source: string, base: string): string {
-  const signedIn = (u: string) => u.replace(/^gs\+google:\/\//, `${base}${GOOGLE_PATH}`);
+  const signedIn = (u: string) => u.replace(/^gs\+google:\/\//, `${base}${GOOGLE_PATH}`).replace(/^s3\+aws:\/\//, `${base}${AWS_PATH}`);
   if (source.startsWith("precomputed://")) return `precomputed://${signedIn(source.slice("precomputed://".length))}`;
   return signedIn(source);
 }
@@ -147,6 +147,8 @@ export function readableSource(source: string, base: string): string {
  * `gs+google://` image as any other URL.
  */
 export const GOOGLE_PATH = "gcs-google/";
+/** Under the app's base: S3 read with the AWS sign-in (<app>/s3-aws/<bucket>/<key>), signed by a tab for the service worker. */
+export const AWS_PATH = "s3-aws/";
 
 /** The pipeline a computed layer's source URL carries, if it is one. */
 export function pipelineCode(source: string): string | undefined {

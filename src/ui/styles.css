@@ -886,6 +886,15 @@ kbd {
 .auth-account .auth-head { flex-wrap: wrap; }
 .auth-account .auth-title { white-space: normal; overflow-wrap: anywhere; flex: 1 1 auto; }
 .auth-add-account { margin-top: 10px; }
+.auth-folders { display: grid; gap: var(--sp-2); margin-top: var(--sp-2); }
+.auth-folders .field-hint { margin: 0; }
+.auth-invited { display: grid; gap: var(--sp-2); }
+.auth-folder-row { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.auth-folder-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-folder-browser { display: grid; gap: var(--sp-2); border-left: 1px solid var(--line-strong); padding-left: var(--sp-4); margin-left: var(--sp-2); }
+.auth-folder-browser .empty, .auth-folder-browser .note { margin: 0; }
+.auth-folder-here .auth-folder-name { color: var(--muted); }
+.auth-folder-error { color: var(--err); }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
 .section-head .section-title { margin-bottom: 0; }
 .auth-rules { display: grid; gap: var(--sp-3); margin-top: var(--sp-4); }

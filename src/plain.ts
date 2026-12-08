@@ -8,8 +8,10 @@
  */
 import { setupDefaultViewer } from "neuroglancer/unstable/ui/default_viewer_setup.js";
 import "./engine/neuroglancer.js";
+import { registerAwsCredentials } from "./engine/aws_credentials.js";
 import { registerGoogleCredentials } from "./engine/google_credentials.js";
 import { loadDataTypePlugins } from "./engine/plugins.js";
+import { AwsSignIn, browserAwsEnvironment, builtInAwsConfig } from "./platform/aws_auth.js";
 import { browserGoogleEnvironment, GoogleSignIn, googleTokens } from "./platform/google_auth.js";
 import { SignInRules } from "./platform/sign_in_rules.js";
 import { CATALOGUE } from "../plugins/index.js";
@@ -23,4 +25,5 @@ const googleEnvironment = browserGoogleEnvironment();
 registerGoogleCredentials(
   googleTokens(new GoogleSignIn(googleEnvironment, import.meta.env.VITE_GOOGLE_CLIENT_ID), new SignInRules(localStorage, googleEnvironment.onStorage)),
 );
+registerAwsCredentials(new AwsSignIn(browserAwsEnvironment(), builtInAwsConfig()));
 setupDefaultViewer();

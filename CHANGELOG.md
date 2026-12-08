@@ -11,6 +11,28 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### AWS sign-in for private S3 folders
+
+- A new sign-in, **AWS**, reads private S3 data a folder at a time: the
+  data's owner invites people by email to folders of a bucket
+  (`tools/aws/invite.py`), and each reads only those. Sources are
+  `s3+aws://bucket/path`; layers' drop-downs and rules offer **None
+  (public)** and **AWS** for `s3://` data.
+- Settings › Sign-in has an **AWS** card: sign in (the project's own
+  sign-in page, in a window), the folders you are invited to, and **Open**
+  to find their datasets and **Add** them. An **AWS sign-in setup** card
+  takes the project's settings; the site can have them built in
+  (`VITE_AWS_*`).
+- Requests are signed in their query string with keys that last an hour
+  and read one folder; no AWS SDK. Zarr Vectors stores list their folders
+  in S3 too (link arrays and attributes are found as from Cloud Storage),
+  and filtered views, meshes and the Zarr Vectors tools read through the
+  service worker's new `s3-aws/` route.
+- `tools/aws/` makes the AWS side in one CloudFormation stack (user pool,
+  invitations, key service) and checks it (`check_sign_in.py`).
+- A layer from a bucket whose name contains "zarr-vectors" is no longer
+  tagged "vectors" unless it is a Zarr Vectors store.
+
 ### Tools column, per-image anatomical rendering, a true view cube
 
 - Tools is a second column beside Layers (folds to its tabs, drags to

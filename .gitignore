@@ -14,3 +14,6 @@ dist-wheel/
 # Model files for local development (tools/medsam2/): `npm run dev` serves them at models/ (vite.config.ts
 # localModels); never built into the app, never committed.
 /models/
+
+# Python bytecode (tools/ scripts run in place).
+__pycache__/

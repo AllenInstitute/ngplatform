@@ -62,6 +62,17 @@ the same run gave 70, from the plugins' `<style>` elements, which is why
 | The Google OAuth client ID | localStorage | Not a secret. |
 | A runner's address and pairing token | localStorage (`ngplatform.runner`, `ngplatform.hosts`) | A pairing is meant to outlast the tab, as the runner does: pairing again on every visit would mean copying the token each time. |
 | middleauth and ngauth tokens | Neuroglancer's own handling | |
+| The AWS sign-in: email, ID token (1 hour), refresh token (30 days) | localStorage (`ngplatform.aws.session`) | Every tab is signed in at once, and a reload keeps it. The refresh token gets new ID tokens, and with them new keys, until it expires or is revoked (Sign out revokes it; so does `invite.py remove-person`). |
+| AWS keys, one set per invited folder | memory only (the page) | Asked of the key service again after a reload. They last an hour and read only their folder: the key service narrows each set with a session policy, so a fault in the app cannot widen them. The service worker never holds them: it asks the page to sign each request. |
+| The AWS sign-in settings | localStorage (`ngplatform.aws.config`), when set in this browser | Not secret. |
+
+**The risk left with the AWS refresh token.** As with the runner's token
+below, script running on the app's origin could read it and, until it
+expires or is revoked, get keys for the folders that person is invited to.
+The same defences apply (the policy above; plugins from a URL are the way
+left). Revoking a person's sign-ins in AWS (`invite.py remove-person`, or
+signing them out everywhere in Cognito) ends it within the hour the last
+keys last.
 
 **The risk left with the runner's token.** Anything that runs script on the
 app's origin can read localStorage, take the token and ask the runner to

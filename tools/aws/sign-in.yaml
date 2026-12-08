@@ -1,0 +1,262 @@
+# ngplatform's AWS sign-in: invite-only Cognito user pool, the invitations
+# table, and the key service that hands out keys for one invited folder.
+# Deployed by tools/aws/setup.sh, which puts key_service.py in place of the
+# __KEY_SERVICE__ line below.  See tools/aws/README.md.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: ngplatform AWS sign-in (Cognito user pool, invitations, key service)
+
+Parameters:
+  Bucket:
+    Type: String
+    Description: The bucket holding private data.
+  PrivatePrefix:
+    Type: String
+    Default: private/
+    Description: The folder of that bucket whose sub-folders people are invited to (ends in /).
+  DomainPrefix:
+    Type: String
+    Description: Cognito sign-in domain, <prefix>.auth.<region>.amazoncognito.com
+  ReturnUrls:
+    Type: CommaDelimitedList
+    Default: https://alleninstitute.github.io/ngplatform/aws-signed-in.html,https://alleninstitute.github.io/ngplatform/dev/aws-signed-in.html,http://localhost:5173/aws-signed-in.html,http://localhost:4173/aws-signed-in.html
+  AppOrigins:
+    Type: CommaDelimitedList
+    Default: https://alleninstitute.github.io,http://localhost:5173,http://localhost:4173
+  KeySeconds:
+    Type: Number
+    Default: 3600
+    MinValue: 900
+    MaxValue: 3600
+  RefreshDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 3650
+
+Resources:
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Ref AWS::StackName
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+        InviteMessageTemplate:
+          EmailSubject: Invitation to read data in ngplatform
+          EmailMessage: >-
+            You have been invited to read data in ngplatform. Open
+            https://alleninstitute.github.io/ngplatform/ and choose Settings, Sign-in, AWS.
+            Your user name is {username} and your temporary password is {####}.
+      MfaConfiguration: OPTIONAL
+      EnabledMfas: [SOFTWARE_TOKEN_MFA]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Ref DomainPrefix
+      ManagedLoginVersion: 1
+
+  AppClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: ngplatform
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: !Ref ReturnUrls
+      LogoutURLs: !Ref ReturnUrls
+      # ADMIN_USER_PASSWORD_AUTH needs the account's own AWS keys: it is for
+      # tools/aws/check_sign_in.py, never for people signing in.
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH, ALLOW_USER_SRP_AUTH, ALLOW_ADMIN_USER_PASSWORD_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      IdTokenValidity: 60
+      AccessTokenValidity: 60
+      RefreshTokenValidity: !Ref RefreshDays
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+        RefreshToken: days
+
+  Invitations:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: email, AttributeType: S }
+        - { AttributeName: folder, AttributeType: S }
+      KeySchema:
+        - { AttributeName: email, KeyType: HASH }
+        - { AttributeName: folder, KeyType: RANGE }
+
+  FunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: read-invitations
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: dynamodb:Query
+                Resource: !GetAtt Invitations.Arn
+
+  ReaderRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !GetAtt FunctionRole.Arn }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: read-private-folder
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub arn:aws:s3:::${Bucket}/${PrivatePrefix}*
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${Bucket}
+                Condition:
+                  StringLike:
+                    s3:prefix: !Sub ${PrivatePrefix}*
+
+  # Kept apart from FunctionRole so the reader role's trust can name it.
+  AssumeReader:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: assume-reader
+      Roles: [!Ref FunctionRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRole
+            Resource: !GetAtt ReaderRole.Arn
+
+  KeyFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-keys
+      Runtime: python3.13
+      Architectures: [arm64]
+      Handler: index.handler
+      Timeout: 10
+      MemorySize: 256
+      Role: !GetAtt FunctionRole.Arn
+      Environment:
+        Variables:
+          TABLE: !Ref Invitations
+          READER_ROLE: !GetAtt ReaderRole.Arn
+          KEY_SECONDS: !Ref KeySeconds
+      Code:
+        ZipFile: |
+          __KEY_SERVICE__
+
+  KeyFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-keys
+      RetentionInDays: 30
+
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-keys
+      ProtocolType: HTTP
+      CorsConfiguration:
+        AllowOrigins: !Ref AppOrigins
+        AllowMethods: [GET, POST]
+        AllowHeaders: [authorization, content-type]
+        MaxAge: 600
+
+  Authoriser:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref Api
+      Name: cognito
+      AuthorizerType: JWT
+      IdentitySource: [$request.header.Authorization]
+      JwtConfiguration:
+        Issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+        Audience: [!Ref AppClient]
+
+  Integration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt KeyFunction.Arn
+      PayloadFormatVersion: "2.0"
+
+  FoldersRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: GET /folders
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authoriser
+      Target: !Sub integrations/${Integration}
+
+  KeysRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: POST /keys
+      AuthorizationType: JWT
+      AuthorizerId: !Ref Authoriser
+      Target: !Sub integrations/${Integration}
+
+  Stage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 20
+
+  InvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref KeyFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*
+
+Outputs:
+  UserPoolId:
+    Value: !Ref UserPool
+  ClientId:
+    Value: !Ref AppClient
+  CognitoDomain:
+    Value: !Sub https://${DomainPrefix}.auth.${AWS::Region}.amazoncognito.com
+  KeyServiceUrl:
+    Value: !GetAtt Api.ApiEndpoint
+  InvitationsTable:
+    Value: !Ref Invitations
+  ReaderRole:
+    Value: !GetAtt ReaderRole.Arn

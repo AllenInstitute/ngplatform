@@ -12,7 +12,7 @@
  * Tokens are kept where Neuroglancer keeps them, so a sign-in here is the
  * one the viewer uses, and one the viewer asked for shows here.
  */
-import { MIDDLEAUTH_SIGN_IN, ngauthSignIn, PUBLIC_GS, PUBLIC_HTTP } from "../core/source_auth.js";
+import { MIDDLEAUTH_SIGN_IN, ngauthSignIn, PUBLIC_GS, PUBLIC_HTTP, PUBLIC_S3 } from "../core/source_auth.js";
 import type { AuthProvider, AuthService, AuthStatus, Disposer, SourceSignIn } from "../sdk/types.js";
 
 /** What the providers need from the browser; tests give fakes. */
@@ -129,7 +129,7 @@ export class AuthRegistry {
    * provider's sign-ins (Google, an ngauth server, middleauth…).
    */
   sourceSignIns(sources: string[]): SourceSignIn[] {
-    const all = [PUBLIC_GS, PUBLIC_HTTP];
+    const all = [PUBLIC_GS, PUBLIC_S3, PUBLIC_HTTP];
     for (const provider of this.list()) {
       try {
         for (const signIn of provider.sourceSignIns?.({ sources, manual: this.manual(provider.id) }) ?? []) {

@@ -78,7 +78,9 @@ interface Row {
  */
 export function layerKind(layer: Pick<LayerInfo, "type" | "sources"> | undefined): string {
   if (layer === undefined) return "";
-  if (layer.sources.some((s) => /zarr-?vectors/i.test(s))) return "vectors";
+  // Its format named (`|zarr-vectors:`, `zarr-vectors://`) or a store's folder (`….zarrvectors/`), not a
+  // bucket or folder that merely has the word in its name.
+  if (layer.sources.some((s) => /\|zarr-vectors:|^zarr-vectors:\/\/|\.zarrvectors\/?(\||$)/i.test(s))) return "vectors";
   return layer.type === "new" || layer.type === "auto" ? "" : layer.type;
 }
 

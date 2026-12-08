@@ -18,6 +18,7 @@ import { card, emptyState, field } from "../../sdk/dom.js";
 import { clear, externalLink, h, icon } from "../dom.js";
 import { closeSheet, toast } from "../overlays.js";
 import type { Workbench } from "../workbench.js";
+import { awsCard, awsSetupCard } from "./aws_sign_in.js";
 
 /** An error from a click here: shown at once (a toast) and kept in Activity. */
 function authError(wb: Workbench, message: string): void {
@@ -71,6 +72,12 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
   const sceneName = h("span", { class: "type" });
   const adding = addServerSection(wb);
   const setup = googleSection(wb, google);
+  // The AWS sign-in has its own cards (./aws_sign_in.ts), as Google does.
+  const awsSetup = wb.aws === undefined ? null : awsSetupCard(wb, wb.aws);
+  const aws = wb.aws === undefined ? null : awsCard(wb, wb.aws, () => {
+    awsSetup!.open = true;
+    awsSetup!.querySelector("input")?.focus();
+  });
   /** Opens a card below and puts the keyboard in its field. */
   const openCard = (target: HTMLDetailsElement) => () => {
     target.open = true;
@@ -85,6 +92,7 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
       accounts,
       addAccount,
     ),
+    ...(aws === null ? [] : [aws.element]),
     card("sign-in.other", "Other sign-ins", {}, list, reload),
     card(
       "sign-in.rules",
@@ -102,6 +110,7 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
     ),
     adding.element,
     setup,
+    ...(awsSetup === null ? [] : [awsSetup]),
   );
 
   const statuses = new Map<string, AuthStatus | undefined>();
@@ -140,7 +149,7 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
   };
 
   const draw = () => {
-    const providers = auth.list().filter((p) => p.id !== "google");
+    const providers = auth.list().filter((p) => p.id !== "google" && p.id !== "aws");
     if (services.length === 0) {
       clear(
         list,
@@ -383,7 +392,7 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
     const found = await Promise.all(
       auth
         .list()
-        .filter((provider) => provider.id !== "google")
+        .filter((provider) => provider.id !== "google" && provider.id !== "aws")
         .map(async (provider) => {
           try {
             return (await provider.services({ sources: all, manual: auth.manual(provider.id) })).map((service) => ({ provider: provider.id, service }));
@@ -427,6 +436,7 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
   };
   const offs = [
     adding.dispose,
+    aws?.dispose ?? (() => {}),
     auth.onChanged(() => {
       void refresh();
       drawGoogle();
@@ -475,8 +485,8 @@ function targetLabel(rule: SignInRule, google: GoogleSignIn, signIns: SourceSign
   return ruleSignIn(rule, signIns)?.title ?? rule.signIn;
 }
 
-/** A drop-down of what a rule for a bucket (gs) or a web server (http) can name. */
-function targetSelect(storage: "gs" | "http", google: GoogleSignIn, signIns: SourceSignIn[], value: string): HTMLSelectElement {
+/** A drop-down of what a rule for a bucket (gs, s3) or a web server (http) can name. */
+function targetSelect(storage: "gs" | "s3" | "http", google: GoogleSignIn, signIns: SourceSignIn[], value: string): HTMLSelectElement {
   const options: { value: string; label: string }[] = [{ value: "public", label: "None (public)" }];
   if (storage === "gs") {
     const chosen = google.defaultAccount();

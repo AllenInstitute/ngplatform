@@ -218,6 +218,7 @@ describe("the registry", () => {
     const list = auth.sourceSignIns([`gs+ngauth+https://other.example.org/b/x`]);
     expect(list.map((s) => [s.storage, s.id])).toEqual([
       ["gs", "public"],
+      ["s3", "public"],
       ["http", "public"],
       ["gs", "google"],
       ["http", "middleauth"],

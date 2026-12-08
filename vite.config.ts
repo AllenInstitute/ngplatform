@@ -275,8 +275,9 @@ export default defineConfig({
     sourcemap: "hidden",
     assetsDir: "assets",
     rollupOptions: {
-      // The app, and plain Neuroglancer with the plugins' formats.
-      input: { main: "index.html", neuroglancer: "neuroglancer.html" },
+      // The app, plain Neuroglancer with the plugins' formats, and the page
+      // the AWS sign-in returns to (src/aws_signed_in.ts).
+      input: { main: "index.html", neuroglancer: "neuroglancer.html", awsSignedIn: "aws-signed-in.html" },
     },
   },
   server: {
