@@ -258,6 +258,49 @@ takes images with one of each only.
   of the image this browser holds for the object, the finest level within
   it. More is sharper, and takes longer to read and more of this
   computer's GPU memory.
+- **Multiscale** (beside Render; off by default): each part of the image
+  is drawn at the level the view calls for there. The level held
+  (**Object**) stays as the base; finer levels are read in pieces of 32³
+  voxels (bricks) where they are needed, and both the object and the
+  path-traced picture at rest draw them. The **Resolution** chart shows
+  the mix. Under the chart:
+  - **Refine what the camera sees** (on by default): rays are cast from
+    the camera through the level held, at a quarter of the view's
+    resolution and with the look, crop and cuts, to find the tissue they
+    meet and how far light gets into it. Only that is refined, and of
+    each part only the bricks near the surface are read: what lies behind
+    the surface, is cut away or is off screen stays coarse. The rays are
+    cast again when the view, the crop or a cut changes. Off, each part is
+    refined by its size on screen alone, inside and out.
+  - **Effort**: how much may be held and read for a view: **Draft**,
+    **Normal** (the default), **High** or **Max**. The list gives each
+    one's bricks held on the GPU and data read (256 MB, 1 GB, 4 GB and
+    16 GB; chunks read lately count nothing). More gives finer detail over
+    more of what is seen, and a longer wait.
+  - **Complete, then render once** (off by default): every brick the view
+    needs (within Effort) is read before the light and the path tracer
+    start, each part straight at its level; the preview shows them as
+    they come. Then the picture is path-traced once to the end. Off, the
+    picture starts after a few seconds and starts again every 15 seconds
+    as finer bricks come.
+  - A line under these says what the view needs at full detail, and what
+    is held and read within Effort.
+  - **Composite**: opens the image as Multiscale sees this view, as an
+    OME-Zarr layer that any viewer reads, served by this tab. Its levels
+    run from the finest down to the level held. Each part is the store's
+    own data where the camera's rays saw it; elsewhere it is the coarser
+    level scaled up, and nothing is read for it. Values are 0 to 255
+    through the image's window. It is made from what the rays saw when
+    you press it: press it again after moving the camera. A second layer
+    (hidden at first) shows which level each brick truly holds, red the
+    finest to blue the level held. **Close** stops serving both. The
+    composite is not saved: it goes when the tab closes.
+  - **Surface map**: a check of the surface from every side. Two layers:
+    the level each part would be drawn at from how deep it lies below the
+    tissue's surface (the finest near the surface, a level coarser each
+    time the depth doubles), and each region's depth (hidden at first).
+    **Hide** removes them. Multiscale itself reads by what the rays see,
+    not by this map.
 - **Path-traced picture when still** (Quality; off by default): once the
   camera rests, the host's path-traced picture of the view, at the image's
   full detail, comes in over the object, and goes as soon as the camera

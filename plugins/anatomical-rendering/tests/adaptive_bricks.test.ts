@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from "vitest";
 // The bricks' reader: each level's voxels its own value (level index 0: 200, 1: 100), read as asked; or, with `mock.ramp`,
 // each voxel its x in its level (a ramp, which trilinear sampling gives back exactly).
 const reads: { level: number; lo: number[]; hi: number[] }[] = [];
-const mock = { ramp: false };
+const mock = { ramp: false, levels: [] as unknown[] };
 vi.mock("../../volume-view/volume_client.js", () => ({
   VolumeClient: class {
     open() {
-      return Promise.resolve({ levels: [], name: "", window: [0, 255] });
+      return Promise.resolve({ levels: mock.levels, name: "", window: [0, 255] });
     }
     volume(level: number, _p: unknown, _s: unknown, region: { lo: number[]; hi: number[] }) {
       reads.push({ level, ...region });
@@ -20,7 +20,7 @@ vi.mock("../../volume-view/volume_client.js", () => ({
   },
 }));
 
-const { Multiscale, POOL_SLOTS, tableSample } = await import("../adaptive_bricks.js");
+const { Multiscale, MS_NONE, POOL_SLOTS, tableSample } = await import("../adaptive_bricks.js");
 const { REGION, SLOT } = await import("../adaptive.js");
 const { invert } = await import("../local/local.js");
 
@@ -208,5 +208,168 @@ describe("multiscale bricks", () => {
     await settle(m);
     expect(m.shares(U, "s2")![2].share).toBeGreaterThan(0);
     expect(m.unreached(U)).toBe(0);
+  });
+});
+
+describe("multiscale bricks from what the camera sees", () => {
+  // Base 32³ at 1 mm holding an opaque block (voxels 5 … 26), and one level 16 times finer: its bricks are 2 base
+  // voxels, so a region (8 base voxels) is 4 of them a side.
+  const data = new Uint8Array(32 ** 3);
+  for (let z = 5; z < 27; ++z) for (let y = 5; y < 27; ++y) for (let x = 5; x < 27; ++x) data[x + 32 * (y + 32 * z)] = 255;
+  const fine = {
+    ...level,
+    data,
+    path: "b",
+    levels: [
+      { path: "s0", size: [512, 512, 512] as [number, number, number], voxelMm: 1 / 16, voxelToRas: affine(1 / 16) },
+      { path: "b", size: [32, 32, 32] as [number, number, number], voxelMm: 1, voxelToRas: affine(1) },
+    ],
+  };
+  const table = new Float32Array(4 * 256);
+  for (let i = 1; i < 256; ++i) table[4 * i + 3] = 1;
+  const input = { data, size: [32, 32, 32] as [number, number, number], table, density: 8, worldFromVox: identity, cropLo: [-1e9, -1e9, -1e9], cropHi: [1e9, 1e9, 1e9], clips: [] as number[], nclip: 0 };
+  /** The camera in front of the block (z −40, looking along +z), a view 400 pixels across and 4000 high. */
+  const viewAt = (eye: number[]) => {
+    const { vp, inv } = camera(eye);
+    return { invViewProjection: inv, viewProjection: vp, height: 4000, width: 400, worldFromVox: identity, cropLo: [-1e9, -1e9, -1e9], cropHi: [1e9, 1e9, 1e9], key: "k" };
+  };
+  /** A read brick's centre, in base voxels (s0 voxel u is base voxel (u − 7.5) / 16). */
+  const centre = (r: { lo: number[]; hi: number[] }) => r.lo.map((lo, k) => ((lo + r.hi[k]) / 2 - 7.5) / 16);
+
+  /** The look and view the renderer draws now (one planner per image). */
+  let look = input;
+  let view = viewAt([16, 16, -40]);
+  async function planned(options: { surface?: boolean; complete?: boolean; budget?: number; chunks?: number } = {}) {
+    reads.length = 0;
+    look = input;
+    view = viewAt([16, 16, -40]);
+    // The store's chunks (64³ unless asked otherwise), as the reader says them (z, y, x).
+    const c = options.chunks ?? 64;
+    mock.levels = [{ path: "s0", axes: ["z", "y", "x"], chunk: [c, c, c], type: "uint8" }, { path: "b", axes: ["z", "y", "x"], chunk: [32, 32, 32], type: "uint8" }];
+    const m = new Multiscale();
+    m.surface = options.surface ?? true;
+    m.complete = options.complete ?? false;
+    if (options.budget !== undefined) m.downloadBudget = options.budget;
+    expect(m.attach(U, fine)).toBe(true);
+    m.listenRedraw(() => m.plan(U, view, POOL_SLOTS, undefined, look));
+    m.plan(U, view, POOL_SLOTS, undefined, look);
+    return m;
+  }
+
+  it("casts the camera's rays first, then reads only the bricks of the face they meet", async () => {
+    const m = await planned();
+    expect(reads.length).toBe(0);
+    await vi.waitFor(() => expect(m.mapState(U)?.making).toBe(true), { timeout: 2000, interval: 2 });
+    expect(m.busy()).toBe(true);
+    expect(m.text).toMatch(/rays/);
+    await settle(m);
+    const state = m.mapState(U)!;
+    expect(state.making).toBe(false);
+    // (Rays every 4000 / 384 pixels: 39 across, 384 down.)
+    expect(state.rays).toBe(39 * 384);
+    expect(state.planned!.bricks).toBeGreaterThan(0);
+    expect(reads.length).toBeGreaterThan(0);
+    // Every brick read is at the front face (z = 5): the sides face away and the back is hidden.
+    for (const r of reads) expect(Math.abs(centre(r)[2] - 5)).toBeLessThanOrEqual(2.5);
+    // By size on screen alone, the same level is read inside and out.
+    const all = await planned({ surface: false });
+    await settle(all);
+    expect(all.mapState(U)?.making ?? false).toBe(false);
+    expect(reads.some((r) => Math.abs(centre(r)[2] - 16) < 4)).toBe(true);
+  });
+
+  it("tables the bricks it leaves out as the base's, and the shares count them there", async () => {
+    const m = await planned();
+    await settle(m);
+    const t = m.table([U]);
+    expect(Array.from(t.data).includes(MS_NONE)).toBe(true);
+    const bytes = (slot: number) => m.slotBytes(slot);
+    // On the front face the fine level (200); in the same region, out in the clear, the base; behind, the base.
+    expect(tableSample(t, 0, [16, 16, 5], bytes)).toBeCloseTo(200 / 255, 5);
+    expect(tableSample(t, 0, [16, 16, 1], bytes)).toBeUndefined();
+    expect(tableSample(t, 0, [16, 16, 16], bytes)).toBeUndefined();
+    expect(tableSample(t, 0, [16, 16, 26], bytes)).toBeUndefined();
+    const shares = m.shares(U, "b")!;
+    expect(shares[1].share).toBeGreaterThan(0);
+    expect(shares[1].share).toBeLessThan(0.5);
+  });
+
+  it("casts again when a cut opens the block, and when the camera moves", async () => {
+    const m = await planned();
+    await settle(m);
+    const first = reads.length;
+    // Cut away z < 16 (world): the face is now at z = 16.
+    look = { ...input, clips: [0, 0, 1, -16], nclip: 1 };
+    m.plan(U, view, POOL_SLOTS, undefined, look);
+    expect(m.busy()).toBe(true);
+    await settle(m);
+    expect(tableSample(m.table([U]), 0, [16, 16, 16], (s) => m.slotBytes(s))).toBeCloseTo(200 / 255, 5);
+    expect(reads.length).toBeGreaterThan(first);
+    // The camera moved across: cast again.
+    view = viewAt([30, 16, -40]);
+    m.plan(U, view, POOL_SLOTS, undefined, look);
+    expect(m.mapState(U)!.making).toBe(true);
+    await settle(m);
+  });
+
+  it("reads within the download budget, a chunk at a time", async () => {
+    // Chunks of 64³ s0 voxels (4 base voxels, 262 kB): a budget of 8 of them.
+    const m = await planned({ budget: 8 * 64 ** 3 });
+    await settle(m);
+    const state = m.mapState(U)!;
+    expect(state.planned!.bytes).toBeLessThanOrEqual(8 * 64 ** 3);
+    const chunkOf = (r: { lo: number[]; hi: number[] }) => r.lo.map((x) => Math.floor((x + 2) / 64)).join(",");
+    const chunks = new Set(reads.map(chunkOf));
+    expect(chunks.size).toBeLessThanOrEqual(8);
+    // A chunk's bricks are read together: once left, a chunk is not come back to.
+    const seen: string[] = [];
+    for (const r of reads) {
+      const c = chunkOf(r);
+      if (seen[seen.length - 1] !== c) {
+        expect(seen.includes(c)).toBe(false);
+        seen.push(c);
+      }
+    }
+    // A larger budget reads more of the face.
+    const more = await planned({ budget: 64 * 64 ** 3 });
+    await settle(more);
+    expect(more.mapState(U)!.planned!.bricks).toBeGreaterThan(state.planned!.bricks);
+  });
+
+  it("goes straight to each region's level in Complete mode", async () => {
+    // A level between: the regions step through it unless Complete.
+    const three = { ...fine, levels: [fine.levels[0], { path: "s1", size: [128, 128, 128] as [number, number, number], voxelMm: 1 / 4, voxelToRas: affine(1 / 4) }, fine.levels[1]] };
+    const run = async (complete: boolean) => {
+      reads.length = 0;
+      mock.levels = [];
+      const m = new Multiscale();
+      m.complete = complete;
+      m.attach(U, three);
+      m.listenRedraw(() => m.plan(U, view, POOL_SLOTS, undefined, input));
+      m.plan(U, view, POOL_SLOTS, undefined, input);
+      await settle(m);
+      return new Set(reads.map((r) => r.level));
+    };
+    view = viewAt([16, 16, -40]);
+    // The reader's level 1 is s1, 0 is s0.
+    expect((await run(false)).has(1)).toBe(true);
+    expect((await run(true)).has(1)).toBe(false);
+  });
+
+  it("makes its pool larger or smaller, drawing at the base until the bricks come again", async () => {
+    const m = await planned();
+    await settle(m);
+    expect(m.poolSlots).toBe(POOL_SLOTS);
+    const before = m.version;
+    m.setPoolLayers(3);
+    expect(m.poolSlots).toBe(3 * POOL_SLOTS);
+    expect(m.poolLayers).toBe(3);
+    expect(m.version).toBeGreaterThan(before);
+    expect(m.shares(U, "b")![1].share).toBe(0);
+    m.plan(U, view, m.poolSlots, undefined, look);
+    await settle(m);
+    expect(m.shares(U, "b")![1].share).toBeGreaterThan(0);
+    m.setPoolLayers(99);
+    expect(m.poolLayers).toBe(8);
   });
 });

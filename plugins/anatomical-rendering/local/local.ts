@@ -20,7 +20,8 @@ import type { LiveGeometryLook } from "../geometry/live_geometry.js";
 import type { Surfaces } from "../geometry/surfaces.js";
 import { G, geometryBuffer, geometryParams, objectsByteOffset } from "./local_geometry.js";
 import { APRON, BRICK_SIDE, MAX_LEVELS, REGION, regionGrid, SLOT } from "../adaptive.js";
-import { multiscale, POOL_SLOTS, POOL_X, POOL_Y, POOL_Z, slotAt } from "../adaptive_bricks.js";
+import { multiscale, POOL_X, POOL_Y, slotAt } from "../adaptive_bricks.js";
+import type { MapInput } from "../surface_map.js";
 
 // WebGPU's types are not in this TypeScript's DOM library (and @webgpu/types is not installed): loose ones here.
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -45,6 +46,8 @@ const MS_HEAD = 16;
 /** Multiscale: how often the picture starts again with the bricks come since (once it has MS_FOLD_SAMPLES), as live.ts. */
 const MS_FOLD_MS = 15000;
 const MS_FOLD_SAMPLES = 64;
+/** Samples of the preview while Complete mode's bricks come. */
+const COMPLETE_PREVIEW = 8;
 const BRICK = 4;
 
 export const OFFSETS: Record<string, number> = {};
@@ -873,11 +876,12 @@ export class LocalRenderer {
     const cropLo = crop ? crop[0].map((f, a) => f * this.size[a] - 0.5) : [-1e9, -1e9, -1e9];
     const cropHi = crop ? crop[1].map((f, a) => f * this.size[a] - 0.5) : [1e9, 1e9, 1e9];
     const key = JSON.stringify([crop, v.clips, wfv, v.preset, v.overrides]);
+    const { preset } = this.pack(v, W, H);
+    const tf = levelTable(preset, level);
     let clearCells: Uint8Array | undefined;
     const clear = (r: number) => {
       // Clear at the base: every brick (BRICK³) under the region's majorant 0.
       if (clearCells === undefined) {
-        const tf = levelTable(this.pack(v, W, H).preset, level);
         const some = new Int32Array(TF_SIZE + 1);
         for (let i = 0; i < TF_SIZE; ++i) some[i + 1] = some[i] + (tf[4 * i + 3] > 0 ? 1 : 0);
         const b = this.baseBounds!;
@@ -896,12 +900,16 @@ export class LocalRenderer {
           for (let x = g[0] * per; x < Math.min(this.grid[0], (g[0] + 1) * per); ++x) if (!clearCells[x + this.grid[0] * (y + this.grid[1] * z)]) return false;
       return true;
     };
-    multiscale.plan(this.url, { invViewProjection: cm(inv), viewProjection: cm(vp), height: H, worldFromVox: cm(wfv), cropLo, cropHi, key }, Math.floor(0.9 * POOL_SLOTS), clear);
+    // The surface map is made from the base and the look as drawn (surface_map.ts).
+    const clips = (v.clips ?? []).slice(0, 6);
+    const input: MapInput = { data: level.data, size: this.size, table: tf, density: preset.density * (v.unit_mm ?? 1), worldFromVox: cm(wfv), cropLo, cropHi, clips: clips.flat(), nclip: clips.length };
+    multiscale.plan(this.url, { invViewProjection: cm(inv), viewProjection: cm(vp), height: H, width: W, worldFromVox: cm(wfv), cropLo, cropHi, key }, Math.floor(0.9 * multiscale.poolSlots), clear, input);
     // The bricks come since.
     let { slots, stamp } = multiscale.written(this.poolStamp);
-    if (slots.length > 0 && this.pool!.width === 1) {
+    // (Made at full size once bricks come, and again when Effort changes its layers.)
+    if (slots.length > 0 && (this.pool!.width === 1 || this.pool!.depthOrArrayLayers !== multiscale.poolLayers * SLOT)) {
       this.pool!.destroy();
-      this.pool = device.createTexture({ size: [POOL_X * SLOT, POOL_Y * SLOT, POOL_Z * SLOT], dimension: "3d", format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      this.pool = device.createTexture({ size: [POOL_X * SLOT, POOL_Y * SLOT, multiscale.poolLayers * SLOT], dimension: "3d", format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
       this.resize(W, H, true);
       ({ slots, stamp } = multiscale.written(0));
     }
@@ -914,7 +922,8 @@ export class LocalRenderer {
     // again: anyway (a new view), once nothing more is coming, or at the fold's time. Between, it draws with the table
     // it took (its slots pinned), so a picture's samples are all of one choice.
     const now = performance.now();
-    if (multiscale.version !== this.msTableVersion && (this.applied !== this.version || this.msTableVersion === -1 || !multiscale.busy() || (now - this.msShownAt > MS_FOLD_MS && this.samples >= MS_FOLD_SAMPLES))) {
+    // (Complete: each change taken while bricks come, the picture a short preview until all are here.)
+    if (multiscale.version !== this.msTableVersion && (this.applied !== this.version || this.msTableVersion === -1 || !multiscale.busy() || multiscale.complete || (now - this.msShownAt > MS_FOLD_MS && this.samples >= MS_FOLD_SAMPLES))) {
       this.msTable(W, H);
       this.msShownAt = now;
       this.version++;
@@ -1039,7 +1048,9 @@ export class LocalRenderer {
         const W = Math.max(8, Math.round(v.width * (v.scale ?? 1)));
         const H = Math.max(8, Math.round(v.height * (v.scale ?? 1)));
         this.msSync(v, W, H);
-        if (this.applied === this.version && this.samples >= this.maxSamples) break;
+        // Complete: a preview of a few samples while the bricks chosen come (drawn again as each does), then to the end.
+        const max = this.multiscale && multiscale.complete && multiscale.busy() ? Math.min(COMPLETE_PREVIEW, this.maxSamples) : this.maxSamples;
+        if (this.applied === this.version && this.samples >= max) break;
         if (this.applied !== this.version) {
           const version = this.version;
           this.resize(W, H);

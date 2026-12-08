@@ -121,6 +121,11 @@ export const KEEP = 0.5;
  *   does not churn bricks.
  * - `grid` (the regions along x, y, z): neighbours in view and not empty differ by at most a level (seams between
  *   levels kept to one step): the coarser one raised while the bricks allow, else the finer one lowered.
+ * - `cap` (the surface map's level per region, surface_map.ts): a region is never refined past it, and a neighbour
+ *   held at its cap is not raised for the one-level rule (what lies deeper than the map refines is not seen).
+ * - `net` (a second budget, of what is read from the store): a step is taken only when `fits` says what it adds (its
+ *   chunks not taken already) is within it, and `take` then counts it. Chunks a step shares with one taken cost
+ *   nothing, so refinement spreads where the store's chunks are read anyway.
  */
 export function chooseLevels(options: {
   regions: number;
@@ -133,8 +138,10 @@ export function chooseLevels(options: {
   threshold?: number;
   current?: Uint8Array;
   grid?: [number, number, number];
+  cap?: Uint8Array;
+  net?: { fits: (region: number, level: number) => boolean; take: (region: number, level: number) => void };
 }): Uint8Array {
-  const { regions, levels, voxelWorld, pixel, slots, cost, skip, current, grid } = options;
+  const { regions, levels, voxelWorld, pixel, slots, cost, skip, current, grid, cap, net } = options;
   const threshold = options.threshold ?? 1;
   const chosen = new Uint8Array(regions);
   const used = new Int32Array(regions);
@@ -173,6 +180,7 @@ export function chooseLevels(options: {
   // A level up to the one drawn now: kept to a lower threshold, and first for the budget.
   const kept = (r: number, next: number) => current !== undefined && next <= current[r];
   const wants = (r: number, level: number) => {
+    if (cap !== undefined && level >= cap[r]) return false;
     const e = errorAt(r, level);
     return kept(r, level + 1) ? e > KEEP * threshold : e > threshold;
   };
@@ -189,29 +197,45 @@ export function chooseLevels(options: {
   while (heap.length > 0) {
     const [, r] = pop();
     const next = chosen[r] + 1;
-    if (next > levels) continue;
+    if (next > levels || (cap !== undefined && next > cap[r])) continue;
     const c = cost(r, next);
     if (total - used[r] + c > slots) continue;
+    if (net !== undefined) {
+      if (!net.fits(r, next)) continue;
+      net.take(r, next);
+    }
     total += c - used[r];
     used[r] = c;
     chosen[r] = next;
     if (next < levels && wants(r, next)) push(priority(r, next), r);
   }
-  if (grid !== undefined) total = oneLevelApart(chosen, grid, (r) => skipped[r] === 1 || !Number.isFinite(pixel[r]), cost, used, total, slots);
+  if (grid !== undefined) total = oneLevelApart(chosen, grid, (r) => skipped[r] === 1 || !Number.isFinite(pixel[r]), cost, used, total, slots, cap && ((r) => chosen[r] >= cap[r]), net);
   return chosen;
 }
 
 /**
- * Neighbours (not `free`: off screen or empty, where a seam is not seen) made to differ by at most a level: the
- * coarser raised while the bricks fit, else the finer lowered. Returns the bricks used.
+ * Neighbours (not `free`: off screen or empty, where a seam is not seen; nor `capped`: at the surface map's level)
+ * made to differ by at most a level: the coarser raised while the bricks fit, else the finer lowered. Returns the
+ * bricks used.
  */
-function oneLevelApart(chosen: Uint8Array, grid: [number, number, number], free: (r: number) => boolean, cost: (r: number, l: number) => number, used: Int32Array, total: number, slots: number): number {
+function oneLevelApart(
+  chosen: Uint8Array,
+  grid: [number, number, number],
+  free: (r: number) => boolean,
+  cost: (r: number, l: number) => number,
+  used: Int32Array,
+  total: number,
+  slots: number,
+  capped?: (r: number) => boolean,
+  net?: { fits: (region: number, level: number) => boolean; take: (region: number, level: number) => void },
+): number {
   const [gx, gy, gz] = grid;
   const set = (r: number, l: number) => {
     const c = l === 0 ? 0 : cost(r, l);
     total += c - used[r];
     used[r] = c;
     chosen[r] = l;
+    net?.take(r, l);
   };
   // Finest first: a raise there can call for raises further out, met in the same sweep.
   for (let pass = 0; pass < 8; ++pass) {
@@ -228,10 +252,10 @@ function oneLevelApart(chosen: Uint8Array, grid: [number, number, number], free:
       if (z > 0) near.push(r - gx * gy);
       if (z < gz - 1) near.push(r + gx * gy);
       for (const n of near) {
-        if (free(n) || chosen[r] - chosen[n] <= 1) continue;
+        if (free(n) || capped?.(n) || chosen[r] - chosen[n] <= 1) continue;
         const want = chosen[r] - 1;
         const extra = cost(n, want) - used[n];
-        if (total + extra <= slots) set(n, want);
+        if (total + extra <= slots && (net === undefined || net.fits(n, want))) set(n, want);
         else set(r, chosen[n] + 1);
         changed = true;
       }
@@ -241,15 +265,20 @@ function oneLevelApart(chosen: Uint8Array, grid: [number, number, number], free:
   return total;
 }
 
-/** The share of the regions (by their voxels of the base) drawn at each level (0: the base). */
-export function levelShares(chosen: Uint8Array, grid: V3, baseSize: V3, levels: number): number[] {
+/**
+ * The share of the regions (by their voxels of the base) drawn at each level (0: the base); `part`: the share of a
+ * region drawn at its level (the rest, bricks the surface map leaves out, at the base).
+ */
+export function levelShares(chosen: Uint8Array, grid: V3, baseSize: V3, levels: number, part?: (region: number) => number): number[] {
   const shares = new Array(levels + 1).fill(0);
   let total = 0;
   for (let z = 0, r = 0; z < grid[2]; ++z)
     for (let y = 0; y < grid[1]; ++y)
       for (let x = 0; x < grid[0]; ++x, ++r) {
         const v = [x, y, z].reduce((a, c, k) => a * (Math.min((c + 1) * REGION, baseSize[k]) - c * REGION), 1);
-        shares[chosen[r]] += v;
+        const f = chosen[r] === 0 || part === undefined ? 1 : part(r);
+        shares[chosen[r]] += v * f;
+        shares[0] += v * (1 - f);
         total += v;
       }
   return shares.map((s) => (total > 0 ? s / total : 0));

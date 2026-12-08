@@ -310,6 +310,19 @@ With `derived = true` the file is a view of a dataset that exists elsewhere
 beside that dataset still counts as that dataset (`DERIVED_LOCAL` in
 `src/core/workspace.ts`).
 
+## Stores made in the page
+
+`servePageStore(store)` (`src/sdk/page_store.ts`, for plugins as
+`@ngplatform/sdk/page_store`) serves any `VirtualStore` a page makes as it
+is read at `<app>/virtual/page/<page>-<n>/`, until `close`: the service
+worker relays each request under `<app>/virtual/` to the open tabs
+(chunkmirage's relay, as for computed images), and the tab that made the
+store answers its keys as local data answers a file's (`answer`: whole, a
+single range as 206, HEAD, 404), declining every other path. Each tab's
+addresses carry an id of its own, so two tabs' stores never answer for each
+other; a store lives as long as its tab. Anatomical rendering's composited
+image (`plugins/anatomical-rendering/composite.ts`) is one.
+
 ## Computed images (chunkmirage)
 
 Images computed from others (filters, thresholds, Python of one's own) are

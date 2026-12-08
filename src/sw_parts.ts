@@ -28,6 +28,17 @@ export function routeOf(pathname: string, prefixes: Prefixes): keyof Prefixes | 
   return undefined;
 }
 
+/**
+ * Whether a path under `<app>/virtual/` (`rest`: the part after it) asks for a Zarr or N5 group's metadata above any
+ * store: a store there is at least two folders down (`ngp/<view>/`, `page/<id>/`, a page's own id and view), so a
+ * viewer looking for a parent group's metadata (Neuroglancer does, for an OME-Zarr's) is told it is not there (404)
+ * rather than that no page serves it (503).
+ */
+export function isParentProbe(rest: string): boolean {
+  const parts = rest.split("/");
+  return parts.length <= 2 && /^(zarr\.json|\.zattrs|\.zgroup|\.zarray|\.zmetadata|attributes\.json)$/.test(parts[parts.length - 1]);
+}
+
 export interface Range {
   start?: number;
   end?: number;

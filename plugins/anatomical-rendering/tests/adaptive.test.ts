@@ -63,6 +63,30 @@ describe("choosing each region's level", () => {
     expect(Array.from(chosen)).toEqual([0, 0]);
   });
 
+  it("never refines a region past the surface map's level for it", () => {
+    const pixel = Float32Array.from([1, 1, 1, 1]);
+    const cap = Uint8Array.from([3, 1, 0, 2]);
+    const chosen = chooseLevels({ regions: 4, levels: 3, voxelWorld: [8, 4, 2, 1], pixel, slots: 1000, cost: () => 1, cap });
+    expect(Array.from(chosen)).toEqual([3, 1, 0, 2]);
+  });
+
+  it("does not raise a neighbour held at its cap for the one-level rule", () => {
+    // A row of two regions: the first wants level 3, the second is capped at the base (deeper than the map refines).
+    const pixel = Float32Array.from([1, 1]);
+    const cap = Uint8Array.from([3, 0]);
+    const chosen = chooseLevels({ regions: 2, levels: 3, voxelWorld: [8, 4, 2, 1], pixel, slots: 1000, cost: () => 1, cap, grid: [2, 1, 1] });
+    expect(Array.from(chosen)).toEqual([3, 0]);
+    // Without the cap the rule keeps them a level apart.
+    const free = chooseLevels({ regions: 2, levels: 3, voxelWorld: [8, 4, 2, 1], pixel: Float32Array.from([1, 100]), slots: 1000, cost: () => 1, grid: [2, 1, 1] });
+    expect(Math.abs(free[0] - free[1])).toBeLessThanOrEqual(1);
+  });
+
+  it("counts the part of a region left to the base in the shares", () => {
+    // Two regions of 8³: one at level 1 with half its bricks drawn there.
+    const s = levelShares(Uint8Array.from([1, 0]), [2, 1, 1], [16, 8, 8], 1, (r) => (r === 0 ? 0.5 : 1));
+    expect(s).toEqual([0.75, 0.25]);
+  });
+
   it("keeps a level drawn now until its error is well under the threshold (hysteresis)", () => {
     // Error 2 at the base, 0.8 at level 1: new, level 1 is enough; drawn at level 2 now, it stays (0.8 > KEEP).
     const options = { regions: 1, levels: 2, voxelWorld: [2, 0.8, 0.4], pixel: Float32Array.from([1]), slots: 100, cost: () => 1 };

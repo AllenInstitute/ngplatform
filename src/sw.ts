@@ -12,7 +12,10 @@
  * - <app>/virtual/<page>/<view>/...: images computed by chunkmirage's
  *   browser engine (src/virtual/computed.ts), relayed to the page that
  *   serves them by chunkmirage's own relay, a chunk's body streamed once
- *   computed and the work dropped when the viewer stops waiting for it.
+ *   computed and the work dropped when the viewer stops waiting for it;
+ *   and stores a page makes (<app>/virtual/page/<id>/..., src/sdk/
+ *   page_store.ts), relayed the same way.  A group's metadata asked for
+ *   above every store (a viewer looking for a parent) is answered 404.
  *
  * - <app>/gcs-google/<bucket>/<object>: Cloud Storage read with the Google
  *   sign-in, for the engine's reader (a `gs+google://` source in a
@@ -45,7 +48,7 @@
  */
 import { relay } from "chunkmirage-web/relay";
 import { type GoogleTokenTable, tokenFromTable } from "./core/sign_in_rules.js";
-import { ask, type AwsSignAnswer, awsRouteParts, cacheName, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
+import { ask, type AwsSignAnswer, awsRouteParts, cacheName, isParentProbe, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
 
 declare const self: ServiceWorkerGlobalScope;
 /** This build's version (vite.config.ts): the package's version and when it was built. */
@@ -305,6 +308,8 @@ async function aws(request: Request, url: URL): Promise<Response> {
  * tab in use closed).
  */
 async function computed(request: Request, url: URL): Promise<Response> {
+  // A parent group's metadata, above every store: not there.
+  if (isParentProbe(url.pathname.slice(PREFIXES.virtual.length))) return new Response("", { status: 404 });
   if (url.pathname.startsWith(`${PREFIXES.virtual}ngp/`) && active !== undefined) {
     const first = await relay(request.clone(), { pick: (pages) => pages.filter((p) => p.id === active) });
     if (first.status !== 503) return first;

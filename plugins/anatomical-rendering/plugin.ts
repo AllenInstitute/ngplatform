@@ -22,7 +22,11 @@ import { placementMm } from "../luxar/view_math.js";
 import { cameraAxes, type Level8, type LevelPreset, levelHistogram, invert, levelResolved, LocalRenderer, mul, PRESETS as LOCAL_PRESETS, rowMajor } from "./local/local.js";
 import { RENDER_PANEL } from "./manifest.js";
 import { lengthText, type LevelRow, type ResolutionUse, resolutionShares, resolutionUse } from "./resolution.js";
-import { multiscale } from "./adaptive_bricks.js";
+import { multiscale, POOL_X, POOL_Y } from "./adaptive_bricks.js";
+import { finerLevels, SLOT } from "./adaptive.js";
+import { CompositeStore } from "./composite.js";
+import { servePageStore } from "@ngplatform/sdk/page_store";
+import { type MapCost, mapNifti, regionToRas, SHELL, surfaceMap, voxelLevels } from "./surface_map.js";
 import { allocateLevels, COARSEST, GEOMETRY_BUDGET, type GeometryRead, groupColours, readGeometry } from "./points.js";
 import { layerGeometry } from "./geometry/from_read.js";
 import { lodChunks } from "./geometry/lod.js";
@@ -203,6 +207,12 @@ export interface Saved {
   restPicture: boolean;
   /** In this browser, each part of an image drawn at the level its size on screen calls for (plans/adaptive-multiscale.md). */
   multiscale: boolean;
+  /** Multiscale's levels chosen from what the camera's rays see (visibility.ts: only the bricks near it), else by size on screen alone. */
+  msSurface: boolean;
+  /** Multiscale's budgets: the pool's size and the bytes a view reads (EFFORTS). */
+  msEffort: Effort;
+  /** Multiscale reads every brick chosen before the light and the path tracer start, then renders once to the end. */
+  msComplete: boolean;
   keyframes: Keyframe[];
   /** Crops for all layers rendered: boxes each keeping its inside or cutting it out; what shows is inside any that keeps and in none that cuts out. */
   boxes: Crop[];
@@ -347,6 +357,9 @@ export function readSaved(raw: unknown): Saved {
     denoise: s.denoise !== false,
     restPicture: s.restPicture === true,
     multiscale: s.multiscale === true,
+    msSurface: s.msSurface !== false,
+    msEffort: typeof s.msEffort === "string" && s.msEffort in EFFORTS ? (s.msEffort as Effort) : "normal",
+    msComplete: s.msComplete === true,
     objectVoxels: num(s.objectVoxels, LIVE_VOXELS),
     geometryBudget: Math.min(Math.max(num(s.geometryBudget, GEOMETRY_BUDGET), 0.25e6), GEO_MAX),
     keyframes: Array.isArray(s.keyframes) ? s.keyframes.filter((k) => k && typeof k.time === "number" && k.view && typeof k.view === "object") : [],
@@ -575,6 +588,169 @@ class AnatomicalRendering {
     const name = this.target()?.name ?? "";
     out.push({ name, use: resolutionUse(rows, base, held && detailLevel ? { level: detailLevel, lo: held.lo, hi: held.hi } : undefined) });
     return out;
+  }
+
+  /** The surface map's layers shown now (their names and the files they read), and what it said last. */
+  private surfaceMapShown: { layers: string[]; sources: string[] } | undefined;
+  private surfaceMapText = "";
+  private surfaceMapBusy = false;
+
+  /**
+   * The surface map (surface_map.ts) of the first image rendered in this browser, from the level it draws and its
+   * look, crop and cuts: opened as two layers beside it, the level each region wants and its optical depth.
+   */
+  private async showSurfaceMap(): Promise<void> {
+    if (this.surfaceMapBusy) return;
+    const layer = this.renderedLayers().find((l) => !this.isVectors(l));
+    const src = layer && this.sourceOf(layer);
+    const level = src !== undefined ? this.live.levelOf(src) : undefined;
+    const input = src !== undefined ? this.live.mapInput(src) : undefined;
+    if (layer?.dataset === undefined || level === undefined || input === undefined) {
+      this.surfaceMapText = "Render an image in this browser first: the map is made from the level drawn.";
+      this.update();
+      return;
+    }
+    this.surfaceMapBusy = true;
+    this.surfaceMapText = "Making the surface map…";
+    this.update();
+    try {
+      const base = level.levels?.find((l) => l.path === level.path);
+      const levels = base && level.levels
+        ? finerLevels({ voxelToRas: level.voxelToRas, voxelMm: base.voxelMm }, level.levels.flatMap((l, index) => (l.voxelToRas ? [{ index, path: l.path, size: l.size, voxelMm: l.voxelMm, voxelToRas: l.voxelToRas }] : [])))
+        : [];
+      const map = await surfaceMap(input, levels, { keepVoxels: true, pause: () => new Promise((r) => setTimeout(r, 0)) });
+      if (map === undefined) return;
+      // Where the image is drawn: its metadata's place, moved by its layer's own transform.
+      const placement = this.placementOf(layer);
+      const voxelToRas = placement ? mul(rowMajor(placement), level.voxelToRas) : level.voxelToRas;
+      const depth = map.depth.map((d) => (Number.isFinite(d) ? d : -1));
+      const files = [
+        // The level at each voxel of the base (the fine map's), and each region's depth.
+        new File([mapNifti(voxelLevels(input, map), input.size, voxelToRas, "ngplatform surface map: level per voxel")], `${layer.name} surface levels.nii`),
+        new File([mapNifti(depth, map.grid, regionToRas(voxelToRas), "ngplatform surface map: optical depth per region")], `${layer.name} surface depth.nii`),
+      ];
+      const opened = await Promise.all(files.map((f) => this.ctx.workspace.local.open(f, { derived: true })));
+      this.hideSurfaceMap();
+      const sources = opened.map((o) => o[0]?.source).filter((x): x is string => x !== undefined);
+      if (sources.length < 2) throw new Error("the map's files could not be opened");
+      const n = levels.length;
+      // The image stays the one selected (adding a layer selects it), so this panel stays on its settings.
+      const selected = this.ctx.workspace.selectedLayer();
+      const layers = [
+        this.ctx.workspace.addLayer(layer.dataset, { name: `${layer.name} surface levels`, type: "image", source: sources[0], shader: surfaceLevelShader(n) }),
+        this.ctx.workspace.addLayer(layer.dataset, { name: `${layer.name} surface depth`, type: "image", source: sources[1], visible: false, shader: SURFACE_DEPTH_SHADER }),
+      ];
+      this.ctx.workspace.selectLayer(selected);
+      this.surfaceMapShown = { layers, sources };
+      this.surfaceMapText = surfaceMapSummary(map.cost, level.path) + (map.fineSkipped ? ` Bricks are not picked within regions here: ${map.fineSkipped}.` : "");
+    } catch (e) {
+      this.surfaceMapText = `The surface map could not be made: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      this.surfaceMapBusy = false;
+      this.update();
+    }
+  }
+
+  /**
+   * What Multiscale is doing for the first image rendered here: casting the camera's rays, what the view's surfaces
+   * need at full detail, and what the plan holds and reads within Effort ("" when off).
+   */
+  private plannerMapText(): string {
+    if (!this.msWanted()) return "";
+    const layer = this.renderedLayers().find((l) => !this.isVectors(l));
+    const src = layer && this.sourceOf(layer);
+    const state = src !== undefined ? multiscale.mapState(src) : undefined;
+    if (state === undefined) return "";
+    if (state.making) return "Multiscale: casting rays from the camera to find what it sees…";
+    const parts: string[] = [];
+    if (state.failed !== undefined) parts.push(`The rays could not be cast (${state.failed}); levels by size on screen alone.`);
+    else if (state.cost !== undefined) {
+      const finest = state.cost.levels[state.cost.levels.length - 1];
+      const name = (path: string) => (/^\d+$/.test(path) ? `level ${path}` : path);
+      parts.push(`What this view sees needs ${byteText(state.cost.bytes)} at full detail${finest ? ` (${name(finest.path)} whole: ${byteText(state.cost.finestBytes)})` : ""}.`);
+    }
+    if (state.planned !== undefined) {
+      const effort = EFFORTS[this.saved.msEffort];
+      parts.push(`Within ${effort.label} (${byteText(POOL_BYTES * effort.layers)} of bricks, ${byteText(effort.download)} read): ${state.planned.bricks.toLocaleString()} bricks, ${byteText(state.planned.bytes)} to read.`);
+    }
+    return parts.join(" ");
+  }
+
+  /** The composited image served now (composite.ts): its layers, its store, and what stops serving it. */
+  private composite: { layers: string[]; store: CompositeStore; close(): void } | undefined;
+  private compositeText = "";
+
+  /**
+   * The composited image of the first image rendered here, from what the camera's rays saw last (composite.ts),
+   * served by this tab and opened as two layers beside it: the composite, and which level each brick truly holds.
+   */
+  private openComposite(): void {
+    const layer = this.renderedLayers().find((l) => !this.isVectors(l));
+    const src = layer && this.sourceOf(layer);
+    const level = src !== undefined ? this.live.levelOf(src) : undefined;
+    if (layer?.dataset === undefined || src === undefined || level === undefined) {
+      this.compositeText = "Render an image in this browser first: the composite is made from the level drawn.";
+      this.update();
+      return;
+    }
+    const sight = multiscale.sight(src);
+    if (sight === undefined || sight.levels.length === 0) {
+      this.compositeText = "Switch Multiscale and Refine what the camera sees on, and wait for the rays: the composite is made from what they saw.";
+      this.update();
+      return;
+    }
+    // Where the image is drawn: its metadata's place, moved by its layer's own transform.
+    const placement = this.placementOf(layer);
+    const place = (m: ArrayLike<number>) => (placement ? mul(rowMajor(placement), Array.from(m)) : Array.from(m));
+    const byPath = new Map((level.levels ?? []).map((l) => [l.path, l]));
+    const levels = sight.levels.map((l) => ({ ...l, voxelToRas: place(byPath.get(l.path)?.voxelToRas ?? []) }));
+    const store = new CompositeStore({
+      name: `${layer.name} composite`,
+      base: { data: level.data, size: level.size, voxelToRas: place(level.voxelToRas), path: level.path },
+      levels,
+      needed: sight.needed,
+      read: (lvl, lo, hi) => multiscale.readBox(src, lvl, lo, hi),
+      window: level.range,
+    });
+    this.closeComposite();
+    const served = servePageStore(store);
+    // The image stays the one selected (adding a layer selects it), so this panel stays on its settings.
+    const selected = this.ctx.workspace.selectedLayer();
+    const layers = [
+      this.ctx.workspace.addLayer(layer.dataset, { name: `${layer.name} composite`, type: "image", source: `zarr3://${served.url}`, shader: COMPOSITE_SHADER }),
+      this.ctx.workspace.addLayer(layer.dataset, { name: `${layer.name} composite levels`, type: "image", source: `zarr3://${served.url}held/`, visible: false, shader: compositeHeldShader(levels.length) }),
+    ];
+    this.ctx.workspace.selectLayer(selected);
+    this.composite = { layers, store, close: served.close };
+    // What each brick of the finest level holds.
+    const held = store.heldLevels();
+    const counts = new Array(levels.length + 1).fill(0);
+    for (const v of held) counts[v]++;
+    const paths = [...[...levels].reverse().map((l) => l.path), level.path];
+    const name = (path: string) => (/^\d+$/.test(path) ? `level ${path}` : path);
+    const own = counts.slice(0, levels.length).map((n, p) => (n > 0 ? `${n.toLocaleString()} at ${name(paths[p])}` : "")).filter(Boolean);
+    this.compositeText = `The composite of this view: of the finest level's ${held.length.toLocaleString()} bricks, ${own.length ? own.join(", ") : "none"} hold the store's own data; the rest are ${name(level.path)} scaled up. Served at ${served.url}`;
+    this.update();
+  }
+
+  /** Stops serving the composite and takes its layers away. */
+  private closeComposite(): void {
+    const c = this.composite;
+    this.composite = undefined;
+    if (c === undefined) return;
+    const present = new Set(this.ctx.viewer.layers().map((l) => l.name));
+    for (const name of c.layers) if (present.has(name)) this.ctx.workspace.removeLayer(name);
+    c.close();
+  }
+
+  /** Takes the surface map's layers away, and lets go of their files. */
+  private hideSurfaceMap(): void {
+    const shown = this.surfaceMapShown;
+    this.surfaceMapShown = undefined;
+    if (shown === undefined) return;
+    const present = new Set(this.ctx.viewer.layers().map((l) => l.name));
+    for (const name of shown.layers) if (present.has(name)) this.ctx.workspace.removeLayer(name);
+    for (const source of shown.sources) this.ctx.workspace.local.close(source);
   }
 
   /** The finer region a render computer holds for the view (from its last frame): its level and box. */
@@ -1072,6 +1248,11 @@ class AnatomicalRendering {
     this.live.multiscale = wanted && !webgpu;
     this.live.plansMultiscale = !webgpu;
     this.local?.setMultiscale(webgpu);
+    multiscale.surface = this.saved.msSurface;
+    multiscale.complete = this.saved.msComplete;
+    const effort = EFFORTS[this.saved.msEffort];
+    multiscale.downloadBudget = effort.download;
+    if (wanted) multiscale.setPoolLayers(this.live.poolTooLarge ? 1 : effort.layers);
     if (!wanted) multiscale.clear();
   }
 
@@ -3376,13 +3557,56 @@ class AnatomicalRendering {
       resolutionKey = key;
       resolution.hidden = uses.length === 0;
       resolution.replaceChildren(
-        ...uses.map(({ name, use }) => field(uses.length > 1 ? `Resolution: ${name}` : "Resolution", resolutionChart(use), { info: "The image's levels, finest on the left: the bar is how much of the image is drawn at that level (the highlighted ones). In this browser one level is drawn for all of it; a render computer draws one for all of it and, with Finer detail, a finer level where the view looks." })),
+        ...uses.map(({ name, use }) => field(uses.length > 1 ? `Resolution: ${name}` : "Resolution", resolutionChart(use), { info: "The image's levels, finest on the left: the bar is how much of the image is drawn at that level (the highlighted ones). In this browser one level is drawn for all of it, or with Multiscale each part at the level the view calls for there; a render computer draws one for all of it and, with Finer detail, a finer level where the view looks." })),
       );
     };
+    // The surface map (surface_map.ts): where detail is needed, from how deep each part lies below the tissue's surface.
+    const surfaceMapText = el("p", { class: "hint" });
+    const surfaceMapButton = button("Surface map", () => void this.showSurfaceMap(), "Show, as layers beside the image, the level each part of it needs from how deep it lies below the tissue's surface");
+    const surfaceMapHide = button("Hide", () => {
+      this.hideSurfaceMap();
+      this.surfaceMapText = "";
+      this.update();
+    });
+    const msChanged = () => {
+      this.msRoute();
+      this.handle?.redraw();
+      this.update();
+    };
+    const fromSurface = checkbox("Refine what the camera sees", this.saved.msSurface, (v) => {
+      this.save((x) => (x.msSurface = v));
+      msChanged();
+    }, { info: "With Multiscale on, rays are cast from the camera through the level drawn (at a quarter of the view's resolution, with the look, crop and cuts) to find the tissue they meet and how far light gets into it. Only what they see is refined, and of each part only the bricks near it are read; what is behind the surface, cut away or off screen stays coarse. Cast again whenever the view, crop or cuts change. Off: each part refined by its size on screen alone, inside and out, for comparison." });
+    const effortSelect = select(Object.entries(EFFORTS).map(([k, e]) => [k, `${e.label}: ${byteText(POOL_BYTES * e.layers)} of bricks, ${byteText(e.download)} read`]), this.saved.msEffort, (v) => {
+      this.save((x) => (x.msEffort = v as Effort));
+      msChanged();
+    }, "Effort");
+    const complete = checkbox("Complete, then render once", this.saved.msComplete, (v) => {
+      this.save((x) => (x.msComplete = v));
+      msChanged();
+    }, { info: "Reads every brick the view needs (within Effort) before the light and the path tracer start, each part straight at its level; the preview shows them as they come. Then the picture is path-traced once to the end, with no restarts. Off: the picture starts after a few seconds and starts again every 15 seconds as finer bricks come." });
+    const plannerText = el("p", { class: "hint" });
+    const compositeText = el("p", { class: "hint" });
+    const compositeButton = button("Composite", () => void this.openComposite(), "Open the image as Multiscale sees this view, each part at the detail the camera saw there, as an OME-Zarr layer");
+    const compositeClose = button("Close", () => {
+      this.closeComposite();
+      this.compositeText = "";
+      this.update();
+    });
+    const surfaceMapPart = el("div", { class: "stack" },
+      fromSurface,
+      field("Effort", effortSelect, { info: "How much Multiscale may hold and read for a view: the bricks held on the GPU (finer levels' 32³ pieces) and the bytes of the store's chunks read for them (those read lately count nothing). More: finer detail over more of what is seen, and a longer wait." }),
+      complete,
+      plannerText,
+      el("div", { class: "row" }, surfaceMapButton, surfaceMapHide, info("Made from the level drawn here and its look, crop and cuts: each 8-voxel region's optical depth below the surface (how much tissue the light crosses to reach it, from any side), and the level it would be drawn at: the finest near the surface, a level coarser each time the depth doubles. Within the regions near the surface, the depth is found voxel by voxel, so only the bricks the shell passes through are read. Two layers: the level at each voxel (blue the base to red the finest) and each region's depth (white at the surface, hidden at first). Multiscale itself reads by what the camera's rays see (Refine what the camera sees); this map is a check of the surface from every side.", "About the surface map")),
+      surfaceMapText,
+      el("div", { class: "row" }, compositeButton, compositeClose, info("The image as Multiscale sees this view, as an OME-Zarr any viewer reads (served by this tab): its levels from the finest down to the one drawn, each part the store's own detail where the camera's rays saw it, elsewhere the coarser level scaled up (nothing read). Made from what the rays saw when you press it: Composite again after moving the camera. Two layers: the composite, and which level each brick of the finest truly holds (red the finest to blue the level drawn; hidden at first).", "About the composite")),
+      compositeText);
     const rendering = card("anatomical.rendering", "Rendering", { open: true },
       imageNote,
       volumePart,
       resolution,
+      surfaceMapPart,
       presetRow,
       references,
       windowPart,
@@ -3765,6 +3989,24 @@ class AnatomicalRendering {
         else status.clear();
       }
       drawResolution();
+      surfaceMapPart.hidden = !(this.saved.on && this.saved.where === "browser");
+      surfaceMapButton.disabled = this.surfaceMapBusy;
+      fromSurface.set(this.saved.msSurface);
+      const planned = this.plannerMapText();
+      if (plannerText.textContent !== planned) plannerText.textContent = planned;
+      plannerText.hidden = planned === "";
+      fromSurface.input.disabled = !this.saved.multiscale;
+      effortSelect.set(this.saved.msEffort);
+      effortSelect.disabled = !this.saved.multiscale;
+      complete.set(this.saved.msComplete);
+      complete.input.disabled = !this.saved.multiscale;
+      surfaceMapHide.hidden = this.surfaceMapShown === undefined;
+      compositeButton.disabled = !(this.msWanted() && this.saved.msSurface);
+      compositeClose.hidden = this.composite === undefined;
+      compositeText.textContent = this.compositeText;
+      compositeText.hidden = this.compositeText === "";
+      surfaceMapText.textContent = this.surfaceMapText;
+      surfaceMapText.hidden = this.surfaceMapText === "";
       const text = this.readout();
       if (frameReadout.textContent !== text) frameReadout.textContent = text;
       frameReadout.hidden = text === "";
@@ -4057,6 +4299,8 @@ class AnatomicalRendering {
   dispose(): void {
     this.disposed = true;
     this.hidePointsDrawing(new Set());
+    this.hideSurfaceMap();
+    this.closeComposite();
     this.objectsWatch?.off();
     this.panelUpdate = this.statusUpdate = this.jobsUpdate = this.editorUpdate = undefined;
     this.closeSession();
@@ -4149,3 +4393,75 @@ function resolutionChart(use: ResolutionUse): HTMLElement {
   });
   return el("div", { class: "stack" }, el("p", { class: "hint" }, use.text), el("div", { class: "ar-res-chart", role: "img", "aria-label": `Levels drawn: ${use.text}` }, ...columns));
 }
+
+/**
+ * The surface map's level layer (values: 0 clear, 1 the base, 2 … the finer levels, coarsest first; `finer` of them):
+ * clear left out, the base blue through to the finest red, the finer the more opaque.
+ */
+function surfaceLevelShader(finer: number): string {
+  return `void main() {
+  float v = float(toRaw(getDataValue()));
+  if (v < 0.5) { emitTransparent(); return; }
+  float t = clamp((v - 1.0) / ${Math.max(1, finer).toFixed(1)}, 0.0, 1.0);
+  emitRGBA(vec4(mix(vec3(0.15, 0.35, 0.95), vec3(1.0, 0.25, 0.1), t), 0.3 + 0.6 * t));
+}
+`;
+}
+
+/** The surface map's depth layer: optical depth 0 (the surface) white to 8 black; -1 (never reached) left out. */
+const SURFACE_DEPTH_SHADER = `#uicontrol invlerp depth(range=[0, 8], clamp=true)
+void main() {
+  float d = float(toRaw(getDataValue()));
+  if (d < 0.0) { emitTransparent(); return; }
+  emitGrayscale(1.0 - depth());
+}
+`;
+
+/** The composite as an image: its values 0…255 (the renderer's), grey. */
+const COMPOSITE_SHADER = `#uicontrol invlerp normalized(range=[0, 255])
+void main() {
+  emitGrayscale(normalized());
+}
+`;
+
+/** The composite's held/ layer: each brick's level (0: the finest, red, … `levels`: the level drawn, blue). */
+function compositeHeldShader(levels: number): string {
+  return `void main() {
+  float v = float(toRaw(getDataValue()));
+  float t = clamp(1.0 - v / ${Math.max(1, levels).toFixed(1)}, 0.0, 1.0);
+  emitRGBA(vec4(mix(vec3(0.15, 0.35, 0.95), vec3(1.0, 0.25, 0.1), t), 0.25 + 0.6 * t));
+}
+`;
+}
+
+/** Multiscale's budgets by effort: the pool's layers (POOL_X × POOL_Y bricks of SLOT³ bytes each) and the bytes read. */
+type Effort = "draft" | "normal" | "high" | "max";
+const EFFORTS: Record<Effort, { label: string; layers: number; download: number }> = {
+  draft: { label: "Draft", layers: 1, download: 256e6 },
+  normal: { label: "Normal", layers: 1, download: 1e9 },
+  high: { label: "High", layers: 3, download: 4e9 },
+  max: { label: "Max", layers: 6, download: 16e9 },
+};
+const POOL_BYTES = POOL_X * POOL_Y * SLOT ** 3;
+
+/** Bytes as people read them. */
+function byteText(n: number): string {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) {
+    n /= 1000;
+    ++i;
+  }
+  return `${i === 0 ? n : n < 10 ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}
+
+/** What the surface map chose: each finer level's share of the regions, finest first, and what reading them costs. */
+function surfaceMapSummary(cost: MapCost, basePath: string): string {
+  if (cost.levels.length === 0) return `The image has no finer level than the one drawn (${basePath}): the map has nothing to refine.`;
+  const pct = (k: number) => `${((100 * k) / Math.max(1, cost.regions)).toFixed(k > 0 && k < cost.regions / 1000 ? 2 : 1)} %`;
+  const name = (path: string) => (/^\d+$/.test(path) ? `level ${path}` : path);
+  const finer = [...cost.levels].reverse().map((l) => `${name(l.path)} ${pct(l.regions)} (${l.bricks.toLocaleString()} of its ${l.whole.toLocaleString()} bricks)`);
+  const finest = cost.levels[cost.levels.length - 1];
+  return `Finest within optical depth ${SHELL} of the surface, a level coarser each time the depth doubles; of a region's bricks, only those the surface passes through. Regions: ${finer.join(", ")}; the rest at ${name(basePath)}. Reads ${byteText(cost.bytes)}, where ${name(finest.path)} whole is ${byteText(cost.finestBytes)}.`;
+}
+

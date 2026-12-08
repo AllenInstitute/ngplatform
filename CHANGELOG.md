@@ -33,6 +33,38 @@ The production polish: the work of an audit of every panel and plugin
 - A layer from a bucket whose name contains "zarr-vectors" is no longer
   tagged "vectors" unless it is a Zarr Vectors store.
 
+### Multiscale from what the camera sees
+
+- Anatomical rendering's **Multiscale** now refines only what the camera
+  sees. At rest, rays are cast from the camera at a quarter of the view's
+  resolution through the level drawn, with the look, crop and cuts, to
+  find the tissue they meet and how far light gets into it
+  (`visibility.ts`). Only those parts are refined, and of each part only
+  the bricks near what was seen are read; the rest stays at the level
+  drawn (a brick marked so in the table is sampled from it by both
+  renderers). The rays are cast again whenever the view, crop or cuts
+  change. **Refine what the camera sees** (on by default) switches back to
+  size on screen alone for comparison.
+- Bricks are read a store chunk at a time, so each chunk is downloaded
+  once, and a view reads within a budget of the store's bytes (chunks read
+  lately count nothing).
+- **Effort** sets how much a view may hold and read: Draft, Normal, High
+  or Max (97 MB to 580 MB of bricks on the GPU, 256 MB to 16 GB read). The
+  panel says what the view needs at full detail and what is being read.
+- **Complete, then render once** reads every brick the view needs, each
+  part straight at its level, before the light and the path tracer start,
+  then path-traces once to the end with no restarts.
+- **Composite** in the Rendering card opens the image as Multiscale sees
+  the view, as an OME-Zarr any viewer reads (served by the tab): its levels
+  from the finest down to the one drawn, each part the store's own detail
+  where the camera's rays saw it, elsewhere the coarser level scaled up,
+  with a second layer saying which level each part truly holds. Plugins
+  can serve stores of their own the same way
+  (`@ngplatform/sdk/page_store`).
+- **Surface map** in the Rendering card shows a map of the tissue's
+  surface beside the image (the level at each voxel, each region's depth),
+  made from the level drawn and the look, crop and cuts.
+
 ### Tools column, per-image anatomical rendering, a true view cube
 
 - Tools is a second column beside Layers (folds to its tabs, drags to

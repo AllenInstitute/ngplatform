@@ -69,6 +69,8 @@ fn msSample(a: vec4u, v: vec3f) -> f32 {
   let b0 = vec3f(f32(a.z & 65535u), f32(a.z >> 16u), f32(a.w));
   let b = clamp(floor((u + vec3f(0.5)) / f32(MS_BRICK)) - b0, vec3f(0.0), n - vec3f(1.0));
   let slot = ms[MS_HEAD + a.y + u32(b.x + n.x * (b.y + n.y * b.z))].x;
+  // A brick the surface map leaves to the base: the caller samples the base.
+  if (slot == 0xffffffffu) { return -1.0; }
   let at = vec3f(f32(slot % MS_POOL_X), f32((slot / MS_POOL_X) % MS_POOL_Y), f32(slot / (MS_POOL_X * MS_POOL_Y)));
   let local = clamp(u - (b + b0) * f32(MS_BRICK), vec3f(0.5 - f32(MS_APRON)), vec3f(f32(MS_BRICK + MS_APRON) - 1.5));
   let dims = vec3f(textureDimensions(pool));
@@ -85,7 +87,10 @@ fn msStep(v: vec3f) -> f32 {
 fn texval(v: vec3f) -> f32 {
   if (ms[0].x != 0u) {
     let a = msRegion(v);
-    if ((a.x & 255u) != 0u) { return msSample(a, v); }
+    if ((a.x & 255u) != 0u) {
+      let s = msSample(a, v);
+      if (s >= 0.0) { return s; }
+    }
   }
   let dims = pv(P_DIMS);
   return textureSampleLevel(vol, samp, (v + vec3f(0.5)) / dims, 0.0).r;

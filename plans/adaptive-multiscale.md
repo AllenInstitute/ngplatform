@@ -136,3 +136,198 @@ is until phase 4 passes.
   the picture complete while it refines. For far-away regions it reads less than today.
 - **Not in scope**: label volumes for Regions (one level as now); the render computer (it keeps its two-level
   detail; it could share the selector later).
+
+## Next: levels from a surface map, served as dynamic Zarr
+
+*Added 2026-12-07.* Today a region's level comes from its size on screen alone (`chooseLevels`): only regions off
+screen, cut away or clear are left at the base. A region behind an opaque surface is refined as much as the surface
+in front of it, so much of the pool and of the reading goes to voxels no ray reaches. On top of that, bricks
+arriving restart the path tracer every `MS_FOLD_MS` (15 s) once it has `MS_FOLD_SAMPLES`: many short pictures in
+place of one finished one.
+
+The idea: decide **where detail is needed from the tissue's surface**, not from chunks or the camera alone, and make
+both the decision and the image drawn from it **computed images** (dynamic Zarr) that any viewer, the render
+computer and the AWS instance can read.
+
+### The surface map
+
+- **What**: one value per region (REGION³ base voxels): the optical depth of the region's near face below the
+  surface, and the level it wants. Small: about 154 k regions for the lung column's base.
+- **Optical depth, not millimetres**: each region's extinction is the mean over its voxels of `density × opacity`
+  (the transfer function's alpha, as the shaders' `sigma`). The depth of a region is the least, over paths from
+  outside the image, of the extinction × length crossed before it (Dijkstra over the 26 neighbours, steps measured
+  in the world, so anisotropic voxels are right). Dense tissue gives a thin shell; see-through tissue a deep one.
+  Cavities reached only through tissue take the depth of their walls.
+- **Cuts and crops are surfaces**: voxels the crop or a cut removes have no extinction, so the outside reaches the
+  cut face at depth 0.
+- **Level from depth**: the finest level within the first `SHELL` of optical depth (1: 37 % of the light left),
+  then a level coarser each time the depth doubles; regions clear at the base stay at the base. The camera rule
+  stays as a cap (step 2): a region's level is the coarser of the map's and its size on screen's.
+- **Thin structures**: the surface is found where light first meets extinction, so a vessel in clear space is at
+  depth 0 whatever its region's mean; only what lies behind it pays for its thickness.
+- **Independent of the camera**: made once per transfer function, crop and cuts, so it serves every angle, a whole
+  orbit of keyframes, and a shared link.
+- **What it costs is known before reading**: the distinct bricks each level needs under the map, in bytes, against
+  the finest level whole. That number is what an effort setting (step 4) sets.
+- **Shown as a layer**: the map (level per region) and the depth, as an image beside the rendered one, served as a
+  virtual OME-Zarr (a NIfTI made in the page and opened as derived data), so it can be checked in slices and in
+  Neuroglancer's own volume rendering.
+
+### The composited image
+
+A computed OME-Zarr with the source's levels: a chunk of level ℓ is the source's own where the map allows ℓ there,
+else the coarser level scaled up (no read); a second array says which level each chunk truly holds. Any viewer sees
+an ordinary OME-Zarr with real detail only near the surface. Saved (`materialize`), it is written sparse and sharded:
+only the chunks the map chooses, a missing chunk meaning "the coarser level" (said in the attributes). A shell
+round a surface grows about 4 times a level finer, not 8, so its size follows the surface's area.
+
+### Effort and one pass
+
+- **Effort** sets the shell (`SHELL`) and the finest level, so the bytes the map reads; the panel says them before
+  reading ("this view reads 2.3 GB").
+- **Complete** mode: the preview while the map's bricks are read, with progress, then the table fixed and the path
+  tracer run once to the end: no folds. Interactive mode keeps today's progressive picture.
+- **Restarts by pixel**: in interactive mode, only pixels whose primary ray met a region whose level changed start
+  again (a region id per pixel), not the whole picture.
+
+### Steps
+
+| | Work | Checks |
+|---|---|---|
+| 1 | **The map** (`surface_map.ts`, pure): region extinction from the base with the crop and cuts, optical depth, levels, the cost; **Surface map** in the Rendering card opens it as two layers (level, depth) | Unit tests: a slab's depth grows with its thickness and is 0 at its faces, a cavity takes its wall's depth, a cut exposes the inside, anisotropic voxels, a thin plate in clear space at depth 0, levels per doubling, unique bricks counted once; in the browser the map lies on the tissue's surface |
+| 2 | **The planner takes the map** (`chooseLevels` with the map's level as a cap per region, camera as now; only the bricks the fine map needs read, the rest of a region left to the base) | Bytes read and the picture against today's planner on the lung column and SRB 2026a |
+| 3 | **The composited image** as a virtual store served by the page (built 2026-12-07), and the level array | Neuroglancer shows it; a chunk where the map allows its level equals the source's (checked on SRB: identical) |
+| 4 | **Effort and Complete mode**: pool and download budgets, the cost shown, then one path-traced pass (built 2026-12-07); `materialize` to OPFS / a folder / S3 (with step 3) | No restarts in Complete mode; the saved store's size against the cost shown |
+| 5 | **Python side** (chunkmirage's package) for the render service and the AWS instance | The same map and composite from Python as from the page |
+
+### Progress
+
+- 2026-12-07: step 1 built. `surface_map.ts` (region extinction with crop and cuts, optical depth by Dijkstra over
+  26 neighbours in world lengths, levels per doubling, distinct bricks and bytes, the region grid's placement, a
+  NIfTI writer) with `tests/surface_map.test.ts` (11 tests); `LiveVolume.mapInput` (the base level and the look as
+  last drawn); **Surface map** and **Hide** under Resolution in the Rendering card, opening two derived layers
+  (levels, blue the base to red the finest; depth, hidden) under the image, which stays selected. Checked in
+  Chromium (SwiftShader) on SRB 2026a with the HiP-CT brain preset (density 40/mm), base level 3 (800 µm): the map
+  lies on the brain's surface in all three planes. Level 0 on 9.1 % of the regions (30,036 of
+  its 271,560 bricks), level 1 0.2 %, level 2 0.3 %, the rest at level 3: **1.4 GB read against 8.7 GB for
+  level 0 whole**.
+- What it showed: with an opaque preset the shell is one region thick, and a region of the base is 8 × 800 µm =
+  6.4 mm, while the light stops within about 25 µm of tissue. **The map's own resolution limits it**: most of
+  the 1.4 GB is still behind the surface. Next refinement: within surface regions, a second map at the finest
+  level's brick size (made from the bricks as they come, or from per-brick statistics), so only bricks the shell
+  passes through are read. 1.4 GB is also 15 times the pool, so step 2 still needs the camera's cap.
+
+- 2026-12-07: **the fine map** (`fineMap` in `surface_map.ts`). The band is the occupied regions shallower than
+  twice the depth at which the base takes over. Its voxels' depths are found by Dijkstra over the 26 neighbours at
+  the base's own voxels, seeded from the outside and from the regions round the band at their depth. Each voxel with
+  extinction that is shallow enough marks every finer level's bricks reaching its neighbours' centres as needed, and
+  its regions (within a voxel) with its level. A band over 16 M voxels (`FINE_VOXELS`) keeps the regions' map and
+  reads every brick of a region. The **Surface map** layer now shows the level at each voxel of the base.
+- 2026-12-07: **step 2 built**. `Multiscale.plan` takes the base and the look (`MapInput`) from both renderers and
+  makes the map in the background (keyed by the material, crop, cuts and voxel lengths; `busy` while it is made, so
+  the light and the path tracer wait for it). `chooseLevels` takes the map's level per region as a cap (a neighbour
+  at its cap is not raised for the one-level rule). A region's cost is only the bricks the map needs, and only those
+  are read. The table holds `MS_NONE` (0xffffffff) for a brick left to the base, and `msSample` in both shaders then
+  returns −1, so `tex` / `texval` sample the base (WebGPU's majorants already take the base's bounds with the
+  bricks'). A new map re-requests a region at its own level only where its bricks differ, and a region goes straight
+  to its chosen level when those bricks are all held. Resolution's shares count a region's left-out bricks at the
+  base. **Levels from the surface** (on by default, under Multiscale) switches back to the camera alone, for
+  comparison. Tests: `surface_map` 16, `adaptive` 11, `adaptive_bricks` 10 (map first, only skin bricks read,
+  `MS_NONE` sampled as the base, a new cut's map).
+
+- 2026-12-07: **step 2 measured** on SRB 2026a's real base (level 3, 800 µm; levels 2, 1, 0 finer), the HiP-CT brain
+  look approximated (clear below 40, opaque from about 110, density 40/mm), the planner run with and without the map
+  for a camera in front of the brain at 400, 200, 120 and 80 mm (45°, 900 px high), the same pool (1,864 bricks,
+  about 87 MB). The map took 6.3 s (Node; a band of 1.7 M voxels) and needs 993 MB over the whole surface at its
+  levels (the regions' map alone: 1.4 GB; level 0 whole: 8.7 GB).
+
+  | Camera | Bricks on the visible surface: camera alone / map | Surface regions at the level the camera wants: camera alone / map | Level 0 bricks: camera alone / map | Chunks touched (192³, uncompressed): camera alone / map |
+  |---|---|---|---|---|
+  | 400 mm | 62 % / 100 % | 909 / 1,694 of 4,339 | 0 / 0 | 340 / 481 MB |
+  | 200 mm | 56 % / 100 % | 5 / 190 of 4,197 | 0 / 180 | 396 / 1,600 MB |
+  | 120 mm | 14 % / 100 % | 0 / 211 of 2,215 | 0 / 425 | 347 / 1,826 MB |
+  | 80 mm | 12 % / 100 % | 7 / 268 of 1,360 | 192 / 762 | 418 / 1,472 MB |
+
+  The pool now holds only what is seen, and far more of the surface reaches its level. **But more is downloaded**:
+  SRB's levels are in 192³ chunks (19 to 77 mm a side), and a pool spread over the whole visible surface touches
+  far more of them than the camera's cluster near the eye. Next: read in the store's chunks (prefer bricks whose
+  chunk is already read, and count a new chunk as the cost), and the effort setting (step 4) for a larger pool.
+
+- 2026-12-07: **chunk-aware reading, levels from what the camera sees, and step 4 built** (the owner's direction: it
+  must follow crop planes, from rays cast from the camera rather than a precomputed map).
+  - **The camera's rays** (`visibility.ts`, `castSight`): at a quarter of the view's resolution (at most 384 across),
+    each ray marches voxel by voxel (Amanatides & Woo) through the base, kept within the image, the crop and the
+    cuts (each cut a range along the ray). Each step's optical depth is its extinction times its world length. A voxel
+    with extinction met while the depth is shallow enough for a finer level is marked (`Needs`, shared with the fine
+    map): its regions get that level and every finer level's bricks within a voxel of it are needed. A ray stops once
+    past the depth at which the base takes over. `Multiscale.plan` casts in the background whenever the look, crop or
+    cuts change or the image's corners move more than 0.1 across the view (`RECAST`), and plans under what the rays
+    saw. Regions no ray reached (behind, cut away, off screen) stay at the base. The precomputed map stays for the
+    **Surface map** layer only.
+  - **Chunk-aware reading**: the reader's chunk shape per level (`LevelInfo.chunk`, by axis name); a brick's chunks
+    include its apron. `chooseLevels` takes a second budget (`net`: `fits`, `take`): the bytes of the store's chunks a
+    plan reads, a chunk counted once however many bricks share it, chunks read lately (the last 256 MiB, as the shared
+    chunk cache keeps 384 MiB) free, bricks already held free. The queue is read a chunk at a time (all wanted bricks
+    of a chunk together, chunks by their nearest region), so each chunk is downloaded once while the cache holds it.
+  - **Effort** (Rendering card, under Multiscale): Draft (1 pool layer, 256 MB read), Normal (1, 1 GB), High (3,
+    4 GB), Max (6, 16 GB). A pool layer is 56 × 37 bricks, 97 MB. `setPoolLayers` lets every brick go; both renderers
+    make their pool again at the new size (WebGL falls back to one layer if the GPU refuses).
+  - **Complete, then render once**: each region straight to its level (no stepping through coarser ones, so no
+    intermediate reads); WebGL's light and path tracer wait for every brick chosen (the preview shows them as they
+    come), then trace once with no folds; WebGPU previews 8 samples while bricks come, then traces to the end.
+  - The panel says what the view sees needs at full detail and what the plan holds and reads within Effort; the
+    readout counts MB read against what was planned.
+  - Not done: saving the composited image (`materialize`), which needs step 3; restarts by pixel in interactive mode.
+
+  Measured on SRB 2026a's base (level 3), the camera 45° and 1400 × 900, the same 192³ chunks (uncompressed); "at
+  their level": regions the rays see that reach the level the camera wants there. Casts took 0.1 to 0.3 s (Node).
+
+  | View | Camera alone (before) | Rays, Draft | Rays, Normal | Rays, High |
+  |---|---|---|---|---|
+  | 400 mm in front | 801 / 1,345, 340 MB | 673, 255 MB | 1,345, 545 MB | 1,345, 545 MB |
+  | 200 mm | 10 / 1,027, 396 MB | 17, 255 MB | 280, 941 MB | 1,027, 1,366 MB |
+  | 120 mm | 2 / 182, 375 MB | 71, 212 MB | 182, 340 MB | 182, 340 MB |
+  | 80 mm | 9 / 13, 403 MB (3 % of its bricks seen) | 13, 57 MB | 13, 57 MB | 13, 57 MB |
+  | Sagittal cut, 150 mm from its face | 13 / 890, 333 MB | | 213, 948 MB | 890, 1,203 MB |
+
+- 2026-12-07: **step 3 built: the composited image** (`composite.ts`, `CompositeStore`), served by the tab that made
+  it (`servePageStore`, `src/sdk/page_store.ts`, at `<app>/virtual/page/<page>-<n>/`). An OME-Zarr (0.5 when the
+  levels lie along the axes, else 0.6, by `omeZarrMetadata`, so placed as the app's other images) of the image's
+  levels from the finest down to the base, values 0…255 through the image's window, 32³ chunks (a brick). A chunk of
+  a finer level is the store's own (`Multiscale.readBox`, the image's reader) where the camera's rays marked that
+  brick, else the next coarser level of the composite scaled up (trilinear, through base voxels), down to the base
+  in memory: nothing is read for it. The marks are copied when it is made (`Multiscale.sight`), so it does not change
+  under the viewer's cache. `held/`: one voxel per brick of the finest level, the path whose own data is there.
+  Chunks are made once and kept (256 MiB LRU). **Composite** in the Rendering card opens both as layers; **Close**
+  stops serving. Tests: `composite` 7, `page_store` 4.
+- Checked in Chromium on SRB 2026a (base level 3; rays from the default view): of the finest level's 271,560 bricks,
+  4,265 hold level 0's own data, 5,295 level 1's and 12,648 level 2's, the rest level 3 scaled up. Bricks from the
+  middle of the brain, fetched through the app's address and compared with SRB read in Python from Cloud Storage:
+
+  | Brick held at | Its own level | Level 0 (the composite's finest) |
+  |---|---|---|
+  | level 0 | identical (all 32,768 voxels) | identical |
+  | level 1 | identical to level 1 | scaled up: correlation 0.978, mean difference 4.1 of 255 |
+  | level 2 | identical to level 2 | scaled up: correlation 0.982, mean difference 5.8 |
+  | level 3 only | | scaled up: correlation 0.893, mean difference 4.8 |
+
+  Neuroglancer shows the composite in place over the image.
+- Not done: saving it. A sparse copy (only the marked chunks) needs readers to take a missing chunk as the coarser
+  level, which Zarr does not say; a dense one is the finest level whole. Either a reader of our own for the sparse
+  copy, or a dense copy within a box; the owner's choice.
+- 2026-12-08: **the WebGPU path checked in Chromium** (SwiftShader's adapter: `--enable-unsafe-webgpu
+  --enable-unsafe-swiftshader --use-webgpu-adapter=swiftshader`; headless Chrome here reaches no hardware adapter).
+  SRB 2026a with Multiscale and the picture at rest: the WebGPU path tracer draws the multiscale table (0.9 to 1.5 s
+  a pass at 237 × 296, 185 samples in 4 min), the planner reads the same as with WebGL (1,530 bricks, 127 MB at
+  Normal; High and Complete then read nothing more), Composite opens from the WebGPU planner's rays, no console or
+  shader errors. Speed on a real GPU is still to be measured.
+
+### Caveats
+
+- A transfer function, crop or cut change makes a new map (cheap at region size). A saved composite fits the
+  settings it was made with, unless its shell is made generous.
+- Neuroglancer's own volume rendering still chooses a level per chunk by view; inside, it is served scaled-up
+  fills (cheap, but GPU memory).
+- Scattering deep inside uses the coarse interior.
+- Ops for step 3 onward probably belong in chunkmirage (a submodule from JaneliaSciComp), so its Python side gets
+  them too; step 1 lives in the plugin.

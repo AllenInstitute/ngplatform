@@ -5,7 +5,7 @@
  * running once it comes.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, cacheName, parseRange, prefixesOf, routeOf, staleCaches } from "../src/sw_parts.js";
+import { ask, cacheName, isParentProbe, parseRange, prefixesOf, routeOf, staleCaches } from "../src/sw_parts.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -23,6 +23,11 @@ describe("the service worker's routes", () => {
     expect(routeOf("/app/data/virtual/chunk", prefixes)).toBeUndefined();
     expect(routeOf("/virtual/ngp/v1/", prefixes)).toBeUndefined();
     expect(routeOf("/app/index.html", prefixes)).toBeUndefined();
+  });
+
+  it("tells a viewer looking for a parent group above every virtual store that there is none", () => {
+    for (const rest of ["zarr.json", "page/zarr.json", "ngp/zarr.json", "page/.zattrs", "ngp/attributes.json"]) expect(isParentProbe(rest)).toBe(true);
+    for (const rest of ["page/abc-1/zarr.json", "ngp/code/zarr.json", "page/abc-1/0/c/0/0/0", "page/abc-1/held/zarr.json", "ngp/code"]) expect(isParentProbe(rest)).toBe(false);
   });
 
   it("reads one range of bytes", () => {

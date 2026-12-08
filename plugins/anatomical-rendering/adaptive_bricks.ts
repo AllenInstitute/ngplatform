@@ -6,22 +6,48 @@
  * renderer copies the slots written since it last looked into its own pool.
  *
  * - Levels are chosen where the camera rests (`plan`), again once it has moved a fifth of its distance.
- * - A region steps up a level at a time toward the one chosen, switched as soon as that level's bricks are all held;
- *   bricks are read coarser levels first, then nearest first, eight at a time.
+ * - From what the camera sees (visibility.ts): rays cast at low resolution from the camera through the base, with the
+ *   look, crop and cuts, in the background, again whenever the view, crop or cuts change. A region is refined no
+ *   further than what the rays saw in it calls for, and of its bricks at a level only those within a voxel of it are
+ *   read and counted against the pool; the rest are left to the base (MS_NONE in the table).
+ * - Within two budgets: the pool's slots, and the bytes of the store's chunks a plan reads (`downloadBudget`; chunks
+ *   already chosen, or read lately and so likely in the shared chunk cache, cost nothing). Bricks are read a chunk at
+ *   a time (all the bricks wanted of a chunk together, the chunks nearest first), so each is downloaded once.
+ * - A region steps up a level at a time toward the one chosen (straight to it when its bricks are all held already,
+ *   or in Complete mode, `complete`); switched as soon as that level's bricks are all held; coarser levels first,
+ *   eight bricks at a time.
  * - A slot is reused for a new brick when no region draws its brick and the plan now does not want it (the least
  *   recently wanted first).
  */
-import { APRON, BRICK_SIDE, brickCount, chooseLevels, finerLevels, levelShares, MAX_LEVELS, type MsLevel, REGION, regionBricks, regionGrid, SLOT } from "./adaptive.js";
+import { APRON, BRICK_SIDE, chooseLevels, finerLevels, levelShares, MAX_LEVELS, type MsLevel, REGION, regionBricks, regionGrid, SLOT } from "./adaptive.js";
+import { brickGrid, type MapCost, mapCost, type MapInput, mapKey } from "./surface_map.js";
+import { castSight } from "./visibility.js";
 import { type Level8, readerUrl } from "./local/local.js";
 import { VolumeClient } from "../volume-view/volume_client.js";
 
-/** The pool: SLOT³ voxels a slot, POOL_X × POOL_Y × POOL_Z slots (about 97 MB at a byte a voxel). */
+/**
+ * The pool: SLOT³ voxels a slot, POOL_X × POOL_Y slots a layer (about 97 MB at a byte a voxel), `poolLayers` layers
+ * (1 by default, POOL_Z; at most MAX_POOL_LAYERS, which WebGL's 2048-voxel sides allow).
+ */
 export const POOL_X = 56;
 export const POOL_Y = 37;
 export const POOL_Z = 1;
 export const POOL_SLOTS = POOL_X * POOL_Y * POOL_Z;
+export const MAX_POOL_LAYERS = 8;
+/** The bytes of the store's chunks a plan may read, by default. */
+export const DOWNLOAD_BUDGET = 1e9;
+/** Chunks counted as still in the shared chunk cache (volume-view/shared_chunks.ts keeps 384 MiB for every tool). */
+const RECENT_BYTES = 256 * 2 ** 20;
+/** How far (in clip space, across the view: 2) the image's corners move before the camera's rays are cast again. */
+const RECAST = 0.1;
+/** A chunk's key: its level's index among the image's finer levels, and its index in that level's chunk grid. */
+const CHUNK_LEVEL = 1e10;
+/** Bytes a voxel takes, by the reader's type. */
+const TYPE_BYTES: Record<string, number> = { uint8: 1, int8: 1, uint16: 2, int16: 2, uint32: 4, int32: 4, float32: 4, float64: 8 };
 /** The table's width (entries of four 32-bit numbers: a texture's row, or as a buffer, its length is all that counts). */
 export const MS_TABLE_W = 4096;
+/** A region's brick the surface map leaves to the base, in the table (its slot). */
+export const MS_NONE = 0xffffffff;
 /** Bricks read at once. */
 const READS = 8;
 
@@ -32,6 +58,8 @@ export interface PlanView {
   invViewProjection: ArrayLike<number>;
   viewProjection: ArrayLike<number>;
   height: number;
+  /** The view's width in pixels (its height when not given). */
+  width?: number;
   /** Base voxel to world (column-major). */
   worldFromVox: ArrayLike<number>;
   cropLo: ArrayLike<number>;
@@ -66,6 +94,43 @@ interface Held {
   hi: number;
 }
 
+/** What the camera's rays saw of an image (visibility.ts), as the levels are chosen under it. */
+interface ImageMap {
+  /** The look, crop and cuts it was cast with (surface_map.ts `mapKey`), and where the image's corners were in the view. */
+  key: string;
+  view: number[];
+  /** Each region's finest level (undefined: the map could not be made; the camera alone chooses). */
+  cap?: Uint8Array;
+  /** Per finer level (1 the coarsest finer, at 0): 1 for each brick the map needs; undefined: all of them. */
+  bricks?: Uint8Array[];
+  /** Each finer level's bricks along x, y, z. */
+  nb: V3[];
+  /** What drawing everything seen at the level it calls for would hold. */
+  cost?: MapCost;
+  /** Why it could not be cast (the camera alone then chooses). */
+  failed?: string;
+  rays?: number;
+}
+
+/** A finer level's chunks in the store: along x, y and z, how many along each, and a chunk's bytes. */
+interface ChunkInfo {
+  chunk: V3;
+  grid: V3;
+  bytes: number;
+}
+
+/** A brick to read: its key, level (and its number, 1 the coarsest finer), place, plan, rank and first chunk. */
+interface Job {
+  image: Image;
+  key: string;
+  level: MsLevel;
+  lvl: number;
+  brick: V3;
+  plan: number;
+  rank: number;
+  chunk: number;
+}
+
 interface Image {
   url: string;
   client: VolumeClient | undefined;
@@ -81,6 +146,52 @@ interface Image {
   rank: Map<number, number>;
   planEye?: number[];
   planKey?: string;
+  /** What the camera saw (the levels are chosen under it); the cast under way; the one last planned with. */
+  map?: ImageMap;
+  mapping?: { key: string; view: number[] };
+  plannedMap?: ImageMap;
+  /** Each finer level's chunks in the store, once the reader has opened the image. */
+  chunks?: ChunkInfo[];
+  /** What the last plan chose: bricks it holds, and bytes of chunks it reads. */
+  planned?: { bricks: number; bytes: number };
+  /** The latest plan asked for, made again once what it waits for (the store's chunks, the rays) has come. */
+  replan?: () => void;
+}
+
+/** Where the image's corners are in the view (clip space x, y; clamped), and the view's size: when to cast again. */
+function viewSignature(view: PlanView, size: V3): number[] {
+  const vp = view.viewProjection;
+  const wfv = view.worldFromVox;
+  const out = [view.width ?? view.height, view.height];
+  for (let c = 0; c < 8; ++c) {
+    const v = [0, 1, 2].map((k) => ((c >> k) & 1 ? size[k] - 0.5 : -0.5));
+    const w = [0, 1, 2].map((r) => wfv[r] * v[0] + wfv[4 + r] * v[1] + wfv[8 + r] * v[2] + wfv[12 + r]);
+    const clip = [0, 1, 3].map((r) => vp[r] * w[0] + vp[4 + r] * w[1] + vp[8 + r] * w[2] + vp[12 + r]);
+    if (clip[2] <= 1e-9) out.push(9, 9);
+    else out.push(Math.max(-4, Math.min(4, clip[0] / clip[2])), Math.max(-4, Math.min(4, clip[1] / clip[2])));
+  }
+  return out;
+}
+
+/** Whether a view has moved from another enough to cast again. */
+function viewMoved(a: number[], b: number[]): boolean {
+  if (a.length !== b.length || a[0] !== b[0] || a[1] !== b[1]) return true;
+  for (let i = 2; i < a.length; ++i) if (Math.abs(a[i] - b[i]) > RECAST) return true;
+  return false;
+}
+
+/** The reader's levels' chunks, for an image's finer levels (by path); a brick a chunk where the reader says nothing. */
+function chunkInfos(levels: MsLevel[], read: { path: string; axes?: string[]; chunk?: number[]; size?: number[]; type?: string }[]): ChunkInfo[] {
+  return levels.map((l) => {
+    const info = read.find((r) => r.path === l.path);
+    let chunk: V3 = [BRICK_SIDE, BRICK_SIDE, BRICK_SIDE];
+    if (info?.chunk !== undefined && info.axes !== undefined) {
+      const c = [0, 1, 2].map((k) => info.chunk![info.axes!.indexOf("xyz"[k])]);
+      if (c.every((x) => x > 0)) chunk = c as V3;
+    }
+    const bytes = chunk[0] * chunk[1] * chunk[2] * (TYPE_BYTES[info?.type ?? "uint8"] ?? 1);
+    return { chunk, grid: l.size.map((s, k) => Math.ceil(s / chunk[k])) as V3, bytes };
+  });
 }
 
 /** The pool's slot at x, y, z (in slots). */
@@ -98,11 +209,14 @@ export class Multiscale {
   private readonly images = new Map<string, Image>();
   private readonly bricks = new Map<string, Held>();
   private readonly pins = new Map<object, Set<number>>();
-  private readonly slotData: (Uint8Array | undefined)[];
-  private readonly slotStamp: Uint32Array;
+  private slotData: (Uint8Array | undefined)[];
+  private slotStamp: Uint32Array;
+  private slotCount: number;
   private stamp = 0;
   private free: number[];
-  private queue: { image: Image; key: string; level: MsLevel; brick: V3; plan: number; order: number }[] = [];
+  private queue: Job[] = [];
+  /** The queue wants sorting (by chunk) before the next read. */
+  private queueDirty = false;
   private readonly reading = new Set<string>();
   private planNo = 0;
   private read = 0;
@@ -110,12 +224,56 @@ export class Multiscale {
   private tableCache: { key: string; table: MsTable } | undefined;
 
   private readonly redraws = new Set<() => void>();
+  /** Whether levels are chosen from what the camera's rays see (visibility.ts), else by size on screen alone. */
+  surface = true;
+  /** Complete mode: each region straight to its level (no stepping through coarser ones); the renderers wait for all. */
+  complete = false;
+  /** The most bytes of the store's chunks a plan reads (beyond those read lately). */
+  downloadBudget = DOWNLOAD_BUDGET;
+  /** The pool's layers (POOL_X × POOL_Y slots each). */
+  poolLayers = POOL_Z;
+  /** Chunks read lately (likely still in the shared chunk cache), with their bytes, the oldest first. */
+  private readonly recent = new Map<number, number>();
+  private recentBytes = 0;
+  /** Bytes of chunks read since the last plan. */
+  private readBytes = 0;
 
   /** `poolSlots`: the pool's slots (fewer in tests, so slots are reused). */
-  constructor(private readonly poolSlots = POOL_SLOTS) {
+  constructor(poolSlots = POOL_SLOTS) {
+    this.slotCount = poolSlots;
     this.slotData = new Array(poolSlots);
     this.slotStamp = new Uint32Array(poolSlots);
     this.free = Array.from({ length: poolSlots }, (_, i) => poolSlots - 1 - i);
+  }
+
+  /** The pool's slots now. */
+  get poolSlots(): number {
+    return this.slotCount;
+  }
+
+  /**
+   * The pool's size, in layers of POOL_X × POOL_Y slots (1 … MAX_POOL_LAYERS). A change lets every brick go: the
+   * regions are drawn at the base and chosen again (the renderers make their pools again at the new size).
+   */
+  setPoolLayers(layers: number): void {
+    const n = Math.max(1, Math.min(MAX_POOL_LAYERS, Math.round(layers)));
+    if (n === this.poolLayers) return;
+    this.poolLayers = n;
+    this.slotCount = POOL_X * POOL_Y * n;
+    for (const image of this.images.values()) {
+      image.active.fill(0);
+      image.activeKeys.clear();
+      image.want.clear();
+      image.planEye = undefined;
+      image.plannedMap = undefined;
+    }
+    this.queue = [];
+    this.bricks.clear();
+    this.pins.clear();
+    this.slotData = new Array(this.slotCount);
+    this.slotStamp = new Uint32Array(this.slotCount);
+    this.free = Array.from({ length: this.slotCount }, (_, i) => this.slotCount - 1 - i);
+    this.changed();
   }
 
   /** Calls `f` as bricks come and regions switch (now and then); returns what stops it. */
@@ -155,10 +313,22 @@ export class Multiscale {
     }
     let client: VolumeClient | undefined;
     if (levels.length > 0 && reader !== undefined) {
-      client = new VolumeClient();
-      const opened = client.open([reader], undefined, { full: true }).then(() => undefined);
-      opened.catch(() => undefined);
-      this.images.set(url, { url, client, opened, basePath: level.path, levels, grid, size, chosen: new Uint8Array(n), active: new Uint8Array(n), activeKeys: new Map(), want: new Map(), rank: new Map() });
+      const c = new VolumeClient();
+      client = c;
+      const image: Image = { url, client, opened: Promise.resolve(), basePath: level.path, levels, grid, size, chosen: new Uint8Array(n), active: new Uint8Array(n), activeKeys: new Map(), want: new Map(), rank: new Map() };
+      // The store's chunks, once opened (until then the levels wait).
+      image.opened = c.open([reader], undefined, { full: true }).then(
+        (info) => {
+          image.chunks = chunkInfos(levels, info.levels ?? []);
+          image.replan?.();
+          this.poke();
+        },
+        () => {
+          image.chunks = chunkInfos(levels, []);
+          image.replan?.();
+        },
+      );
+      this.images.set(url, image);
     } else this.images.set(url, { url, client: undefined, opened: Promise.resolve(), basePath: level.path, levels: [], grid, size, chosen: new Uint8Array(n), active: new Uint8Array(n), activeKeys: new Map(), want: new Map(), rank: new Map() });
     return client !== undefined;
   }
@@ -195,12 +365,19 @@ export class Multiscale {
   shares(url: string, basePath: string): { path: string; share: number }[] | undefined {
     const image = this.images.get(url);
     if (image === undefined || image.levels.length === 0) return undefined;
-    const s = levelShares(image.active, image.grid, image.size, image.levels.length);
+    // A region drawn finer with some bricks left to the base: its share of them at the base.
+    const part = (r: number) => {
+      const keys = image.activeKeys.get(r);
+      return keys === undefined || keys.length === 0 ? 1 : keys.filter((k) => k !== "").length / keys.length;
+    };
+    const s = levelShares(image.active, image.grid, image.size, image.levels.length, part);
     return [basePath, ...image.levels.map((l) => l.path)].map((path, i) => ({ path, share: s[i] }));
   }
 
   /** Whether regions wait for bricks that are coming. */
   busy(): boolean {
+    // Casting the camera's rays, or a plan waiting for the store's chunks.
+    if ([...this.images.values()].some((i) => i.mapping !== undefined || (i.chunks === undefined && i.replan !== undefined))) return true;
     const waiting = [...this.images.values()].some((i) => i.want.size > 0);
     if (!waiting) return false;
     if (this.queue.length > 0 || this.reading.size > 0) return true;
@@ -211,13 +388,17 @@ export class Multiscale {
 
   /** What the bricks are doing, in a few words ("" when nothing). */
   get text(): string {
-    return this.queue.length > 0 || this.reading.size > 0 ? `Multiscale: reading finer levels, ${this.read} bricks read, ${this.queue.length + this.reading.size} to go` : "";
+    if ([...this.images.values()].some((i) => i.mapping !== undefined)) return "Multiscale: casting rays to find what the camera sees";
+    if (this.queue.length === 0 && this.reading.size === 0) return "";
+    const planned = [...this.images.values()].reduce((a, i) => a + (i.planned?.bytes ?? 0), 0);
+    const mb = (b: number) => `${Math.round(b / 1e6).toLocaleString()} MB`;
+    return `Multiscale: reading finer levels, ${this.read} bricks read, ${this.queue.length + this.reading.size} to go (${mb(this.readBytes)}${planned > 0 ? ` of about ${mb(planned)}` : ""})`;
   }
 
   /** The slots written since `since` (a stamp this gave), and the stamp now. */
   written(since: number): { slots: number[]; stamp: number } {
     const slots: number[] = [];
-    if (since < this.stamp) for (let s = 0; s < this.poolSlots; ++s) if (this.slotStamp[s] > since && this.slotData[s] !== undefined) slots.push(s);
+    if (since < this.stamp) for (let s = 0; s < this.slotCount; ++s) if (this.slotStamp[s] > since && this.slotData[s] !== undefined) slots.push(s);
     return { slots, stamp: this.stamp };
   }
 
@@ -255,11 +436,31 @@ export class Multiscale {
    * Chooses each region of an image's level for the view at rest (adaptive.ts chooseLevels): a region's error is its
    * level's voxel over the size of a pixel there; off screen, cropped away or `clear` at the base, it stays there.
    * Again only once the camera has moved a fifth of its distance, or the view's key changed. `slots`: its share of
-   * the pool.
+   * the pool. `input` (the base and the look as drawn): the camera's rays are cast through it (in the background, the
+   * levels waiting for them; again when the view, crop or cuts change), and the levels chosen under what they saw.
    */
-  plan(url: string, view: PlanView, slots: number, clear?: (region: number) => boolean): void {
+  plan(url: string, view: PlanView, slots: number, clear?: (region: number) => boolean, input?: MapInput): void {
     const image = this.images.get(url);
     if (image === undefined || image.levels.length === 0) return;
+    image.replan = () => this.plan(url, view, slots, clear, input);
+    // The store's chunks first (the budget counts them).
+    if (image.chunks === undefined) return;
+    let mapNow = "";
+    if (input !== undefined && this.surface) {
+      mapNow = mapKey(input);
+      const sig = viewSignature(view, image.size);
+      if (image.map === undefined || image.map.key !== mapNow || viewMoved(image.map.view, sig)) {
+        const under = image.mapping;
+        if (under === undefined || under.key !== mapNow || viewMoved(under.view, sig)) void this.cast(image, input, view, mapNow, sig);
+        return;
+      }
+    } else if (image.map !== undefined || image.mapping !== undefined) {
+      // The camera alone now.
+      image.map = undefined;
+      image.mapping = undefined;
+    }
+    const map = mapNow === "" ? undefined : image.map;
+    const viewKey = `${view.key}|${mapNow}`;
     const inv = view.invViewProjection;
     const un = (x: number, y: number, z: number) => {
       const w = [0, 1, 2, 3].map((r) => inv[r] * x + inv[4 + r] * y + inv[8 + r] * z + inv[12 + r]);
@@ -271,14 +472,14 @@ export class Multiscale {
     const len = Math.hypot(...dir);
     const wfv = view.worldFromVox;
     const { grid, size, levels } = image;
-    if (image.planEye !== undefined && image.planKey === view.key) {
+    if (image.planEye !== undefined && image.planKey === viewKey && image.plannedMap === map) {
       const moved = Math.hypot(...eye.map((x, k) => x - image.planEye![k]));
       const centre = [0, 1, 2].map((r) => wfv[r] * (size[0] / 2) + wfv[4 + r] * (size[1] / 2) + wfv[8 + r] * (size[2] / 2) + wfv[12 + r]);
       const at = Math.hypot(...eye.map((x, k) => x - centre[k]));
       if (moved < 0.2 * at) return;
     }
     image.planEye = eye;
-    image.planKey = view.key;
+    image.planKey = viewKey;
     // A pixel's angle at the view's centre (radians).
     const n2 = un(2 / Math.max(1, view.height), 0, 1);
     const n1 = un(2 / Math.max(1, view.height), 0, -1);
@@ -307,18 +508,86 @@ export class Multiscale {
     // The base voxel's size in the world: the longest of its edges.
     const baseVoxel = Math.max(...[0, 1, 2].map((c) => Math.hypot(wfv[4 * c], wfv[4 * c + 1], wfv[4 * c + 2])));
     const voxelWorld = [baseVoxel, ...levels.map((l) => baseVoxel / Math.max(...l.scale))];
-    const at = (r: number): V3 => [r % grid[0], Math.floor(r / grid[0]) % grid[1], Math.floor(r / (grid[0] * grid[1]))];
-    image.chosen = chooseLevels({ regions, levels: levels.length, voxelWorld, pixel, slots, cost: (r, l) => brickCount(at(r), levels[l - 1], size), skip: clear, current: image.active, grid });
+    // A region's cost at a level: the bricks the rays need of it there.
+    const costs = new Map<number, number>();
+    const cost = (r: number, l: number) => {
+      const k = r * (MAX_LEVELS + 1) + l;
+      let c = costs.get(k);
+      if (c === undefined) costs.set(k, (c = this.regionBricks(image, r, l).filter((b) => b.key !== "").length));
+      return c;
+    };
+    // The bytes it reads: the chunks of the bricks it lacks, at the levels it steps through (only its own in Complete
+    // mode). A chunk another region has taken, or read lately, costs nothing.
+    const reads = new Map<number, number[]>();
+    const chunksOf = (r: number, l: number) => {
+      const k = r * (MAX_LEVELS + 1) + l;
+      let c = reads.get(k);
+      if (c === undefined) {
+        const set = new Set<number>();
+        for (let m = this.complete ? l : image.active[r] + 1; m <= l; ++m) for (const b of this.regionBricks(image, r, m)) if (b.key !== "" && !this.bricks.has(b.key)) for (const ch of this.brickChunks(image, m, b.brick)) set.add(ch);
+        reads.set(k, (c = [...set]));
+      }
+      return c;
+    };
+    const taken = new Map<number, number>();
+    const counted = new Map<number, number[]>();
+    let netBytes = 0;
+    const bytesOf = (ch: number) => (this.recent.has(ch) ? 0 : image.chunks![Math.floor(ch / CHUNK_LEVEL)].bytes);
+    const net = {
+      fits: (r: number, l: number) => {
+        const had = new Set(counted.get(r) ?? []);
+        let add = 0;
+        for (const ch of chunksOf(r, l)) if (!had.has(ch) && !taken.has(ch)) add += bytesOf(ch);
+        return netBytes + add <= this.downloadBudget;
+      },
+      take: (r: number, l: number) => {
+        for (const ch of counted.get(r) ?? []) {
+          const n = (taken.get(ch) ?? 0) - 1;
+          if (n > 0) taken.set(ch, n);
+          else {
+            taken.delete(ch);
+            netBytes -= bytesOf(ch);
+          }
+        }
+        const now = l === 0 ? [] : chunksOf(r, l);
+        for (const ch of now) {
+          const n = (taken.get(ch) ?? 0) + 1;
+          taken.set(ch, n);
+          if (n === 1) netBytes += bytesOf(ch);
+        }
+        counted.set(r, now);
+      },
+    };
+    const cap = map?.cap;
+    const skip = (r: number) => clear?.(r) === true || (cap !== undefined && cap[r] === 0);
+    image.chosen = chooseLevels({ regions, levels: levels.length, voxelWorld, pixel, slots, cost, skip, current: image.active, grid, cap, net });
+    let held = 0;
+    for (let r = 0; r < regions; ++r) if (image.chosen[r] > 0) held += cost(r, image.chosen[r]);
+    image.planned = { bricks: held, bytes: netBytes };
+    // A new map may want other bricks of a region at the level it is drawn at.
+    const mapChanged = image.plannedMap !== map;
+    image.plannedMap = map;
     const plan = ++this.planNo;
     this.read = 0;
+    this.readBytes = 0;
     this.plannedAt = performance.now();
     image.want.clear();
     const order: { r: number; px: number }[] = [];
     let changed = false;
+    const refresh = new Set<number>();
     for (let r = 0; r < regions; ++r) {
       const want = image.chosen[r];
       if (want === image.active[r]) {
-        for (const k of image.activeKeys.get(r) ?? []) this.bricks.get(k)!.last = plan;
+        const keys = image.activeKeys.get(r) ?? [];
+        if (mapChanged && want > 0) {
+          const now = this.regionBricks(image, r, want).map((b) => b.key);
+          if (now.length !== keys.length || now.some((k, i) => k !== keys[i])) {
+            refresh.add(r);
+            order.push({ r, px: pixel[r] });
+            continue;
+          }
+        }
+        for (const k of keys) if (k !== "") this.bricks.get(k)!.last = plan;
         continue;
       }
       if (want < image.active[r]) {
@@ -333,9 +602,50 @@ export class Multiscale {
     order.sort((a, b) => a.px - b.px);
     this.queue = this.queue.filter((q) => q.image !== image);
     image.rank = new Map(order.map((o, i) => [o.r, i]));
-    for (const { r } of order) this.request(image, r, plan);
+    for (const { r } of order) this.request(image, r, plan, refresh.has(r));
+    this.poke();
     if (changed) this.changed();
     this.pump();
+  }
+
+  /**
+   * What the levels of an image are chosen under: whether the camera's rays are being cast, what drawing all they saw
+   * would hold, what the last plan chose (bricks, and bytes it reads), and why the rays could not be cast.
+   */
+  mapState(url: string): { making: boolean; cost?: MapCost; planned?: { bricks: number; bytes: number }; failed?: string; rays?: number } | undefined {
+    const image = this.images.get(url);
+    if (image === undefined || image.levels.length === 0) return undefined;
+    if (image.map === undefined && image.mapping === undefined) return image.planned ? { making: false, planned: image.planned } : undefined;
+    return { making: image.mapping !== undefined, cost: image.map?.cost, planned: image.planned, failed: image.map?.failed, rays: image.map?.rays };
+  }
+
+  /**
+   * What the camera's rays saw of an image, kept as it is now (a copy: later casts do not change it), for the
+   * composited image (composite.ts): its finer levels (coarsest first), and whether a brick of finer level `level`
+   * (1: the coarsest finer) was marked. Undefined until rays have been cast for it.
+   */
+  sight(url: string): { levels: MsLevel[]; needed: (level: number, brick: V3) => boolean } | undefined {
+    const image = this.images.get(url);
+    const map = image?.map;
+    if (image === undefined || map?.bricks === undefined) return undefined;
+    const bricks = map.bricks.map((b) => b.slice());
+    const nb = map.nb.map((g) => [...g] as V3);
+    return { levels: image.levels, needed: (level, b) => bricks[level - 1][b[0] + nb[level - 1][0] * (b[1] + nb[level - 1][1] * b[2])] === 1 };
+  }
+
+  /** The values (0…255, x fastest, through the image's window) of finer level `level`'s box lo … hi (exclusive). */
+  async readBox(url: string, level: number, lo: V3, hi: V3): Promise<Uint8Array> {
+    const image = this.images.get(url);
+    if (image?.client === undefined) throw new Error("the image is no longer drawn multiscale");
+    await image.opened;
+    const { data, size: got } = await image.client.volume(image.levels[level - 1].index, undefined, undefined, { lo, hi });
+    const n = hi.map((x, k) => x - lo[k]);
+    if (got.every((x, k) => x === n[k])) return data;
+    // (A box the reader cut otherwise: what it gave, in place; the rest 0.)
+    const out = new Uint8Array(n[0] * n[1] * n[2]);
+    const m = n.map((x, k) => Math.min(x, got[k]));
+    for (let z = 0; z < m[2]; ++z) for (let y = 0; y < m[1]; ++y) out.set(data.subarray(got[0] * (y + got[1] * z), got[0] * (y + got[1] * z) + m[0]), n[0] * (y + n[1] * z));
+    return out;
   }
 
   /** The table for the images in `urls` (the order the shaders index them in), made again only when it changed. */
@@ -376,6 +686,10 @@ export class Multiscale {
         data[4 * at + 2] = b0[0] | (b0[1] << 16);
         data[4 * at + 3] = b0[2];
         for (const kk of keys) {
+          if (kk === "") {
+            data[4 * next++] = MS_NONE;
+            continue;
+          }
           const slot = this.bricks.get(kk)!.slot;
           t.slots.add(slot);
           data[4 * next++] = slot;
@@ -406,6 +720,74 @@ export class Multiscale {
     });
   }
 
+  /**
+   * The views drawn again and the panel told, the table unchanged (levels to choose again, say). A task, not a
+   * microtask: two planners asking for different maps would otherwise keep the page from ever getting on.
+   */
+  private poke(): void {
+    setTimeout(() => {
+      for (const f of this.redraws) f();
+      this.tell(true);
+    }, 0);
+  }
+
+  /** Casts the camera's rays for an image (in the background); then the views choose their levels again under them. */
+  private async cast(image: Image, input: MapInput, view: PlanView, key: string, sig: number[]): Promise<void> {
+    const token = { key, view: sig };
+    image.mapping = token;
+    this.plannedAt = performance.now();
+    this.poke();
+    const alive = () => this.images.get(image.url) === image && image.mapping === token;
+    let made: ImageMap;
+    try {
+      const sight = await castSight(input, image.levels, { invViewProjection: view.invViewProjection, width: view.width ?? view.height, height: view.height }, { pause: () => new Promise((r) => setTimeout(r, 0)), stop: () => !alive() });
+      if (sight === undefined || !alive()) return;
+      const nb = image.levels.map(brickGrid);
+      const needed = (l: number, b: number) => sight.bricks[l - 1][b] === 1;
+      made = { key, view: sig, cap: sight.regionLevel, bricks: sight.bricks, nb, cost: mapCost(sight.regionLevel, image.grid, image.levels, image.size, needed), rays: sight.rays };
+    } catch (e) {
+      if (!alive()) return;
+      // Not cast: the camera alone chooses.
+      made = { key, view: sig, nb: [], failed: e instanceof Error ? e.message : String(e) };
+    }
+    image.map = made;
+    image.mapping = undefined;
+    image.replan?.();
+    this.poke();
+  }
+
+  /** The store's chunks (keys) a brick of finer level `lvl` (1: the coarsest finer) reads, its apron with it. */
+  private brickChunks(image: Image, lvl: number, brick: V3): number[] {
+    const info = image.chunks?.[lvl - 1];
+    const size = image.levels[lvl - 1].size;
+    const c = info?.chunk ?? [BRICK_SIDE, BRICK_SIDE, BRICK_SIDE];
+    const g = info?.grid ?? (size.map((s, k) => Math.ceil(s / c[k])) as V3);
+    const lo = brick.map((b, k) => Math.floor(Math.max(0, b * BRICK_SIDE - APRON) / c[k]));
+    const hi = brick.map((b, k) => Math.floor(Math.min(size[k] - 1, b * BRICK_SIDE + BRICK_SIDE + APRON - 1) / c[k]));
+    const out: number[] = [];
+    for (let z = lo[2]; z <= hi[2]; ++z) for (let y = lo[1]; y <= hi[1]; ++y) for (let x = lo[0]; x <= hi[0]; ++x) out.push((lvl - 1) * CHUNK_LEVEL + x + g[0] * (y + g[1] * z));
+    return out;
+  }
+
+  /** A chunk read: counted as read lately (the oldest forgotten past RECENT_BYTES), and in the bytes read. */
+  private readChunk(image: Image, ch: number): void {
+    const had = this.recent.get(ch);
+    if (had !== undefined) {
+      this.recent.delete(ch);
+      this.recent.set(ch, had);
+      return;
+    }
+    const bytes = image.chunks?.[Math.floor(ch / CHUNK_LEVEL)]?.bytes ?? SLOT ** 3;
+    this.recent.set(ch, bytes);
+    this.recentBytes += bytes;
+    this.readBytes += bytes;
+    for (const [k, b] of this.recent) {
+      if (this.recentBytes <= RECENT_BYTES) break;
+      this.recent.delete(k);
+      this.recentBytes -= b;
+    }
+  }
+
   private tell(now = false): void {
     const t = performance.now();
     if (!now && t - this.told < 500) return;
@@ -420,27 +802,49 @@ export class Multiscale {
     }
   }
 
-  /** Asks for the bricks of a region's next level up toward the one chosen. */
-  private request(image: Image, r: number, plan: number): void {
-    const level = Math.min(image.chosen[r], image.active[r] + 1);
-    if (level <= image.active[r]) return;
+  /**
+   * A region's bricks at a level, in the table's order: each one's place in its level and its key, or "" where the
+   * surface map leaves it to the base.
+   */
+  private regionBricks(image: Image, r: number, level: number): { brick: V3; key: string }[] {
     const lv = image.levels[level - 1];
     const g = [r % image.grid[0], Math.floor(r / image.grid[0]) % image.grid[1], Math.floor(r / (image.grid[0] * image.grid[1]))] as V3;
     const { b0, n } = regionBricks(g, lv, image.size);
-    const keys: string[] = [];
-    const rank = image.rank.get(r) ?? 0;
+    const marks = image.map?.bricks?.[level - 1];
+    const nb = image.map?.nb[level - 1];
+    const out: { brick: V3; key: string }[] = [];
     for (let z = 0; z < n[2]; ++z)
       for (let y = 0; y < n[1]; ++y)
         for (let x = 0; x < n[0]; ++x) {
           const brick = [b0[0] + x, b0[1] + y, b0[2] + z] as V3;
-          const key = `${image.url}|${lv.index}|${brick.join(",")}`;
-          keys.push(key);
-          const held = this.bricks.get(key);
-          if (held !== undefined) held.last = plan;
-          else if (!this.reading.has(key)) this.queue.push({ image, key, level: lv, brick, plan, order: level * 1e7 + rank });
+          const needed = marks === undefined || nb === undefined || marks[brick[0] + nb[0] * (brick[1] + nb[1] * brick[2])] === 1;
+          out.push({ brick, key: needed ? `${image.url}|${lv.index}|${brick.join(",")}` : "" });
         }
+    return out;
+  }
+
+  /**
+   * Asks for the bricks of a region's next level up toward the one chosen (straight to the one chosen when its bricks
+   * are all held already); `same`: its own level's again (the map wants other bricks of it).
+   */
+  private request(image: Image, r: number, plan: number, same = false): void {
+    let level = same ? image.active[r] : Math.min(image.chosen[r], image.active[r] + 1);
+    if (!same && level <= image.active[r]) return;
+    if (!same && image.chosen[r] > level && (this.complete || this.regionBricks(image, r, image.chosen[r]).every((b) => b.key === "" || this.bricks.has(b.key)))) level = image.chosen[r];
+    const lv = image.levels[level - 1];
+    const keys: string[] = [];
+    const rank = image.rank.get(r) ?? 0;
+    for (const { brick, key } of this.regionBricks(image, r, level)) {
+      keys.push(key);
+      if (key === "") continue;
+      const held = this.bricks.get(key);
+      if (held !== undefined) held.last = plan;
+      else if (!this.reading.has(key)) {
+        this.queue.push({ image, key, level: lv, lvl: level, brick, plan, rank, chunk: this.brickChunks(image, level, brick)[0] });
+        this.queueDirty = true;
+      }
+    }
     image.want.set(r, { level, keys });
-    this.queue.sort((a, b) => a.order - b.order);
     this.activate(image);
   }
 
@@ -448,9 +852,9 @@ export class Multiscale {
   private activate(image: Image): void {
     let any = false;
     for (const [r, w] of image.want) {
-      if (!w.keys.every((k) => this.bricks.has(k))) continue;
+      if (!w.keys.every((k) => k === "" || this.bricks.has(k))) continue;
       this.release(image.activeKeys.get(r) ?? []);
-      for (const k of w.keys) this.bricks.get(k)!.refs++;
+      for (const k of w.keys) if (k !== "") this.bricks.get(k)!.refs++;
       image.activeKeys.set(r, w.keys);
       image.active[r] = w.level;
       image.want.delete(r);
@@ -477,7 +881,22 @@ export class Multiscale {
     return oldest[1].slot;
   }
 
+  /**
+   * The queue in reading order: coarser levels first (not in Complete mode, which reads each region's own level only),
+   * then a chunk at a time (every brick wanted of a chunk together, so it is downloaded once while the shared cache
+   * holds it), the chunks in the order of their nearest region.
+   */
+  private sortQueue(): void {
+    if (!this.queueDirty) return;
+    this.queueDirty = false;
+    const first = new Map<number, number>();
+    for (const q of this.queue) first.set(q.chunk, Math.min(first.get(q.chunk) ?? Infinity, q.rank));
+    const lvl = (q: Job) => (this.complete ? 0 : q.lvl);
+    this.queue.sort((a, b) => lvl(a) - lvl(b) || first.get(a.chunk)! - first.get(b.chunk)! || a.chunk - b.chunk || a.rank - b.rank);
+  }
+
   private pump(): void {
+    this.sortQueue();
     while (this.reading.size < READS && this.queue.length > 0) {
       const job = this.queue.shift()!;
       if (this.bricks.has(job.key) || this.reading.has(job.key)) continue;
@@ -486,6 +905,7 @@ export class Multiscale {
       if (this.images.get(image.url) !== image || client === undefined) continue;
       ++this.read;
       this.reading.add(job.key);
+      for (const ch of this.brickChunks(image, job.lvl, job.brick)) this.readChunk(image, ch);
       const size = job.level.size;
       const lo = job.brick.map((b) => Math.max(0, b * BRICK_SIDE - APRON)) as V3;
       const hi = job.brick.map((b, k) => Math.min(size[k], b * BRICK_SIDE - APRON + SLOT)) as V3;
@@ -537,8 +957,8 @@ export class Multiscale {
 export const multiscale = new Multiscale();
 
 /**
- * A sample of image `k` at base voxel point `v` through table `t` (0…1; undefined where the region is drawn at the
- * base), as `msSample` in live.ts and pathtrace.wgsl take it: the CPU's copy of the shaders' lookup (the table's
+ * A sample of image `k` at base voxel point `v` through table `t` (0…1; undefined where the region, or its brick
+ * there, is drawn at the base), as `msSample` in live.ts and pathtrace.wgsl take it: the CPU's copy of the shaders' lookup (the table's
  * encoding and the pool's addressing), trilinear over the slot's bytes, for tests.
  */
 export function tableSample(t: MsTable, k: number, v: V3, bytes: (slot: number) => Uint8Array | undefined): number | undefined {
@@ -555,6 +975,8 @@ export function tableSample(t: MsTable, k: number, v: V3, bytes: (slot: number) 
   const b0 = [a[2] & 65535, a[2] >>> 16, a[3]];
   const b = u.map((x, i) => Math.min(n[i] - 1, Math.max(0, Math.floor((x + 0.5) / BRICK_SIDE) - b0[i])));
   const slot = t.data[4 * (a[1] + b[0] + n[0] * (b[1] + n[1] * b[2]))];
+  // Left to the base by the surface map.
+  if (slot === MS_NONE) return undefined;
   const data = bytes(slot);
   if (data === undefined) return undefined;
   // Within the slot: its apron, then the point (voxel centres at integers), clamped as the shaders clamp it.

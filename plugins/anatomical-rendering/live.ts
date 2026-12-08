@@ -32,7 +32,8 @@ import { bindPicks, GEO_PICK_GLSL, GeometryTextures, geometryGlsl, geoWidth, typ
 import type { Surfaces } from "./geometry/surfaces.js";
 import { drawColourBlended } from "./blend.js";
 import { APRON, BRICK_SIDE, MAX_LEVELS, REGION, regionGrid, SLOT } from "./adaptive.js";
-import { MS_TABLE_W, type MsTable, multiscale, POOL_SLOTS, POOL_X, POOL_Y, POOL_Z, slotAt } from "./adaptive_bricks.js";
+import { MS_NONE, MS_TABLE_W, type MsTable, multiscale, POOL_X, POOL_Y, slotAt } from "./adaptive_bricks.js";
+import type { MapInput } from "./surface_map.js";
 
 /** The voxels of the level read for the object by default (Quality › Object); this browser's path tracer shares its own. */
 export const LIVE_VOXELS = 64e6;
@@ -305,6 +306,8 @@ float msSample(int k, uvec4 a, vec3 v) {
   vec3 b0 = vec3(float(a.z & 65535u), float(a.z >> 16u), float(a.w));
   vec3 b = clamp(floor((u + 0.5) / ${BRICK_SIDE}.0) - b0, vec3(0.0), n - 1.0);
   uint slot = msEntry(int(a.y) + int(b.x + n.x * (b.y + n.y * b.z))).x;
+  // A brick the surface map leaves to the base: the caller samples the base.
+  if (slot == ${MS_NONE}u) return -1.0;
   vec3 at = vec3(float(slot % ${POOL_X}u), float((slot / ${POOL_X}u) % ${POOL_Y}u), float(slot / ${POOL_X * POOL_Y}u));
   vec3 local = clamp(u - (b + b0) * ${BRICK_SIDE}.0, vec3(${-APRON + 0.5}), vec3(${BRICK_SIDE + APRON - 1.5}));
   return texture(uPool, (at * ${SLOT}.0 + ${APRON}.0 + local + 0.5) / uPoolDims).r;
@@ -312,7 +315,10 @@ float msSample(int k, uvec4 a, vec3 v) {
 float tex(int k, vec3 v) {
   if (uMs[k]) {
     uvec4 a = msRegion(k, v);
-    if ((a.x & 255u) != 0u) return msSample(k, a, v);
+    if ((a.x & 255u) != 0u) {
+      float s = msSample(k, a, v);
+      if (s >= 0.0) return s;
+    }
   }
   ${chain((k) => `return texture(uVol${k}, (v + 0.5) / uDims[${k}]).r;`, "return 0.0;")}
 }
@@ -1375,8 +1381,10 @@ export class LiveVolume {
   private msTable: WebGLTexture | undefined;
   /** The bricks' stamp the pool was last brought up to, and the table's version uploaded (with its images). */
   private poolStamp = 0;
-  /** Whether the pool has its full size (else a placeholder). */
+  /** Whether the pool has its full size (else a placeholder), its layers, and whether a larger one was refused. */
   private poolFull = false;
+  private poolLayers = 0;
+  poolTooLarge = false;
   private msTableKey = "";
   private msUniforms: MsTable | undefined;
   private msListening: (() => void)[] | undefined;
@@ -1392,8 +1400,8 @@ export class LiveVolume {
   }
 
   /**
-   * Chooses each region's level for the view at rest (adaptive_bricks.ts plan): off screen, cropped away or clear at
-   * the base (the occupancy), left there.
+   * Chooses each region's level for the view at rest (adaptive_bricks.ts plan), under the surface map made from the
+   * base and this look: off screen, cropped away or clear at the base (the occupancy), left there.
    */
   private msPlan(frame: Frame3d, d: Drawn, table: Float32Array, slots: number): void {
     const v = d.vol;
@@ -1413,7 +1421,9 @@ export class LiveVolume {
       return true;
     };
     const key = JSON.stringify([d.q.cropLo, d.q.cropHi, d.q.clips.slice(0, 4 * d.q.nclip), d.q.worldFromVox, this.tfKey]);
-    multiscale.plan(v.url, { invViewProjection: frame.invViewProjection, viewProjection: frame.viewProjection, height: frame.height, worldFromVox: d.q.worldFromVox, cropLo: d.q.cropLo, cropHi: d.q.cropHi, key }, slots, clear);
+    // The surface map is made from the base and the look as drawn (surface_map.ts).
+    const input: MapInput = { data: v.level.data, size: v.level.size, table, density: d.q.density, worldFromVox: d.q.worldFromVox, cropLo: d.q.cropLo, cropHi: d.q.cropHi, clips: d.q.clips, nclip: d.q.nclip };
+    multiscale.plan(v.url, { invViewProjection: frame.invViewProjection, viewProjection: frame.viewProjection, height: frame.height, width: frame.width, worldFromVox: d.q.worldFromVox, cropLo: d.q.cropLo, cropHi: d.q.cropHi, key }, slots, clear, input);
   }
 
   /** The bricks come since the last frame put in the pool; the table again when it changed. */
@@ -1432,6 +1442,13 @@ export class LiveVolume {
       for (const f of this.msListening ?? []) f();
       this.msListening = undefined;
     } else this.msListening ??= [multiscale.listenRedraw(() => this.onRedraw?.()), multiscale.listen(() => this.onChange?.())];
+    if (this.poolFull && this.poolLayers !== multiscale.poolLayers) {
+      // The pool's size changed (Effort): made again at the new size, every brick put in again.
+      gl.deleteTexture(this.pool!);
+      gl.deleteTexture(this.msTable!);
+      this.pool = this.msTable = undefined;
+      this.poolFull = false;
+    }
     if (this.pool === undefined) {
       this.pool = this.texture(gl, gl.TEXTURE_3D);
       gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
@@ -1451,7 +1468,18 @@ export class LiveVolume {
         // (Storage once: a new texture, as texStorage3D's is immutable.)
         gl.deleteTexture(this.pool!);
         this.pool = this.texture(gl, gl.TEXTURE_3D);
-        gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, POOL_X * SLOT, POOL_Y * SLOT, POOL_Z * SLOT);
+        while (gl.getError() !== gl.NO_ERROR);
+        gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, POOL_X * SLOT, POOL_Y * SLOT, multiscale.poolLayers * SLOT);
+        if (gl.getError() === gl.OUT_OF_MEMORY && multiscale.poolLayers > 1) {
+          // Too large for this GPU: a pool of one layer (the bricks read again into it).
+          gl.deleteTexture(this.pool!);
+          this.pool = this.texture(gl, gl.TEXTURE_3D);
+          gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+          multiscale.setPoolLayers(1);
+          this.poolTooLarge = true;
+          return;
+        }
+        this.poolLayers = multiscale.poolLayers;
         this.poolFull = true;
       }
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -1478,6 +1506,7 @@ export class LiveVolume {
     const v = this.vols.get(url);
     if (v === undefined) return;
     this.vols.delete(url);
+    this.lastDrawn.delete(url);
     v.client?.dispose();
     v.client = undefined;
     multiscale.detach(url);
@@ -1529,6 +1558,18 @@ export class LiveVolume {
     return this.vols.get(url)?.level;
   }
 
+  /** Each image's view as last drawn: its shader values and transfer function (for the surface map, surface_map.ts). */
+  private lastDrawn = new Map<string, { q: LiveParams; table: Float32Array }>();
+
+  /** What the surface map of an image is made from, as it was last drawn: its base level, material, crop and cuts. */
+  mapInput(url: string): MapInput | undefined {
+    const level = this.vols.get(url)?.level;
+    const last = this.lastDrawn.get(url);
+    if (level === undefined || last === undefined) return undefined;
+    const { q, table } = last;
+    return { data: level.data, size: level.size, table, density: q.density, worldFromVox: q.worldFromVox, cropLo: q.cropLo, cropHi: q.cropHi, clips: q.clips, nclip: q.nclip };
+  }
+
   /** Draws the frame; `split`: the share of pixels drawn (the rest are the picture's). False when it cannot be drawn. */
   draw(frame: Frame3d, split = 1): boolean {
     const look = this.failed ? undefined : this.look?.(frame);
@@ -1577,6 +1618,7 @@ export class LiveVolume {
     const tfKeys = shown.map(({ vol, spec }) => JSON.stringify([vol.url, vol.level!.path, spec.table?.key ?? null, spec.table ? null : [spec.preset.domain, spec.preset.stops, spec.preset.window ?? null]]));
     shown.forEach(({ vol }, i) => this.upload(gl, vol, tables[i], tfKeys[i]));
     const drawn: Drawn[] = shown.map(({ vol, spec }) => ({ vol, q: liveParams(look.view, spec.preset, vol.level!, spec.placement, { crop: spec.crop, clips: spec.clips, env: look.env }) }));
+    drawn.forEach((d, i) => this.lastDrawn.set(d.vol.url, { q: d.q, table: tables[i] }));
     const primary = drawn[0].q;
     // Finest first: where volumes overlap, a ray steps a voxel of the finest.
     const order = drawn.map((d, i) => ({ d, i, size: voxelWorldSize(d.q.worldFromVox) })).sort((a, b) => a.size - b.size || a.i - b.i);
@@ -1619,7 +1661,7 @@ export class LiveVolume {
     // Multiscale: each image's regions chosen for the view at rest, bricks put in the pool, the table again. Off: the
     // regions drawn at the base (the pool and table kept, bound as placeholders).
     if (this.multiscale && this.plansMultiscale && !frame.moving) {
-      const each = Math.floor((0.9 * POOL_SLOTS) / Math.max(1, sorted.length));
+      const each = Math.floor((0.9 * multiscale.poolSlots) / Math.max(1, sorted.length));
       sorted.forEach((d) => this.msPlan(frame, d, tables[drawn.indexOf(d)], each));
     }
     // Bricks still coming: the light and the path tracer wait a moment for them (the nearest come first), then take
@@ -1630,13 +1672,15 @@ export class LiveVolume {
     const busy = this.multiscale && multiscale.busy();
     // (Not before the picture has MS_FOLD_SAMPLES samples: on a slow GPU a fold would otherwise keep it at a few.)
     const tracedSoFar = this.traced?.samples ?? 0;
-    if (this.msShownVersion !== multiscale.version && (frame.moving || !busy || (now0 - this.msShownAt > MS_FOLD_MS && tracedSoFar >= MS_FOLD_SAMPLES))) {
+    // (Complete: the light and the path tracer wait for every brick, so the preview takes each as it comes.)
+    if (this.msShownVersion !== multiscale.version && (frame.moving || !busy || multiscale.complete || (now0 - this.msShownAt > MS_FOLD_MS && tracedSoFar >= MS_FOLD_SAMPLES))) {
       this.msShownVersion = multiscale.version;
       this.msShownAt = now0;
     }
     this.msApply(gl, sorted);
     // A light that turns with the camera is held again once the camera rests; short rays stand in while it moves.
-    const settling = this.settling?.() === true || (busy && now0 - multiscale.plannedAt < MS_WAIT_MS);
+    // Complete: until every brick chosen is here, however long; then the light and one path-traced picture to the end.
+    const settling = this.settling?.() === true || (busy && (multiscale.complete || now0 - multiscale.plannedAt < MS_WAIT_MS));
     if (settling && this.settlingTimer === undefined) {
       // Looked at again now and then: once the geometry has settled, the light and the path tracer start.
       this.settlingTimer = setTimeout(() => {
@@ -1921,7 +1965,7 @@ export class LiveVolume {
     gl.uniform3fv(u("uMsGrid"), m && m.grid.length === 3 * n ? m.grid : new Float32Array(3 * n).fill(1));
     gl.uniform3fv(u("uLvlScale"), m && m.scale.length === 3 * MAX_LEVELS * n ? m.scale : new Float32Array(3 * MAX_LEVELS * n).fill(1));
     gl.uniform3fv(u("uLvlOff"), m && m.off.length === 3 * MAX_LEVELS * n ? m.off : new Float32Array(3 * MAX_LEVELS * n));
-    gl.uniform3f(u("uPoolDims"), POOL_X * SLOT, POOL_Y * SLOT, POOL_Z * SLOT);
+    gl.uniform3f(u("uPoolDims"), POOL_X * SLOT, POOL_Y * SLOT, Math.max(1, this.poolLayers) * SLOT);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.msTable!);
     gl.uniform1i(u("uMsTable"), 0);
