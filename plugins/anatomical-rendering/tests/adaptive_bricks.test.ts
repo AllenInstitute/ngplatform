@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // The bricks' reader: each level's voxels its own value (level index 0: 200, 1: 100), read as asked; or, with `mock.ramp`,
 // each voxel its x in its level (a ramp, which trilinear sampling gives back exactly).
 const reads: { level: number; lo: number[]; hi: number[] }[] = [];
-const mock = { ramp: false, levels: [] as unknown[] };
+const mock = { ramp: false, levels: [] as unknown[], fail: 0 };
 vi.mock("../../volume-view/volume_client.js", () => ({
   VolumeClient: class {
     open() {
@@ -11,6 +11,10 @@ vi.mock("../../volume-view/volume_client.js", () => ({
     }
     volume(level: number, _p: unknown, _s: unknown, region: { lo: number[]; hi: number[] }) {
       reads.push({ level, ...region });
+      if (mock.fail > 0) {
+        --mock.fail;
+        return Promise.reject(new Error("network"));
+      }
       const size = region.hi.map((h, k) => h - region.lo[k]) as [number, number, number];
       const data = new Uint8Array(size[0] * size[1] * size[2]).fill(level === 0 ? 200 : 100);
       if (mock.ramp) for (let i = 0; i < data.length; ++i) data[i] = region.lo[0] + (i % size[0]);
@@ -20,7 +24,7 @@ vi.mock("../../volume-view/volume_client.js", () => ({
   },
 }));
 
-const { Multiscale, MS_NONE, POOL_SLOTS, tableSample } = await import("../adaptive_bricks.js");
+const { MAX_POOL_LAYERS, Multiscale, MS_NONE, POOL_LAYER_BYTES, POOL_SLOTS, poolLayersFor, tableSample } = await import("../adaptive_bricks.js");
 const { REGION, SLOT } = await import("../adaptive.js");
 const { invert } = await import("../local/local.js");
 
@@ -57,8 +61,8 @@ function camera(eye: number[]) {
 const U = "https://example.org/image.zarr";
 const identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
-async function settle(m: InstanceType<typeof Multiscale>) {
-  await vi.waitFor(() => expect(m.busy()).toBe(false), { timeout: 5000, interval: 5 });
+async function settle(m: InstanceType<typeof Multiscale>, timeout = 5000) {
+  await vi.waitFor(() => expect(m.busy()).toBe(false), { timeout, interval: 5 });
 }
 
 describe("multiscale bricks", () => {
@@ -116,6 +120,17 @@ describe("multiscale bricks", () => {
       expect([100, 200]).toContain(Math.round(hi * 255));
       expect(lo).toBeLessThanOrEqual(hi);
     }
+  });
+
+  it("tells its listeners when the last brick is read, however soon after the one before", async () => {
+    const m = new Multiscale();
+    const said: string[] = [];
+    m.listen(() => said.push(m.text));
+    m.attach(U, level);
+    const { vp, inv } = camera([16, 16, -20]);
+    m.plan(U, { invViewProjection: inv, viewProjection: vp, height: 1000, worldFromVox: identity, cropLo: [-1e9, -1e9, -1e9], cropHi: [1e9, 1e9, 1e9], key: "k" }, POOL_SLOTS);
+    await settle(m);
+    await vi.waitFor(() => expect(said[said.length - 1]).toBe(""), { timeout: 1000, interval: 20 });
   });
 
   it("asks for nothing again when the camera has not moved, and lets an image go", async () => {
@@ -239,6 +254,17 @@ describe("multiscale bricks from what the camera sees", () => {
   /** The look and view the renderer draws now (one planner per image). */
   let look = input;
   let view = viewAt([16, 16, -40]);
+  /**
+   * The planners made: each let go when the next is made (the page has one; a redraw an earlier one still had queued
+   * would otherwise plan it again with the next test's view, its reads counted with the next test's).
+   */
+  const made: InstanceType<typeof Multiscale>[] = [];
+  const fresh = () => {
+    for (const old of made.splice(0)) old.detach(U);
+    const m = new Multiscale();
+    made.push(m);
+    return m;
+  };
   async function planned(options: { surface?: boolean; complete?: boolean; budget?: number; chunks?: number } = {}) {
     reads.length = 0;
     look = input;
@@ -246,7 +272,7 @@ describe("multiscale bricks from what the camera sees", () => {
     // The store's chunks (64³ unless asked otherwise), as the reader says them (z, y, x).
     const c = options.chunks ?? 64;
     mock.levels = [{ path: "s0", axes: ["z", "y", "x"], chunk: [c, c, c], type: "uint8" }, { path: "b", axes: ["z", "y", "x"], chunk: [32, 32, 32], type: "uint8" }];
-    const m = new Multiscale();
+    const m = fresh();
     m.surface = options.surface ?? true;
     m.complete = options.complete ?? false;
     if (options.budget !== undefined) m.downloadBudget = options.budget;
@@ -313,12 +339,13 @@ describe("multiscale bricks from what the camera sees", () => {
   });
 
   it("reads within the download budget, a chunk at a time", async () => {
-    // Chunks of 64³ s0 voxels (4 base voxels, 262 kB): a budget of 8 of them.
+    // Chunks of 64³ s0 voxels (4 base voxels, 262 kB): a budget of 8 of them. (A brick's box starts its 1-voxel
+    // border before it.)
     const m = await planned({ budget: 8 * 64 ** 3 });
     await settle(m);
     const state = m.mapState(U)!;
     expect(state.planned!.bytes).toBeLessThanOrEqual(8 * 64 ** 3);
-    const chunkOf = (r: { lo: number[]; hi: number[] }) => r.lo.map((x) => Math.floor((x + 2) / 64)).join(",");
+    const chunkOf = (r: { lo: number[]; hi: number[] }) => r.lo.map((x) => Math.floor((x + 1) / 64)).join(",");
     const chunks = new Set(reads.map(chunkOf));
     expect(chunks.size).toBeLessThanOrEqual(8);
     // A chunk's bricks are read together: once left, a chunk is not come back to.
@@ -342,7 +369,7 @@ describe("multiscale bricks from what the camera sees", () => {
     const run = async (complete: boolean) => {
       reads.length = 0;
       mock.levels = [];
-      const m = new Multiscale();
+      const m = fresh();
       m.complete = complete;
       m.attach(U, three);
       m.listenRedraw(() => m.plan(U, view, POOL_SLOTS, undefined, input));
@@ -356,20 +383,133 @@ describe("multiscale bricks from what the camera sees", () => {
     expect((await run(true)).has(1)).toBe(false);
   });
 
-  it("makes its pool larger or smaller, drawing at the base until the bricks come again", async () => {
+  it("makes its pool larger or smaller, keeping its bricks while they fit", async () => {
     const m = await planned();
     await settle(m);
     expect(m.poolSlots).toBe(POOL_SLOTS);
+    const share = m.shares(U, "b")![1].share;
+    expect(share).toBeGreaterThan(0);
     const before = m.version;
     m.setPoolLayers(3);
     expect(m.poolSlots).toBe(3 * POOL_SLOTS);
     expect(m.poolLayers).toBe(3);
     expect(m.version).toBeGreaterThan(before);
-    expect(m.shares(U, "b")![1].share).toBe(0);
-    m.plan(U, view, m.poolSlots, undefined, look);
-    await settle(m);
-    expect(m.shares(U, "b")![1].share).toBeGreaterThan(0);
+    // Larger: nothing let go, and the renderers make only the layers in use.
+    expect(m.shares(U, "b")![1].share).toBe(share);
+    expect(m.layersWanted).toBe(1);
+    // Smaller, above every slot handed out: kept too.
+    m.setPoolLayers(1);
+    expect(m.shares(U, "b")![1].share).toBe(share);
     m.setPoolLayers(99);
-    expect(m.poolLayers).toBe(8);
+    expect(m.poolLayers).toBe(MAX_POOL_LAYERS);
   });
+
+  it("sizes its pool from GPU memory in GB, in whole layers", () => {
+    expect(POOL_LAYER_BYTES).toBe(60 * 40 * 34 ** 3);
+    expect(MAX_POOL_LAYERS).toBe(60);
+    expect(poolLayersFor(0)).toBe(1);
+    expect(poolLayersFor(0.1e9)).toBe(1);
+    expect(poolLayersFor(0.25e9)).toBe(2);
+    expect(poolLayersFor(1.5e9)).toBe(15);
+    expect(poolLayersFor(5.7e9)).toBe(MAX_POOL_LAYERS);
+    expect(poolLayersFor(2 * POOL_LAYER_BYTES)).toBe(2);
+    expect(poolLayersFor(1e12)).toBe(MAX_POOL_LAYERS);
+  });
+
+  it("lowers its pool, and its reads, when a renderer cannot make it", async () => {
+    const m = await planned();
+    await settle(m);
+    // At one layer there is nothing smaller to try.
+    m.poolRefused();
+    expect(m.poolLayers).toBe(1);
+    m.setPoolLayers(12);
+    m.downloadBudget = 12e9;
+    // The renderer had none and could not make the 12 layers wanted: half as many.
+    let wanted = 12;
+    Object.defineProperty(m, "layersWanted", { get: () => Math.min(wanted, m.poolLayers) });
+    m.poolRefused();
+    expect(m.poolLayers).toBe(6);
+    expect(m.downloadBudget).toBe(6e9);
+    // Asking for more again stays within what the GPU made.
+    m.setPoolLayers(40);
+    expect(m.poolLayers).toBe(6);
+    // It had 4 and could not grow to 6: 4 from now on.
+    m.poolRefused(4);
+    expect(m.poolLayers).toBe(4);
+    expect(m.downloadBudget).toBe(4e9);
+    wanted = 1;
+    m.poolRefused(0);
+    expect(m.poolLayers).toBe(4);
+  });
+
+  it("grows the layers made with what the plans choose", async () => {
+    const m = await planned();
+    m.setPoolLayers(5);
+    await settle(m);
+    const bricks = m.mapState(U)!.planned!.bricks;
+    expect(m.layersWanted).toBe(Math.ceil(bricks / POOL_SLOTS));
+    expect(m.layersWanted).toBeLessThanOrEqual(5);
+  });
+
+  it("lets a brick's bytes go once every renderer's pool has it, and reads them again for a new pool", async () => {
+    const owner = {};
+    const m = fresh();
+    m.openPool(owner);
+    m.attach(U, level);
+    const { vp, inv } = camera([16, 16, -20]);
+    const view = { invViewProjection: inv, viewProjection: vp, height: 1000, worldFromVox: identity, cropLo: [-1e9, -1e9, -1e9], cropHi: [1e9, 1e9, 1e9], key: "k" };
+    m.plan(U, view, POOL_SLOTS);
+    await settle(m);
+    const w = m.written(0);
+    expect(w.slots.length).toBeGreaterThan(0);
+    for (const s of w.slots) expect(m.slotBytes(s)).toBeDefined();
+    m.taken(owner, w.stamp);
+    for (const s of w.slots) expect(m.slotBytes(s)).toBeUndefined();
+    // Still drawn: the table points at the slots the pool has.
+    expect(m.shares(U, "s2")![2].share).toBeGreaterThan(0);
+    // A second pool cannot have them: every brick let go, drawn at the base, and read again.
+    const other = {};
+    const version = m.version;
+    reads.length = 0;
+    m.openPool(other);
+    expect(m.version).toBeGreaterThan(version);
+    expect(m.shares(U, "s2")![0].share).toBe(1);
+    m.plan(U, view, POOL_SLOTS);
+    await settle(m);
+    expect(reads.length).toBeGreaterThan(0);
+    expect(m.shares(U, "s2")![2].share).toBeGreaterThan(0);
+    m.closePool(other);
+    m.closePool(owner);
+  });
+
+  it("reuses the slots of earlier views first, so a view's own bricks stay", async () => {
+    const m = new Multiscale(48);
+    m.attach(U, level);
+    const at = (eye: number[], key: string) => {
+      const { vp, inv } = camera(eye);
+      return { invViewProjection: inv, viewProjection: vp, height: 1000, worldFromVox: identity, cropLo: [-1e9, -1e9, -1e9], cropHi: [1e9, 1e9, 1e9], key };
+    };
+    m.plan(U, at([16, 16, -20], "a"), 48);
+    await settle(m);
+    m.plan(U, at([2, 2, -3], "b"), 48);
+    await settle(m);
+    expect(m.unreached(U)).toBe(0);
+    // Every slot the table points at holds a brick of its region's level.
+    const t = m.table([U]);
+    for (const slot of t.slots) expect(m.slotBytes(slot)).toBeDefined();
+  });
+
+  it("reads a brick again after a failed read", async () => {
+    reads.length = 0;
+    mock.fail = 1;
+    const m = fresh();
+    m.attach(U, level);
+    const { vp, inv } = camera([16, 16, -20]);
+    m.plan(U, { invViewProjection: inv, viewProjection: vp, height: 1000, worldFromVox: identity, cropLo: [-1e9, -1e9, -1e9], cropHi: [1e9, 1e9, 1e9], key: "k" }, POOL_SLOTS);
+    await vi.waitFor(() => expect(m.text).toMatch(/try again/), { timeout: 2000, interval: 5 });
+    await settle(m, 8000);
+    const first = JSON.stringify(reads[0]);
+    expect(reads.filter((r) => JSON.stringify(r) === first).length).toBe(2);
+    expect(mock.fail).toBe(0);
+  }, 10000);
 });

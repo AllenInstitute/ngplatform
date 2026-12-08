@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cache as workerCache, serve as serveChunks } from "../image_chunk_worker.js";
-import { ChunkCache, chunkSource, LocalChunks, useChunkPort } from "../shared_chunks.js";
+import { ChunkCache, chunkPart, chunkSource, LocalChunks, useChunkPort } from "../shared_chunks.js";
 import { VolumeReader } from "../volume_reader.js";
 
 afterEach(() => {
@@ -94,6 +94,18 @@ describe("the chunk cache", () => {
   });
 });
 
+describe("a part of a chunk", () => {
+  it("is the box's values in the array's order, of the box's shape, for values of any width", () => {
+    // A 3 × 4 × 5 chunk of 2-byte values, each value its index.
+    const shape = [3, 4, 5];
+    const data = new Uint8Array(new Uint16Array(60).map((_, i) => i).buffer);
+    const part = new Uint16Array(chunkPart(data, { lo: [1, 1, 2], hi: [3, 3, 5], shape, width: 2 }).buffer);
+    const want: number[] = [];
+    for (let a = 1; a < 3; ++a) for (let b = 1; b < 3; ++b) for (let c = 2; c < 5; ++c) want.push((a * 4 + b) * 5 + c);
+    expect(Array.from(part)).toEqual(want);
+  });
+});
+
 describe("tools reading one image", () => {
   // 256³ voxels in 64³ chunks: 64 chunks, 16 MB.
   const files = store(256, 64);
@@ -134,6 +146,35 @@ describe("tools reading one image", () => {
     await readers[0].rawVolume(0, signal());
     expect(seen.chunks).toBe(64);
     expect(workerCache.size).toBe(27);
+    port1.close();
+  });
+
+  it("a box smaller than a chunk: only that part of it is handed over, the whole chunk kept", async () => {
+    serve(files);
+    const { port1, port2 } = new MessageChannel();
+    const sent: number[] = [];
+    const post = port1.postMessage.bind(port1);
+    port1.postMessage = ((msg: { data?: Uint8Array }, transfer?: Transferable[]) => {
+      if (msg?.data !== undefined) sent.push(msg.data.byteLength);
+      post(msg, transfer ?? []);
+    }) as typeof port1.postMessage;
+    serveChunks(port1);
+    useChunkPort(port2);
+    const reader = new VolumeReader();
+    await reader.open([BASE], undefined);
+    // A 34³ box across a chunk's corner (8 chunks), as a multiscale brick is read.
+    const box = { lo: [47, 47, 47] as [number, number, number], hi: [81, 81, 81] as [number, number, number] };
+    const { data, size } = await reader.volume(0, signal(), undefined, box);
+    expect(size).toEqual([34, 34, 34]);
+    for (const [x, y, z] of [[47, 47, 47], [63, 64, 80], [80, 80, 80], [64, 47, 70]]) {
+      expect(data[x - 47 + 34 * (y - 47 + 34 * (z - 47))]).toBe((x + y + z) & 255);
+    }
+    expect(sent.length).toBe(8);
+    expect(sent.reduce((a, b) => a + b, 0)).toBe(34 ** 3);
+    expect(workerCache.bytes).toBeGreaterThanOrEqual(8 * 64 ** 3);
+    // The values read as numbers come the same way.
+    const raw = await reader.rawRegion(0, box, signal());
+    expect(raw.data[(70 - 47) + 34 * ((50 - 47) + 34 * (60 - 47))]).toBe(180);
     port1.close();
   });
 

@@ -114,6 +114,22 @@ export function lightGrid(size: readonly number[]): { cell: number; grid: [numbe
   return { cell, grid: [0, 1, 2].map((a) => Math.ceil(size[a] / cell)) as [number, number, number] };
 }
 
+/**
+ * The path tracing's textures for a `w` × `h` view: the samples' sums (colour, coverage) twice, read and filled in
+ * turn (4 floats a pixel each), each pixel's first hit (depth, object: 2 floats), and the samples each row has had (a
+ * texel a row). 40 bytes a pixel.
+ */
+function sizeTrace(gl: WebGL2RenderingContext, t: { sumRead: WebGLTexture; sumFill: WebGLTexture; hitTex: WebGLTexture; countTex: WebGLTexture }, w: number, h: number): void {
+  for (const sum of [t.sumRead, t.sumFill]) {
+    gl.bindTexture(gl.TEXTURE_2D, sum);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, w, h, 0, gl.RGBA, gl.FLOAT, null);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, t.hitTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, w, h, 0, gl.RG, gl.FLOAT, null);
+  gl.bindTexture(gl.TEXTURE_2D, t.countTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, 1, h, 0, gl.RED, gl.FLOAT, null);
+}
+
 /** Multiscale: how long the light and the path tracer wait for a plan's bricks, then how often they take those come since. */
 const MS_WAIT_MS = 8000;
 const MS_FOLD_MS = 15000;
@@ -865,16 +881,19 @@ void main() {
 
 // One sample a pixel of the view at rest, path-traced as pathtrace.wgsl's trace (the same light,
 // surface and volume scattering, bounces and roulette), added to the samples before: colour and
-// coverage (a path that met tissue), and the depth where the pixel's ray first meets tissue and the
-// samples taken. Only the rows uRow of every uRows are traced in a pass; the others are copied.
-const TRACE_FS = (n: number, geoW = 0) => one(n, `#version 300 es
+// coverage (a path that met tissue). Only the rows uRow of every uRows are traced in a pass; the others
+// are copied. The samples each row has had (all its pixels traced together) are in uCount, kept on
+// the CPU. `hit`: instead, once a view, the depth where each pixel's ray through its centre first meets
+// tissue and the surface's object + 1 there (else 0), as the first sample's ray.
+const TRACE_FS = (n: number, geoW = 0, hit = false) => one(n, `#version 300 es
 ${GPU_CUTS.map((c) => `#define CUT_${c.toUpperCase()}`).join("\n")}
+${hit ? "#define HIT_PASS" : ""}
 ${COMMON(n)}
 ${geoW ? `#define GEO
 ${geometryGlsl(geoW, MAX_CLIPS)}` : ""}
 ${RANDOM}
 uniform sampler2D uPrevSum;
-uniform sampler2D uPrevAux;
+uniform sampler2D uCount;
 uniform mat4 uInvVP;
 uniform mat4 uVP;
 uniform vec2 uSize;
@@ -883,7 +902,6 @@ uniform int uRows;
 uniform int uRow;
 uniform int uMaxBounces;
 layout(location = 0) out vec4 oSum;
-layout(location = 1) out vec4 oAux;
 
 // The GL depth where the ray first meets tissue (half its light gone), half a voxel a step; 1 for none.
 float glDepth(vec3 w) {
@@ -939,29 +957,38 @@ float firstHit(vec3 ow, vec3 dw, out float obj) {
   obj = sObj;
   return glDepth(ow + dw * tsurf);
 }
+#ifdef HIT_PASS
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  rs = pcg(uint(px.x) + 8192u * uint(px.y)) ^ pcg(uSeed);
+  vec2 ndc = (vec2(px) + 0.5) / uSize * 2.0 - 1.0;
+  vec4 a = uInvVP * vec4(ndc, -1.0, 1.0);
+  vec4 b = uInvVP * vec4(ndc, 1.0, 1.0);
+  vec3 w = a.xyz / a.w;
+  vec3 dir = normalize(b.xyz / b.w - w);
+  float ob = 0.0;
+  float depth = 0.0;
+#ifndef CUT_FIRST
+  depth = firstHit(w, dir, ob);
+#endif
+  oSum = vec4(depth, ob, 0.0, 0.0);
+}
+#else
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   vec4 sum = texelFetch(uPrevSum, px, 0);
-  vec4 aux = texelFetch(uPrevAux, px, 0);
   if (px.y % uRows != uRow) {
     oSum = sum;
-    oAux = aux;
     return;
   }
   rs = pcg(uint(px.x) + 8192u * uint(px.y)) ^ pcg(uSeed);
-  vec2 jitter = aux.g == 0.0 ? vec2(0.5) : vec2(rnd(), rnd());
+  // The first sample along the ray through the pixel's centre (as the first hit was found), the rest jittered.
+  vec2 jitter = texelFetch(uCount, ivec2(0, px.y), 0).r == 0.0 ? vec2(0.5) : vec2(rnd(), rnd());
   vec2 ndc = (vec2(px) + jitter) / uSize * 2.0 - 1.0;
   vec4 a = uInvVP * vec4(ndc, -1.0, 1.0);
   vec4 b = uInvVP * vec4(ndc, 1.0, 1.0);
   vec3 w = a.xyz / a.w;
   vec3 dir = normalize(b.xyz / b.w - w);
-#ifndef CUT_FIRST
-  if (aux.g == 0.0) {
-    float ob;
-    aux.r = firstHit(w, dir, ob);
-    aux.b = ob;
-  }
-#endif
   vec3 L = vec3(0.0);
   vec3 thr = vec3(1.0);
   float alpha = 0.0;
@@ -1065,15 +1092,16 @@ void main() {
     }
   }
   oSum = sum + vec4(L, alpha);
-  oAux = vec4(aux.r, aux.g + 1.0, aux.b, 0.0);
-}`);
+}
+#endif`);
 
 // The path-traced samples so far in the 3-D view: their mean where most met tissue, at the depth where
 // the pixel's ray first meets it, through the same tone map.
 const COMPOSITE_FS = (o: Frame3d["outputs"]) => `#version 300 es
 precision highp float;
 uniform sampler2D uSum;
-uniform sampler2D uAux;
+uniform sampler2D uHit;
+uniform sampler2D uCount;
 uniform vec4 uViewport;
 uniform float uExposure;
 uniform vec2 uBand;
@@ -1090,8 +1118,9 @@ void main() {
   if (k < uBand.x || k >= uBand.y) discard;
   ivec2 px = ivec2(gl_FragCoord.xy - uViewport.xy);
   vec4 s = texelFetch(uSum, px, 0);
-  vec4 ax = texelFetch(uAux, px, 0);
-  vec2 a = ax.rg;
+  vec2 hit = texelFetch(uHit, px, 0).rg;
+  // The depth first met, and the samples taken.
+  vec2 a = vec2(hit.r, texelFetch(uCount, ivec2(0, px.y), 0).r);
   float cover = a.g >= 1.0 ? s.a / a.g : 0.0;
   if (cover < uMinCover || s.a <= 0.0 || a.r >= 1.0) discard;
   gl_FragDepth = a.r;
@@ -1099,7 +1128,7 @@ void main() {
   out_color = vec4(tone(s.rgb / s.a * uExposure), uMinCover < 0.5 ? cover : 1.0);
   out_z = vec4(1.0 - a.r);
   // A surface first met there: its segment picked.
-  out_pickId = vec4(ax.b > 0.0 ? geoPickOf(int(ax.b) - 1) : 0.0);
+  out_pickId = vec4(hit.g > 0.0 ? geoPickOf(int(hit.g) - 1) : 0.0);
 }`;
 
 /**
@@ -1223,8 +1252,11 @@ export function shareOf(voxels: number, count: number): number {
   return count <= 1 ? voxels : Math.max(voxels / count, Math.min(voxels, 32e6));
 }
 
-/** Texture units: the path tracing's sums and counts, the light held, the table, then each volume's level and bricks. */
-const UNIT = { sum: 2, aux: 3, light: 4, tf: 5, vol: 6 };
+/**
+ * Texture units: the path tracing's sums, first hits and samples a row (on the light held's unit: the programs that
+ * read one never read the other), the light held, the table, then each volume's level and bricks.
+ */
+const UNIT = { sum: 2, hit: 3, count: 4, light: 4, tf: 5, vol: 6 };
 
 export class LiveVolume {
   /** The look of a frame; undefined: nothing to draw it with. */
@@ -1247,6 +1279,8 @@ export class LiveVolume {
   /** The images still to read, one at a time. */
   private reading: Promise<void> = Promise.resolve();
   private gl: WebGL2RenderingContext | undefined;
+  /** The context's texture sides at most (asked once). */
+  private limits = { side3d: 0, side2d: 0 };
   private programs = new Map<string, WebGLProgram>();
   private failed = "";
   private vao: WebGLVertexArrayObject | undefined;
@@ -1264,8 +1298,9 @@ export class LiveVolume {
   private fb: WebGLFramebuffer | undefined;
   private canBake = false;
   /**
-   * The view at rest, path-traced: the samples' sums (colour, coverage) and each pixel's depth and
-   * count, read and filled in turn; the camera and look they are of, and since when it has been still.
+   * The view at rest, path-traced: the samples' sums (colour, coverage), read and filled in turn; each pixel's
+   * first hit (its depth and object, once a view); the samples each row has had (here, and on the GPU); the camera
+   * and look they are of, and since when it has been still.
    */
   private traced: Traced | undefined;
   private traceKey = "";
@@ -1273,8 +1308,9 @@ export class LiveVolume {
   private settle: ReturnType<typeof setTimeout> | undefined;
   private sumRead: WebGLTexture | undefined;
   private sumFill: WebGLTexture | undefined;
-  private auxRead: WebGLTexture | undefined;
-  private auxFill: WebGLTexture | undefined;
+  private hitTex: WebGLTexture | undefined;
+  private countTex: WebGLTexture | undefined;
+  private counts: Float32Array = new Float32Array(0);
   private traceSize = [0, 0];
   private traceFb: WebGLFramebuffer | undefined;
   /** The surfaces traced with the volumes (meshes: `putSurfaces`), and their textures. */
@@ -1373,18 +1409,31 @@ export class LiveVolume {
 
   // ------------------------------------------------------------ multiscale (adaptive.ts, adaptive_bricks.ts)
 
-  /** Each image's regions drawn at the level their size on screen calls for (plans/adaptive-multiscale.md). */
-  multiscale = false;
+  /**
+   * Each image's regions drawn at the level their size on screen calls for (plans/adaptive-multiscale.md). Off: its
+   * pool let go at once (bricks no other pool has are read again when wanted), its textures at the next frame.
+   */
+  get multiscale(): boolean {
+    return this.msOn;
+  }
+  set multiscale(on: boolean) {
+    if (on === this.msOn) return;
+    this.msOn = on;
+    if (on) return;
+    multiscale.closePool(this);
+    this.poolStamp = 0;
+    this.msTableKey = "";
+  }
+  private msOn = false;
   /** Whether this chooses the levels (not while WebGPU's picture, of the same image, does). */
   plansMultiscale = true;
   private pool: WebGLTexture | undefined;
   private msTable: WebGLTexture | undefined;
   /** The bricks' stamp the pool was last brought up to, and the table's version uploaded (with its images). */
   private poolStamp = 0;
-  /** Whether the pool has its full size (else a placeholder), its layers, and whether a larger one was refused. */
-  private poolFull = false;
+  /** The pool's layers (0: a placeholder), and the bricks' epoch its table was taken in. */
   private poolLayers = 0;
-  poolTooLarge = false;
+  private msEpoch = -1;
   private msTableKey = "";
   private msUniforms: MsTable | undefined;
   private msListening: (() => void)[] | undefined;
@@ -1426,29 +1475,25 @@ export class LiveVolume {
     multiscale.plan(v.url, { invViewProjection: frame.invViewProjection, viewProjection: frame.viewProjection, height: frame.height, width: frame.width, worldFromVox: d.q.worldFromVox, cropLo: d.q.cropLo, cropHi: d.q.cropHi, key }, slots, clear, input);
   }
 
-  /** The bricks come since the last frame put in the pool; the table again when it changed. */
+  /**
+   * The bricks come since the last frame put in the pool (grown first to the layers wanted); the table again when it
+   * changed.
+   */
   private msApply(gl: WebGL2RenderingContext, sorted: Drawn[]): void {
     if (!this.multiscale) {
       // Off (or WebGPU's picture drawing it): the pool's memory given back, placeholders bound in its place.
-      if (this.poolFull) {
+      if (this.poolLayers > 0) {
         for (const t of [this.pool, this.msTable]) if (t) gl.deleteTexture(t);
         this.pool = this.msTable = undefined;
-        this.poolFull = false;
+        this.poolLayers = 0;
       }
       this.msUniforms = undefined;
       this.msTableKey = "";
       this.poolStamp = 0;
-      multiscale.pin(this, undefined);
+      multiscale.closePool(this);
       for (const f of this.msListening ?? []) f();
       this.msListening = undefined;
     } else this.msListening ??= [multiscale.listenRedraw(() => this.onRedraw?.()), multiscale.listen(() => this.onChange?.())];
-    if (this.poolFull && this.poolLayers !== multiscale.poolLayers) {
-      // The pool's size changed (Effort): made again at the new size, every brick put in again.
-      gl.deleteTexture(this.pool!);
-      gl.deleteTexture(this.msTable!);
-      this.pool = this.msTable = undefined;
-      this.poolFull = false;
-    }
     if (this.pool === undefined) {
       this.pool = this.texture(gl, gl.TEXTURE_3D);
       gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
@@ -1456,39 +1501,37 @@ export class LiveVolume {
       gl.bindTexture(gl.TEXTURE_2D, this.msTable);
       for (const [p, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST]]) gl.texParameteri(gl.TEXTURE_2D, p, v);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, 1, 1, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, new Uint32Array(4));
+      this.poolLayers = 0;
       this.msTableKey = "";
       this.poolStamp = 0;
     }
     if (!this.multiscale) return;
+    // (Once: it takes every slot written; bricks only another pool had are read again.)
+    multiscale.openPool(this);
+    // The layers in use: grown to those wanted, or made smaller when Max GPU usage is lowered under it.
+    const wanted = multiscale.layersWanted;
+    if (wanted > this.poolLayers || this.poolLayers > multiscale.poolLayers) {
+      if (!this.resizePool(gl, wanted)) return;
+    }
     const { slots, stamp } = multiscale.written(this.poolStamp);
     if (slots.length > 0) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_3D, this.pool);
-      if (!this.poolFull) {
-        // (Storage once: a new texture, as texStorage3D's is immutable.)
-        gl.deleteTexture(this.pool!);
-        this.pool = this.texture(gl, gl.TEXTURE_3D);
-        while (gl.getError() !== gl.NO_ERROR);
-        gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, POOL_X * SLOT, POOL_Y * SLOT, multiscale.poolLayers * SLOT);
-        if (gl.getError() === gl.OUT_OF_MEMORY && multiscale.poolLayers > 1) {
-          // Too large for this GPU: a pool of one layer (the bricks read again into it).
-          gl.deleteTexture(this.pool!);
-          this.pool = this.texture(gl, gl.TEXTURE_3D);
-          gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
-          multiscale.setPoolLayers(1);
-          this.poolTooLarge = true;
-          return;
-        }
-        this.poolLayers = multiscale.poolLayers;
-        this.poolFull = true;
-      }
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       for (const slot of slots) {
         const at = slotAt(slot);
         gl.texSubImage3D(gl.TEXTURE_3D, 0, at[0] * SLOT, at[1] * SLOT, at[2] * SLOT, SLOT, SLOT, SLOT, gl.RED, gl.UNSIGNED_BYTE, multiscale.slotBytes(slot)!);
       }
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     }
     this.poolStamp = stamp;
+    // On the GPU now: their bytes let go there.
+    multiscale.taken(this, stamp);
+    // Every brick let go (and its slots soon written again): the table taken at once.
+    if (this.msEpoch !== multiscale.epoch) {
+      this.msEpoch = multiscale.epoch;
+      this.msShownVersion = multiscale.version;
+    }
     // The table: each volume's regions (in the order drawn), then each region's bricks' slots.
     const urls = sorted.map((d) => d.vol.url);
     const key = `${this.msShownVersion}|${urls.join("\n")}`;
@@ -1500,6 +1543,44 @@ export class LiveVolume {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.msTable!);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32UI, MS_TABLE_W, t.rows, 0, gl.RGBA_INTEGER, gl.UNSIGNED_INT, t.data);
+  }
+
+  /**
+   * The pool made again at `layers` layers (0: a placeholder), what it held copied across on the GPU a slice at a
+   * time; false (and Multiscale told) when this GPU cannot make it: out of memory, or (ANGLE) "total allocation
+   * size is too large".
+   */
+  private resizePool(gl: WebGL2RenderingContext, layers: number): boolean {
+    const old = this.pool!;
+    const had = this.poolLayers;
+    gl.activeTexture(gl.TEXTURE0);
+    const made = this.texture(gl, gl.TEXTURE_3D);
+    if (layers === 0) gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 1, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1));
+    else {
+      while (gl.getError() !== gl.NO_ERROR);
+      gl.texStorage3D(gl.TEXTURE_3D, 1, gl.R8, POOL_X * SLOT, POOL_Y * SLOT, layers * SLOT);
+      if (gl.getError() !== gl.NO_ERROR) {
+        gl.deleteTexture(made);
+        multiscale.poolRefused(had);
+        return false;
+      }
+      const slices = Math.min(had, layers) * SLOT;
+      if (slices > 0) {
+        const fb = gl.createFramebuffer()!;
+        const was = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+        for (let z = 0; z < slices; ++z) {
+          gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, old, 0, z);
+          gl.copyTexSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z, 0, 0, POOL_X * SLOT, POOL_Y * SLOT);
+        }
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was);
+        gl.deleteFramebuffer(fb);
+      }
+    }
+    gl.deleteTexture(old);
+    this.pool = made;
+    this.poolLayers = layers;
+    return true;
   }
 
   private drop(url: string): void {
@@ -1579,7 +1660,7 @@ export class LiveVolume {
     // drawn in this context; said so, not as a texture too small (every limit reads 0 then).
     if (gl.isContextLost()) return this.fail("the GPU stopped this page's drawing (its WebGL context was lost): reload the page to draw again");
     if (this.gl !== gl) this.reset(gl);
-    const maxSide = gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) as number;
+    const maxSide = this.limits.side3d;
     // The images of the look that are read (and fit this GPU), in its order.
     const asked = look.volumes;
     const shown: { vol: Vol; spec: LiveLook["volumes"][number] }[] = [];
@@ -1609,7 +1690,7 @@ export class LiveVolume {
     }
     if (shown.length === 0) return false;
     const n = shown.length;
-    const geoW = surf !== undefined ? geoWidth(gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) : 0;
+    const geoW = surf !== undefined ? geoWidth(this.limits.side2d) : 0;
     const program = this.program(gl, `fs ${n} ${geoW} ${JSON.stringify(frame.outputs)}`, () => FS(frame.outputs, n, geoW));
     if (program === undefined) return false;
 
@@ -1750,9 +1831,12 @@ export class LiveVolume {
       gl.activeTexture(gl.TEXTURE0 + UNIT.sum);
       gl.bindTexture(gl.TEXTURE_2D, this.sumRead!);
       gl.uniform1i(u("uSum"), UNIT.sum);
-      gl.activeTexture(gl.TEXTURE0 + UNIT.aux);
-      gl.bindTexture(gl.TEXTURE_2D, this.auxRead!);
-      gl.uniform1i(u("uAux"), UNIT.aux);
+      gl.activeTexture(gl.TEXTURE0 + UNIT.hit);
+      gl.bindTexture(gl.TEXTURE_2D, this.hitTex!);
+      gl.uniform1i(u("uHit"), UNIT.hit);
+      gl.activeTexture(gl.TEXTURE0 + UNIT.count);
+      gl.bindTexture(gl.TEXTURE_2D, this.countTex!);
+      gl.uniform1i(u("uCount"), UNIT.count);
       bindPicks(gl, p, look.geometry ?? { colours: new Float32Array(), key: "", layers: [], exposure: 1 });
       gl.bindVertexArray(this.vao!);
       drawColourBlended(gl, frame.outputs.color, () => gl.drawArrays(gl.TRIANGLES, 0, 3), false);
@@ -1769,7 +1853,7 @@ export class LiveVolume {
   /** The still being path-traced: its camera and size, its textures (as the view's), and who waits for it. */
   private stillJob: {
     view: StillView;
-    target: { sumRead: WebGLTexture; sumFill: WebGLTexture; auxRead: WebGLTexture; auxFill: WebGLTexture; traced?: Traced };
+    target: { sumRead: WebGLTexture; sumFill: WebGLTexture; hitTex: WebGLTexture; countTex: WebGLTexture; counts: Float32Array; traced?: Traced };
     progress: (fraction: number) => void;
     resolve: (image: StillImage) => void;
     reject: (e: Error) => void;
@@ -1785,15 +1869,10 @@ export class LiveVolume {
     this.stillJob?.reject(new Error("another still"));
     this.dropStill();
     // Read texel by texel, as the view's (float textures filtered are incomplete where they cannot be).
-    const tex = () => {
-      const t = this.texture(gl, gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, view.width, view.height, 0, gl.RGBA, gl.FLOAT, null);
-      return t;
-    };
+    const target = { sumRead: this.exact(gl), sumFill: this.exact(gl), hitTex: this.exact(gl), countTex: this.exact(gl), counts: new Float32Array(view.height) };
+    sizeTrace(gl, target, view.width, view.height);
     return new Promise((resolve, reject) => {
-      this.stillJob = { view, target: { sumRead: tex(), sumFill: tex(), auxRead: tex(), auxFill: tex() }, progress, resolve, reject };
+      this.stillJob = { view, target, progress, resolve, reject };
       this.onRedraw?.();
     });
   }
@@ -1807,7 +1886,7 @@ export class LiveVolume {
   private dropStill(): void {
     const j = this.stillJob;
     this.stillJob = undefined;
-    if (j && this.gl) for (const t of [j.target.sumRead, j.target.sumFill, j.target.auxRead, j.target.auxFill]) this.gl.deleteTexture(t);
+    if (j && this.gl) for (const t of [j.target.sumRead, j.target.sumFill, j.target.hitTex, j.target.countTex]) this.gl.deleteTexture(t);
   }
 
   /** Some passes of the still (about 30 ms of the GPU's a frame), once the light is held; read back when done. */
@@ -1819,9 +1898,9 @@ export class LiveVolume {
     }
     const v = j.view;
     // The view's textures set aside while the still's take their place.
-    const own = { sumRead: this.sumRead, sumFill: this.sumFill, auxRead: this.auxRead, auxFill: this.auxFill, size: this.traceSize, traced: this.traced };
+    const own = { sumRead: this.sumRead, sumFill: this.sumFill, hitTex: this.hitTex, countTex: this.countTex, counts: this.counts, size: this.traceSize, traced: this.traced };
     const t = j.target;
-    [this.sumRead, this.sumFill, this.auxRead, this.auxFill, this.traceSize, this.traced] = [t.sumRead, t.sumFill, t.auxRead, t.auxFill, [v.width, v.height], t.traced];
+    [this.sumRead, this.sumFill, this.hitTex, this.countTex, this.counts, this.traceSize, this.traced] = [t.sumRead, t.sumFill, t.hitTex, t.countTex, t.counts, [v.width, v.height], t.traced];
     const started = performance.now();
     try {
       do {
@@ -1829,24 +1908,24 @@ export class LiveVolume {
         gl.finish();
       } while ((this.traced?.samples ?? 0) < v.samples && performance.now() - started < 30);
     } finally {
-      [t.sumRead, t.sumFill, t.auxRead, t.auxFill, t.traced] = [this.sumRead!, this.sumFill!, this.auxRead!, this.auxFill!, this.traced];
-      [this.sumRead, this.sumFill, this.auxRead, this.auxFill, this.traceSize, this.traced] = [own.sumRead, own.sumFill, own.auxRead, own.auxFill, own.size, own.traced];
+      [t.sumRead, t.sumFill, t.traced] = [this.sumRead!, this.sumFill!, this.traced];
+      [this.sumRead, this.sumFill, this.hitTex, this.countTex, this.counts, this.traceSize, this.traced] = [own.sumRead, own.sumFill, own.hitTex, own.countTex, own.counts, own.size, own.traced];
     }
     const done = t.traced?.samples ?? 0;
     j.progress(0.2 + 0.8 * Math.min(1, done / v.samples));
     if (done < v.samples) return;
-    const image = this.readStill(gl, t.sumRead, t.auxRead, v, scene.primary.exposure);
+    const image = this.readStill(gl, t.sumRead, t.counts, v, scene.primary.exposure);
     this.dropStill();
     j.resolve(image);
   }
 
   /** The still's sums as pixels: each the mean of the samples that met something, tone-mapped; alpha its share of them. */
-  private readStill(gl: WebGL2RenderingContext, sum: WebGLTexture, aux: WebGLTexture, v: StillView, exposure: number): StillImage {
+  private readStill(gl: WebGL2RenderingContext, sum: WebGLTexture, counts: Float32Array, v: StillView, exposure: number): StillImage {
     const read = (t: WebGLTexture) => {
       const out = new Float32Array(v.width * v.height * 4);
       const was = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.traceFb!);
-      // The texture alone (the trace's second output may be it, and a texture in two places does not read).
+      // The texture alone (nothing else attached).
       gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, null, 0);
       gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
       gl.readBuffer(gl.COLOR_ATTACHMENT0);
@@ -1854,12 +1933,12 @@ export class LiveVolume {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, was);
       return out;
     };
-    const s = read(sum), a = read(aux);
+    const s = read(sum);
     const rgba = new Uint8ClampedArray(v.width * v.height * 4);
     for (let y = 0; y < v.height; ++y) {
       for (let x = 0; x < v.width; ++x) {
         const i = 4 * (y * v.width + x), o = 4 * ((v.height - 1 - y) * v.width + x);
-        const hits = s[i + 3], count = a[i + 1];
+        const hits = s[i + 3], count = counts[y];
         if (hits <= 0 || count <= 0) continue;
         for (let c = 0; c < 3; ++c) rgba[o + c] = Math.round(255 * toneOf((s[i + c] / hits) * exposure));
         rgba[o + 3] = Math.round(255 * Math.min(1, hits / count));
@@ -1977,11 +2056,14 @@ export class LiveVolume {
     if (g !== undefined) this.geoTex.bind(gl, p, UNIT.vol + 2 * s.n, g.surf, g.look, g.geoFromWorld, MAX_CLIPS, g.eps);
   }
 
-  /** Draws into framebuffer `fb` (`w` × `h`); Neuroglancer's framebuffer, viewport, colour mask and tests are as they were after. */
+  /**
+   * Draws into framebuffer `fb` (`w` × `h`); Neuroglancer's framebuffer, viewport, colour mask and tests are as they
+   * were after. (Not the colour mask asked for: Chrome asks the GPU process for it, waiting for all drawn before, and
+   * Neuroglancer always leaves it all on, display_context.ts, axes_lines.ts and sliceview/frontend.ts.)
+   */
   private offscreen(gl: WebGL2RenderingContext, fb: WebGLFramebuffer, w: number, h: number, draw: () => void): void {
     const was = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
     const viewport = gl.getParameter(gl.VIEWPORT) as Int32Array;
-    const mask = gl.getParameter(gl.COLOR_WRITEMASK) as boolean[];
     const caps = [gl.DEPTH_TEST, gl.BLEND, gl.SCISSOR_TEST, gl.CULL_FACE, gl.STENCIL_TEST].filter((c) => gl.isEnabled(c));
     for (const c of caps) gl.disable(c);
     gl.colorMask(true, true, true, true);
@@ -1992,7 +2074,6 @@ export class LiveVolume {
     gl.bindVertexArray(null);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, was);
     gl.viewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-    gl.colorMask(mask[0], mask[1], mask[2], mask[3]);
     for (const c of caps) gl.enable(c);
   }
 
@@ -2060,25 +2141,35 @@ export class LiveVolume {
   private traceSome(gl: WebGL2RenderingContext, s: Scene, frame: Frame3d, w: number, h: number, max: number, fixedRows?: number): void {
     const geoW = s.geo?.geoW ?? 0;
     const p = this.program(gl, `trace ${s.n} ${geoW}`, () => TRACE_FS(s.n, geoW), true);
-    if (p === undefined) return;
+    const first = this.program(gl, `trace hit ${s.n} ${geoW}`, () => TRACE_FS(s.n, geoW, true), true);
+    if (p === undefined || first === undefined) return;
     if (this.traceSize[0] !== w || this.traceSize[1] !== h) {
-      for (const [t, f] of [[this.sumRead, gl.RGBA32F], [this.sumFill, gl.RGBA32F], [this.auxRead, gl.RGBA32F], [this.auxFill, gl.RGBA32F]] as const) {
-        gl.bindTexture(gl.TEXTURE_2D, t!);
-        gl.texImage2D(gl.TEXTURE_2D, 0, f, w, h, 0, gl.RGBA, gl.FLOAT, null);
-      }
+      sizeTrace(gl, { sumRead: this.sumRead!, sumFill: this.sumFill!, hitTex: this.hitTex!, countTex: this.countTex! }, w, h);
+      this.counts = new Float32Array(h);
       this.traceSize = [w, h];
       this.traced = undefined;
     }
     const fb = this.traceFb!;
+    const camera = (q: WebGLProgram, seed: number) => {
+      gl.uniformMatrix4fv(gl.getUniformLocation(q, "uInvVP"), false, frame.invViewProjection);
+      gl.uniformMatrix4fv(gl.getUniformLocation(q, "uVP"), false, frame.viewProjection);
+      gl.uniform2f(gl.getUniformLocation(q, "uSize"), w, h);
+      gl.uniform1ui(gl.getUniformLocation(q, "uSeed"), seed);
+    };
     if (this.traced === undefined) {
-      // A new view: no samples yet.
+      // A new view: no samples yet; each pixel's first hit, along the ray its first sample takes.
       this.offscreen(gl, fb, w, h, () => {
         gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sumRead!, 0);
-        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.auxRead!, 0);
-        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
         gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
-        gl.clearBufferfv(gl.COLOR, 1, [0, 0, 0, 0]);
+        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.hitTex!, 0);
+        gl.useProgram(first);
+        this.common(gl, first, s);
+        camera(first, 101);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       });
+      this.counts.fill(0);
+      this.putCounts(gl);
       this.traced = { samples: 0, pass: 0, rows: fixedRows ?? 2, last: 0 };
     }
     const t = this.traced;
@@ -2090,35 +2181,49 @@ export class LiveVolume {
     else if (frames === 1 && t.rows > 1) t.rows /= 2;
     t.last = performance.now();
     const u = (name: string) => gl.getUniformLocation(p, name);
+    const row = t.pass % t.rows;
     this.offscreen(gl, fb, w, h, () => {
       gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sumFill!, 0);
-      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.auxFill!, 0);
-      gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+      gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
       gl.useProgram(p);
       this.common(gl, p, s);
-      gl.uniformMatrix4fv(u("uInvVP"), false, frame.invViewProjection);
-      gl.uniformMatrix4fv(u("uVP"), false, frame.viewProjection);
-      gl.uniform2f(u("uSize"), w, h);
-      gl.uniform1ui(u("uSeed"), t.pass * 7919 + 101);
+      camera(p, t.pass * 7919 + 101);
       gl.uniform1i(u("uRows"), t.rows);
-      gl.uniform1i(u("uRow"), t.pass % t.rows);
+      gl.uniform1i(u("uRow"), row);
       gl.uniform1i(u("uMaxBounces"), s.primary.maxBounces);
       gl.activeTexture(gl.TEXTURE0 + UNIT.sum);
       gl.bindTexture(gl.TEXTURE_2D, this.sumRead!);
       gl.uniform1i(u("uPrevSum"), UNIT.sum);
-      gl.activeTexture(gl.TEXTURE0 + UNIT.aux);
-      gl.bindTexture(gl.TEXTURE_2D, this.auxRead!);
-      gl.uniform1i(u("uPrevAux"), UNIT.aux);
+      gl.activeTexture(gl.TEXTURE0 + UNIT.count);
+      gl.bindTexture(gl.TEXTURE_2D, this.countTex!);
+      gl.uniform1i(u("uCount"), UNIT.count);
       const t0 = GPU_TIMING ? performance.now() : 0;
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       if (GPU_TIMING) gpuTimed(gl, fb, t0, `trace ${w}×${h}, 1 row in ${t.rows}, pass ${t.pass}`);
     });
     [this.sumRead, this.sumFill] = [this.sumFill, this.sumRead];
-    [this.auxRead, this.auxFill] = [this.auxFill, this.auxRead];
+    // A sample more in each row traced.
+    for (let y = row; y < h; y += t.rows) ++this.counts[y];
+    this.putCounts(gl);
     this.tracePacer.sent(gl);
     t.pass++;
     t.samples += 1 / t.rows;
     if (Math.floor(t.samples) !== Math.floor(t.samples - 1 / t.rows)) this.onChange?.();
+  }
+
+  /** The samples each row has had, to the GPU (a texture a texel wide). */
+  private putCounts(gl: WebGL2RenderingContext): void {
+    gl.activeTexture(gl.TEXTURE0 + UNIT.count);
+    gl.bindTexture(gl.TEXTURE_2D, this.countTex!);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, this.counts.length, gl.RED, gl.FLOAT, this.counts);
+  }
+
+  /** A texture read texel by texel (float textures filtered are incomplete where they cannot be). */
+  private exact(gl: WebGL2RenderingContext): WebGLTexture {
+    const t = this.texture(gl, gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    return t;
   }
 
   /** Stops drawing (the picture drawn as before) and says why. */
@@ -2144,6 +2249,7 @@ export class LiveVolume {
     this.tracePacer.reset(this.gl);
     this.bakeRows = 0;
     this.gl = gl;
+    this.limits = { side3d: gl.getParameter(gl.MAX_3D_TEXTURE_SIZE) as number, side2d: gl.getParameter(gl.MAX_TEXTURE_SIZE) as number };
     this.programs = new Map();
     this.tfKey = "";
     this.held = undefined;
@@ -2151,9 +2257,12 @@ export class LiveVolume {
     for (const v of this.vols.values()) [v.tex, v.occ, v.uploaded, v.occKey] = [undefined, undefined, undefined, undefined];
     this.geoTex.dispose(undefined);
     this.empty = undefined;
-    // The pool and table belong to the context: every slot written again.
+    // The pool and table belong to the context: its bricks read again (when no other pool has them).
     this.pool = this.msTable = undefined;
-    this.poolFull = false;
+    this.poolLayers = 0;
+    this.poolStamp = 0;
+    this.msTableKey = "";
+    multiscale.closePool(this);
     this.msUniforms = undefined;
     this.vao = gl.createVertexArray()!;
     this.tf = this.texture(gl, gl.TEXTURE_2D);
@@ -2162,14 +2271,8 @@ export class LiveVolume {
     this.lightRead = this.texture(gl, gl.TEXTURE_3D);
     this.lightFill = this.texture(gl, gl.TEXTURE_3D);
     this.fb = gl.createFramebuffer()!;
-    // The path tracing's sums and counts: floats read texel by texel (not filtered).
-    const exact = () => {
-      const t = this.texture(gl, gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      return t;
-    };
-    [this.sumRead, this.sumFill, this.auxRead, this.auxFill] = [exact(), exact(), exact(), exact()];
+    // The path tracing's sums, first hits and samples a row: floats read texel by texel (not filtered).
+    [this.sumRead, this.sumFill, this.hitTex, this.countTex] = [this.exact(gl), this.exact(gl), this.exact(gl), this.exact(gl)];
     this.traceSize = [0, 0];
     this.traceFb = gl.createFramebuffer()!;
     this.traced = undefined;
@@ -2192,10 +2295,15 @@ export class LiveVolume {
     const gl = this.gl;
     if (gl !== undefined) {
       for (const p of this.programs.values()) gl.deleteProgram(p);
-      for (const t of [this.tf, this.lightRead, this.lightFill, this.sumRead, this.sumFill, this.auxRead, this.auxFill]) if (t) gl.deleteTexture(t);
+      for (const t of [this.tf, this.lightRead, this.lightFill, this.sumRead, this.sumFill, this.hitTex, this.countTex, this.pool, this.msTable]) if (t) gl.deleteTexture(t);
       if (this.vao) gl.deleteVertexArray(this.vao);
       for (const f of [this.fb, this.traceFb]) if (f) gl.deleteFramebuffer(f);
     }
+    this.pool = this.msTable = undefined;
+    this.poolLayers = 0;
+    this.poolStamp = 0;
+    this.msTableKey = "";
+    multiscale.closePool(this);
     this.gl = undefined;
     this.programs = new Map();
   }

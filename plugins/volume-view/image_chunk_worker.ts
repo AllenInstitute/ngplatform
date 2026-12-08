@@ -4,14 +4,15 @@
  * {@link SHARED_CHUNK_BYTES} (./shared_chunks.ts).
  *
  * In:  { type: "connect", port }  (from the page: a port to a tool's worker)
- * On a port, in:  { type: "chunk", id, ref, index, keep }
+ * On a port, in:  { type: "chunk", id, ref, index, keep, part? }
  *                 { type: "forget", ref }
- *            out: { id, data }  (undefined where no chunk is stored)
+ *            out: { id, data }  (undefined where no chunk is stored; with `part`, only that box of the chunk,
+ *                                transferred, not copied)
  *                 { id, error }
  */
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
-import { ChunkCache, levelKey } from "./shared_chunks.js";
+import { ChunkCache, type ChunkPart, chunkPart, levelKey } from "./shared_chunks.js";
 import { type LevelRef, openN5Level, openOmeLevel, openPrecomputedScale, type RawLevel, type StoreAccess } from "./volume_reader.js";
 
 // zstd and the other codecs decode in the platform's async-computation worker.
@@ -53,11 +54,18 @@ export function serve(port: MessagePort): void {
       return;
     }
     if (msg?.type !== "chunk") return;
-    const { id, ref, index, keep } = msg as { id: number; ref: LevelRef; index: number[]; keep: boolean };
+    const { id, ref, index, keep, part } = msg as { id: number; ref: LevelRef; index: number[]; keep: boolean; part?: ChunkPart };
     cache
       .get(levelKey(ref) + index.join("."), async () => (await level(ref)).raw(index), keep)
       .then(
-        (data) => port.postMessage({ id, data }),
+        (data) => {
+          // A box of it: made here for this read alone, so handed over rather than copied.
+          if (data === undefined || part === undefined) port.postMessage({ id, data });
+          else {
+            const box = chunkPart(data, part);
+            port.postMessage({ id, data: box }, [box.buffer]);
+          }
+        },
         (error: unknown) => port.postMessage({ id, error: (error as Error)?.message ?? String(error) }),
       );
   };

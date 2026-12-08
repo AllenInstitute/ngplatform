@@ -24,7 +24,7 @@ import { coalesceRangeReads } from "../zarr-vectors/src/zarr_array.js";
 import { httpJson, PrecomputedScale, readInfo, type Scale } from "@ngplatform/sdk/precomputed";
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel } from "./ome.js";
-import { chunkSource, levelKey } from "./shared_chunks.js";
+import { type ChunkPart, chunkSource, levelKey } from "./shared_chunks.js";
 import { N5, PRECOMPUTED } from "./sources.js";
 import { withZarr2 } from "./zarr2.js";
 import { decodeN5Block, type N5Array, readN5Levels } from "./n5.js";
@@ -74,13 +74,16 @@ export interface RawLevel {
 
 interface OpenLevel {
   info: LevelInfo;
-  /** A read chunk, decoded, in the array's order and of the full chunk shape. */
-  readChunk(index: number[]): Promise<Uint8Array | undefined>;
+  /**
+   * A read chunk, decoded, in the array's order and of the full chunk shape
+   * (with `part`, of that box's shape: only it is handed over).
+   */
+  readChunk(index: number[], keep?: boolean, part?: ChunkPart): Promise<Uint8Array | undefined>;
   /**
    * The chunk's own values (before the window), for other types than uint8;
    * `keep` false for a pass over every chunk, which keeps none of them.
    */
-  rawChunk?(index: number[], keep?: boolean): Promise<Uint8Array | undefined>;
+  rawChunk?(index: number[], keep?: boolean, part?: ChunkPart): Promise<Uint8Array | undefined>;
   type: keyof typeof NUMERIC;
   /** The value where there is no chunk. */
   fill: number;
@@ -151,6 +154,16 @@ async function each<T>(items: T[], limit: number, signal: AbortSignal, work: (it
 }
 
 /**
+ * The box `from` … `to` (array dimensions) of the chunk at `origin`, as a
+ * part to read alone; undefined when it is the whole chunk.
+ */
+function chunkPartOf(level: OpenLevel, origin: number[], from: number[], to: number[]): ChunkPart | undefined {
+  const shape = level.info.chunk;
+  if (from.every((f, d) => f === origin[d] && to[d] === origin[d] + shape[d])) return undefined;
+  return { lo: from.map((f, d) => f - origin[d]), hi: to.map((t, d) => t - origin[d]), shape: [...shape], width: NUMERIC[level.type].BYTES_PER_ELEMENT };
+}
+
+/**
  * A level's chunk reads, their errors naming the chunk: a chunk that cannot
  * be read fails the read it is part of (measuring or saving a volume with a
  * hole filled in would be silently wrong).
@@ -159,9 +172,9 @@ function namingChunks(level: OpenLevel): OpenLevel {
   const { url, path } = level.info;
   const where = url.endsWith("/") ? `${url}${path}` : `${url}/${path}`;
   const named =
-    (read: (index: number[], keep?: boolean) => Promise<Uint8Array | undefined>) =>
-    (index: number[], keep?: boolean): Promise<Uint8Array | undefined> =>
-      read(index, keep).catch((error: unknown) => {
+    (read: (index: number[], keep?: boolean, part?: ChunkPart) => Promise<Uint8Array | undefined>) =>
+    (index: number[], keep?: boolean, part?: ChunkPart): Promise<Uint8Array | undefined> =>
+      read(index, keep, part).catch((error: unknown) => {
         if ((error as Error)?.name === "AbortError") throw error;
         throw new Error(`${where}: chunk ${index.join(".")} could not be read: ${(error as Error)?.message ?? error}`, { cause: error });
       });
@@ -322,7 +335,8 @@ export async function storedOrder(read: ZarrArrayRead, path: string, axes: strin
  * took 5–7 s, against 0.7–1.2 s uncached.  Whole keys (metadata, unsharded
  * chunks) go through the cache as usual; decoded chunks are kept by the
  * reader.  Ranges of one key asked for together are merged, as the Zarr
- * Vectors reader merges them.
+ * Vectors reader merges them.  A read from a server that gets no bytes for
+ * STALL_MS fails (and may be asked for again) rather than waiting forever.
  */
 export function storeRead(storeUrl: string): ZarrArrayRead {
   return coalesceRangeReads(async (path, { signal, byteRange }) => {
@@ -333,16 +347,18 @@ export function storeRead(storeUrl: string): ZarrArrayRead {
       const range = "suffixLength" in byteRange ? `bytes=-${byteRange.suffixLength}` : `bytes=${byteRange.offset}-${byteRange.offset + byteRange.length - 1}`;
       init = { headers: { Range: range }, signal, cache: "no-store" };
     }
-    let response = await fetch(url, init);
+    const watched = onServer(url);
+    const get = () => (watched ? fetchWatched(url, init, signal) : fetch(url, init).then(async (r) => ({ response: r, body: () => r.arrayBuffer().then((b) => new Uint8Array(b)) })));
+    let { response, body } = await get();
     // A store still being made from a file on this computer answers 503 for a while: ask again.
     for (let attempt = 0; response.status === 503 && attempt < 120; ++attempt) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(10_000, 500 * 2 ** attempt)));
       signal?.throwIfAborted();
-      response = await fetch(url, init);
+      ({ response, body } = await get());
     }
     if (response.status === 404 || response.status === 403) return undefined;
     if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
+    const bytes = await body();
     if (byteRange === undefined) return bytes;
     // A server may ignore the range and send the whole key (200): keep only what was asked for.
     let from: number;
@@ -358,6 +374,83 @@ export function storeRead(storeUrl: string): ZarrArrayRead {
     if (from < 0) throw new Error(`${url}: the answer does not hold the bytes asked for`);
     return from === 0 && bytes.length <= length ? bytes : bytes.slice(from, from + length);
   });
+}
+
+/** How long a read from a server may go without a byte before it is given up (the connection stalled). */
+export const STALL_MS = 30_000;
+
+/**
+ * `fetch`, given up when no bytes come for STALL_MS (before the answer, or
+ * while its body comes): an error, not an abort, so the read may be tried
+ * again.  `signal` still aborts it.
+ */
+async function fetchWatched(url: string, init: RequestInit, signal: AbortSignal | null | undefined): Promise<{ response: Response; body: () => Promise<Uint8Array> }> {
+  signal?.throwIfAborted();
+  const stop = new AbortController();
+  const outer = () => stop.abort(signal?.reason);
+  signal?.addEventListener("abort", outer, { once: true });
+  let stalled = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      stalled = true;
+      stop.abort();
+      // (A body not from the network may not stop with the signal: a read waiting on it ends here.)
+      void reader?.cancel().catch(() => undefined);
+    }, STALL_MS);
+  };
+  const done = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", outer);
+  };
+  const failed = (error: unknown): never => {
+    done();
+    if (stalled && !signal?.aborted) throw new Error(`${url}: no data for ${STALL_MS / 1000} s`);
+    throw error;
+  };
+  wait();
+  let response: Response;
+  try {
+    response = await fetch(url, { ...init, signal: stop.signal });
+  } catch (error) {
+    return failed(error);
+  }
+  const body = async (): Promise<Uint8Array> => {
+    try {
+      reader = response.body?.getReader();
+      if (reader === undefined) return new Uint8Array(await response.arrayBuffer());
+      const parts: Uint8Array[] = [];
+      let length = 0;
+      for (;;) {
+        wait();
+        const { done: end, value } = await reader.read();
+        if (stalled) throw new Error("stalled");
+        if (end) break;
+        parts.push(value);
+        length += value.length;
+      }
+      if (parts.length === 1) return parts[0];
+      const out = new Uint8Array(length);
+      let at = 0;
+      for (const p of parts) {
+        out.set(p, at);
+        at += p.length;
+      }
+      return out;
+    } catch (error) {
+      return failed(error);
+    } finally {
+      done();
+    }
+  };
+  // An answer not read (an error, or 503 asked again): let go.
+  if (!response.ok) {
+    done();
+    void response.body?.cancel().catch(() => undefined);
+  }
+  return { response, body };
 }
 
 /** Whether a store is on a server (http or https, not this page's own local and virtual stores). */
@@ -558,11 +651,11 @@ export class VolumeReader {
     if (this.opened.has(key) || !onServer(refUrl(level.ref))) source.forget(level.ref);
     this.opened.add(key);
     const { ref, raw, type } = level;
-    const rawChunk = (index: number[], keep = true) => source.chunk(ref, index, keep, raw);
+    const rawChunk = (index: number[], keep = true, part?: ChunkPart) => source.chunk(ref, index, keep, raw, part);
     return namingChunks({
       info: level.info,
-      readChunk: async (index) => {
-        const bytes = await rawChunk(index);
+      readChunk: async (index, keep = true, part) => {
+        const bytes = await rawChunk(index, keep, part);
         // Other types than uint8: through the image's window, to 0..255.
         return bytes === undefined || type === "uint8" ? bytes : toUint8(values(bytes, type), this.window);
       },
@@ -704,15 +797,19 @@ export class VolumeReader {
     for (let a = first[0]; a <= last[0]; ++a) for (let b = first[1]; b <= last[1]; ++b) for (let c = first[2]; c <= last[2]; ++c) indices.push([a, b, c]);
     let done = 0;
     await each(indices, this.concurrency(level), signal, async (ci) => {
-      const data = await level.readChunk(ci);
+      const origin = [0, 1, 2].map((d) => ci[d] * cs[d]);
+      const from = [0, 1, 2].map((d) => Math.max(origin[d], aLo[d]));
+      const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], aHi[d]));
+      const part = chunkPartOf(level, origin, from, to);
+      const data = await level.readChunk(ci, true, part);
       if (data !== undefined) {
-        const origin = [0, 1, 2].map((d) => ci[d] * cs[d]);
-        const from = [0, 1, 2].map((d) => Math.max(origin[d], aLo[d]));
-        const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], aHi[d]));
+        // The box read, or the whole chunk.
+        const base = part ? from : origin;
+        const dims = part ? [0, 1, 2].map((d) => to[d] - from[d]) : cs;
         const run = to[2] - from[2];
         for (let i = from[0]; i < to[0]; ++i) {
           for (let j = from[1]; j < to[1]; ++j) {
-            let src = ((i - origin[0]) * cs[1] + (j - origin[1])) * cs[2] + (from[2] - origin[2]);
+            let src = ((i - base[0]) * dims[1] + (j - base[1])) * dims[2] + (from[2] - base[2]);
             let dst = (i - outLo[0]) * stride[0] + (j - outLo[1]) * stride[1] + (from[2] - outLo[2]) * stride[2];
             if (stride[2] === 1) {
               out.set(data.subarray(src, src + run), dst);
@@ -875,15 +972,19 @@ export class VolumeReader {
     for (let a = first[0]; a <= last[0]; ++a) for (let b = first[1]; b <= last[1]; ++b) for (let c = first[2]; c <= last[2]; ++c) indices.push([a, b, c]);
     let done = 0;
     await each(indices, this.concurrency(level), signal, async (ci) => {
-      const bytes = await read(ci);
+      const origin = [0, 1, 2].map((d) => ci[d] * cs[d]);
+      const from = [0, 1, 2].map((d) => Math.max(origin[d], aLo[d]));
+      const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], aHi[d]));
+      const part = chunkPartOf(level, origin, from, to);
+      const bytes = await read(ci, true, part);
       if (bytes !== undefined) {
         const data = values(bytes, level.rawChunk ? type : "uint8");
-        const origin = [0, 1, 2].map((d) => ci[d] * cs[d]);
-        const from = [0, 1, 2].map((d) => Math.max(origin[d], aLo[d]));
-        const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], aHi[d]));
+        // The box read, or the whole chunk.
+        const base = part ? from : origin;
+        const dims = part ? [0, 1, 2].map((d) => to[d] - from[d]) : cs;
         for (let i = from[0]; i < to[0]; ++i) {
           for (let j = from[1]; j < to[1]; ++j) {
-            let src = ((i - origin[0]) * cs[1] + (j - origin[1])) * cs[2] + (from[2] - origin[2]);
+            let src = ((i - base[0]) * dims[1] + (j - base[1])) * dims[2] + (from[2] - base[2]);
             let dst = (i - outLo[0]) * stride[0] + (j - outLo[1]) * stride[1] + (from[2] - outLo[2]) * stride[2];
             for (let k = from[2]; k < to[2]; ++k, ++src, dst += stride[2]) out[dst] = data[src];
           }

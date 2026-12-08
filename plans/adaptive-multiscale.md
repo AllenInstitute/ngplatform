@@ -321,6 +321,25 @@ round a surface grows about 4 times a level finer, not 8, so its size follows th
   a pass at 237 × 296, 185 samples in 4 min), the planner reads the same as with WebGL (1,530 bricks, 127 MB at
   Normal; High and Complete then read nothing more), Composite opens from the WebGPU planner's rays, no console or
   shader errors. Speed on a real GPU is still to be measured.
+- 2026-12-08: **Effort replaced by Max GPU usage (GB)** (owner's request): a number with decimals, 0.1 (one layer, the
+  default) to 5.5 GB (`MAX_POOL_LAYERS` = 56 layers, 5.41 GB, a 3-D texture's 2048-voxel side), the pool the whole layers
+  within it (`poolLayersFor`); reads 10 × the pool. A pool the GPU refuses halves (`poolRefused`, WebGL by any error
+  from texStorage3D (ANGLE answers INVALID_OPERATION past its total size), WebGPU by validation and out-of-memory error
+  scopes; before, WebGL fell to one layer and WebGPU had no fallback),
+  and reads with it. Saved Efforts carry over as GB (Draft and Normal 0.1, High 0.3, Max 0.6).
+- 2026-12-08: **memory and speed** (owner's request, after measuring on SwiftShader: GPU +919 MB, renderer +170–230 MB
+  at 0.6 GB). The brick border is 1 voxel (`APRON`; 34³ slots, 60 × 40 a layer, 94 MB; at most 60 layers, 5.7 GB):
+  the gradient finds each of its samples' bricks again, so the border serves trilinear filtering only. The pool is a
+  ceiling: renderers make `layersWanted` layers (the slots handed out, or what the plans chose when more) and grow
+  by copying (WebGL `copyTexSubImage3D` a slice at a time, WebGPU `copyTextureToTexture`); a refusal keeps the
+  layers made (`poolRefused(had)`). Free slots come from a min-heap on the last plan that used them (`Spare`), so
+  bricks of earlier plans go first (regions that stepped through a level count as older), not from an O(N) scan.
+  A slot's bytes are let go once every open pool has taken them (`openPool`/`taken`/`closePool`); a new pool with
+  bytes missing lets every brick go and reads again (`epoch`). The chunk worker crops a chunk to the box asked
+  (`ChunkPart`) and transfers it; `storeRead` gives up after 30 s with no bytes (`STALL_MS`), and a brick read is
+  abandoned after 120 s and retried twice (2 s, then 8 s). WebGL: no `getParameter` while drawing (limits read at
+  reset, the colour mask left alone); the path tracer's buffers are two RGBA32F sums, an RG32F first hit written
+  once per view, and per-row sample counts on the CPU (40 B a pixel, was 64).
 
 ### Caveats
 

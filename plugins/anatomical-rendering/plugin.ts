@@ -22,8 +22,8 @@ import { placementMm } from "../luxar/view_math.js";
 import { cameraAxes, type Level8, type LevelPreset, levelHistogram, invert, levelResolved, LocalRenderer, mul, PRESETS as LOCAL_PRESETS, rowMajor } from "./local/local.js";
 import { RENDER_PANEL } from "./manifest.js";
 import { lengthText, type LevelRow, type ResolutionUse, resolutionShares, resolutionUse } from "./resolution.js";
-import { multiscale, POOL_X, POOL_Y } from "./adaptive_bricks.js";
-import { finerLevels, SLOT } from "./adaptive.js";
+import { MAX_POOL_LAYERS, multiscale, POOL_LAYER_BYTES, poolLayersFor } from "./adaptive_bricks.js";
+import { finerLevels } from "./adaptive.js";
 import { CompositeStore } from "./composite.js";
 import { servePageStore } from "@ngplatform/sdk/page_store";
 import { type MapCost, mapNifti, regionToRas, SHELL, surfaceMap, voxelLevels } from "./surface_map.js";
@@ -209,8 +209,8 @@ export interface Saved {
   multiscale: boolean;
   /** Multiscale's levels chosen from what the camera's rays see (visibility.ts: only the bricks near it), else by size on screen alone. */
   msSurface: boolean;
-  /** Multiscale's budgets: the pool's size and the bytes a view reads (EFFORTS). */
-  msEffort: Effort;
+  /** The most GPU memory Multiscale's bricks may take, in GB (the pool's layers; a view reads READ_PER_GPU_BYTE times it). */
+  msGpuGb: number;
   /** Multiscale reads every brick chosen before the light and the path tracer start, then renders once to the end. */
   msComplete: boolean;
   keyframes: Keyframe[];
@@ -358,7 +358,8 @@ export function readSaved(raw: unknown): Saved {
     restPicture: s.restPicture === true,
     multiscale: s.multiscale === true,
     msSurface: s.msSurface !== false,
-    msEffort: typeof s.msEffort === "string" && s.msEffort in EFFORTS ? (s.msEffort as Effort) : "normal",
+    // Older settings chose an Effort: its pool, in GB.
+    msGpuGb: gpuGb(num(s.msGpuGb, effortGb((s as { msEffort?: unknown }).msEffort))),
     msComplete: s.msComplete === true,
     objectVoxels: num(s.objectVoxels, LIVE_VOXELS),
     geometryBudget: Math.min(Math.max(num(s.geometryBudget, GEOMETRY_BUDGET), 0.25e6), GEO_MAX),
@@ -653,7 +654,7 @@ class AnatomicalRendering {
 
   /**
    * What Multiscale is doing for the first image rendered here: casting the camera's rays, what the view's surfaces
-   * need at full detail, and what the plan holds and reads within Effort ("" when off).
+   * need at full detail, and what the plan holds and reads within Max GPU usage ("" when off).
    */
   private plannerMapText(): string {
     if (!this.msWanted()) return "";
@@ -670,8 +671,10 @@ class AnatomicalRendering {
       parts.push(`What this view sees needs ${byteText(state.cost.bytes)} at full detail${finest ? ` (${name(finest.path)} whole: ${byteText(state.cost.finestBytes)})` : ""}.`);
     }
     if (state.planned !== undefined) {
-      const effort = EFFORTS[this.saved.msEffort];
-      parts.push(`Within ${effort.label} (${byteText(POOL_BYTES * effort.layers)} of bricks, ${byteText(effort.download)} read): ${state.planned.bricks.toLocaleString()} bricks, ${byteText(state.planned.bytes)} to read.`);
+      const pool = multiscale.poolLayers * POOL_LAYER_BYTES;
+      const made = multiscale.layersWanted * POOL_LAYER_BYTES;
+      parts.push(`Within ${byteText(pool)} on the GPU (${multiscale.poolSlots.toLocaleString()} bricks; ${byteText(made)} of it made for this view) and ${byteText(multiscale.downloadBudget)} read: ${state.planned.bricks.toLocaleString()} bricks, ${byteText(state.planned.bytes)} to read.`);
+      if (poolLayersFor(this.saved.msGpuGb * 1e9) > multiscale.layerLimit) parts.push(`This GPU could not hold more than ${byteText(pool)} of bricks.`);
     }
     return parts.join(" ");
   }
@@ -1250,9 +1253,9 @@ class AnatomicalRendering {
     this.local?.setMultiscale(webgpu);
     multiscale.surface = this.saved.msSurface;
     multiscale.complete = this.saved.msComplete;
-    const effort = EFFORTS[this.saved.msEffort];
-    multiscale.downloadBudget = effort.download;
-    if (wanted) multiscale.setPoolLayers(this.live.poolTooLarge ? 1 : effort.layers);
+    if (wanted) multiscale.setPoolLayers(poolLayersFor(this.saved.msGpuGb * 1e9));
+    // The reads follow the pool held (a GPU that refused the size asked holds less).
+    multiscale.downloadBudget = READ_PER_GPU_BYTE * multiscale.poolLayers * POOL_LAYER_BYTES;
     if (!wanted) multiscale.clear();
   }
 
@@ -3577,14 +3580,16 @@ class AnatomicalRendering {
       this.save((x) => (x.msSurface = v));
       msChanged();
     }, { info: "With Multiscale on, rays are cast from the camera through the level drawn (at a quarter of the view's resolution, with the look, crop and cuts) to find the tissue they meet and how far light gets into it. Only what they see is refined, and of each part only the bricks near it are read; what is behind the surface, cut away or off screen stays coarse. Cast again whenever the view, crop or cuts change. Off: each part refined by its size on screen alone, inside and out, for comparison." });
-    const effortSelect = select(Object.entries(EFFORTS).map(([k, e]) => [k, `${e.label}: ${byteText(POOL_BYTES * e.layers)} of bricks, ${byteText(e.download)} read`]), this.saved.msEffort, (v) => {
-      this.save((x) => (x.msEffort = v as Effort));
+    const gpuInput = numberInput(this.saved.msGpuGb, (v) => {
+      const gb = gpuGb(v);
+      gpuInput.set(gb);
+      this.save((x) => (x.msGpuGb = gb));
       msChanged();
-    }, "Effort");
+    }, { step: "0.1", min: String(MS_GPU_MIN_GB), max: String(MS_GPU_MAX_GB), "aria-label": "Max GPU usage (GB)" });
     const complete = checkbox("Complete, then render once", this.saved.msComplete, (v) => {
       this.save((x) => (x.msComplete = v));
       msChanged();
-    }, { info: "Reads every brick the view needs (within Effort) before the light and the path tracer start, each part straight at its level; the preview shows them as they come. Then the picture is path-traced once to the end, with no restarts. Off: the picture starts after a few seconds and starts again every 15 seconds as finer bricks come." });
+    }, { info: "Reads every brick the view needs (within Max GPU usage) before the light and the path tracer start, each part straight at its level; the preview shows them as they come. Then the picture is path-traced once to the end, with no restarts. Off: the picture starts after a few seconds and starts again every 15 seconds as finer bricks come." });
     const plannerText = el("p", { class: "hint" });
     const compositeText = el("p", { class: "hint" });
     const compositeButton = button("Composite", () => void this.openComposite(), "Open the image as Multiscale sees this view, each part at the detail the camera saw there, as an OME-Zarr layer");
@@ -3595,7 +3600,7 @@ class AnatomicalRendering {
     });
     const surfaceMapPart = el("div", { class: "stack" },
       fromSurface,
-      field("Effort", effortSelect, { info: "How much Multiscale may hold and read for a view: the bricks held on the GPU (finer levels' 32³ pieces) and the bytes of the store's chunks read for them (those read lately count nothing). More: finer detail over more of what is seen, and a longer wait." }),
+      field("Max GPU usage (GB)", gpuInput, { info: `The most GPU memory Multiscale's bricks (finer levels' 32³ pieces) may take, in GB: decimals allowed, from ${MS_GPU_MIN_GB} to ${MS_GPU_MAX_GB}. The bricks are held in layers of ${byteText(POOL_LAYER_BYTES)}, and only the layers the view needs are made (more as it needs them, up to the whole layers within this); bricks only an earlier view wanted are let go before it grows. The level drawn for the whole image (Object) is held besides. A view also reads at most ${READ_PER_GPU_BYTE} times this from the store (chunks read lately count nothing). More: finer detail over more of what is seen, and a longer wait. If this GPU cannot make the pool larger, it stays at the size it has (half the size asked for when it has none).` }),
       complete,
       plannerText,
       el("div", { class: "row" }, surfaceMapButton, surfaceMapHide, info("Made from the level drawn here and its look, crop and cuts: each 8-voxel region's optical depth below the surface (how much tissue the light crosses to reach it, from any side), and the level it would be drawn at: the finest near the surface, a level coarser each time the depth doubles. Within the regions near the surface, the depth is found voxel by voxel, so only the bricks the shell passes through are read. Two layers: the level at each voxel (blue the base to red the finest) and each region's depth (white at the surface, hidden at first). Multiscale itself reads by what the camera's rays see (Refine what the camera sees); this map is a check of the surface from every side.", "About the surface map")),
@@ -3996,8 +4001,8 @@ class AnatomicalRendering {
       if (plannerText.textContent !== planned) plannerText.textContent = planned;
       plannerText.hidden = planned === "";
       fromSurface.input.disabled = !this.saved.multiscale;
-      effortSelect.set(this.saved.msEffort);
-      effortSelect.disabled = !this.saved.multiscale;
+      gpuInput.set(this.saved.msGpuGb);
+      gpuInput.disabled = !this.saved.multiscale;
       complete.set(this.saved.msComplete);
       complete.input.disabled = !this.saved.multiscale;
       surfaceMapHide.hidden = this.surfaceMapShown === undefined;
@@ -4434,15 +4439,25 @@ function compositeHeldShader(levels: number): string {
 `;
 }
 
-/** Multiscale's budgets by effort: the pool's layers (POOL_X × POOL_Y bricks of SLOT³ bytes each) and the bytes read. */
-type Effort = "draft" | "normal" | "high" | "max";
-const EFFORTS: Record<Effort, { label: string; layers: number; download: number }> = {
-  draft: { label: "Draft", layers: 1, download: 256e6 },
-  normal: { label: "Normal", layers: 1, download: 1e9 },
-  high: { label: "High", layers: 3, download: 4e9 },
-  max: { label: "Max", layers: 6, download: 16e9 },
-};
-const POOL_BYTES = POOL_X * POOL_Y * SLOT ** 3;
+/** Max GPU usage by default, in GB: one pool layer (POOL_LAYER_BYTES). */
+const MS_GPU_GB = 0.1;
+/** Its least and most (GB): one layer, and MAX_POOL_LAYERS layers (rounded up to a tenth, so the last layer fits). */
+const MS_GPU_MIN_GB = 0.1;
+const MS_GPU_MAX_GB = Math.ceil((MAX_POOL_LAYERS * POOL_LAYER_BYTES) / 1e8) / 10;
+/** The bytes of the store's chunks a view may read for each byte of bricks the pool holds. */
+const READ_PER_GPU_BYTE = 10;
+/** Older settings' Effort as GB (each one's pool). */
+const EFFORT_GB = { draft: 0.1, normal: 0.1, high: 0.3, max: 0.6 };
+
+/** An older setting's Effort as GB, else the default. */
+function effortGb(effort: unknown): number {
+  return typeof effort === "string" && effort in EFFORT_GB ? EFFORT_GB[effort as keyof typeof EFFORT_GB] : MS_GPU_GB;
+}
+
+/** Max GPU usage within its range, to a hundredth of a GB. */
+function gpuGb(v: number): number {
+  return Math.min(MS_GPU_MAX_GB, Math.max(MS_GPU_MIN_GB, Math.round(v * 100) / 100));
+}
 
 /** Bytes as people read them. */
 function byteText(n: number): string {

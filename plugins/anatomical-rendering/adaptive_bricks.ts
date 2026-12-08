@@ -2,8 +2,12 @@
  * Multiscale bricks (plans/adaptive-multiscale.md), shared by this browser's two renderers (the WebGL one, live.ts,
  * and the WebGPU one, local/local.ts): each image's regions and the level each is chosen and drawn at, the bricks
  * read for them (by the image's own reader, so their values are the base's) and the pool's slots they are in, and
- * the table the shaders look regions and bricks up in. The bricks are held here (on the CPU) in their slots; each
- * renderer copies the slots written since it last looked into its own pool.
+ * the table the shaders look regions and bricks up in. The bricks come here first (on the CPU), each in its slot;
+ * each renderer copies the slots written since it last looked into its own pool, and a brick's bytes are let go once
+ * every renderer's pool has them (`taken`). A renderer making a pool while some bricks are only in another's (the
+ * view switched to WebGPU's picture, say) has every brick read again.
+ * - The renderers make the pool's layers in use (`layersWanted`: those holding bricks, and what the last plans chose),
+ *   up to Max GPU usage (`poolLayers`); a brick only an earlier plan wanted is let go before the pool grows.
  *
  * - Levels are chosen where the camera rests (`plan`), again once it has moved a fifth of its distance.
  * - From what the camera sees (visibility.ts): rays cast at low resolution from the camera through the base, with the
@@ -16,8 +20,9 @@
  * - A region steps up a level at a time toward the one chosen (straight to it when its bricks are all held already,
  *   or in Complete mode, `complete`); switched as soon as that level's bricks are all held; coarser levels first,
  *   eight bricks at a time.
- * - A slot is reused for a new brick when no region draws its brick and the plan now does not want it (the least
- *   recently wanted first).
+ * - A slot is reused for a new brick when no region draws its brick, none waits for it and no renderer draws with
+ *   it (the least recently wanted first, from a heap of such slots, each checked again when taken).
+ * - A read not done in READ_TIMEOUT_MS, or failed, is tried again (RETRIES times).
  */
 import { APRON, BRICK_SIDE, chooseLevels, finerLevels, levelShares, MAX_LEVELS, type MsLevel, REGION, regionBricks, regionGrid, SLOT } from "./adaptive.js";
 import { brickGrid, type MapCost, mapCost, type MapInput, mapKey } from "./surface_map.js";
@@ -26,14 +31,24 @@ import { type Level8, readerUrl } from "./local/local.js";
 import { VolumeClient } from "../volume-view/volume_client.js";
 
 /**
- * The pool: SLOT³ voxels a slot, POOL_X × POOL_Y slots a layer (about 97 MB at a byte a voxel), `poolLayers` layers
- * (1 by default, POOL_Z; at most MAX_POOL_LAYERS, which WebGL's 2048-voxel sides allow).
+ * The pool: SLOT³ voxels a slot, POOL_X × POOL_Y slots a layer (about 94 MB at a byte a voxel), up to `poolLayers`
+ * layers (1 by default, POOL_Z; at most MAX_POOL_LAYERS, as many as a 3-D texture's 2048-voxel side holds: the size
+ * WebGL 2 and WebGPU devices give by default). The renderers make the layers in use (`layersWanted`).
  */
-export const POOL_X = 56;
-export const POOL_Y = 37;
+export const POOL_X = Math.floor(2048 / SLOT);
+export const POOL_Y = 40;
 export const POOL_Z = 1;
-export const POOL_SLOTS = POOL_X * POOL_Y * POOL_Z;
-export const MAX_POOL_LAYERS = 8;
+/** A layer's slots. */
+export const LAYER_SLOTS = POOL_X * POOL_Y;
+export const POOL_SLOTS = LAYER_SLOTS * POOL_Z;
+export const MAX_POOL_LAYERS = Math.floor(2048 / SLOT);
+/** A pool layer's bytes on the GPU. */
+export const POOL_LAYER_BYTES = LAYER_SLOTS * SLOT ** 3;
+
+/** The pool's layers within `bytes` of GPU memory (whole layers, at least one, at most MAX_POOL_LAYERS). */
+export function poolLayersFor(bytes: number): number {
+  return Math.max(1, Math.min(MAX_POOL_LAYERS, Math.floor(bytes / POOL_LAYER_BYTES + 1e-9)));
+}
 /** The bytes of the store's chunks a plan may read, by default. */
 export const DOWNLOAD_BUDGET = 1e9;
 /** Chunks counted as still in the shared chunk cache (volume-view/shared_chunks.ts keeps 384 MiB for every tool). */
@@ -50,6 +65,10 @@ export const MS_TABLE_W = 4096;
 export const MS_NONE = 0xffffffff;
 /** Bricks read at once. */
 const READS = 8;
+/** A brick's read given up after this long, and tried again RETRIES times (after RETRY_MS, then 4 times as long). */
+const READ_TIMEOUT_MS = 120_000;
+const RETRIES = 2;
+const RETRY_MS = 2000;
 
 type V3 = [number, number, number];
 
@@ -129,6 +148,54 @@ interface Job {
   plan: number;
   rank: number;
   chunk: number;
+  /** Reads of it tried before. */
+  tries: number;
+}
+
+/** Slots that may be reused: their bricks, least recently wanted first (a binary heap; each checked when taken). */
+class Spare {
+  private items: { key: string; held: Held; last: number }[] = [];
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  clear(): void {
+    this.items = [];
+  }
+
+  peek(): { key: string; held: Held; last: number } | undefined {
+    return this.items[0];
+  }
+
+  push(e: { key: string; held: Held; last: number }): void {
+    const a = this.items;
+    let i = a.length;
+    a.push(e);
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p].last <= e.last) break;
+      a[i] = a[p];
+      i = p;
+    }
+    a[i] = e;
+  }
+
+  pop(): void {
+    const a = this.items;
+    const end = a.pop();
+    if (end === undefined || a.length === 0) return;
+    let i = 0;
+    for (;;) {
+      const l = 2 * i + 1;
+      if (l >= a.length) break;
+      const c = l + 1 < a.length && a[l + 1].last < a[l].last ? l + 1 : l;
+      if (a[c].last >= end.last) break;
+      a[i] = a[c];
+      i = c;
+    }
+    a[i] = end;
+  }
 }
 
 interface Image {
@@ -209,11 +276,29 @@ export class Multiscale {
   private readonly images = new Map<string, Image>();
   private readonly bricks = new Map<string, Held>();
   private readonly pins = new Map<object, Set<number>>();
+  /** Each slot's bytes (until every renderer's pool has them), the stamp it was written at, and its brick's key. */
   private slotData: (Uint8Array | undefined)[];
   private slotStamp: Uint32Array;
+  private slotKey: (string | undefined)[];
+  /** How many renderers draw with each slot (their tables' pins). */
+  private pinCount: Uint16Array;
   private slotCount: number;
   private stamp = 0;
-  private free: number[];
+  /** The first slot never handed out since the bricks were last all let go: the layers in use reach it. */
+  private nextSlot = 0;
+  /** The bricks regions wait for (keys), and how many regions wait for each. */
+  private readonly waits = new Map<string, number>();
+  /** Slots that may be reused. */
+  private readonly spare = new Spare();
+  /** The renderers' pools, and the stamp of the slots each has taken. */
+  private readonly pools = new Map<object, number>();
+  /** Slots written whose bytes are kept here, with the stamps they were written at (oldest first), from `unsentAt`. */
+  private unsent: [number, number][] = [];
+  private unsentAt = 0;
+  /** Changes each time every brick is let go (the renderers then take the table at once). */
+  epoch = 0;
+  /** Reads waiting to be tried again. */
+  private retrying = 0;
   private queue: Job[] = [];
   /** The queue wants sorting (by chunk) before the next read. */
   private queueDirty = false;
@@ -221,6 +306,8 @@ export class Multiscale {
   private planNo = 0;
   private read = 0;
   private told = 0;
+  /** A `tell` held back by its 500 ms limit, sent when the limit ends (so the last change is never lost). */
+  private tellLater: ReturnType<typeof setTimeout> | undefined;
   private tableCache: { key: string; table: MsTable } | undefined;
 
   private readonly redraws = new Set<() => void>();
@@ -232,6 +319,8 @@ export class Multiscale {
   downloadBudget = DOWNLOAD_BUDGET;
   /** The pool's layers (POOL_X × POOL_Y slots each). */
   poolLayers = POOL_Z;
+  /** The most layers this GPU has made (lowered by `poolRefused`), else MAX_POOL_LAYERS. */
+  layerLimit = MAX_POOL_LAYERS;
   /** Chunks read lately (likely still in the shared chunk cache), with their bytes, the oldest first. */
   private readonly recent = new Map<number, number>();
   private recentBytes = 0;
@@ -243,37 +332,102 @@ export class Multiscale {
     this.slotCount = poolSlots;
     this.slotData = new Array(poolSlots);
     this.slotStamp = new Uint32Array(poolSlots);
-    this.free = Array.from({ length: poolSlots }, (_, i) => poolSlots - 1 - i);
+    this.slotKey = new Array(poolSlots);
+    this.pinCount = new Uint16Array(poolSlots);
   }
 
-  /** The pool's slots now. */
+  /** The pool's slots at most (Max GPU usage). */
   get poolSlots(): number {
     return this.slotCount;
   }
 
   /**
-   * The pool's size, in layers of POOL_X × POOL_Y slots (1 … MAX_POOL_LAYERS). A change lets every brick go: the
-   * regions are drawn at the base and chosen again (the renderers make their pools again at the new size).
+   * The layers the renderers make (0 … `poolLayers`): those the slots handed out reach, or what the last plans chose
+   * when more (so a pool grows once for a plan, not a layer at a time).
+   */
+  get layersWanted(): number {
+    let planned = 0;
+    for (const image of this.images.values()) planned += image.planned?.bricks ?? 0;
+    const slots = Math.max(this.nextSlot, Math.min(this.slotCount, planned));
+    return Math.min(this.poolLayers, Math.ceil(slots / LAYER_SLOTS));
+  }
+
+  /**
+   * The most layers of POOL_X × POOL_Y slots the pool may have (1 … `layerLimit`). Larger, or smaller but above
+   * every slot handed out: the bricks kept. Else every brick is let go (the regions drawn at the base, chosen again).
    */
   setPoolLayers(layers: number): void {
-    const n = Math.max(1, Math.min(MAX_POOL_LAYERS, Math.round(layers)));
+    const n = Math.max(1, Math.min(this.layerLimit, Math.round(layers)));
     if (n === this.poolLayers) return;
     this.poolLayers = n;
-    this.slotCount = POOL_X * POOL_Y * n;
-    for (const image of this.images.values()) {
-      image.active.fill(0);
-      image.activeKeys.clear();
-      image.want.clear();
-      image.planEye = undefined;
-      image.plannedMap = undefined;
+    const count = LAYER_SLOTS * n;
+    if (this.nextSlot > count) {
+      this.slotCount = count;
+      this.forget();
+      return;
     }
-    this.queue = [];
-    this.bricks.clear();
-    this.pins.clear();
-    this.slotData = new Array(this.slotCount);
-    this.slotStamp = new Uint32Array(this.slotCount);
-    this.free = Array.from({ length: this.slotCount }, (_, i) => this.slotCount - 1 - i);
+    this.slotCount = count;
+    this.slotData.length = count;
+    this.slotKey.length = count;
+    const stamps = new Uint32Array(count);
+    stamps.set(this.slotStamp.subarray(0, Math.min(count, this.slotStamp.length)));
+    this.slotStamp = stamps;
+    const pinned = new Uint16Array(count);
+    pinned.set(this.pinCount.subarray(0, Math.min(count, this.pinCount.length)));
+    this.pinCount = pinned;
     this.changed();
+  }
+
+  /**
+   * A renderer could not make the pool at `layersWanted` layers (out of GPU memory, or past its limits); `had`: the
+   * layers it made before. At most those from now on (half as many as asked when it had none, or as many); at one
+   * layer, there is nothing smaller to try.
+   */
+  poolRefused(had = 0): void {
+    const asked = Math.max(1, this.layersWanted);
+    const limit = had > 0 && had < asked ? had : Math.floor(asked / 2);
+    if (limit < 1) return;
+    const before = this.poolLayers;
+    this.layerLimit = Math.min(this.layerLimit, limit);
+    this.setPoolLayers(this.layerLimit);
+    // The reads shrink with the pool (they are budgeted for each byte it may hold).
+    if (this.poolLayers < before) this.downloadBudget *= this.poolLayers / before;
+  }
+
+  /**
+   * A renderer's pool made (empty, so it takes every slot written: `written(0)`). Bricks whose bytes another pool
+   * alone has are let go, all of them, and read again.
+   */
+  openPool(owner: object): void {
+    if (this.pools.has(owner)) return;
+    this.pools.set(owner, 0);
+    for (const h of this.bricks.values()) {
+      if (this.slotData[h.slot] !== undefined) continue;
+      this.forget();
+      return;
+    }
+  }
+
+  /** A renderer's pool has the slots written up to `stamp`: the bytes every pool has are let go here. */
+  taken(owner: object, stamp: number): void {
+    if (!this.pools.has(owner)) return;
+    this.pools.set(owner, stamp);
+    this.dropTaken();
+  }
+
+  /** A renderer's pool let go (Multiscale off, or the other renderer drawing): bricks no pool has are read again. */
+  closePool(owner: object): void {
+    if (!this.pools.delete(owner)) return;
+    this.pin(owner, undefined);
+    if (this.pools.size > 0) {
+      this.dropTaken();
+      return;
+    }
+    for (const h of this.bricks.values()) {
+      if (this.slotData[h.slot] !== undefined) continue;
+      this.forget();
+      return;
+    }
   }
 
   /** Calls `f` as bricks come and regions switch (now and then); returns what stops it. */
@@ -337,6 +491,7 @@ export class Multiscale {
   detach(url: string): void {
     const image = this.images.get(url);
     if (image === undefined) return;
+    this.clearWants(image);
     for (const keys of image.activeKeys.values()) this.release(keys);
     this.images.delete(url);
     image.client?.dispose();
@@ -380,29 +535,39 @@ export class Multiscale {
     if ([...this.images.values()].some((i) => i.mapping !== undefined || (i.chunks === undefined && i.replan !== undefined))) return true;
     const waiting = [...this.images.values()].some((i) => i.want.size > 0);
     if (!waiting) return false;
-    if (this.queue.length > 0 || this.reading.size > 0) return true;
+    if (this.queue.length > 0 || this.reading.size > 0 || this.retrying > 0) return true;
     // Nothing more coming (the pool full): what could not be held stays where it is.
-    for (const i of this.images.values()) i.want.clear();
+    for (const i of this.images.values()) this.clearWants(i);
     return false;
   }
 
   /** What the bricks are doing, in a few words ("" when nothing). */
   get text(): string {
     if ([...this.images.values()].some((i) => i.mapping !== undefined)) return "Multiscale: casting rays to find what the camera sees";
-    if (this.queue.length === 0 && this.reading.size === 0) return "";
+    const toGo = this.queue.length + this.reading.size + this.retrying;
+    if (toGo === 0) return "";
     const planned = [...this.images.values()].reduce((a, i) => a + (i.planned?.bytes ?? 0), 0);
     const mb = (b: number) => `${Math.round(b / 1e6).toLocaleString()} MB`;
-    return `Multiscale: reading finer levels, ${this.read} bricks read, ${this.queue.length + this.reading.size} to go (${mb(this.readBytes)}${planned > 0 ? ` of about ${mb(planned)}` : ""})`;
+    const again = this.retrying > 0 ? `, ${this.retrying} to try again` : "";
+    return `Multiscale: reading finer levels, ${this.read} bricks read, ${toGo} to go${again} (${mb(this.readBytes)}${planned > 0 ? ` of about ${mb(planned)}` : ""})`;
   }
 
-  /** The slots written since `since` (a stamp this gave), and the stamp now. */
+  /**
+   * The slots written since `since` (a stamp this gave), and the stamp now. Their bytes are here: a renderer's pool
+   * takes them before they are let go (`taken`).
+   */
   written(since: number): { slots: number[]; stamp: number } {
     const slots: number[] = [];
-    if (since < this.stamp) for (let s = 0; s < this.slotCount; ++s) if (this.slotStamp[s] > since && this.slotData[s] !== undefined) slots.push(s);
+    for (let i = this.unsent.length - 1; i >= this.unsentAt; --i) {
+      const [slot, stamp] = this.unsent[i];
+      if (stamp <= since) break;
+      if (this.slotStamp[slot] === stamp && this.slotData[slot] !== undefined) slots.push(slot);
+    }
+    slots.reverse();
     return { slots, stamp: this.stamp };
   }
 
-  /** A slot's brick: SLOT³ bytes, x fastest. */
+  /** A slot's brick: SLOT³ bytes, x fastest (undefined once every renderer's pool has it). */
   slotBytes(slot: number): Uint8Array | undefined {
     return this.slotData[slot];
   }
@@ -571,7 +736,7 @@ export class Multiscale {
     this.read = 0;
     this.readBytes = 0;
     this.plannedAt = performance.now();
-    image.want.clear();
+    this.clearWants(image);
     const order: { r: number; px: number }[] = [];
     let changed = false;
     const refresh = new Set<number>();
@@ -706,8 +871,11 @@ export class Multiscale {
    * what it draws between taking tables never changes under it.
    */
   pin(owner: object, slots: Set<number> | undefined): void {
+    const had = this.pins.get(owner);
+    if (slots !== undefined) for (const s of slots) if (s < this.slotCount) ++this.pinCount[s];
     if (slots === undefined) this.pins.delete(owner);
     else this.pins.set(owner, slots);
+    if (had !== undefined) for (const s of had) if (s < this.slotCount && this.pinCount[s] > 0 && --this.pinCount[s] === 0) this.offerSlot(s);
   }
 
   // -------------------------------------------------------------- inside
@@ -788,17 +956,148 @@ export class Multiscale {
     }
   }
 
+  /**
+   * The listeners told of a change: at most every 500 ms (unless `now`), a change held back told when that ends, so
+   * the last one (the last brick read) always is.
+   */
   private tell(now = false): void {
     const t = performance.now();
-    if (!now && t - this.told < 500) return;
+    if (!now && t - this.told < 500) {
+      this.tellLater ??= setTimeout(() => {
+        this.tellLater = undefined;
+        this.tell(true);
+      }, 500 - (t - this.told));
+      return;
+    }
+    clearTimeout(this.tellLater);
+    this.tellLater = undefined;
     this.told = t;
     for (const f of this.listeners) f();
   }
 
-  private release(keys: string[]): void {
+  /**
+   * Bricks no longer drawn by a region; `passed`: a level it has passed through on the way to a finer one (as if an
+   * earlier plan wanted them, so they are reused before the pool grows: the budget counts each region's final level).
+   */
+  private release(keys: string[], passed = false): void {
     for (const k of keys) {
       const h = this.bricks.get(k);
-      if (h) h.refs = Math.max(0, h.refs - 1);
+      if (h === undefined) continue;
+      h.refs = Math.max(0, h.refs - 1);
+      if (passed) h.last = Math.min(h.last, this.planNo - 1);
+      if (h.refs === 0) this.offer(k);
+    }
+  }
+
+  /** What region `r` waits for (undefined: nothing), the bricks' waits counted. */
+  private setWant(image: Image, r: number, w: { level: number; keys: string[] } | undefined): void {
+    const had = image.want.get(r);
+    if (w !== undefined) {
+      for (const k of w.keys) if (k !== "") this.waits.set(k, (this.waits.get(k) ?? 0) + 1);
+      image.want.set(r, w);
+    } else image.want.delete(r);
+    if (had === undefined) return;
+    for (const k of had.keys) {
+      if (k === "") continue;
+      const n = (this.waits.get(k) ?? 1) - 1;
+      if (n > 0) this.waits.set(k, n);
+      else {
+        this.waits.delete(k);
+        this.offer(k);
+      }
+    }
+  }
+
+  private clearWants(image: Image): void {
+    for (const r of [...image.want.keys()]) this.setWant(image, r, undefined);
+  }
+
+  /** Whether a brick's slot may be reused: no region draws it or waits for it, and no renderer draws with it. */
+  private reusable(key: string, h: Held): boolean {
+    return h.refs === 0 && !this.waits.has(key) && this.pinCount[h.slot] === 0;
+  }
+
+  /** A brick whose slot may now be reused, put with the others. */
+  private offer(key: string): void {
+    const h = this.bricks.get(key);
+    if (h === undefined || !this.reusable(key, h)) return;
+    // (Checked when taken, so a brick offered twice is harmless; past a few times the bricks, made again.)
+    if (this.spare.size > 2 * this.bricks.size + 1024) {
+      this.spare.clear();
+      for (const [k, b] of this.bricks) if (this.reusable(k, b)) this.spare.push({ key: k, held: b, last: b.last });
+      return;
+    }
+    this.spare.push({ key, held: h, last: h.last });
+  }
+
+  private offerSlot(slot: number): void {
+    const key = this.slotKey[slot];
+    if (key !== undefined && this.bricks.get(key)?.slot === slot) this.offer(key);
+  }
+
+  /** The least recently wanted brick's slot that may be reused (`older`: only one an earlier plan wanted), let go. */
+  private reuse(older: boolean): number | undefined {
+    for (let e = this.spare.peek(); e !== undefined; e = this.spare.peek()) {
+      const h = this.bricks.get(e.key);
+      if (h !== e.held || !this.reusable(e.key, h)) {
+        this.spare.pop();
+        continue;
+      }
+      if (e.last !== h.last) {
+        // Wanted since it was put here: in its place again.
+        this.spare.pop();
+        this.spare.push({ key: e.key, held: h, last: h.last });
+        continue;
+      }
+      if (older && h.last >= this.planNo) return undefined;
+      this.spare.pop();
+      this.bricks.delete(e.key);
+      this.slotKey[h.slot] = undefined;
+      this.slotData[h.slot] = undefined;
+      return h.slot;
+    }
+    return undefined;
+  }
+
+  /**
+   * Every brick let go (their bytes went with a renderer's pool, or the pool shrank under them): the regions drawn at
+   * the base, chosen and read again. (Reads under way still come, and are kept.)
+   */
+  private forget(): void {
+    for (const image of this.images.values()) {
+      image.active.fill(0);
+      image.activeKeys.clear();
+      image.want.clear();
+      image.planEye = undefined;
+      image.plannedMap = undefined;
+    }
+    this.queue = [];
+    this.bricks.clear();
+    this.waits.clear();
+    this.spare.clear();
+    this.pins.clear();
+    this.slotData = new Array(this.slotCount);
+    this.slotStamp = new Uint32Array(this.slotCount);
+    this.slotKey = new Array(this.slotCount);
+    this.pinCount = new Uint16Array(this.slotCount);
+    this.nextSlot = 0;
+    this.unsent = [];
+    this.unsentAt = 0;
+    ++this.epoch;
+    this.changed();
+  }
+
+  /** The bytes of slots every renderer's pool has taken, let go. */
+  private dropTaken(): void {
+    if (this.pools.size === 0) return;
+    const upTo = Math.min(...this.pools.values());
+    while (this.unsentAt < this.unsent.length && this.unsent[this.unsentAt][1] <= upTo) {
+      const [slot, stamp] = this.unsent[this.unsentAt++];
+      if (this.slotStamp[slot] === stamp) this.slotData[slot] = undefined;
+    }
+    if (this.unsentAt > 1024 && this.unsentAt * 2 > this.unsent.length) {
+      this.unsent = this.unsent.slice(this.unsentAt);
+      this.unsentAt = 0;
     }
   }
 
@@ -840,11 +1139,11 @@ export class Multiscale {
       const held = this.bricks.get(key);
       if (held !== undefined) held.last = plan;
       else if (!this.reading.has(key)) {
-        this.queue.push({ image, key, level: lv, lvl: level, brick, plan, rank, chunk: this.brickChunks(image, level, brick)[0] });
+        this.queue.push({ image, key, level: lv, lvl: level, brick, plan, rank, chunk: this.brickChunks(image, level, brick)[0], tries: 0 });
         this.queueDirty = true;
       }
     }
-    image.want.set(r, { level, keys });
+    this.setWant(image, r, { level, keys });
     this.activate(image);
   }
 
@@ -853,32 +1152,26 @@ export class Multiscale {
     let any = false;
     for (const [r, w] of image.want) {
       if (!w.keys.every((k) => k === "" || this.bricks.has(k))) continue;
-      this.release(image.activeKeys.get(r) ?? []);
       for (const k of w.keys) if (k !== "") this.bricks.get(k)!.refs++;
+      this.release(image.activeKeys.get(r) ?? [], true);
       image.activeKeys.set(r, w.keys);
       image.active[r] = w.level;
-      image.want.delete(r);
+      this.setWant(image, r, undefined);
       any = true;
       if (image.chosen[r] > image.active[r]) this.request(image, r, this.planNo);
     }
     if (any) this.changed();
   }
 
-  /** A free slot, or one whose brick no region draws or waits for (the least recently wanted). */
+  /**
+   * A slot for a new brick: one whose brick only an earlier plan wanted (the least recently wanted), else one never
+   * handed out (the pool growing), else any that may be reused (`reusable`).
+   */
   private slot(): number | undefined {
-    const free = this.free.pop();
-    if (free !== undefined) return free;
-    let oldest: [string, Held] | undefined;
-    // Not drawn, not waited for by a region (its level's bricks not all here yet), not pinned by a renderer. (A level a
-    // region has passed through on the way to a finer one is let go so: the budget counts each region's final level.)
-    const pinned = new Set<number>();
-    for (const p of this.pins.values()) for (const slot of p) pinned.add(slot);
-    const waited = new Set<string>();
-    for (const image of this.images.values()) for (const w of image.want.values()) for (const k of w.keys) waited.add(k);
-    for (const e of this.bricks) if (e[1].refs === 0 && (oldest === undefined || e[1].last < oldest[1].last) && !pinned.has(e[1].slot) && !waited.has(e[0])) oldest = e;
-    if (oldest === undefined) return undefined;
-    this.bricks.delete(oldest[0]);
-    return oldest[1].slot;
+    const older = this.reuse(true);
+    if (older !== undefined) return older;
+    if (this.nextSlot < this.slotCount) return this.nextSlot++;
+    return this.reuse(false);
   }
 
   /**
@@ -909,41 +1202,66 @@ export class Multiscale {
       const size = job.level.size;
       const lo = job.brick.map((b) => Math.max(0, b * BRICK_SIDE - APRON)) as V3;
       const hi = job.brick.map((b, k) => Math.min(size[k], b * BRICK_SIDE - APRON + SLOT)) as V3;
+      // Given up after READ_TIMEOUT_MS (a download that stalled), and tried again.
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), READ_TIMEOUT_MS);
       void image.opened
-        .then(() => client.volume(job.level.index, undefined, undefined, { lo, hi }))
+        .then(() => client.volume(job.level.index, undefined, stop.signal, { lo, hi }))
         .then(({ data, size: got }) => {
           if (this.images.get(image.url) !== image) return;
-          // SLOT³, edge voxels repeated where the brick's apron passes the level's edge.
-          const out = new Uint8Array(SLOT * SLOT * SLOT);
-          const start = job.brick.map((b) => b * BRICK_SIDE - APRON);
-          let min = 255;
-          let max = 0;
-          for (let z = 0; z < SLOT; ++z) {
-            const sz = Math.min(got[2] - 1, Math.max(0, start[2] + z - lo[2]));
-            for (let y = 0; y < SLOT; ++y) {
-              const sy = Math.min(got[1] - 1, Math.max(0, start[1] + y - lo[1]));
-              const row = (sz * got[1] + sy) * got[0];
-              const to = (z * SLOT + y) * SLOT;
-              for (let x = 0; x < SLOT; ++x) {
-                const v = data[row + Math.min(got[0] - 1, Math.max(0, start[0] + x - lo[0]))];
-                out[to + x] = v;
-                if (v < min) min = v;
-                if (v > max) max = v;
+          // SLOT³: the box read as it came where it is all inside the level, else edge voxels repeated where the
+          // brick's apron passes the level's edge.
+          const whole = got[0] === SLOT && got[1] === SLOT && got[2] === SLOT && data.length === SLOT ** 3;
+          const out = whole ? data : new Uint8Array(SLOT * SLOT * SLOT);
+          if (!whole) {
+            const start = job.brick.map((b) => b * BRICK_SIDE - APRON);
+            for (let z = 0; z < SLOT; ++z) {
+              const sz = Math.min(got[2] - 1, Math.max(0, start[2] + z - lo[2]));
+              for (let y = 0; y < SLOT; ++y) {
+                const sy = Math.min(got[1] - 1, Math.max(0, start[1] + y - lo[1]));
+                const row = (sz * got[1] + sy) * got[0];
+                const to = (z * SLOT + y) * SLOT;
+                for (let x = 0; x < SLOT; ++x) out[to + x] = data[row + Math.min(got[0] - 1, Math.max(0, start[0] + x - lo[0]))];
               }
             }
+          }
+          let min = 255;
+          let max = 0;
+          for (let i = 0; i < out.length; ++i) {
+            const v = out[i];
+            if (v < min) min = v;
+            if (v > max) max = v;
           }
           if (this.bricks.has(job.key)) return;
           const slot = this.slot();
           if (slot === undefined) return;
+          const stamp = ++this.stamp;
           this.slotData[slot] = out;
-          this.slotStamp[slot] = ++this.stamp;
+          this.slotStamp[slot] = stamp;
+          this.slotKey[slot] = job.key;
+          this.unsent.push([slot, stamp]);
           this.bricks.set(job.key, { slot, refs: 0, last: job.plan, lo: min / 255, hi: max / 255 });
+          // (No longer waited for: a plan since wants others.)
+          this.offer(job.key);
           this.activate(image);
         })
         .catch(() => {
-          // Not read (the image let go, a network error): the region stays where it is.
+          // Not read (a network error, or it stalled): tried again a little later while a region still waits for it;
+          // past RETRIES, the region stays where it is. (The image let go: nothing.)
+          if (this.images.get(image.url) !== image || job.tries >= RETRIES) return;
+          ++this.retrying;
+          setTimeout(() => {
+            --this.retrying;
+            if (this.images.get(image.url) === image && this.waits.has(job.key) && !this.bricks.has(job.key)) {
+              this.queue.push({ ...job, tries: job.tries + 1 });
+              this.queueDirty = true;
+            }
+            this.pump();
+            this.tell(true);
+          }, RETRY_MS * 4 ** job.tries);
         })
         .finally(() => {
+          clearTimeout(timer);
           this.reading.delete(job.key);
           this.pump();
           for (const f of this.redraws) f();

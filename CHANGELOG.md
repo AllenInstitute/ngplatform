@@ -48,9 +48,30 @@ The production polish: the work of an audit of every panel and plugin
 - Bricks are read a store chunk at a time, so each chunk is downloaded
   once, and a view reads within a budget of the store's bytes (chunks read
   lately count nothing).
-- **Effort** sets how much a view may hold and read: Draft, Normal, High
-  or Max (97 MB to 580 MB of bricks on the GPU, 256 MB to 16 GB read). The
-  panel says what the view needs at full detail and what is being read.
+- **Max GPU usage (GB)** sets how much a view may hold and read: the
+  bricks' GPU memory, decimals allowed from 0.1 to 5.7 GB (whole layers of
+  94 MB within it), and ten times that read from the store. It is a
+  ceiling: the pool grows a layer at a time as views need it, and bricks
+  of earlier views are let go first when it is full. A GPU that cannot
+  grow the pool keeps the size it has (half the size asked for when it
+  has none), in both renderers. The panel says what the view needs at
+  full detail, what is being read, and how much of the pool this view
+  made. (It replaces the Effort list of 8 December; an Effort chosen
+  before carries over as its pool's size.)
+- Multiscale uses less memory: bricks have a 1-voxel border (34³, was
+  36³: 19 % less a brick); a brick's bytes are let go in the tab once
+  every renderer's pool has them (switching renderer reads them again);
+  the image chunk worker sends a tool only the part of a chunk it asked
+  for, handed over rather than copied; and the path tracer's buffers take
+  40 bytes a pixel (were 64). Free slots are found from a heap instead of
+  a scan of the whole pool, and the WebGL renderer no longer asks the GPU
+  for state while drawing (each query waited for the GPU).
+- An image download that gets no data for 30 seconds fails rather than
+  waiting for ever; a brick whose read fails or stalls is tried again
+  twice.
+- Multiscale's status line no longer stays on "1 to go" after the last
+  brick is read (the last update could be dropped when it came within
+  half a second of the one before).
 - **Complete, then render once** reads every brick the view needs, each
   part straight at its level, before the light and the path tracer start,
   then path-traces once to the end with no restarts.

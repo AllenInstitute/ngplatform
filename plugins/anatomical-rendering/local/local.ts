@@ -613,6 +613,16 @@ export async function brickBounds(data: Uint8Array, size: readonly number[], bri
   return b;
 }
 
+/** The pool's texture: sampled, written brick by brick, and copied from into a larger one as it grows. */
+function poolUsage(): number {
+  return GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
+}
+
+/** A pool of one voxel, bound until bricks come. */
+function placeholderPool(device: GPUDevice): GPUTexture {
+  return device.createTexture({ size: [1, 1, 1], dimension: "3d", format: "r8unorm", usage: poolUsage() });
+}
+
 export class LocalRenderer {
   onFrame: ((f: LocalFrame) => void) | undefined;
   status = "";
@@ -663,9 +673,15 @@ export class LocalRenderer {
   /** Base bounds (each brick's), as read; the pool, the table's buffer, and what of them is on the GPU. */
   private baseBounds: Float32Array | undefined;
   private pool: GPUTexture | undefined;
+  /** The pool's layers (0: a placeholder). */
+  private poolLayers = 0;
+  /** A pool of a new size, being made: its layers, and the texture once the GPU has made it without an error. */
+  private poolMaking: { layers: number; made?: GPUTexture } | undefined;
   private msBuf: GPUBuffer | undefined;
   private poolStamp = 0;
   private msTableVersion = -1;
+  /** The bricks' epoch the table was taken in (every brick let go since: taken again at once). */
+  private msEpoch = -1;
   private msShownAt = 0;
   private msUnlisten: (() => void) | undefined;
 
@@ -715,7 +731,9 @@ export class LocalRenderer {
     this.bounds = device.createBuffer({ size: b.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.bounds, 0, b);
     this.baseBounds = b;
-    this.pool = device.createTexture({ size: [1, 1, 1], dimension: "3d", format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+    this.pool = placeholderPool(device);
+    this.poolLayers = 0;
+    multiscale.closePool(this);
     this.msBuf = device.createBuffer({ size: MS_HEAD * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.poolStamp = 0;
     this.msTableVersion = -1;
@@ -844,6 +862,11 @@ export class LocalRenderer {
   setMultiscale(on: boolean): void {
     if (on === this.multiscale) return;
     this.multiscale = on;
+    // Off: its pool let go at once (bricks no other pool has are read again when wanted), its texture at the next pass.
+    if (!on) {
+      multiscale.closePool(this);
+      this.poolStamp = 0;
+    }
     this.version++;
     if (this.view !== undefined && !this.running && this.ready) void this.loop();
   }
@@ -859,6 +882,15 @@ export class LocalRenderer {
         device.queue.writeBuffer(this.msBuf!, 0, new Uint32Array(4));
         device.queue.writeBuffer(this.bounds!, 0, this.baseBounds!);
         this.version++;
+      }
+      // Its memory given back, a placeholder bound in its place.
+      multiscale.closePool(this);
+      this.poolStamp = 0;
+      if (this.poolLayers > 0) {
+        this.pool!.destroy();
+        this.pool = placeholderPool(device);
+        this.poolLayers = 0;
+        this.resize(W, H, true);
       }
       return;
     }
@@ -904,26 +936,70 @@ export class LocalRenderer {
     const clips = (v.clips ?? []).slice(0, 6);
     const input: MapInput = { data: level.data, size: this.size, table: tf, density: preset.density * (v.unit_mm ?? 1), worldFromVox: cm(wfv), cropLo, cropHi, clips: clips.flat(), nclip: clips.length };
     multiscale.plan(this.url, { invViewProjection: cm(inv), viewProjection: cm(vp), height: H, width: W, worldFromVox: cm(wfv), cropLo, cropHi, key }, Math.floor(0.9 * multiscale.poolSlots), clear, input);
-    // The bricks come since.
-    let { slots, stamp } = multiscale.written(this.poolStamp);
-    // (Made at full size once bricks come, and again when Effort changes its layers.)
-    if (slots.length > 0 && (this.pool!.width === 1 || this.pool!.depthOrArrayLayers !== multiscale.poolLayers * SLOT)) {
-      this.pool!.destroy();
-      this.pool = device.createTexture({ size: [POOL_X * SLOT, POOL_Y * SLOT, multiscale.poolLayers * SLOT], dimension: "3d", format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-      this.resize(W, H, true);
-      ({ slots, stamp } = multiscale.written(0));
+    // (Once: it takes every slot written; bricks only another pool had are read again.)
+    multiscale.openPool(this);
+    // The layers in use: grown to those wanted, or made smaller when Max GPU usage is lowered under it. Made aside and
+    // taken only once the GPU says it made them, what the pool held then copied in (on the GPU): until then the pool
+    // and table drawn stay as they were, and bricks in the new layers wait. Out of memory, or past this device's
+    // limits: no more than it has (`poolRefused`), or half as many when it has none.
+    const making = this.poolMaking;
+    if (making?.made !== undefined) {
+      this.poolMaking = undefined;
+      if (making.layers > multiscale.poolLayers) making.made.destroy();
+      else {
+        const keep = Math.min(this.poolLayers, making.layers);
+        if (keep > 0) {
+          const copy = device.createCommandEncoder();
+          copy.copyTextureToTexture({ texture: this.pool! }, { texture: making.made }, [POOL_X * SLOT, POOL_Y * SLOT, keep * SLOT]);
+          device.queue.submit([copy.finish()]);
+        }
+        this.pool!.destroy();
+        this.pool = making.made;
+        this.poolLayers = making.layers;
+        this.resize(W, H, true);
+      }
     }
+    const wanted = multiscale.layersWanted;
+    if (this.poolMaking === undefined && (wanted > this.poolLayers || this.poolLayers > multiscale.poolLayers)) {
+      if (wanted === 0) {
+        this.pool!.destroy();
+        this.pool = placeholderPool(device);
+        this.poolLayers = 0;
+        this.resize(W, H, true);
+      } else {
+        const ask = { layers: wanted } as { layers: number; made?: GPUTexture };
+        this.poolMaking = ask;
+        device.pushErrorScope("validation");
+        device.pushErrorScope("out-of-memory");
+        const texture = device.createTexture({ size: [POOL_X * SLOT, POOL_Y * SLOT, wanted * SLOT], dimension: "3d", format: "r8unorm", usage: poolUsage() });
+        void Promise.all([device.popErrorScope(), device.popErrorScope()]).then((errors: unknown[]) => {
+          const refused = errors.some((e) => e);
+          if (refused || this.disposed || this.poolMaking !== ask) {
+            texture.destroy();
+            if (this.poolMaking === ask) this.poolMaking = undefined;
+            if (refused && !this.disposed) multiscale.poolRefused(this.poolLayers);
+            return;
+          }
+          ask.made = texture;
+        });
+      }
+    }
+    // Bricks in layers it does not have yet: they wait for it.
+    if (wanted > this.poolLayers) return;
+    const { slots, stamp } = multiscale.written(this.poolStamp);
     for (const slot of slots) {
       const at = slotAt(slot);
-      device.queue.writeTexture({ texture: this.pool, origin: [at[0] * SLOT, at[1] * SLOT, at[2] * SLOT] }, multiscale.slotBytes(slot)!, { bytesPerRow: SLOT, rowsPerImage: SLOT }, [SLOT, SLOT, SLOT]);
+      device.queue.writeTexture({ texture: this.pool!, origin: [at[0] * SLOT, at[1] * SLOT, at[2] * SLOT] }, multiscale.slotBytes(slot)!, { bytesPerRow: SLOT, rowsPerImage: SLOT }, [SLOT, SLOT, SLOT]);
     }
     this.poolStamp = stamp;
+    // On the GPU now: their bytes let go there.
+    multiscale.taken(this, stamp);
     // The table, and the majorants where regions are drawn finer (their bricks' values), taken when the picture starts
     // again: anyway (a new view), once nothing more is coming, or at the fold's time. Between, it draws with the table
     // it took (its slots pinned), so a picture's samples are all of one choice.
     const now = performance.now();
     // (Complete: each change taken while bricks come, the picture a short preview until all are here.)
-    if (multiscale.version !== this.msTableVersion && (this.applied !== this.version || this.msTableVersion === -1 || !multiscale.busy() || multiscale.complete || (now - this.msShownAt > MS_FOLD_MS && this.samples >= MS_FOLD_SAMPLES))) {
+    if (multiscale.version !== this.msTableVersion && (this.applied !== this.version || this.msTableVersion === -1 || this.msEpoch !== multiscale.epoch || !multiscale.busy() || multiscale.complete || (now - this.msShownAt > MS_FOLD_MS && this.samples >= MS_FOLD_SAMPLES))) {
       this.msTable(W, H);
       this.msShownAt = now;
       this.version++;
@@ -933,6 +1009,7 @@ export class LocalRenderer {
   private msTable(W: number, H: number): void {
     const device = this.device!;
     this.msTableVersion = multiscale.version;
+    this.msEpoch = multiscale.epoch;
     const t = multiscale.table([this.url]);
     multiscale.pin(this, t.slots);
     const head = new Uint32Array(4 * MS_HEAD);
@@ -1133,8 +1210,10 @@ export class LocalRenderer {
     this.disposed = true;
     this.msUnlisten?.();
     multiscale.pin(this, undefined);
+    multiscale.closePool(this);
     if (this.url) multiscale.detach(this.url);
     this.pool?.destroy();
+    this.poolMaking?.made?.destroy();
     this.client?.dispose();
     this.tex?.destroy();
     this.gdata?.destroy();

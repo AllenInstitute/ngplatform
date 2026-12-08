@@ -9,7 +9,7 @@
 import zlib from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apply, parseOmeLevels } from "../ome.js";
-import { concurrencyFor, fillOf, MAX_CONCURRENT, VolumeReader } from "../volume_reader.js";
+import { concurrencyFor, fillOf, MAX_CONCURRENT, STALL_MS, storeRead, VolumeReader } from "../volume_reader.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -354,6 +354,48 @@ describe("range reads", () => {
     const whole = asked.filter((r) => r.range === undefined);
     expect(whole.map((r) => r.key)).toContain("0/zarr.json");
     expect(whole.every((r) => r.cache === undefined)).toBe(true);
+  });
+});
+
+describe("a stalled download", () => {
+  it("fails after STALL_MS without a byte, before the answer or in its body, and comes whole while bytes come", async () => {
+    vi.useFakeTimers();
+    try {
+      let mode = "";
+      vi.stubGlobal("fetch", (_url: string | URL, init?: RequestInit) => {
+        if (mode === "no answer")
+          return new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))));
+        // A body that sends 2 bytes every STALL_MS / 2 then (when `mode` is "stalls") stops.
+        let sent = 0;
+        const body = new ReadableStream<Uint8Array>({
+          pull: (c) =>
+            new Promise<void>((resolve) => {
+              if (mode === "stalls" && sent >= 4) return;
+              setTimeout(() => {
+                if (sent >= 8) c.close();
+                else c.enqueue(new Uint8Array([sent++, sent++]));
+                resolve();
+              }, STALL_MS / 2);
+            }),
+        });
+        return Promise.resolve(new Response(body));
+      });
+      const read = storeRead("http://slow.test/");
+      const run = async (m: string) => {
+        mode = m;
+        const out = read("k", {}).then(
+          (v) => ({ v }),
+          (e: Error) => ({ e }),
+        );
+        await vi.advanceTimersByTimeAsync(10 * STALL_MS);
+        return out;
+      };
+      expect(((await run("no answer")) as { e: Error }).e.message).toMatch(/no data for 30 s/);
+      expect(((await run("stalls")) as { e: Error }).e.message).toMatch(/no data for 30 s/);
+      expect(Array.from(((await run("slow")) as { v: Uint8Array }).v)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

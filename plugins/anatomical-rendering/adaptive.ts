@@ -5,8 +5,8 @@
  *
  * - The **base** is the level read whole, as before: always there, so nothing is ever a hole.
  * - A **region** is REGION³ voxels of the base. Each is drawn at one level: the base, or a finer one whose bricks
- *   (BRICK_SIDE³ voxels of that level, with an APRON of its neighbours' voxels round them, so sampling and the
- *   gradient never reach outside a brick) are all held.
+ *   (BRICK_SIDE³ voxels of that level, with an APRON of its neighbours' voxels round them, so trilinear sampling
+ *   never reaches outside a brick; each of the gradient's samples finds its own brick) are all held.
  * - Levels are chosen where the camera rests: a region's error at a level is its voxel over the size of a pixel
  *   there; the regions in view with the largest error are refined a level at a time while the bricks allow.
  */
@@ -14,7 +14,7 @@
 /** Base voxels a region's side: 8 (one brick of the occupancy; at a level 16 times finer, 4 bricks a side). */
 export const REGION = 8;
 export const BRICK_SIDE = 32;
-export const APRON = 2;
+export const APRON = 1;
 export const SLOT = BRICK_SIDE + 2 * APRON;
 /** Finer levels an image may draw (besides its base). */
 export const MAX_LEVELS = 7;

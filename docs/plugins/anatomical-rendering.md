@@ -272,19 +272,29 @@ takes images with one of each only.
     the surface, is cut away or is off screen stays coarse. The rays are
     cast again when the view, the crop or a cut changes. Off, each part is
     refined by its size on screen alone, inside and out.
-  - **Effort**: how much may be held and read for a view: **Draft**,
-    **Normal** (the default), **High** or **Max**. The list gives each
-    one's bricks held on the GPU and data read (256 MB, 1 GB, 4 GB and
-    16 GB; chunks read lately count nothing). More gives finer detail over
-    more of what is seen, and a longer wait.
+  - **Max GPU usage (GB)**: the most GPU memory the bricks may take,
+    decimals allowed, from 0.1 (the default) to 5.7. Bricks are held in
+    layers of 94 MB, at most the whole layers within it (0.25 allows
+    two). It is a ceiling, not a reservation: only the layers the view
+    needs are made, and when the pool is full, bricks of earlier views are
+    let go before the view's own. The level drawn for the whole image
+    (**Object**) is held besides. A view also reads at most ten times this
+    from the store (chunks read lately count nothing). More gives finer
+    detail over more of what is seen, and a longer wait. If the GPU cannot
+    make more layers, the pool stays at the size it has (half the size
+    asked for when it has none), and the line under it says so.
+  - Once a brick is on the GPU, this tab keeps no other copy of it.
+    Switching between the WebGL and WebGPU pictures reads the bricks again.
+    A brick whose download fails or stalls (no data for 30 seconds; two
+    minutes in all) is tried again twice, a little later each time.
   - **Complete, then render once** (off by default): every brick the view
-    needs (within Effort) is read before the light and the path tracer
+    needs (within Max GPU usage) is read before the light and the path tracer
     start, each part straight at its level; the preview shows them as
     they come. Then the picture is path-traced once to the end. Off, the
     picture starts after a few seconds and starts again every 15 seconds
     as finer bricks come.
   - A line under these says what the view needs at full detail, and what
-    is held and read within Effort.
+    is held and read within Max GPU usage.
   - **Composite**: opens the image as Multiscale sees this view, as an
     OME-Zarr layer that any viewer reads, served by this tab. Its levels
     run from the finest down to the level held. Each part is the store's

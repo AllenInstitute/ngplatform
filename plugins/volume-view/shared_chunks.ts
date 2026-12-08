@@ -112,10 +112,45 @@ function hash(text: string): string {
   return (h >>> 0).toString(16);
 }
 
+/**
+ * A box inside a chunk, per array dimension, from `lo` up to (not including) `hi`; `shape`: the chunk's, and
+ * `width`: the bytes of a value.
+ */
+export interface ChunkPart {
+  lo: number[];
+  hi: number[];
+  shape: number[];
+  width: number;
+}
+
+/** The `part` of a decoded chunk, in the array's order (the last dimension fastest), of shape `hi` − `lo`. */
+export function chunkPart(data: Uint8Array, part: ChunkPart): Uint8Array {
+  const { lo, hi, shape, width } = part;
+  const n = hi.map((h, d) => h - lo[d]);
+  const out = new Uint8Array(n.reduce((a, b) => a * b, 1) * width);
+  const run = n[n.length - 1] * width;
+  // Rows along the last dimension, in order.
+  const rows = n.slice(0, -1).reduce((a, b) => a * b, 1);
+  const at = new Array<number>(n.length - 1).fill(0);
+  for (let r = 0; r < rows; ++r) {
+    let src = 0;
+    for (let d = 0; d < shape.length; ++d) src = src * shape[d] + lo[d] + (d < at.length ? at[d] : 0);
+    out.set(data.subarray(src * width, src * width + run), r * run);
+    for (let d = at.length - 1; d >= 0; --d) {
+      if (++at[d] < n[d]) break;
+      at[d] = 0;
+    }
+  }
+  return out;
+}
+
 /** Where the readers of a worker get chunks from. */
 export interface ChunkSource {
-  /** A stored chunk of a level, decoded (`raw` reads it here when this worker reads its own). */
-  chunk(ref: LevelRef, index: number[], keep: boolean, raw: (index: number[]) => Promise<Uint8Array | undefined>): Promise<Uint8Array | undefined>;
+  /**
+   * A stored chunk of a level, decoded (`raw` reads it here when this worker reads its own); with `part`, only
+   * that box of it (the whole chunk is still kept).
+   */
+  chunk(ref: LevelRef, index: number[], keep: boolean, raw: (index: number[]) => Promise<Uint8Array | undefined>, part?: ChunkPart): Promise<Uint8Array | undefined>;
   /** Forgets a level's chunks: it is being opened again. */
   forget(ref: LevelRef): void;
 }
@@ -124,8 +159,9 @@ export interface ChunkSource {
 export class LocalChunks implements ChunkSource {
   constructor(readonly cache = new ChunkCache()) {}
 
-  chunk(ref: LevelRef, index: number[], keep: boolean, raw: (index: number[]) => Promise<Uint8Array | undefined>) {
-    return this.cache.get(levelKey(ref) + index.join("."), () => raw(index), keep);
+  async chunk(ref: LevelRef, index: number[], keep: boolean, raw: (index: number[]) => Promise<Uint8Array | undefined>, part?: ChunkPart) {
+    const data = await this.cache.get(levelKey(ref) + index.join("."), () => raw(index), keep);
+    return data === undefined || part === undefined ? data : chunkPart(data, part);
   }
 
   forget(ref: LevelRef): void {
@@ -152,11 +188,11 @@ export class RemoteChunks implements ChunkSource {
     };
   }
 
-  chunk(ref: LevelRef, index: number[], keep: boolean): Promise<Uint8Array | undefined> {
+  chunk(ref: LevelRef, index: number[], keep: boolean, _raw?: unknown, part?: ChunkPart): Promise<Uint8Array | undefined> {
     const id = this.next++;
     return new Promise((resolve, reject) => {
       this.waiting.set(id, { resolve, reject });
-      this.port.postMessage({ type: "chunk", id, ref, index, keep });
+      this.port.postMessage({ type: "chunk", id, ref, index, keep, part });
     });
   }
 
