@@ -523,14 +523,9 @@ class Session:
         self.detail_levels = [(i, lv) for i, lv in enumerate(ms.levels) if detail.voxel_size(lv.affine) < 0.95 * coarse]
         if not self.detail_levels:
             return
-        top = 255 if L.data.dtype == np.uint8 else 65535
-
         def quantize(a: np.ndarray) -> np.ndarray:
             # Onto the loaded level's scale (its texture reads 0..1 the same way).
-            if a.dtype == L.data.dtype:
-                return a
-            f = (a.astype(np.float32) - L.lo) / max(L.hi - L.lo, 1e-12)
-            return np.clip(f * top + 0.5, 0, top).astype(L.data.dtype)
+            return volumes.onto_scale(a, L.lo, L.hi, L.data.dtype)
 
         def arrived(req: dict, data: np.ndarray) -> None:
             with self.cond:

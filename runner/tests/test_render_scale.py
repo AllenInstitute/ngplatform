@@ -460,7 +460,8 @@ def test_zarr_v2_stores(tmp_path, monkeypatch):
                                "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [0.5, 0.25, 0.125]}]}]}]
     url = str(tmp_path / "v2.ome.zarr")
     L = volumes.load(url)
-    assert (L.data == data).all() and L.voxel_mm == (0.125, 0.25, 0.5)
+    # Narrow uint16 values are spread by a whole factor (volumes.spread_uint16): the same values in data units.
+    assert np.array_equal(L.lo + L.data * ((L.hi - L.lo) / 65535), data) and L.voxel_mm == (0.125, 0.25, 0.5)
     M = volumes.load(url, budget=32**3 // 8)
     N = volumes.load(url, budget=32**3 // 8)
     assert M.made and not M.from_cache and N.from_cache  # stamped by its .zarray

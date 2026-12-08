@@ -65,6 +65,14 @@ The production polish: the work of an audit of every panel and plugin
   surface beside the image (the level at each voxel, each region's depth),
   made from the level drawn and the look, crop and cuts.
 
+### The render computer and 16-bit scans with values close together
+
+- The render computer draws 16-bit scans whose values lie close together
+  (the LADAF-2021-17 brain at 7.72 µm: tissue and its medium a few tens of
+  values apart about 14 000) as tissue, not a block of medium. Their
+  values are spread by a whole factor (up to 16) before the transfer
+  function's table is applied, and finer detail is put on the same scale.
+
 ### Tools column, per-image anatomical rendering, a true view cube
 
 - Tools is a second column beside Layers (folds to its tabs, drags to

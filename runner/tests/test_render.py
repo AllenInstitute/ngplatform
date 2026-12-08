@@ -19,7 +19,7 @@ import pytest
 
 zarr = pytest.importorskip("zarr")
 
-from ngplatform_render import movie, presets, volumes  # noqa: E402
+from ngplatform_render import kernels, movie, presets, volumes  # noqa: E402
 from ngplatform_render.camera import bounds, framing_radius, orbit  # noqa: E402
 
 
@@ -422,6 +422,31 @@ def test_window_guess_puts_the_tissue_in_the_middle(tissue, medium, calcium):
     assert (lo + hi) / 2 == pytest.approx(tissue, rel=0.05)
 
 
+def test_narrow_uint16_scans_are_spread_so_the_transfer_table_resolves_their_window():
+    # LADAF-2021-17's brain: medium and tissue a few tens of values apart about 14 000, the jar padded with 0.
+    raw = _specimen(14410, 14380)
+    q, lo, hi = volumes.spread_uint16(raw)
+    k = round(65535 / (hi - lo))
+    assert k == volumes.SPREAD_MAX and q.dtype == np.uint16
+    # Every value of the scan exact (the padding the lowest), and a finer level's values onto the same scale.
+    assert np.array_equal(q[raw > 0].astype(np.int64), (raw[raw > 0].astype(np.int64) - int(lo)) * k)
+    assert q[raw == 0].max() == 0 and q.max() < 65535
+    assert np.array_equal(volumes.onto_scale(raw, lo, hi, np.uint16), q)
+    assert volumes.onto_scale(np.array([0, 65535], np.uint16), lo, hi, np.uint16).tolist() == [0, 65535]
+    # The window (data units) spans many entries of the table, not part of one.
+    w0, w1 = volumes.guess_window(q, lo, hi)
+    assert w0 > 14380 and w1 - w0 < 200
+    assert (w1 - w0) / (hi - lo) * kernels.TF_SIZE > 8
+    # A scan over much of the range, and the given array itself only when asked.
+    wide = np.array([[[0, 1000, 60000]]], np.uint16)
+    assert volumes.spread_uint16(wide)[1:] == (0.0, 65535.0)
+    copy = raw.copy()
+    volumes.spread_uint16(copy)
+    assert np.array_equal(copy, raw)
+    volumes.spread_uint16(copy, inplace=True)
+    assert np.array_equal(copy, q)
+
+
 def test_window_presets_take_the_window():
     vol = volumes.Loaded(np.zeros((1, 1, 1), np.uint16), np.eye(4), 0.0, 1000.0, {}, "0", (1, 1, 1), (1, 1, 1), window=(100.0, 300.0))
     p = presets.Preset.from_dict({"name": "w", "domain": "window", "stops": [{"value": 0, "color": [0, 0, 0], "opacity": 0}, {"value": 1, "color": [1, 1, 1], "opacity": 1}]})
@@ -751,7 +776,7 @@ def test_n5_multiscales_are_read(tmp_path):
     assert [lv.path for lv in ms.levels] == ["s0", "s1"] and ms.levels[0].shape == (40, 36, 50)
     assert ms.levels[1].voxel_mm == pytest.approx((1.0, 1.0, 1.0))
     L = volumes.load(url, level="s0")
-    assert np.array_equal(L.data, data)
+    assert np.array_equal(L.lo + L.data * ((L.hi - L.lo) / 65535), data)  # in data units: narrow uint16 values are spread
     a = detail.read_region(url, ms, ms.levels[0], (3, 5, 7), (45, 30, 33), cache=detail.ChunkCache(1 << 28))
     assert np.array_equal(a, data[7:33, 5:30, 3:45])
 

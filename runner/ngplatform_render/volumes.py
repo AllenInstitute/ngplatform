@@ -674,14 +674,15 @@ def _read(url: str, level: Level, ms: Multiscale, progress: Callable[[float, str
     return out
 
 
-def _quantize(a: np.ndarray, labels: bool):
-    """Images as uint8 / uint16 with the data value at 0 and at the top (lo, hi)."""
+def _quantize(a: np.ndarray, labels: bool, inplace: bool = False):
+    """Images as uint8 / uint16 with the data value at 0 and at the top (lo, hi). `inplace`: uint16 values
+    may be spread (spread_uint16) in `a` itself, not a copy."""
     if labels:
         return a, 0.0, 1.0
     if a.dtype == np.uint8:
         return a, 0.0, 255.0
     if a.dtype == np.uint16:
-        return a, 0.0, 65535.0
+        return spread_uint16(a, inplace)
     f = a.astype(np.float32, copy=False)
     finite = f[np.isfinite(f)]
     lo, hi = (float(finite.min()), float(finite.max())) if finite.size else (0.0, 1.0)
@@ -689,6 +690,57 @@ def _quantize(a: np.ndarray, labels: bool):
         hi = lo + 1.0
     q = np.clip((np.nan_to_num(f, nan=lo) - lo) / (hi - lo) * 65535.0 + 0.5, 0, 65535).astype(np.uint16)
     return q, lo, hi
+
+
+#: The most uint16 values are spread by: a value to a bin of the medium's and window's histograms (by 16:
+#: _ring_medium), not a value every few bins with empty ones between, and 4 values to a transfer table entry.
+SPREAD_MAX = 16
+
+
+def spread_uint16(a: np.ndarray, inplace: bool = False):
+    """uint16 values (q, lo, hi as _quantize): as they are when they span much of the range; else moved down
+    and multiplied by a whole number, up to SPREAD_MAX, within the range with a quarter of their span spare
+    at each end for the wider spread of a finer level read beside them (finer detail: onto_scale).
+    The transfer function is a table over 0..1 (kernels.TF_SIZE entries, 64 values each over the whole
+    range): the few tens of values of a HiP-CT brain's window (within a few thousand about 14 000) fall
+    within one entry, and the tissue takes its mounting medium's opacity. A whole factor keeps every value
+    exact, but 0 where the scan has other values: the padding outside a jar (or an image) stays the lowest
+    value, and does not count towards the span."""
+    step = 1 << 26  # in slabs: no array of wider values (or of the voxels kept) beside it
+    flat = a.reshape(-1)
+    lo0, hi0 = None, None
+    for i in range(0, flat.size, step):
+        s = flat[i:i + step]
+        nz = s[s > 0]
+        if nz.size:
+            lo0 = int(nz.min()) if lo0 is None else min(lo0, int(nz.min()))
+            hi0 = int(nz.max()) if hi0 is None else max(hi0, int(nz.max()))
+    if lo0 is None:
+        return a, 0.0, 65535.0
+    span = max(hi0 - lo0, 1)
+    k = min(SPREAD_MAX, 65535 // (span + 2 * (span // 4) + 1))
+    if k < 2:
+        return a, 0.0, 65535.0
+    lo = max(0, lo0 - span // 4)
+    q = a if inplace and a.flags.writeable and a.flags.c_contiguous else np.array(a, order="C")
+    flat = q.reshape(-1)  # a view: q is contiguous
+    for i in range(0, flat.size, step):
+        s = flat[i:i + step]
+        np.maximum(s, np.uint16(lo), out=s)  # the padding (0) to lo: 0 once moved down
+        s -= np.uint16(lo)
+        s *= np.uint16(k)
+    return q, float(lo), float(lo) + 65535.0 / k
+
+
+def onto_scale(a: np.ndarray, lo: float, hi: float, dtype: np.dtype) -> np.ndarray:
+    """Values of another level of the same image onto a loaded level's scale (lo, hi over 0..top of
+    `dtype`), so its texture reads 0..1 the same way: clipped at either end."""
+    dtype = np.dtype(dtype)
+    top = 255 if dtype == np.uint8 else 65535
+    if a.dtype == dtype and lo == 0 and hi == top:
+        return a
+    f = (a.astype(np.float32) - lo) / max(hi - lo, 1e-12)
+    return np.clip(f * top + 0.5, 0, top).astype(dtype)
 
 
 PERCENTILES = (0.5, 1, 2, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 98, 99, 99.5, 99.9)
@@ -957,7 +1009,7 @@ def load(url: str, budget: int = 400_000_000, labels: bool | None = None, level:
         S = np.diag([factor, factor, factor, 1.0])
         S[:3, 3] = (factor - 1) / 2.0
         A = A @ S
-    q, lo, hi = _quantize(data, is_labels)
+    q, lo, hi = _quantize(data, is_labels, inplace=True)
     pc = {} if is_labels else tissue_percentiles(q, lo, hi)
     vox = tuple(float(np.linalg.norm(A[:3, c])) for c in range(3))
     name = chosen.path if factor == 1 else f"{chosen.path}/{factor}x"
