@@ -10,6 +10,7 @@
 import presetsJson from "../../../runner/ngplatform_render/presets/brain.json";
 import organPresetsJson from "../../../runner/ngplatform_render/presets/hipct-organs.json";
 import generalPresetsJson from "../../../runner/ngplatform_render/presets/general.json";
+import cinematicPresetsJson from "../../../runner/ngplatform_render/presets/cinematic.json";
 import params from "../../../runner/ngplatform_render/params.json";
 import { N5, n5Url, PRECOMPUTED, precomputedUrl, storeHttpUrl } from "../../volume-view/sources.js";
 import { VolumeClient } from "../../volume-view/volume_client.js";
@@ -64,6 +65,8 @@ export interface PresetStop {
   value: number;
   color: number[];
   opacity: number;
+  /** The colour a strong boundary at this value takes (`edge_mix`), when not `color`. */
+  edge?: number[] | null;
 }
 export interface LocalPreset {
   name: string;
@@ -78,13 +81,19 @@ export interface LocalPreset {
   phase_g?: number;
   albedo?: number;
   exposure?: number;
+  /** The tone curve: "aces" (each channel) or "filmic" (hue and saturation kept); as the render service's. */
+  tone?: string;
+  /** A second colour axis, by the gradient: boundaries go towards the stops' edge colours (presets.Preset.edge_mix). */
+  edge_mix?: number;
+  /** The gradient (windows a voxel) at which a boundary is 63% of the way to its edge colour. */
+  edge_scale?: number;
   light_scale?: number;
   environment?: { top?: number[]; horizon?: number[]; bottom?: number[]; scale?: number };
   modality?: string;
 }
 
 /** Every preset the host has: the brain set and the HiP-CT organs (window presets, matched to each scan's histogram). */
-export const PRESETS: LocalPreset[] = [...(presetsJson as LocalPreset[]), ...(organPresetsJson as unknown as LocalPreset[]), ...(generalPresetsJson as LocalPreset[])];
+export const PRESETS: LocalPreset[] = [...(presetsJson as LocalPreset[]), ...(organPresetsJson as unknown as LocalPreset[]), ...(generalPresetsJson as LocalPreset[]), ...(cinematicPresetsJson as unknown as LocalPreset[])];
 const ENV = { top: [0.85, 0.9, 1.0], horizon: [0.55, 0.55, 0.6], bottom: [0.12, 0.11, 0.1], scale: 0.6 };
 
 /** Data values (0..255 here) at percentiles of the tissue: the values above the background's low peak. */
@@ -298,6 +307,19 @@ export function levelTable(preset: LevelPreset, level: Pick<Level8, "range" | "p
   const to8 = (v: number) => ((v - lo) / (hi - lo || 1)) * 255;
   const placed = preset.domain === "data" ? preset : levelResolved(preset, level);
   return transferTable({ ...placed, stops: placed.stops.map((s) => ({ ...s, value: to8(s.value) })) }, level.pct);
+}
+
+/** The stops' edge colours (their own where they give none) at TF_SIZE values of the level, as `levelTable` places them. */
+export function levelEdgeTable(preset: LevelPreset, level: Pick<Level8, "range" | "pct" | "window" | "quantiles" | "medium">): Float32Array {
+  return levelTable({ ...preset, stops: preset.stops.map((s) => ({ ...s, color: s.edge ?? s.color, opacity: 1 })) }, level);
+}
+
+/** Texture units (0..1 of the level's range) a window spans: `edge_scale` is in windows a voxel (presets.edge_unit). */
+export function edgeUnit(preset: LevelPreset, level: Pick<Level8, "range" | "window">): number {
+  const [lo, hi] = level.range;
+  if (preset.window) return Math.max((preset.window[1] - preset.window[0]) / (hi - lo || 1), 1e-9);
+  if (level.window) return Math.max((level.window[1] - level.window[0]) / 255, 1e-9);
+  return 1;
 }
 
 /**
@@ -739,7 +761,7 @@ export class LocalRenderer {
     this.msTableVersion = -1;
     this.maj = device.createBuffer({ size: this.nbricks * 4, usage: GPUBufferUsage.STORAGE });
     this.params = device.createBuffer({ size: NPARAMS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.tf = device.createBuffer({ size: TF_SIZE * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.tf = device.createBuffer({ size: TF_SIZE * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.uni = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.gdata = device.createBuffer({ size: G.SIZE * 4 + 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.surfaces.uploaded = undefined;
@@ -1095,6 +1117,9 @@ export class LocalRenderer {
     P[O.ENV_SCALE] = env.scale ?? 1;
     put("BG", v.background ?? [0, 0, 0, 0]);
     P[O.EXPOSURE] = preset.exposure ?? 1;
+    P[O.TONE] = preset.tone === "filmic" ? 1 : 0;
+    P[O.EDGE_MIX] = preset.edge_mix ?? 0;
+    P[O.EDGE_SCALE] = (preset.edge_scale ?? 8) / (this.level ? edgeUnit(preset as LevelPreset, this.level) : 1);
     P[O.MAX_BOUNCES] = v.max_bounces ?? 4;
     const clips = (v.clips ?? []).slice(0, 6);
     P[O.NCLIP] = clips.length;
@@ -1135,6 +1160,7 @@ export class LocalRenderer {
           const { P, preset } = this.pack(v, W, H);
           device.queue.writeBuffer(this.params!, 0, P);
           device.queue.writeBuffer(this.tf!, 0, levelTable(preset, this.level!));
+          device.queue.writeBuffer(this.tf!, TF_SIZE * 16, levelEdgeTable(preset, this.level!));
           device.queue.writeBuffer(this.uni!, 0, new Uint32Array([W, H, 0, 0]));
           const enc = device.createCommandEncoder();
           enc.clearBuffer(this.accum!);

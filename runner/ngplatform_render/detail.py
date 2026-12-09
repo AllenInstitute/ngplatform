@@ -81,6 +81,35 @@ def pixel_rays(inv_view_projection: np.ndarray, width: int, height: int, xs: np.
     return o, d / np.linalg.norm(d, axis=-1, keepdims=True)
 
 
+#: A level is finer than a pixel (of no use) where its voxel is under this share of the pixel's width (the angle
+#: between neighbouring pixels' rays times the distance); a level already held stays until under HOLD_RATIO.
+#: plan() takes it for the box, and the streamed renderer for each sample (kernels: STREAM_RATIO).
+PIXEL_RATIO = 0.7
+HOLD_RATIO = 0.5
+
+
+def finer_than_pixel(voxel: float, footprint: float, held: bool = False) -> bool:
+    """Whether a level's voxel (world units) is finer than a pixel of `footprint` (world units) needs."""
+    return voxel < (HOLD_RATIO if held else PIXEL_RATIO) * footprint
+
+
+def level_for_footprint(voxels: list[float], footprint: float) -> int:
+    """Of levels with these voxel sizes (finest first), the finest not finer than a pixel of `footprint`; the
+    coarsest when every one is."""
+    for i, vs in enumerate(voxels):
+        if not finer_than_pixel(vs, footprint):
+            return i
+    return len(voxels) - 1
+
+
+def pixel_angle(inv_view_projection, width: int, height: int) -> float:
+    """The angle (radians) between the rays of two neighbouring pixels at the image's centre: a pixel's width at
+    distance d is about this times d."""
+    c = np.array([width / 2, width / 2 + 1]), np.array([height / 2, height / 2])
+    _, dd = pixel_rays(inv_view_projection, width, height, *c)
+    return float(np.linalg.norm(dd[1] - dd[0]))
+
+
 def plan(inv_view_projection, width: int, height: int, dist: np.ndarray, levels: list[tuple[tuple[int, int, int], np.ndarray]],
          coarse_voxel: float, budget: float, margin: float = 0.25, samples: int = 24, held: int | None = None,
          explain: list | None = None):
@@ -119,15 +148,12 @@ def plan(inv_view_projection, width: int, height: int, dist: np.ndarray, levels:
     depth = min(max(0.5 * span, 8 * coarse_voxel), 24 * coarse_voxel)
     pts = np.concatenate([p - dw * (2 * coarse_voxel), p + dw * depth])
     # A pixel's width where the view is nearest: the angle between neighbouring pixels' rays times the distance.
-    c = np.array([width / 2, width / 2 + 1]), np.array([height / 2, height / 2])
-    _, dd = pixel_rays(inv_view_projection, width, height, *c)
-    angle = float(np.linalg.norm(dd[1] - dd[0]))
-    footprint = max(angle * near, 1e-9)
+    footprint = max(pixel_angle(inv_view_projection, width, height) * near, 1e-9)
     for i, (shape, wfv) in enumerate(levels):
         vs = voxel_size(wfv)
         if vs >= 0.95 * coarse_voxel:
             return None  # no finer than the coarse level
-        if vs < (0.5 if i == held else 0.7) * footprint:
+        if finer_than_pixel(vs, footprint, i == held):
             if explain is not None:
                 explain.append((i, "finer than a pixel", round(vs / footprint, 3)))
             continue  # finer than a pixel: no use

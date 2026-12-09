@@ -322,6 +322,12 @@ __device__ __forceinline__ V3 lin3(const float* A, V3 d) {  // 3x3 row-major
   return v3(A[0] * d.x + A[1] * d.y + A[2] * d.z, A[3] * d.x + A[4] * d.y + A[5] * d.z, A[6] * d.x + A[7] * d.y + A[8] * d.z);
 }
 
+#ifdef STREAMED
+// Where a path's footprint (the width a sample stands for) comes from: f0 at o, growing by `spread` a unit of distance
+// from o; k >= 0: the level the tracking chose (kernels.STREAM_SOURCE), else found from the footprint.
+struct Foot { V3 o; float f0, spread, u, hold; int k, kmin, kc; };
+#endif
+
 struct Scene {
   const float* P;
   cudaTextureObject_t vol;   // texture values 0..1, linear filtering, unnormalised coordinates
@@ -335,6 +341,20 @@ struct Scene {
   const float* dmaj;         // the detail's majorant per brick
   Geo G;                     // surfaces drawn with the volume (tubes, spheres, meshes; G.n 0: none), in physical space
   const float* gcol;         // each surface object's colour
+#ifdef STREAMED
+  // Streamed volumes (streaming.pages.PagePool): the finer levels as pages, beside the coarse level (vol).
+  cudaTextureObject_t atlas; // the pages' bricks (18^3: a page of 16^3 and a voxel around it), values 0..1 as vol's
+  const int* stop;           // all levels' top tables: a cell's sub-table, or -1
+  const int* ssub;           // sub-tables: a page's slot, -1 not on the GPU, -2 known empty
+  const int* stoff;          // per level: where its top table starts
+  const int* stdims;         // per level: top cells along x, y, z
+  const float* cmaj;         // per slot: its 4^3 cells' majorants (extinction per display unit)
+  const float* slv;          // per level: SLV floats (STREAM_SOURCE)
+  unsigned int* sreq;        // pages asked for: one bit a page of every level
+  const long long* sboff;    // per level: its first bit
+  const float* smaj;         // per coarse brick: the larger of its own majorant and its pages'
+  Foot* foot;
+#endif
 };
 
 
@@ -352,6 +372,15 @@ __device__ __forceinline__ float tfmat(const Scene& S, float t, int k) {
   return m[0] + w * (m[2] - m[0]);
 }
 
+// The edge colour at texture value t (presets.edge_table, after the colours and the material table).
+__device__ __forceinline__ V3 tfedge(const Scene& S, float t) {
+  float f = fminf(fmaxf(t, 0.f), 1.f) * (TF_SIZE - 1);
+  int i = min((int)f, TF_SIZE - 2);
+  float w = f - i;
+  const float* a = S.tf + 6 * TF_SIZE + 4 * i;
+  return v3(a[0] + w * (a[4] - a[0]), a[1] + w * (a[5] - a[1]), a[2] + w * (a[6] - a[2]));
+}
+
 // Whether world point w is in the detail (one voxel in from its faces, where interpolation reads
 // only its own voxels); q: its voxel coordinates there.
 __device__ __forceinline__ bool indetail(const float* P, V3 w, V3* q) {
@@ -364,8 +393,9 @@ __device__ __forceinline__ bool indetail(const float* P, V3 w, V3* q) {
   return true;
 }
 __device__ __forceinline__ float detval(const Scene& S, V3 q) { return tex3D<float>(S.det, q.x + 0.5f, q.y + 0.5f, q.z + 0.5f); }
+@@STREAM_SAMPLE@@
 // The texture value at p: in the detail's voxel coordinates when det, else the coarse level's.
-__device__ __forceinline__ float tv(const Scene& S, bool det, V3 p) { return det ? detval(S, p) : texval(S, p); }
+__device__ __forceinline__ float tv(const Scene& S, bool det, V3 p) { return det ? DETVAL(S, p) : texval(S, p); }
 
 __device__ __forceinline__ float4 tflookup(const Scene& S, float t) {
   float f = fminf(fmaxf(t, 0.f), 1.f) * (TF_SIZE - 1);
@@ -404,9 +434,17 @@ __device__ __forceinline__ bool cut(const float* P, V3 w, V3 v) {
 __device__ __forceinline__ float medium(const Scene& S, V3 w, V3 v, V3* rgb) {
   const float* P = S.P;
   V3 q;
+#ifdef STREAMED
+  bool sempty = false;  // a page known empty: no medium
+  float t = P[P_STREAM] > 0.f ? streamat(S, footlevel(S, w), w, v, &sempty) : (indetail(P, w, &q) ? detval(S, q) : texval(S, v));
+#else
   float t = indetail(P, w, &q) ? detval(S, q) : texval(S, v);
+#endif
   float4 c = tflookup(S, t);
   float sigma = P[P_DENSITY] * c.w;
+#ifdef STREAMED
+  if (sempty) sigma = 0.f;
+#endif
   V3 col = v3(c.x, c.y, c.z);
   bool keep = false;
   if (P[P_HAS_LABELS] > 0.f) {
@@ -601,6 +639,7 @@ __device__ __forceinline__ bool cutinterval(const float* P, V3 ow, V3 dw, float*
   return *t1 > *t0;
 }
 
+@@STREAM_TRACK@@
 __device__ float track(const Scene& S, V3 ow, V3 dw, V3 ov, V3 dv, float t0, float t1, Rng& rng, int mode) {
   const float* P = S.P;
   // What a cut takes away is empty: skip it, rather than step through its bricks' majorants.
@@ -609,6 +648,12 @@ __device__ float track(const Scene& S, V3 ow, V3 dw, V3 ov, V3 dv, float t0, flo
   tr.T = 1.f;
   tr.tau = 0.f;
   tr.target = -logf(1.f - rnd(rng));
+#ifdef STREAMED
+  if (P[P_STREAM] > 0.f) {
+    float r = trackstream(S, ow, dw, ov, dv, t0, t1, rng, mode, tr);
+    return mode == 0 ? r : tr.T;
+  }
+#endif
   int gx = (int)P[P_MGRID], gy = (int)P[P_MGRID + 1], gz = (int)P[P_MGRID + 2];
   // The ray's interval in the detail (its box one voxel in from the faces, as indetail).
   float da = 1e30f, db = -1e30f;
@@ -742,21 +787,30 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
                                  const unsigned short* lab, const float* lut, const float* lutflags, cudaTextureObject_t env,
                                  cudaTextureObject_t det, const float* dmaj, const float* gtris, const int* gkind,
                                  const int* gtobj, const float* gnodes, const int* gkids, int gn, const float* gcol,
-                                 const unsigned char* ghide, float4* accum, int W, int H, const volatile int* cut, int pass) {
+                                 const unsigned char* ghide STREAM_ARGS, float4* accum, int W, int H, const volatile int* cut, int pass) {
   // A pass is cut short (a new view came) when the host writes its number to `cut` (host memory the GPU
   // reads): blocks that have not started then return at once. Read once a block, not once a thread.
   __shared__ int stop;
   if (threadIdx.x == 0 && threadIdx.y == 0) stop = *cut >= pass;
   __syncthreads();
   if (stop) return;
+  // A tile (P_RECT): the grid covers it and starts at its corner; a pixel's ray and random numbers are the frame's.
+  // P_SUBSAMPLE: every s-th pixel (the find's early rounds), the grid covering those only.
   int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+  int ss = (int)P[P_SUBSAMPLE];
+  if (ss > 1) { x = x * ss + (int)P[P_SUBSAMPLE + 1]; y = y * ss + (int)P[P_SUBSAMPLE + 2]; }
+  x += (int)P[P_RECT];
+  y += (int)P[P_RECT + 1];
+  if (P[P_RECT + 2] > 0.f && (x >= (int)P[P_RECT + 2] || y >= (int)P[P_RECT + 3])) return;
   if (x >= W || y >= H) return;
   Scene S; S.P = P; S.vol = vol; S.tf = tf; S.maj = maj; S.lab = lab; S.lut = lut; S.lutflags = lutflags; S.env = env;
   S.det = det; S.dmaj = dmaj;
   S.G.tris = gtris; S.G.kind = gkind; S.G.tobj = gtobj; S.G.nodes = gnodes; S.G.kids = gkids; S.G.n = gn; S.G.hide = ghide; S.gcol = gcol;
+  STREAM_INIT(S);
   Rng rng; rng.s = pcg((u32)(y * W + x) ^ pcg((u32)P[P_FRAME] * 9781u + 1u));
   V3 ow, dw;
   ray(P, x, y, W, H, rnd(rng), rnd(rng), rng, &ow, &dw, true);
+  FOOT_CAMERA(S, ow);
   const float* A = P + P_VOX_FROM_WORLD;
   V3 L = v3(0.f, 0.f, 0.f), thr = v3(1.f, 1.f, 1.f);
   float alpha = 0.f;
@@ -772,6 +826,8 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
     if (tc < 0.f && ts > 0.f) {
       // The surface: diffuse in its object's colour, a little gloss; it blocks the light behind it.
       if (bounce == 0) alpha = 1.f;
+      float fpc = FOOTPRINT(S, ts);
+      FOOT_HIT(S, ow + dw * ts, true);
       V3 w = ow + dw * ts, wo = dw * -1.f;
       V3 np = geonormal(S.G, stri, aff(P + P_OBJ_PHYS_FROM_WORLD, w));
       const float* B = P + P_OBJ_PHYS_FROM_WORLD;
@@ -781,6 +837,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       V3 albedo = v3(S.gcol[3 * ob], S.gcol[3 * ob + 1], S.gcol[3 * ob + 2]) * P[P_ALBEDO];
       V3 sw = w + nw * P[P_OBJ_EPS];
       if (dot3(nw, ldir) > 0.f) {
+        FOOT_SHADOW(S, sw, fpc);
         int sb;
         float Tl = surfacehit(S, sw, ldir, 0.f, &sb) > 0.f ? 0.f : 1.f;
         V3 lvo = aff(A, sw), lvd = lin(A, ldir);
@@ -791,6 +848,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       thr = thr * albedo;
       dw = cosdir(nw, rng);
       ow = sw;
+      FOOT_BOUNCE(S, sw, fpc);
       if (bounce >= 2) {
         float q = fminf(0.95f, fmaxf(thr.x, fmaxf(thr.y, thr.z)));
         if (rnd(rng) > q) break;
@@ -808,6 +866,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       break;
     }
     if (bounce == 0) alpha = 1.f;
+    float fpc = FOOTPRINT(S, tc);
     V3 w = ow + dw * tc, v = ov + dv * tc;
     V3 col;
     medium(S, w, v, &col);
@@ -815,7 +874,8 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
     // Gradient in voxel space (the detail's where the collision is in it), then in world space
     // (transpose of the linear part); its magnitude per coarse voxel, whichever it came from.
     V3 q;
-    bool det = indetail(P, w, &q);
+    bool det = INDETAIL(S, w, &q);
+    FOOT_HIT(S, w, false);
     V3 vg = det ? q : v;
     float h = 1.f;
     V3 gv = v3(tv(S, det, vg + v3(h, 0.f, 0.f)) - tv(S, det, vg - v3(h, 0.f, 0.f)),
@@ -827,7 +887,10 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       // The colour a little way along the gradient, on the more opaque side: the tissue beneath a surface. Only where
       // the collision lies in a surface's partial volume (under 0.3 of the opacity of the tissue beneath it), so a cut
       // through tissue keeps its own colours.
-      V3 d = gv * (P[P_INSET] / gm);
+      // P_INSET voxels of the coarse (loaded) level, whichever level the sample reads (GSCALE: coarse voxels per voxel of
+      // the detail or paged level), the distance presets are set with: a finer level's colours then match the coarse
+      // level's instead of turning whiter where the level changes.
+      V3 d = gv * (P[P_INSET] * (det ? GSCALE(S) : 1.f) / gm);
       float ta = tv(S, det, vg + d), tb = tv(S, det, vg - d);
       float4 ca = tflookup(S, ta), cb = tflookup(S, tb);
       if (tflookup(S, tm).w < 0.3f * fmaxf(ca.w, cb.w)) {
@@ -837,17 +900,31 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
         albedo = v3(c.x, c.y, c.z) * P[P_ALBEDO];
       }
     }
-    float psurf = P[P_SHADE_MIX] * (1.f - expf(-P[P_GRAD_SCALE] * gm * (det ? P[P_DETAIL_GSCALE] : 1.f)));
+    if (P[P_EDGE_MIX] > 0.f && P[P_HAS_LABELS] <= 0.f) {
+      // A strong boundary (an exterior, a vessel's wall) takes the edge colour at the value its colour is read at. The
+      // gradient over a voxel of the coarse level, also in the detail, so a finer level's texture is not read as edges.
+      float ge = gm;
+      if (det) {
+        float hs = GSCALE(S);
+        ge = len3(v3(DETVAL(S, vg + v3(hs, 0.f, 0.f)) - DETVAL(S, vg - v3(hs, 0.f, 0.f)),
+                     DETVAL(S, vg + v3(0.f, hs, 0.f)) - DETVAL(S, vg - v3(0.f, hs, 0.f)),
+                     DETVAL(S, vg + v3(0.f, 0.f, hs)) - DETVAL(S, vg - v3(0.f, 0.f, hs)))) * 0.5f;
+      }
+      float e = P[P_EDGE_MIX] * (1.f - expf(-P[P_EDGE_SCALE] * ge));
+      albedo = albedo + (tfedge(S, tm) * P[P_ALBEDO] - albedo) * e;
+    }
+    float psurf = P[P_SHADE_MIX] * (1.f - expf(-P[P_GRAD_SCALE] * gm * (det ? GSCALE(S) : 1.f)));
     V3 wo = dw * -1.f;
     V3 sw = w;
     // Key light: a shadow ray by ratio tracking.
     V3 lvo = aff(A, sw), lvd = lin(A, ldir);
     float s0, s1, Tl = 1.f;
+    FOOT_SHADOW(S, sw, fpc);
     if (boxhit(P, lvo, lvd, &s0, &s1)) Tl = track(S, sw, ldir, lvo, lvd, fmaxf(s0, 0.f), s1, rng, 1);
     int sb;
     if (Tl > 0.f && surfacehit(S, sw, ldir, 0.f, &sb) > 0.f) Tl = 0.f;  // a surface shades it
     if (rnd(rng) < psurf) {
-      V3 n = norm3(lin3(P + (det ? P_DETAIL_NORMAL : P_WORLD_NORMAL), gv)) * -1.f;  // pointing from high values to low
+      V3 n = norm3(lin3(P + (det ? DETAIL_NORMAL : P_WORLD_NORMAL), gv)) * -1.f;  // pointing from high values to low
       if (dot3(n, wo) < 0.f) n = n * -1.f;
       float spec = tfmat(S, tm, 0), rough = tfmat(S, tm, 1);  // the tissue's gloss (the preset's, unless its stops say)
       if (Tl > 0.f) L = L + thr * brdf_cos(n, wo, ldir, albedo, spec, rough) * lrgb * Tl;
@@ -872,6 +949,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       dw = hgdir(dw, g, rng);
     }
     ow = sw;
+    FOOT_BOUNCE(S, sw, fpc);
     if (bounce >= 2) {
       float q = fminf(0.95f, fmaxf(thr.x, fmaxf(thr.y, thr.z)));
       if (rnd(rng) > q) break;
@@ -888,15 +966,17 @@ extern "C" __global__ void firsthit(const float* P, cudaTextureObject_t vol, con
                                     const unsigned short* lab, const float* lut, const float* lutflags, cudaTextureObject_t env,
                                     cudaTextureObject_t det, const float* dmaj, const float* gtris, const int* gkind,
                                     const int* gtobj, const float* gnodes, const int* gkids, int gn, const float* gcol,
-                                    const unsigned char* ghide, float* depth, int W, int H) {
+                                    const unsigned char* ghide STREAM_ARGS, float* depth, int W, int H) {
   int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= W || y >= H) return;
   Scene S; S.P = P; S.vol = vol; S.tf = tf; S.maj = maj; S.lab = lab; S.lut = lut; S.lutflags = lutflags;
   S.env = env; S.det = det; S.dmaj = dmaj;
   S.G.tris = gtris; S.G.kind = gkind; S.G.tobj = gtobj; S.G.nodes = gnodes; S.G.kids = gkids; S.G.n = gn; S.G.hide = ghide; S.gcol = gcol;
+  STREAM_INIT(S);
   Rng rng; rng.s = 1u;
   V3 ow, dw;
   ray(P, x, y, W, H, 0.5f, 0.5f, rng, &ow, &dw, false);
+  FOOT_CAMERA(S, ow);
   const float* A = P + P_VOX_FROM_WORLD;
   V3 ov = aff(A, ow), dv = lin(A, dw);
   float t0, t1;
@@ -980,16 +1060,27 @@ extern "C" __global__ void atrous(const float4* in, float4* out, const float* de
   out[i] = wsum > 0.f ? make_float4(acc.x * k, acc.y * k, acc.z * k, acc.w * k) : c;
 }
 
-// Mean of the accumulation buffer, exposure, ACES tone curve (Narkowicz's fit), sRGB, 8 bits.
-extern "C" __global__ void tonemap(const float4* accum, float inv_n, float exposure, unsigned char* rgba, int W, int H) {
+__device__ __forceinline__ float aces(float v) {
+  return fminf(fmaxf((v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f), 0.f), 1.f);
+}
+// Mean of the accumulation buffer, exposure, tone curve, sRGB, 8 bits. tone 0: the ACES fit (Narkowicz) on each channel,
+// which carries bright saturated colours towards white (a lit red face reads pink). tone 1: the same curve on the
+// brightest channel, the others scaled with it, so hue and saturation are kept; towards the top of the curve
+// (mapped brightest channel 0.8 to 1) the result moves to the per-channel one, so very bright light still whitens.
+// renderer.tone_curve is the same in numpy.
+extern "C" __global__ void tonemap(const float4* accum, float inv_n, float exposure, unsigned char* rgba, int W, int H, int tone) {
   int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
   if (x >= W || y >= H) return;
   float4 a = accum[y * W + x];
-  float c[3] = {a.x * inv_n * exposure, a.y * inv_n * exposure, a.z * inv_n * exposure};
+  float c[3] = {fmaxf(a.x * inv_n * exposure, 0.f), fmaxf(a.y * inv_n * exposure, 0.f), fmaxf(a.z * inv_n * exposure, 0.f)};
+  float m = fmaxf(c[0], fmaxf(c[1], c[2]));
+  float tm = aces(m), sc = m > 0.f ? tm / m : 0.f;
+  float s = fminf(fmaxf((tm - 0.8f) / 0.2f, 0.f), 1.f);
+  s = s * s * (3.f - 2.f * s);
   int o = 4 * (y * W + x);
   for (int k = 0; k < 3; ++k) {
-    float v = c[k];
-    v = (v * (2.51f * v + 0.03f)) / (v * (2.43f * v + 0.59f) + 0.14f);
+    float v = aces(c[k]);
+    if (tone == 1) v = c[k] * sc + (v - c[k] * sc) * s;
     v = fminf(fmaxf(v, 0.f), 1.f);
     v = v <= 0.0031308f ? 12.92f * v : 1.055f * powf(v, 1.f / 2.4f) - 0.055f;
     rgba[o + k] = (unsigned char)(v * 255.f + 0.5f);
@@ -1001,3 +1092,397 @@ extern "C" __global__ void tonemap(const float4* accum, float inv_n, float expos
 )
 # The geometry's device code before the scene, which holds the surfaces drawn with the volume.
 SOURCE = SOURCE.replace("struct Scene {", GEOMETRY_SOURCE + "\nstruct Scene {", 1)
+
+
+# Streamed volumes (plans/streamed-volumes.md, streaming/pages.py): the finer levels of the image held as pages of 16^3 in
+# an atlas on the GPU, found through per-level page tables, beside the coarse level held whole (the volume's texture).
+# Compiled only with STREAMED defined (STREAMED_SOURCE): the kernels without it are as they were.
+#
+# Which level a sample reads depends only on the view and where the sample is along its path, never on what is loaded:
+# a path carries a footprint (the width one sample stands for), f0 where it starts, growing by `spread` a unit of
+# distance; the level is the finest whose voxel is at least STREAM_RATIO of the footprint (detail.PIXEL_RATIO, as
+# detail.plan chooses a level for a box), and the coarse level past the paged ones. A camera path starts at a pixel's
+# width (STREAM_ANGLE times the distance from the eye, growing by the angle); a shadow ray at the footprint where it
+# leaves, growing by STREAM_SPREAD; a scattered path STREAM_BOUNCE times wider (about two levels coarser).
+# A sample whose page of that level is not on the GPU reads the nearest coarser level's page that is (or the coarse
+# level), and the page is asked for (one bit a page, STREAM_SOURCE.request). A page known empty (its values all
+# below where the transfer function's opacity starts) has no medium.
+#
+# Tracking is at two levels: the coarse bricks (BRICK coarse voxels), each with the larger of its own majorant and its
+# pages' on the GPU (smaj: a brick with 0 is skipped); inside a brick with medium, the cells (4 voxels) of the level
+# the path reads there, each with the majorant of the page cell a sample there reads (its level's, or the coarser one
+# it falls back to: a finer level's cell lies inside one cell of every coarser level), or the coarse brick's.
+STREAM_SAMPLE_SOURCE = r"""
+#ifdef STREAMED
+// Per level k: S.slv + SLV * k: [0..11] voxel from world (3x4 row-major), [12..23] world from voxel, [24] voxel size
+// (world), [25] the coarse level's voxel over this one, [26..28] pages along x, y, z (0: no pages).
+#define SLV 32
+#define PG_NOT_LOADED -1
+#define PG_EMPTY -2
+#define PG_OUTSIDE -3
+
+// Where along the path (distance from the footprint's start) level k stops being the one asked for: its voxel is
+// under STREAM_RATIO x Foot.u of the footprint beyond it (u: drawn once a camera path, at its first tracking, from 1 to
+// STREAM_BAND, and kept for its shadow rays and bounces; so over many paths the switch from one level to the next is
+// spread over footprints STREAM_RATIO to STREAM_BAND x STREAM_RATIO of a voxel, and one path keeps to one threshold).
+// A shadow ray or scattered path (Foot.hold > 0) also keeps level k until it is Foot.hold voxels of the next coarser
+// level from its start: a coarser level's partial volume reaches further from a surface than the finer one's, so a
+// ray from a surface that switched sooner started inside the coarser level's version of that surface and shadowed
+// itself, by an amount that repeats with the coarser level's voxels (a regular pattern of stripes over surfaces).
+__device__ __forceinline__ float levelend(const Scene& S, int k) {
+  const Foot* F = S.foot;
+  float r = S.P[P_STREAM_RATIO] * fmaxf(F->u, 1.f), vs = S.slv[SLV * k + 24];
+  if (r <= 0.f) return 1e30f;
+  float e = F->spread <= 0.f ? (r * F->f0 <= vs ? 1e30f : -1e30f) : (vs / r - F->f0) / F->spread;
+  if (F->hold > 0.f) {
+    float vn = k + 1 < (int)S.P[P_STREAM_NLEV] ? S.slv[SLV * (k + 1) + 24] : vs * S.slv[SLV * k + 25];
+    e = fmaxf(e, F->hold * vn);
+  }
+  return e;
+}
+
+// The level asked for at distance t along the path: the finest (from STREAM_FINEST) whose voxel is at least STREAM_RATIO
+// of the footprint there; STREAM_NLEV (the coarse level) past the paged ones.
+__device__ __forceinline__ int levelat(const Scene& S, float t) {
+  int c = (int)S.P[P_STREAM_NLEV];
+  int k = max((int)S.P[P_STREAM_FINEST], S.foot->kmin);  // a shadow ray or scattered path: its collision's level at least
+  while (k < c && levelend(S, k) <= t) ++k;
+  return k;
+}
+
+// The level at world point w: the one the tracking chose (Foot.k), else from the footprint.
+__device__ __forceinline__ int footlevel(const Scene& S, V3 w) {
+  const Foot* F = S.foot;
+  return F->k >= 0 ? F->k : levelat(S, len3(w - F->o));
+}
+
+// Level k's page holding its voxel point q: the page's slot (>= 0), PG_EMPTY, PG_NOT_LOADED or PG_OUTSIDE (no such page);
+// *pg: its index among the level's pages (x fastest), *l: q within the page (voxels from its first).
+__device__ __forceinline__ int pagefind(const Scene& S, int k, V3 q, long long* pg, V3* l) {
+  const float* L = S.slv + SLV * k;
+  int nx = (int)L[26], ny = (int)L[27], nz = (int)L[28];
+  int px = (int)floorf((q.x + 0.5f) * 0.0625f), py = (int)floorf((q.y + 0.5f) * 0.0625f), pz = (int)floorf((q.z + 0.5f) * 0.0625f);
+  if (px < 0 || py < 0 || pz < 0 || px >= nx || py >= ny || pz >= nz) return PG_OUTSIDE;
+  *pg = ((long long)pz * ny + py) * nx + px;
+  *l = v3(q.x - 16.f * px, q.y - 16.f * py, q.z - 16.f * pz);
+  int T = (int)S.P[P_STREAM_TOP];
+  const int* td = S.stdims + 3 * k;
+  int s = S.stop[S.stoff[k] + ((u64)(pz / T) * td[1] + (py / T)) * td[0] + (px / T)];
+  if (s < 0) return PG_NOT_LOADED;
+  return S.ssub[(((u64)s * T + (pz % T)) * T + (py % T)) * T + (px % T)];
+}
+
+// The atlas at point l of the page in slot e (l: -0.5 .. 15.5 along each axis; the brick's voxel 0 is the apron).
+__device__ __forceinline__ float atlasval(const Scene& S, int e, V3 l) {
+  int ax = (int)S.P[P_STREAM_ATLAS], ay = (int)S.P[P_STREAM_ATLAS + 1];
+  int bx = e % ax, by = (e / ax) % ay, bz = e / (ax * ay);
+  return tex3D<float>(S.atlas, bx * 18.f + l.x + 1.5f, by * 18.f + l.y + 1.5f, bz * 18.f + l.z + 1.5f);
+}
+
+// Asks for page pg of level k (its bit; read first, so a page many paths want is written once a warp or so).
+__device__ __forceinline__ void request(const Scene& S, int k, long long pg) {
+  long long b = S.sboff[k] + pg;
+  unsigned int m = 1u << (b & 31);
+  unsigned int* w = S.sreq + (b >> 5);
+  if (!(*w & m)) atomicOr(w, m);
+}
+
+// The texture value at world point w (the coarse level's voxel point v) from level k's page, or the nearest coarser
+// level's page on the GPU, or the coarse level; *empty when the page found is known empty. Level k's page, when not
+// on the GPU, is asked for: pages are asked for where samples read them, not wherever a ray passes.
+// Not inlined: medium() and the gradient call it in many places, and inlined copies took trace to 255 registers.
+__device__ __noinline__ float streamat(const Scene& S, int k, V3 w, V3 v, bool* empty) {
+  int c = (int)S.P[P_STREAM_NLEV];
+  for (int j = k; j < c; ++j) {
+    V3 l;
+    long long pg;
+    int e = pagefind(S, j, aff(S.slv + SLV * j, w), &pg, &l);
+    if (e == PG_NOT_LOADED && j == k) request(S, j, pg);
+    if (e >= 0) return atlasval(S, e, l);
+    if (e == PG_EMPTY) {
+      if (empty) *empty = true;
+      return texval(S, v);
+    }
+  }
+  return texval(S, v);
+}
+
+// As indetail and detval for the streamed levels: whether w reads a paged level (the path's), and its voxel point q there;
+// the value at voxel point q of that level (or what it falls back to).
+__device__ __forceinline__ bool streamdet(const Scene& S, V3 w, V3* q) {
+  const float* P = S.P;
+  if (P[P_STREAM] <= 0.f) return indetail(P, w, q);
+  int k = footlevel(S, w);
+  if (k >= (int)P[P_STREAM_NLEV]) return false;
+  S.foot->k = k;
+  *q = aff(S.slv + SLV * k, w);
+  return true;
+}
+__device__ __forceinline__ float streamdetval(const Scene& S, V3 q) {
+  const float* P = S.P;
+  if (P[P_STREAM] <= 0.f) return detval(S, q);
+  int k = S.foot->k;
+  V3 w = aff(S.slv + SLV * k + 12, q);
+  return streamat(S, k, w, aff(P + P_VOX_FROM_WORLD, w), 0);
+}
+__device__ __forceinline__ float streamgscale(const Scene& S) {
+  return S.P[P_STREAM] > 0.f ? S.slv[SLV * S.foot->k + 25] : S.P[P_DETAIL_GSCALE];
+}
+
+// The majorant for samples of level k at world point w (in coarse brick b): the cell holding w of level k's page on
+// the GPU, or of the nearest coarser level's page that is, or brick b's; 0 in a page known empty (not asked for here:
+// streamat asks for the pages samples read). *ek: what level k's table holds for the page (its slot, PG_EMPTY, ...).
+__device__ float cellmaj(const Scene& S, int k, V3 w, int b, int* ek) {
+  int c = (int)S.P[P_STREAM_NLEV];
+  for (int j = k; j < c; ++j) {
+    V3 l;
+    long long pg;
+    int e = pagefind(S, j, aff(S.slv + SLV * j, w), &pg, &l);
+    if (j == k) *ek = e;
+    if (e >= 0) {
+      int cx = min(3, max(0, (int)floorf((l.x + 0.5f) * 0.25f))), cy = min(3, max(0, (int)floorf((l.y + 0.5f) * 0.25f))),
+          cz = min(3, max(0, (int)floorf((l.z + 0.5f) * 0.25f)));
+      return S.cmaj[(u64)e * 64 + (cz * 4 + cy) * 4 + cx];
+    }
+    if (e == PG_EMPTY) return 0.f;
+  }
+  return S.maj[b];
+}
+
+// FOOT_HIT, at a path's collision (before its shadow ray and bounce move Foot): the level the collision read (the
+// paged level its sample read, or the coarse level; fresh: from the footprint, for a surface hit), kept as Foot.kc,
+// the finest level its shadow ray and scattered path may read; levelend's hold then keeps them there near the surface.
+__device__ __forceinline__ void foothit(const Scene& S, V3 w, bool fresh) {
+  if (S.P[P_STREAM] <= 0.f) return;
+  if (fresh) S.foot->k = -1;
+  S.foot->kc = S.foot->k >= 0 ? S.foot->k : footlevel(S, w);
+}
+
+#define STREAM_ARGS , cudaTextureObject_t satlas, const int* stop_, const int* ssub, const int* stoff, const int* stdims, \
+  const float* cmaj, const float* slv, unsigned int* sreq, const long long* sboff, const float* smaj
+#define STREAM_INIT(S) Foot foot_; foot_.o = v3(0.f, 0.f, 0.f); foot_.f0 = 0.f; foot_.spread = 0.f; foot_.u = 1.f; foot_.hold = 0.f; foot_.k = -1; foot_.kmin = 0; foot_.kc = 0; \
+  S.foot = &foot_; S.atlas = satlas; S.stop = stop_; S.ssub = ssub; S.stoff = stoff; S.stdims = stdims; S.cmaj = cmaj; \
+  S.slv = slv; S.sreq = sreq; S.sboff = sboff; S.smaj = smaj
+#define FOOT_CAMERA(S, o_) do { (S).foot->o = (o_); (S).foot->u = -1.f; (S).foot->f0 = (S).P[P_STREAM_ANGLE] * len3((o_) - pv((S).P, P_STREAM_EYE)); \
+  (S).foot->spread = (S).P[P_STREAM_ANGLE]; (S).foot->hold = 0.f; (S).foot->k = -1; (S).foot->kmin = 0; } while (0)
+#define FOOTPRINT(S, t_) ((S).foot->f0 + (S).foot->spread * (t_))
+#define FOOT_HIT(S, w_, fresh_) foothit(S, w_, fresh_)
+#define FOOT_SHADOW(S, o_, f_) do { int k_ = (S).foot->kc; (S).foot->o = (o_); (S).foot->f0 = (f_); (S).foot->spread = (S).P[P_STREAM_SPREAD]; \
+  (S).foot->hold = (S).P[P_STREAM_HOLD]; (S).foot->kmin = k_; (S).foot->k = -1; } while (0)
+#define FOOT_BOUNCE(S, o_, f_) do { int k_ = (S).foot->kc; (S).foot->o = (o_); (S).foot->f0 = (f_) * (S).P[P_STREAM_BOUNCE]; \
+  (S).foot->spread = (S).P[P_STREAM_SPREAD]; (S).foot->hold = (S).P[P_STREAM_HOLD]; (S).foot->kmin = k_; (S).foot->k = -1; } while (0)
+#define INDETAIL(S, w, q) streamdet(S, w, q)
+#define DETVAL(S, q) streamdetval(S, q)
+#define GSCALE(S) streamgscale(S)
+#define DETAIL_NORMAL ((S).P[P_STREAM] > 0.f ? P_WORLD_NORMAL : P_DETAIL_NORMAL)
+#else
+#define STREAM_ARGS
+#define STREAM_INIT(S)
+#define FOOT_CAMERA(S, o_)
+#define FOOTPRINT(S, t_) 0.f
+#define FOOT_SHADOW(S, o_, f_)
+#define FOOT_BOUNCE(S, o_, f_)
+#define FOOT_HIT(S, w_, fresh_)
+#define INDETAIL(S, w, q) indetail((S).P, w, q)
+#define DETVAL(S, q) detval(S, q)
+#define GSCALE(S) (S).P[P_DETAIL_GSCALE]
+#define DETAIL_NORMAL P_DETAIL_NORMAL
+#endif
+"""
+
+STREAM_TRACK_SOURCE = r"""
+#ifdef STREAMED
+// Delta (mode 0: the collision, or -1) or ratio (mode 1: the transmittance into tr.T) tracking from ta to tb with one
+// majorant M, as trackgrid's exact tracking (gov, gdv: the coarse level's voxel origin and direction, for cuts).
+__device__ float woodcock(const Scene& S, V3 ow, V3 dw, V3 gov, V3 gdv, float ta, float tb, float M, Rng& rng, int mode, Track& tr) {
+  if (M <= 0.f) return -1.f;
+  float t = ta;
+  for (int k = 0; k < 1024; ++k) {
+    t -= logf(1.f - rnd(rng)) / M;
+    if (t >= tb) break;
+    float s = medium(S, ow + dw * t, gov + gdv * t, 0);
+    if (mode == 0) {
+      if (rnd(rng) * M < s) return t;
+    } else {
+      tr.T *= fmaxf(0.f, 1.f - s / M);
+      if (tr.T < 0.05f) {
+        if (rnd(rng) < 0.5f) { tr.T = 0.f; return -1.f; }
+        tr.T *= 2.f;
+      }
+    }
+  }
+  return -1.f;
+}
+
+// Through the cells (4 voxels) of level k from ta to tb, all within coarse brick b: each with the majorant of the page
+// cell its samples read (cellmaj, at the middle of the part of the ray in it).
+__device__ float cellwalk(const Scene& S, int k, int b, V3 ow, V3 dw, V3 ov, V3 dv, float ta, float tb, Rng& rng, int mode, Track& tr) {
+  const float* L = S.slv + SLV * k;
+  V3 ok = aff(L, ow), dk = lin(L, dw);
+  V3 p = ok + dk * ta;
+  float o[3] = {ok.x, ok.y, ok.z}, d[3] = {dk.x, dk.y, dk.z}, pp[3] = {p.x, p.y, p.z};
+  int c[3], st[3];
+  float tn[3], td[3];
+  for (int a = 0; a < 3; ++a) {
+    c[a] = (int)floorf((pp[a] + 0.5f) * 0.25f);
+    if (d[a] > 0.f) { st[a] = 1; tn[a] = ((c[a] + 1) * 4.f - 0.5f - o[a]) / d[a]; td[a] = 4.f / d[a]; }
+    else if (d[a] < 0.f) { st[a] = -1; tn[a] = (c[a] * 4.f - 0.5f - o[a]) / d[a]; td[a] = -4.f / d[a]; }
+    else { st[a] = 0; tn[a] = 1e30f; td[a] = 1e30f; }
+  }
+  S.foot->k = k;
+  float t = ta;
+  // The last level-k page looked up and what its table holds: the next cells of a page on the GPU (or known empty)
+  // take their majorants without the tables.
+  int lp0 = -1 << 30, lp1 = 0, lp2 = 0, le = PG_OUTSIDE;
+  for (int guard = 0; guard < 4096 && t < tb; ++guard) {
+    int a = (tn[0] < tn[1]) ? ((tn[0] < tn[2]) ? 0 : 2) : ((tn[1] < tn[2]) ? 1 : 2);
+    float te = fminf(tn[a], tb);
+    if (te > t) {
+      float m;
+      if ((c[0] >> 2) == lp0 && (c[1] >> 2) == lp1 && (c[2] >> 2) == lp2 && (le >= 0 || le == PG_EMPTY)) {
+        m = le >= 0 ? S.cmaj[(u64)le * 64 + ((c[2] & 3) * 4 + (c[1] & 3)) * 4 + (c[0] & 3)] : 0.f;
+      } else {
+        m = cellmaj(S, k, ow + dw * (0.5f * (t + te)), b, &le);
+        lp0 = c[0] >> 2; lp1 = c[1] >> 2; lp2 = c[2] >> 2;
+      }
+      float r = woodcock(S, ow, dw, ov, dv, t, te, m, rng, mode, tr);
+      if (mode == 0 && r >= 0.f) return r;
+      if (mode == 1 && tr.T <= 0.f) return -1.f;
+      t = te;
+    }
+    c[a] += st[a];
+    tn[a] += td[a];
+  }
+  return -1.f;
+}
+
+// track() for streamed volumes: the coarse bricks along the ray, and in each with medium (smaj > 0), the stretches of
+// one level: the coarse level's with its brick's majorant, a paged level's through its cells.
+__device__ float trackstream(const Scene& S, V3 ow, V3 dw, V3 ov, V3 dv, float t0, float t1, Rng& rng, int mode, Track& tr) {
+  const float* P = S.P;
+  float B = P[P_BRICK];
+  int nlev = (int)P[P_STREAM_NLEV];
+  float band = P[P_STREAM_BAND];
+  if (S.foot->u < 0.f) S.foot->u = band > 1.f ? 1.f + (band - 1.f) * rnd(rng) : 1.f;  // once a camera path
+  int g[3] = {(int)P[P_MGRID], (int)P[P_MGRID + 1], (int)P[P_MGRID + 2]};
+  float t = t0;
+  V3 p = ov + dv * (t + 1e-4f);
+  int c[3] = {(int)floorf((p.x + 0.5f) / B), (int)floorf((p.y + 0.5f) / B), (int)floorf((p.z + 0.5f) / B)};
+  float d[3] = {dv.x, dv.y, dv.z}, o[3] = {ov.x, ov.y, ov.z};
+  int step[3];
+  float tnext[3], tdelta[3];
+  for (int a = 0; a < 3; ++a) {
+    c[a] = max(0, min(g[a] - 1, c[a]));
+    if (d[a] > 0.f) { step[a] = 1; tnext[a] = ((c[a] + 1) * B - 0.5f - o[a]) / d[a]; tdelta[a] = B / d[a]; }
+    else if (d[a] < 0.f) { step[a] = -1; tnext[a] = (c[a] * B - 0.5f - o[a]) / d[a]; tdelta[a] = -B / d[a]; }
+    else { step[a] = 0; tnext[a] = 1e30f; tdelta[a] = 1e30f; }
+  }
+  for (int guard = 0; guard < 4096 && t < t1; ++guard) {
+    int ax = (tnext[0] < tnext[1]) ? ((tnext[0] < tnext[2]) ? 0 : 2) : ((tnext[1] < tnext[2]) ? 1 : 2);
+    float tend = fminf(tnext[ax], t1);
+    int b = (c[2] * g[1] + c[1]) * g[0] + c[0];
+    if (S.smaj[b] > 0.f) {
+      float ta = t;
+      while (ta < tend) {
+        int k = levelat(S, ta);
+        float te = k < nlev ? fminf(tend, levelend(S, k)) : tend;
+        float r;
+        if (k >= nlev) {
+          S.foot->k = nlev;
+          r = woodcock(S, ow, dw, ov, dv, ta, te, S.maj[b], rng, mode, tr);
+        } else {
+          r = cellwalk(S, k, b, ow, dw, ov, dv, ta, te, rng, mode, tr);
+        }
+        if (mode == 0 && r >= 0.f) return r;
+        if (mode == 1 && tr.T <= 0.f) return -1.f;
+        ta = te;
+      }
+    }
+    t = tend;
+    if (t >= t1) break;
+    c[ax] += step[ax];
+    if (c[ax] < 0 || c[ax] >= g[ax]) break;
+    tnext[ax] += tdelta[ax];
+  }
+  return -1.f;
+}
+#endif
+"""
+
+STREAM_KERNELS = r"""
+#ifdef STREAMED
+// Each page cell's majorant: density times the largest opacity the transfer function gives between the cell's least
+// and greatest value (cmin, cmax: uint16 as the atlas holds them, 0..65535 for 0..1).
+extern "C" __global__ void cellmajorant(const float* P, const float* tf, const unsigned short* cmin, const unsigned short* cmax, float* out, int n) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  float lo = cmin[i] * (1.f / 65535.f), hi = cmax[i] * (1.f / 65535.f);
+  int a = (int)floorf(lo * (TF_SIZE - 1)), b = min(TF_SIZE - 1, (int)ceilf(hi * (TF_SIZE - 1)));
+  float m = 0.f;
+  for (int k = a; k <= b; ++k) m = fmaxf(m, tf[4 * k + 3]);
+  out[i] = P[P_DENSITY] * m;
+}
+
+// Each coarse brick's majorant raised to its pages' on the GPU (smaj starts as maj): every slot's page (keys: level,
+// px, py, pz, or -1), its greatest cell majorant into every brick its box (level voxels 16 p - 0.5 .. 16 p + 15.5)
+// touches. Majorants are not negative, so their bits order as the floats do (atomicMax on int).
+extern "C" __global__ void pagebricks(const float* P, const float* slv, const int* keys, const float* cmaj, float* smaj, int n) {
+  int s = blockIdx.x * blockDim.x + threadIdx.x;
+  if (s >= n) return;
+  int k = keys[4 * s];
+  if (k < 0) return;
+  float m = 0.f;
+  for (int i = 0; i < 64; ++i) m = fmaxf(m, cmaj[(u64)s * 64 + i]);
+  if (m <= 0.f) return;
+  const float* L = slv + SLV * k;
+  float B = P[P_BRICK];
+  int g[3] = {(int)P[P_MGRID], (int)P[P_MGRID + 1], (int)P[P_MGRID + 2]};
+  float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+  for (int corner = 0; corner < 8; ++corner) {
+    V3 q = v3(16.f * keys[4 * s + 1] - 0.5f + ((corner & 1) ? 16.f : 0.f), 16.f * keys[4 * s + 2] - 0.5f + ((corner & 2) ? 16.f : 0.f),
+              16.f * keys[4 * s + 3] - 0.5f + ((corner & 4) ? 16.f : 0.f));
+    V3 v = aff(P + P_VOX_FROM_WORLD, aff(L + 12, q));
+    float vv[3] = {v.x, v.y, v.z};
+    for (int a = 0; a < 3; ++a) { lo[a] = fminf(lo[a], vv[a]); hi[a] = fmaxf(hi[a], vv[a]); }
+  }
+  int b0[3], b1[3];
+  for (int a = 0; a < 3; ++a) {
+    b0[a] = max(0, (int)floorf((lo[a] + 0.5f) / B));
+    b1[a] = min(g[a] - 1, (int)floorf((hi[a] + 0.5f - 1e-3f) / B));
+  }
+  for (int z = b0[2]; z <= b1[2]; ++z)
+    for (int y = b0[1]; y <= b1[1]; ++y)
+      for (int x = b0[0]; x <= b1[0]; ++x) atomicMax((int*)(smaj + ((u64)z * g[1] + y) * g[0] + x), __float_as_int(m));
+}
+
+// For tests: at world points pts (n x 3), each read at level lev[i] (as the tracking would), the extinction there, the
+// majorant tracking takes for it (cellmaj), and its coarse brick's (smaj): out[3 i .. 3 i + 2].
+extern "C" __global__ void streamcheck(const float* P, cudaTextureObject_t vol, const float* tf, const float* maj,
+                                       const unsigned short* lab, const float* lut, const float* lutflags, cudaTextureObject_t env,
+                                       cudaTextureObject_t det, const float* dmaj, const float* gtris, const int* gkind,
+                                       const int* gtobj, const float* gnodes, const int* gkids, int gn, const float* gcol,
+                                       const unsigned char* ghide STREAM_ARGS, const float* pts, const int* lev, int n, float* out) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= n) return;
+  Scene S; S.P = P; S.vol = vol; S.tf = tf; S.maj = maj; S.lab = lab; S.lut = lut; S.lutflags = lutflags; S.env = env;
+  S.det = det; S.dmaj = dmaj;
+  S.G.tris = gtris; S.G.kind = gkind; S.G.tobj = gtobj; S.G.nodes = gnodes; S.G.kids = gkids; S.G.n = gn; S.G.hide = ghide; S.gcol = gcol;
+  STREAM_INIT(S);
+  V3 w = v3(pts[3 * i], pts[3 * i + 1], pts[3 * i + 2]);
+  V3 v = aff(P + P_VOX_FROM_WORLD, w);
+  float B = P[P_BRICK];
+  int bx = max(0, min((int)P[P_MGRID] - 1, (int)floorf((v.x + 0.5f) / B))), by = max(0, min((int)P[P_MGRID + 1] - 1, (int)floorf((v.y + 0.5f) / B))),
+      bz = max(0, min((int)P[P_MGRID + 2] - 1, (int)floorf((v.z + 0.5f) / B)));
+  int b = (bz * (int)P[P_MGRID + 1] + by) * (int)P[P_MGRID] + bx;
+  int k = lev[i], ek;
+  foot_.k = k;
+  out[3 * i] = medium(S, w, v, 0);
+  out[3 * i + 1] = k < (int)P[P_STREAM_NLEV] ? cellmaj(S, k, w, b, &ek) : maj[b];
+  out[3 * i + 2] = S.smaj[b];
+}
+#endif
+"""
+
+SOURCE = SOURCE.replace("@@STREAM_SAMPLE@@", STREAM_SAMPLE_SOURCE, 1).replace("@@STREAM_TRACK@@", STREAM_TRACK_SOURCE, 1) + STREAM_KERNELS
+#: The kernels with streamed volumes (renderer.set_streamed); SOURCE without them is as before.
+STREAMED_SOURCE = "#define STREAMED 1\n" + SOURCE

@@ -123,6 +123,18 @@ describe("crops", () => {
   });
 });
 
+describe("the render computer's finer detail", () => {
+  it("reads Off, Box or Streamed, and the on/off saved before Streamed was offered", () => {
+    expect(readSaved({}).detailMode).toBe("box");
+    expect(readSaved({ detail: false } as never).detailMode).toBe("off");
+    expect(readSaved({ detail: true } as never).detailMode).toBe("box");
+    expect(readSaved({ detailMode: "streamed" }).detailMode).toBe("streamed");
+    expect(readSaved({ detailMode: "tiles" } as never).detailMode).toBe("box");
+    expect(readSaved({}).streamGb).toBe(0); // the render computer chooses
+    expect(readSaved({ streamGb: 1000 }).streamGb).toBe(64);
+  });
+});
+
 describe("each image's own look", () => {
   it("reads each layer's switch, preset and density, and drops what is not one", () => {
     const s = readSaved({ looks: { "VOI-1": { on: true, preset: "HiP-CT kidney", density: 60 }, "VOI-2": { on: false, density: "x" }, bad: 3 } });

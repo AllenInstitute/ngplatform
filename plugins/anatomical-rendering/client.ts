@@ -323,7 +323,11 @@ export class RenderService {
   }
   /** Opens a session on an image (at a channel and time point, from 0; a new session is needed to change either). */
   open(
-    volume: { url: string; budget?: number; level?: string; cylinder?: number; detail_budget?: number; channel?: number; time?: number },
+    volume: {
+      url: string; budget?: number; level?: string; cylinder?: number; detail_budget?: number; channel?: number; time?: number;
+      /** Finer levels streamed in pages (runner/ngplatform_render/streaming): GPU and RAM bytes for them, the finest level read. */
+      streaming?: { gpu_bytes?: number; host_bytes?: number; finest_level?: number };
+    },
     labels?: { url: string },
     objects?: ObjectsSpec,
   ): Promise<SessionInfo> {

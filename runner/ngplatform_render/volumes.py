@@ -542,6 +542,13 @@ class Loaded:
     counts: dict[str, Any] = field(default_factory=dict)  # Multiscale.counts(): its axes, channels and time points
     medium: str = ""  # the specimen lies in a mounting medium, the tissue "above" or "below" it (medium_side); else ""
 
+    def scale(self) -> tuple[float, float]:
+        """(lo, factor): a value v of the level is held as (v - lo) * factor, from 0 to the top of its type (255 or
+        65535), which the texture reads as 0..1. A finer level of the same image goes onto the same scale
+        (onto_scale(a, lo, hi, dtype)); spread_uint16's factor is a whole number, so its values stay exact."""
+        top = 255.0 if self.data.dtype == np.uint8 else 65535.0
+        return float(self.lo), top / max(float(self.hi) - float(self.lo), 1e-12)
+
 
 def empty(lo, hi) -> Loaded:
     """An empty volume (2 x 2 x 2 voxels of 0) over the box lo..hi (physical mm, x y z), a little beyond it: what

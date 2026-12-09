@@ -224,7 +224,11 @@ takes images with one of each only.
   no level near the budget, a level is made by downsampling a finer one as
   it is read (means for images, majority vote for labels) and kept in a
   cache on the host.
-- **Finer detail** (on a host; on by default): when the view
+- **Finer detail** (on a host): **Off**, **Box** (the default) or
+  **Streamed**. Off draws the whole volume's level only. Streamed reads
+  every finer level in small pages where the view's rays reach them (see
+  [Streamed detail](#streamed-detail-on-a-render-computer) below). Box:
+  when the view
   comes close, the region in view is read at a finer stored level and
   rendered from it, while the rest of the volume stays at the whole
   volume's level, so shadows and light scattered from outside the view
@@ -333,7 +337,20 @@ takes images with one of each only.
   renders (its passes go to the GPU one at a time beside the view's). Every
   frame is path-traced to the sample count and encoded as an MP4 (H.264)
   on the host, and downloads when done. Between keyframes the camera turns
-  around the position; clips, density, exposure and the light change smoothly.
+  around the position; clips, crops, density, exposure and the light change smoothly.
+  **Layers** says how a layer switched on or off from one keyframe to the
+  next (the labels or a region of them, the objects) changes on the way:
+  fade, eased (the default) or even, switch halfway, or switch at the next
+  keyframe; its tint and surfaces change the same way.
+  **Save plan…** saves the keyframes, these settings and the scene (the
+  image, the labels a keyframe shows, the objects) as a movie plan, a JSON
+  file another computer renders with no browser:
+  `python -m ngplatform_render.movie render plan.json --out movie.mp4`
+  (`runner/README.md`, Movie plans). The stores must be readable there: the
+  panel says when one is on this computer only. A keyframe of the plan may
+  have a blend of its own, the image may be faded (`"volume": {"show":
+  false}`), and `--voxels` reads finer than this computer could. **Load
+  plan…** takes a plan's keyframes and settings back.
 - **Rotation** (Movie): a turn about the position from the view now, about
   the vertical or the horizontal, a full or half turn, by a step in
   degrees; **Preview rotation…** works as the movie's preview.
@@ -657,6 +674,50 @@ voxel and the parenchyma has the mounting medium's value, so the lung
 preset shows the vessels and airways, with the parenchyma only as a faint
 haze.
 
+### Cinematic presets
+
+The photographed presets are accurate, and that makes most organs one
+dark red or brown: on the heart the rendered pixels' hue has a spread of
+4° on the outside and 8° on a cut. The **Cinematic** presets
+(`Cinematic: heart`, one for each organ) colour like an illustration, after
+cinematic anatomy renders: contrasting colours where the scan changes, not
+the colours of the tissue.
+
+- The histogram is divided into tissue bands by rank (the heart: epicardial
+  fat to the 6th percentile, myocardium, then the dense tail from the 99th
+  to the 99.7th percentile as valves and fibrous tissue), blended over 3
+  percentiles at each border.
+- Each band has a dark, a middle and a light colour (the myocardium:
+  crimson, orange-red, ivory), and lightness through the band follows the
+  equalised histogram (clipped at 4 times its mean), from OKLab L 0.28 to
+  0.93. Hue and chroma are interpolated in OKLCh.
+- Extinction comes from a mean free path for each tissue (0.04 mm for
+  myocardium, 0.25 mm for fat), times the photographed preset's opacity
+  ramp, so a fat band can be translucent over the muscle beneath it.
+- The colours are calibrated by rendering a cut face of uniform albedo head
+  on, so that each target colour is the colour rendered.
+- They use the `filmic` tone curve and edge colours (below).
+
+`python -m ngplatform_render.cinematic build` remakes
+`presets/cinematic.json`; the palettes are at the top of `cinematic.py`.
+With the cinematic heart preset, the hue spread of a cut's pixels is 16° (8°
+with the photographed preset), going from ivory and peach to orange-red
+fibres. The outside is lighter (L 0.22 to 0.68, from 0.14 to 0.55) but still
+one hue.
+
+Two preset fields serve them; any preset may use them:
+
+- `tone`: `aces` (the default) maps each colour channel on its own, which
+  turns bright saturated colours pale (a bright red goes to pink);
+  `filmic` applies the same curve to the brightest channel and scales the
+  others with it, so hue is kept, blending to `aces` near white.
+- `edge` on a stop, with `edge_mix` and `edge_scale`: a second colour used
+  where the scan changes quickly. A collision's colour moves towards the
+  edge colour by `edge_mix × (1 − exp(−edge_scale × g))`, where `g` is the
+  change in value over one voxel, in windows. The outside of tissue and
+  vessel walls take the edge colour; the inside of a cut (no gradient)
+  keeps its colour. Not applied with labels.
+
 ## How it works
 
 The renderer follows the published methods of Monte Carlo volume
@@ -760,6 +821,78 @@ and the picture shown changes by at most about one grey level in 255 from
 one screen refresh to the next while the camera is still (it was 9–17,
 from noisy first frames and detail coming in at once).
 
+## Streamed detail on a render computer
+
+With **Finer detail** set to **Streamed**, the render computer holds the
+whole volume's level as before and reads the finer levels in pages of 16³
+voxels, only where the view's rays reach them. Only the render computer
+streams; this browser's own drawing does not.
+
+- **Which level a sample reads.** The finest level whose voxel is at least
+  0.7 of the pixel's footprint where the sample is: finer near the camera,
+  coarser far away. Each camera path draws its own threshold between 0.7
+  and 1.4 of a voxel per footprint, so the change from one level to the next
+  is spread over a band of distances rather than showing as a line. Shadow
+  rays and light scattered inside the tissue start at the level their
+  collision read, and move to a coarser level only once they are 2 of that
+  level's voxels away from where they started (a coarser level's version of
+  a surface lies a little in front of or behind the finer one's, so rays
+  that switched at once shadowed themselves in a regular pattern of
+  stripes). Past that, a shadow ray's footprint widens by a quarter of the
+  distance travelled, and scattered light starts 4 times wider. Where a page
+  is not on the GPU yet, the sample reads the nearest coarser level that
+  is, or the whole volume's level.
+- **Colour at every level.** A surface takes its colour a little way
+  beneath it (the preset's inset), measured in voxels of the whole volume's
+  level whichever level the sample reads, so finer levels keep the colours
+  the presets were set with. This also applies to **Box**.
+- **Stills and movie frames** first find their pages. Passes of 2
+  samples a pixel ask for the pages their samples read; the pages are loaded;
+  this repeats until a round asks for fewer than 0.2 % new pages, or 24
+  rounds (in frames of a million pixels or more, the first rounds take a
+  quarter of the pixels each). The pages are then held unchanged while the
+  samples are taken. A still that needs more pages than the pool holds, or
+  whose search used all 24 rounds still finding new pages while the pool
+  had little room left, is drawn in tiles, each found, held and sampled in turn; every pixel takes
+  the same random numbers whatever tile it is in. A movie keeps its pages
+  between frames, so a turning camera mostly finds them there. The still's
+  answer says how many pages were asked for, the tiles, and how many pages
+  were still wanted while it rendered. A still stopped part way keeps what it has, as a PNG
+  marked partial: the tiles it finished and the samples of the one it was
+  drawing.
+- **The live view** asks for pages as it renders. Each time pages arrive,
+  the picture starts again with them; the frame shown stays until the new
+  one has a few samples. When a view needs more pages than fit, it stops
+  asking and reads coarser levels where it lacks pages; the line under
+  **Samples per pixel** says so.
+- **Pages** (GB; 0 by default: the render computer takes 0.6 of the GPU
+  memory its budget has free, from 0.25 to 32 GB) is the GPU memory for
+  the pages: about
+  11.7 KB a page. Each view, still or movie drawing on them also takes
+  about 0.3 KB a page held and one bit for every page of every finer level
+  (93 MB for the LADAF-2021-17 heart at 8 µm). The pages are shared by every
+  view, still and movie of the same image on that computer, and counted
+  once in its GPU budget. A page whose values the preset makes fully
+  transparent is never loaded. Chunks read are kept on the computer's disk
+  (20 GB by default) and pages in its memory (8 GB), so a second view of
+  the same place reads nothing again.
+- **Stores.** Pages are read from sharded zarr v3 levels whose chunks are
+  whole pages (multiples of 16 voxels). Other stores use the box instead,
+  and the line under **Samples per pixel** says why.
+
+Measured on the LADAF-2021-17 heart (8.01 µm, level 4 at 128 µm held
+whole), 'Cinematic: heart', 128 samples, on an RTX A6000 shared with other
+jobs at full use: the close view of the surface at 960 × 540 read 11,785
+pages of levels 2 and 3 (and found 7,200 empty) in 35 s from Cloud Storage
+or 12 s from the disk cache. Its samples took 48 s, against 9 s for the
+whole volume's level alone in the same process. Streamed samples cost about
+4–5 times as much as the whole volume's alone.
+
+At full size (2880 × 3840 or 3840 × 2160) with 6 GB of pages, the four
+views of the same heart took 6 to 17 minutes each, of which finding pages
+took 3 to 10 minutes. The two views of the outer surface wanted more pages
+than 6 GB holds and drew some areas from coarser levels.
+
 ## Limits
 
 - The image is placed by its OME-Zarr transforms in Neuroglancer's x, y, z
@@ -768,5 +901,10 @@ from noisy first frames and detail coming in at once).
 - One image (and one segmentation) at a time, and one channel and time
   point of it (chosen in **Rendering**, on a computer).
 - Rendering is for looking, teaching and figures, not for reading values.
-- Finer detail comes from one stored level at a time, and only on a host:
-  the browser's renderer holds one level.
+- Finer detail comes only from a host: the browser's renderer holds one
+  level. Box reads one stored level at a time. Streamed reads several, but
+  its samples cost 4–5 times as much. It does not apply Hide the jar (Box is
+  used then). Segments drawn with the image within them are drawn as
+  before, from their own copy of the image; streaming does not reach them.
+  A Zarr Vectors store's geometry is drawn with the streamed volume. Splats
+  use the whole volume's level only.

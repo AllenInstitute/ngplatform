@@ -12,6 +12,7 @@ import shutil
 import stat
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -164,6 +165,23 @@ def test_idle_sessions_are_closed(tmp_path, monkeypatch):
         old.last_used = now - server.IDLE_SECONDS - 1
         assert srv.reap(now) == ["old"]
         assert old.closed and not new.closed and list(srv.sessions) == ["new"]
+    finally:
+        srv.server_close()
+
+
+def test_sessions_with_a_job_running_are_not_closed(tmp_path, monkeypatch):
+    monkeypatch.setattr(Session, "_load", lambda self: None)
+    srv = RenderServer(0, "tok", [tmp_path], 0, tmp_path / "renders")
+    try:
+        s = Session("s", {"volume": {"url": "x"}}, 0)
+        srv.sessions["s"] = s
+        job = types.SimpleNamespace(session=s, status="running")
+        srv.stills["j"] = job
+        now = time.time()
+        s.last_used = now - server.IDLE_SECONDS - 1
+        assert srv.reap(now) == [] and not s.closed
+        job.status = "done"
+        assert srv.reap(now) == ["s"] and s.closed
     finally:
         srv.server_close()
 

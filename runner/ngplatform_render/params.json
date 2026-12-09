@@ -214,7 +214,7 @@
   {
    "name": "INSET",
    "size": 1,
-   "about": "voxels along the gradient at which a collision takes its colour, on the more opaque side (0: where it is), so a surface shows the tissue beneath it, not the values between it and the medium"
+   "about": "voxels of the coarse (loaded) level along the gradient, whichever level the sample reads, at which a collision takes its colour, on the more opaque side (0: where it is), so a surface shows the tissue beneath it, not the values between it and the medium"
   },
   {
    "name": "FAST",
@@ -330,6 +330,91 @@
    "name": "OBJ_EPS",
    "size": 1,
    "about": "a small world distance: how far past a surface a path goes on"
+  },
+  {
+   "name": "TONE",
+   "size": 1,
+   "about": "the tone curve: 0 the ACES fit (Narkowicz) on each channel; 1 the same curve on the brightest channel, the others scaled with it (hue and saturation kept), going to white only near the top"
+  },
+  {
+   "name": "EDGE_MIX",
+   "size": 1,
+   "about": "how far a collision's colour goes to the transfer function's edge colour at a strong boundary (0: never)"
+  },
+  {
+   "name": "EDGE_SCALE",
+   "size": 1,
+   "about": "the gradient (texture units a voxel of the level drawn) at which a boundary is 63% of the way to its edge colour, inverted: 1 - exp(-EDGE_SCALE * |gradient|)"
+  },
+  {
+   "name": "STREAM",
+   "size": 1,
+   "about": "1: the finer levels are streamed as pages (renderer.set_streamed; the kernels compiled with STREAMED), 0: not"
+  },
+  {
+   "name": "STREAM_NLEV",
+   "size": 1,
+   "about": "the coarse level's place among the image's levels (finest 0): levels 0 .. STREAM_NLEV - 1 are paged, the coarse one held whole"
+  },
+  {
+   "name": "STREAM_FINEST",
+   "size": 1,
+   "about": "the finest level a sample reads"
+  },
+  {
+   "name": "STREAM_RATIO",
+   "size": 1,
+   "about": "a sample reads the finest level whose voxel is at least this share of its footprint (detail.PIXEL_RATIO); 0: always the finest"
+  },
+  {
+   "name": "STREAM_ANGLE",
+   "size": 1,
+   "about": "the angle between neighbouring pixels' rays (radians): a camera path's footprint grows by it a unit of distance"
+  },
+  {
+   "name": "STREAM_SPREAD",
+   "size": 1,
+   "about": "how much a shadow ray's or a scattered path's footprint grows a unit of distance"
+  },
+  {
+   "name": "STREAM_BOUNCE",
+   "size": 1,
+   "about": "a scattered path starts with this many times the footprint where it scattered"
+  },
+  {
+   "name": "STREAM_EYE",
+   "size": 3,
+   "about": "the camera's centre (world): a camera path's footprint starts at STREAM_ANGLE times the distance from it"
+  },
+  {
+   "name": "STREAM_ATLAS",
+   "size": 3,
+   "about": "pages' bricks along x, y, z of the atlas"
+  },
+  {
+   "name": "STREAM_TOP",
+   "size": 1,
+   "about": "pages a top-table cell holds, each side (streaming.pages.TOP)"
+  },
+  {
+   "name": "STREAM_BAND",
+   "size": 1,
+   "about": "each camera path draws its level threshold uniformly between STREAM_RATIO and this times it, kept for its shadow rays and bounces (1: a hard switch)"
+  },
+  {
+   "name": "STREAM_HOLD",
+   "size": 1,
+   "about": "a shadow ray or scattered path reads its collision's level, and a coarser level only once it is this many of that level's voxels from its start"
+  },
+  {
+   "name": "RECT",
+   "size": 4,
+   "about": "a pass over part of the frame (a tile): pixels x0, y0 to x1, y1 (exclusive); x1 0: the whole frame"
+  },
+  {
+   "name": "SUBSAMPLE",
+   "size": 3,
+   "about": "a pass over every s-th pixel along x and y (from offset ox, oy within the frame or tile): s, ox, oy; s 0 or 1: every pixel (the find's early rounds)"
   }
  ]
 }

@@ -227,8 +227,10 @@ class Textures:
                 return
             if self._d.get(s.key) is s:
                 del self._d[s.key]
-        s.upload = None
+        u, s.upload = s.upload, None
         s.loaded = None
+        if s.kind == "pages" and u is not None:
+            u.close()  # a page pool: its loading thread stops and its GPU memory goes
         if s.reservation is not None:
             s.reservation.release()
 

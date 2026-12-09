@@ -95,6 +95,12 @@ fn texval(v: vec3f) -> f32 {
   let dims = pv(P_DIMS);
   return textureSampleLevel(vol, samp, (v + vec3f(0.5)) / dims, 0.0).r;
 }
+// The edge colour at texture value t (the tf buffer's second TF_SIZE entries; the render service's tfedge).
+fn tfedge(t: f32) -> vec3f {
+  let f = clamp(t, 0.0, 1.0) * f32(TF_SIZE - 1u);
+  let i = min(u32(f), TF_SIZE - 2u);
+  return mix(tf[TF_SIZE + i].rgb, tf[TF_SIZE + i + 1u].rgb, f - f32(i));
+}
 fn tflookup(t: f32) -> vec4f {
   let f = clamp(t, 0.0, 1.0) * f32(TF_SIZE - 1u);
   let i = min(u32(f), TF_SIZE - 2u);
@@ -363,6 +369,7 @@ fn trace(@builtin(global_invocation_id) gid: vec3u) {
                    texval(v + vec3f(0.0, h, 0.0)) - texval(v - vec3f(0.0, h, 0.0)),
                    texval(v + vec3f(0.0, 0.0, h)) - texval(v - vec3f(0.0, 0.0, h))) * 0.5;
     let gm = length(gv);
+    var edgeT = texval(v);  // the value the colour is read at (beneath a surface, with the inset)
     if (P[P_INSET] > 0.0 && gm > 1e-6) {
       // The colour a little way along the gradient, on the more opaque side: the tissue beneath a surface. Only where
       // the collision lies in a surface's partial volume (under 0.3 of the opacity of the tissue beneath it), so a cut
@@ -373,7 +380,17 @@ fn trace(@builtin(global_invocation_id) gid: vec3u) {
       if (tflookup(texval(v)).w < 0.3 * max(ca.w, cb.w)) {
         let c = select(cb, ca, ca.w >= cb.w);
         albedo = c.rgb * P[P_ALBEDO];
+        edgeT = select(texval(v - d), texval(v + d), ca.w >= cb.w);
       }
+    }
+    if (P[P_EDGE_MIX] > 0.0) {
+      // A strong boundary (an exterior, a vessel's wall) takes the edge colour (kernels.py's trace): the gradient over a
+      // voxel of the base level, whichever level is drawn here, so a finer level's texture is not read as edges.
+      let ge = length(vec3f(texval(v + vec3f(1.0, 0.0, 0.0)) - texval(v - vec3f(1.0, 0.0, 0.0)),
+                            texval(v + vec3f(0.0, 1.0, 0.0)) - texval(v - vec3f(0.0, 1.0, 0.0)),
+                            texval(v + vec3f(0.0, 0.0, 1.0)) - texval(v - vec3f(0.0, 0.0, 1.0)))) * 0.5;
+      let e = P[P_EDGE_MIX] * (1.0 - exp(-P[P_EDGE_SCALE] * ge));
+      albedo = mix(albedo, tfedge(edgeT) * P[P_ALBEDO], e);
     }
     let psurf = P[P_SHADE_MIX] * (1.0 - exp(-P[P_GRAD_SCALE] * length(gv)));
     let wo = -dw;
@@ -467,6 +484,10 @@ fn majorant(@builtin(global_invocation_id) gid: vec3u) {
   maj[i] = P[P_DENSITY] * m;
 }
 
+fn aces3(c: vec3f) -> vec3f {
+  return clamp((c * (2.51 * c + vec3f(0.03))) / (c * (2.43 * c + vec3f(0.59)) + vec3f(0.14)), vec3f(0.0), vec3f(1.0));
+}
+
 @compute @workgroup_size(8, 8)
 fn tonemap(@builtin(global_invocation_id) gid: vec3u) {
   let x = gid.x;
@@ -474,8 +495,17 @@ fn tonemap(@builtin(global_invocation_id) gid: vec3u) {
   if (x >= U.x || y >= U.y) { return; }
   let a = accum[y * U.x + x];
   let inv = 1.0 / f32(max(U.w, 1u));
-  var c = a.rgb * inv * P[P_EXPOSURE];
-  c = (c * (2.51 * c + vec3f(0.03))) / (c * (2.43 * c + vec3f(0.59)) + vec3f(0.14));
+  let lin = max(a.rgb * inv * P[P_EXPOSURE], vec3f(0.0));
+  // The tone curve (kernels.py's tonemap): 0 the ACES fit on each channel; 1 the same curve on the brightest channel,
+  // the others scaled with it (hue and saturation kept), moving to the per-channel result near the top.
+  var c = aces3(lin);
+  if (P[P_TONE] > 0.5) {
+    let m = max(lin.r, max(lin.g, lin.b));
+    let tm = aces3(vec3f(m)).r;
+    let sc = select(0.0, tm / m, m > 0.0);
+    let s = smoothstep(0.0, 1.0, clamp((tm - 0.8) / 0.2, 0.0, 1.0));
+    c = mix(lin * sc, c, s);
+  }
   c = clamp(c, vec3f(0.0), vec3f(1.0));
   c = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - vec3f(0.055), 12.92 * c, c <= vec3f(0.0031308));
   let al = clamp(a.w * inv, 0.0, 1.0);

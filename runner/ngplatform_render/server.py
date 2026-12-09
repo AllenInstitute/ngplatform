@@ -70,6 +70,13 @@ FAST_FIRST = 32
 PLAN_MOVING_S = 0.3
 # A detail region of more voxels than this is read at the next coarser level first.
 COARSER_FIRST = 24e6
+# Streamed detail (volume.streaming, plans/streamed-volumes.md): the GPU memory its pages take when not given (a share
+# of the budget left once the session's other needs are counted, within these bounds), and the RAM its page cache
+# keeps (each image's pool is shared by every session and job showing it).
+STREAM_GPU_SHARE = 0.6
+STREAM_GPU_MIN = 256 << 20
+STREAM_GPU_MAX = 32 << 30
+STREAM_HOST_BYTES = 8 << 30
 
 
 # What one request may ask of the GPU (beside the service's budget, gpu.py): a frame's side in pixels, samples
@@ -163,6 +170,51 @@ def _cube(voxels: float) -> tuple[int, int, int]:
 OBJECTS_ONLY = "objects:"
 
 
+def streaming_spec(v: Any) -> dict[str, Any] | None:
+    """volume.streaming as asked for (None, false: off; true: the defaults): the GPU bytes the pages take (None, or
+    "auto" asked: a share of the budget free, session_need), the RAM the page cache keeps, and the finest level read (0:
+    the store's finest)."""
+    if v is None or v is False:
+        return None
+    if v is True:
+        v = {}
+    if not isinstance(v, dict):
+        raise BadRequest("volume.streaming: true, or {gpu_bytes, host_bytes, finest_level}")
+    g = v.get("gpu_bytes")
+    if g is not None and g != "auto":
+        g = int(number(g, "volume.streaming.gpu_bytes"))
+        if not 64 << 20 <= g <= 256 << 30:
+            raise BadRequest("volume.streaming.gpu_bytes: 64 MB to 256 GB, or \"auto\"")
+    else:
+        g = None  # from the budget (session_need)
+    h = int(number(v.get("host_bytes", STREAM_HOST_BYTES), "volume.streaming.host_bytes"))
+    if not 0 <= h <= 4 << 40:
+        raise BadRequest("volume.streaming.host_bytes: 0 to 4 TB")
+    finest = index_of(v.get("finest_level"), "streaming.finest_level") or 0
+    return {"gpu_bytes": g, "host_bytes": h, "finest_level": finest}
+
+
+def pages_key(v: dict[str, Any]) -> tuple:
+    """What a volume's pages are asked for by: sessions asked for alike share one pool."""
+    s = v["streaming"]
+    return ("pages",) + spec_key(v)[1:] + (s["finest_level"], s["gpu_bytes"] or "auto", s["host_bytes"])
+
+
+_stream_disk = None
+_stream_disk_lock = threading.Lock()
+
+
+def stream_disk():
+    """The service's one cache of stored chunks on disk (streaming.reader.DiskCache), made when first needed."""
+    global _stream_disk
+    from .streaming import reader
+
+    with _stream_disk_lock:
+        if _stream_disk is None:
+            _stream_disk = reader.DiskCache()
+        return _stream_disk
+
+
 def objects_only(spec: dict[str, Any]) -> bool:
     """Whether a session draws its objects alone (no image): its volume is OBJECTS_ONLY and the objects' store."""
     return str((spec.get("volume") or {}).get("url") or "").startswith(OBJECTS_ONLY)
@@ -203,6 +255,34 @@ def objects_spec(o: Any) -> dict[str, Any]:
             **({"level": str(o["level"])} if o.get("level") else {})}
 
 
+def session_spec(spec: Any, check_source=None) -> dict[str, Any]:
+    """A session's scene as asked for ({"volume", "labels", "objects"}), checked and put in the form the session takes:
+    a Zarr Vectors store alone named as the volume, the objects as `objects_spec` gives them, the channel and time
+    point as indices; `check_source` (a store's url) refuses stores the service may not read."""
+    if not isinstance(spec, dict) or not (spec.get("volume") or {}).get("url"):
+        raise BadRequest("volume.url is needed")
+    spec = {**spec, "volume": dict(spec["volume"])}
+    if objects_only(spec):
+        # No image: the objects alone, a Zarr Vectors store's (the volume named by it, so sessions of other stores
+        # do not share one empty volume).
+        if (spec.get("objects") or {}).get("store") != "zarr-vectors" or not spec["objects"].get("url"):
+            raise BadRequest("a volume of objects alone needs objects from a Zarr Vectors store")
+        spec["volume"] = {"url": OBJECTS_ONLY + str(spec["objects"]["url"])}
+    if check_source is not None:
+        for part in ("volume", "labels", "objects"):
+            if (spec.get(part) or {}).get("url") and not (part == "volume" and objects_only(spec)):
+                check_source(spec[part]["url"])
+    if spec.get("objects"):
+        spec["objects"] = objects_spec(spec["objects"])
+    for k in ("channel", "time"):
+        spec["volume"][k] = index_of(spec["volume"].get(k), k)
+    st = None if objects_only(spec) else streaming_spec(spec["volume"].get("streaming"))
+    if st is not None and spec["volume"].get("cylinder"):
+        raise BadRequest("volume.streaming: pages are read whole, without volume.cylinder's cut; use the box of detail with a cylinder")
+    spec["volume"]["streaming"] = st
+    return spec
+
+
 def spec_key(part: dict[str, Any], labels: bool = False) -> tuple:
     """What a volume (or labels) is asked for by: sessions asked for alike share what one of them read and uploaded."""
     from .volumes import http_url
@@ -227,8 +307,12 @@ def session_need(spec: dict[str, Any], gpu: Gpu) -> dict[str, int]:
     if lab.get("url"):
         lab = {**lab, "budget": lab.get("budget") or budget}
         out["labels"] = 0 if gpu.textures.find(spec_key(lab, True)) is not None else rmod.labels_bytes(_cube(int(lab["budget"])))
-    detail = 0.0 if objects_only(spec) else float(v.get("detail_budget", 256e6))
+    detail = 0.0 if objects_only(spec) or v.get("streaming") else float(v.get("detail_budget", 256e6))
     out["detail"] = rmod.volume_bytes(_cube(detail), 2) if detail > 0 else 0
+    if v.get("streaming"):
+        # The pool (none when one asked for alike is there, to share); the renderer's own part of streaming is
+        # counted when the store's levels are known (Session._start_streaming).
+        out["pages"] = 0 if gpu.textures.find(pages_key(v)) is not None else int(v["streaming"]["gpu_bytes"] or 0)
     out["frame"] = rmod.renderer_bytes(*SESSION_FRAME, _cube(budget))
     if spec.get("objects"):
         o = spec["objects"]
@@ -238,6 +322,14 @@ def session_need(spec: dict[str, Any], gpu: Gpu) -> dict[str, int]:
         else:
             # The image within the objects (a byte a voxel, within its budget) and their meshes' BVH (a guess).
             out["objects"] = int(o.get("budget") or 300_000_000) + (64 << 20)
+    st = v.get("streaming")
+    if st and out.get("pages") == 0 and st["gpu_bytes"] is None and gpu.textures.find(pages_key(v)) is None:
+        # The pool's size not given: a share of what the budget has free beside the session's other needs (kept in
+        # the spec as "pool_bytes", so the session makes the pool it was counted for).
+        if not st.get("pool_bytes"):
+            free = gpu.budget.total - gpu.budget.used - sum(out.values())
+            st["pool_bytes"] = int(min(STREAM_GPU_MAX, max(STREAM_GPU_MIN, STREAM_GPU_SHARE * free)))
+        out["pages"] = int(st["pool_bytes"])
     return out
 
 
@@ -317,6 +409,17 @@ class Session:
         self.detail_meta: dict[str, Any] | None = None
         self._detail_affine: np.ndarray | None = None
         self._wfp = np.eye(4)
+        # Streamed detail (volume.streaming): the shared pool of pages, each paged level's affine (voxel -> physical mm;
+        # None below the finest read), its pages along x, y, z, the loaded level's index among the store's levels,
+        # and what the live view has seen of the pool (its version, overflow count).
+        self.pool_share = None
+        self.stream_phys: list = []
+        self.stream_dims: list = []
+        self.stream_coarse = 0
+        self.stream_finest = 0
+        self.stream_error: str | None = None
+        self._stream_seen: tuple[int, int] | None = None
+        self._stream_full = False
         # The thread that holds the GPU for the session: the load, then the loop; the last to run tears down.
         self._worker = threading.Thread(target=self._load, daemon=True)
         self._worker.start()
@@ -462,7 +565,9 @@ class Session:
             if self.closed:
                 self.status, self.message = "failed", "closed while loading"
                 return
-            if not alone:
+            if not alone and v.get("streaming"):
+                self._start_streaming(url, L, v)
+            if not alone and self.pool_share is None:
                 self._start_detail(url, L, float(v.get("detail_budget", 256e6)), v.get("channel"), v.get("time"))
             if self.detail_loader is None and self.need.get("detail") and self.reservation is not None:
                 # No finer levels (or no detail asked for): the memory counted for them is given back.
@@ -486,6 +591,8 @@ class Session:
             R = renderer.Renderer(self.device)
             self._R = R
             R.set_volume(renderer.Volume(L.data, L.affine, L.lo, L.hi, L.percentiles, L.window, L.quantiles, L.medium), self.vol_share.upload)
+            if self.pool_share is not None:
+                R.set_streamed(self.streamed_for())
             if self.closed:
                 return
             self.renderer = R
@@ -533,6 +640,94 @@ class Session:
                 self.cond.notify_all()
 
         self.detail_loader = detail.DetailLoader(url, ms, arrived, quantize, ms.fixed(channel, time_point))
+
+    def _start_streaming(self, url: str, L, v: dict[str, Any]) -> None:
+        """The levels finer than L as pages (streaming.pages.PagePool), shared with every session and job showing the
+        same image asked for alike; counted against the budget once. A store the pages cannot be read from (not
+        sharded zarr v3, chunks not whole pages): the box of detail instead, and the reason kept (info()["detail"])."""
+        from . import detail, renderer, volumes
+        from .streaming import pages, reader
+
+        st = v["streaming"]
+        ms = volumes.open_multiscale(url)
+        coarse_vs = detail.voxel_size(L.affine)
+        finer = [(i, lv) for i, lv in enumerate(ms.levels) if detail.voxel_size(lv.affine) < 0.95 * coarse_vs]
+        if not finer:
+            self.stream_error = "no level finer than the one loaded"
+            return
+        if [i for i, _ in finer] != list(range(len(finer))):
+            self.stream_error = "the store's levels are not ordered finest first"
+            return
+        finest = min(int(st["finest_level"]), len(finer))
+        fixed = ms.fixed(v.get("channel"), v.get("time"))
+        identity = L.lo == 0 and L.hi == 65535 and all(np.dtype(lv.dtype) == np.uint16 for _, lv in finer)
+        transform = None if identity else (lambda a: volumes.onto_scale(a, L.lo, L.hi, np.uint16))
+        srcs: list = []
+        try:
+            for i, lv in finer:
+                if i < finest:
+                    srcs.append(None)
+                    continue
+                cr = reader.ChunkReader(url, lv.path, disk=stream_disk())
+                srcs.append(pages.PageSource(cr, spatial=tuple(ms.spatial), fixed=fixed, transform=transform))
+        except (ValueError, OSError) as e:
+            self.stream_error = f"pages cannot be read from this store ({e}): the box of detail is used"
+            return
+        dims = [tuple(s.pages) if s is not None else (1, 1, 1) for s in srcs]
+        gpu_bytes, host_bytes = int(st["gpu_bytes"] or st.get("pool_bytes") or STREAM_GPU_MIN), int(st["host_bytes"])
+        name = (url.rstrip("/").split("/")[-1] or "the image")[:60]
+        key = ("pages", volumes.http_url(url), L.level, L.channel, L.time, finest, st["gpu_bytes"] or "auto", host_bytes, self.device)
+        self.pool_share = self.gpu.textures.acquire(
+            key, "pages", gpu_bytes,
+            lambda: pages.PagePool(srcs, slots=renderer.slots_for(gpu_bytes, dims), host_bytes=host_bytes, device=self.device),
+            f"the pages of {name}", spec_key=pages_key(v),
+            instead_of=(self.reservation, self.need.get("pages", 0)) if self.reservation is not None else None)
+        self.stream_phys = [lv.affine if i >= finest else None for i, lv in finer]
+        self.stream_dims = dims
+        self.stream_coarse = len(finer)
+        self.stream_finest = finest
+        # The live view's own part: its cells' majorants, request bits and raised coarse majorants.
+        own = renderer.streamed_renderer_bytes(self.pool_share.upload.atlas.slots, dims, L.data.shape)
+        if self.reservation is not None:
+            self.reservation.resize(self.reservation.bytes + own)
+            self.need["stream"] = own
+
+    def streamed_for(self, wfp: np.ndarray | None = None):
+        """The pool as a renderer takes it (renderer.Streamed), placed by `wfp` (world from physical; the view's)."""
+        from . import renderer
+
+        wfp = self._wfp if wfp is None else wfp
+        return renderer.Streamed(self.pool_share.upload, [wfp @ a if a is not None else None for a in self.stream_phys],
+                                 coarse=self.stream_coarse, finest=self.stream_finest)
+
+    def stream_info(self) -> dict[str, Any] | None:
+        """The pool's state (streaming.pages.PagePool.info) as the page is told it."""
+        if self.pool_share is None or self.pool_share.upload is None:
+            return None
+        i = self.pool_share.upload.info()
+        return {k: i[k] for k in ("slots", "resident", "empty_pages", "requested", "uploaded", "evicted", "overflow", "gpu_bytes",
+                                  "host_bytes", "frozen", "queued")} | {"levels": self.stream_coarse, "finest": self.stream_finest,
+                                                                         "full": self._stream_full}
+
+    def _stream_pass(self, R, version: int) -> bool:
+        """After a live view's passes: the pages they asked for asked of the pool (until the pool overflows in this view:
+        then the view keeps what is there rather than evicting what it uses); True when the pool's pages changed since
+        the view's accumulation started (it starts again, with them)."""
+        pool = R.streamed.pool
+        keys = R.take_requests()
+        info = pool.info()
+        seen = self._stream_seen
+        if seen is None or seen[0] != version:
+            seen = self._stream_seen = (version, pool.version, info["overflow"])
+            self._stream_full = False
+        if info["overflow"] > seen[2]:
+            self._stream_full = True
+        if len(keys) and not self._stream_full:
+            pool.request(keys)
+        if pool.version != seen[1]:
+            self._stream_seen = (version, pool.version, seen[2])
+            return True
+        return False
 
     def _take_detail(self, R) -> bool:
         """Hold the region read last, if one is waiting; True when the view should start again with it."""
@@ -609,9 +804,13 @@ class Session:
 
     def detail_text(self) -> str:
         """What detail is held or being read, in a few words (the X-Detail header)."""
+        si = self.stream_info()
+        if si is not None:
+            return (f"streamed: {si['resident']:,} pages on the GPU of {si['slots']:,}, {si['empty_pages']:,} found empty"
+                    + (" (the pool is full for this view: coarser levels where it lacks pages)" if si["full"] else ""))
         ld = self.detail_loader
         if ld is None:
-            return ""
+            return self.stream_error or ""
         st = ld.status
         if st.get("state") == "loading":
             return f"reading level {st['level']} ({min(st['voxel_mm']):.3g} mm): {st['progress'] * 100:.0f}%"
@@ -706,6 +905,12 @@ class Session:
         if objects_only(self.spec):
             # No image: the empty volume about the objects stays clear, whatever the preset makes of its zeros.
             preset = preset.with_overrides(density=0.0)
+        vol = view.get("volume")
+        if isinstance(vol, dict):
+            # The image shown in part ({"opacity": 0..1}) or not at all ({"show": false}): a movie fading it in or out.
+            op = min(1.0, max(0.0, float(vol.get("opacity", 1.0)))) if vol.get("show", True) else 0.0
+            if op < 1.0:
+                preset = preset.with_overrides(density=preset.density * op)
         if view.get("environment"):
             # The light: a light map by name ("" for the preset's sky colours), its turn and strength.
             env = {**preset.environment, **view["environment"]}
@@ -718,6 +923,8 @@ class Session:
         vol_world = wfp @ L.affine
         if R.volume is None or not np.allclose(R.volume.world_from_voxel, vol_world):
             R.volume.world_from_voxel = vol_world
+        if getattr(R, "streamed", None) is not None:
+            R.streamed.world_from_voxel = [wfp @ a if a is not None else None for a in self.stream_phys]
         colors = None
         keep: set[int] = set()
         mix = 1.0
@@ -739,6 +946,10 @@ class Session:
             for k in hidden:
                 c = colors.get(k, (1.0, 1.0, 1.0, 1.0))
                 colors[k] = (c[0], c[1], c[2], 0.0)
+            # Regions shown in part (0 hidden, 1 shown): a movie fading them in or out.
+            for k, a in (lab_spec.get("alphas") or {}).items():
+                c = colors.get(int(k), (1.0, 1.0, 1.0, 1.0))
+                colors[int(k)] = (c[0], c[1], c[2], c[3] * min(1.0, max(0.0, float(a))))
             keep = {int(k) for k in lab_spec.get("keep", [])}
             mix = float(lab_spec.get("mix", 1.0))
         self._place_objects(R, view.get("objects"), wfp)
@@ -894,6 +1105,14 @@ class Session:
                         still_fast = False
                 dt = (time.time() - t) / done
                 self.passes_ms = dt * 1000
+                if getattr(R, "streamed", None) is not None and self._stream_pass(R, version) and not changed():
+                    # Pages came (or went): the mean starts again with them; the frame shown stays until the new
+                    # image has a few samples, as when finer detail comes.
+                    R.reset()
+                    shown = self._shown
+                    if shown is not None:
+                        self._hold = (max(1, min(shown[2], HOLD_SWAP[0])), time.time() + HOLD_SWAP[1])
+                    continue
                 # Batches of about 60 ms of work between frames published.
                 batch = max(1, min(64, int(0.06 / max(dt, 1e-4))))
                 if self.view_version != version:
@@ -1004,7 +1223,8 @@ class Session:
         self._detail_affine = None
         self.gpu.textures.release(self.vol_share)
         self.gpu.textures.release(self.lab_share)
-        self.vol_share = self.lab_share = None
+        self.gpu.textures.release(self.pool_share)
+        self.vol_share = self.lab_share = self.pool_share = None
         if self.reservation is not None:
             self.reservation.release()
         free_gpu_pool()
@@ -1030,7 +1250,8 @@ class Session:
             "volume": self.meta, "labels": self.label_meta, "objects": self.objects_meta, "samples": R.samples if R else 0, "ms_per_pass": round(self.passes_ms, 2),
             "view_version": self.view_version, "frame": self.frame[0] if self.frame else 0,
             "detail": {"held": self.detail_meta, "reading": self.detail_loader.status if self.detail_loader else None,
-                       "levels": [lv.path for _, lv in self.detail_levels], "text": self.detail_text()},
+                       "levels": [lv.path for _, lv in self.detail_levels], "text": self.detail_text(),
+                       "streaming": self.stream_info(), "streaming_error": self.stream_error},
         }
 
 
@@ -1077,7 +1298,7 @@ def still_plan(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
 def movie_plan(spec: dict[str, Any], ffmpeg: str | None) -> dict[str, Any]:
     """A movie's settings checked before anything is rendered: its format, fps, samples, size (even for H.264),
     frames and quality, within the limits; a 400 for what cannot be made."""
-    from .movie import keyframe_count, rotation_count
+    from .movie import blend_spec, keyframe_count, rotation_count
 
     fmt = str(spec.get("format", "mp4"))
     if fmt not in ("mp4", "png"):
@@ -1106,10 +1327,20 @@ def movie_plan(spec: dict[str, Any], ffmpeg: str | None) -> dict[str, Any]:
         if not (0 < degrees <= 360 and 0 < step <= 360):
             raise BadRequest("rotation: degrees and step must be above 0 and at most 360")
         frames = rotation_count(degrees, step)
+        ax = r.get("axis", "vertical")
+        if not (ax in ("vertical", "horizontal") or (isinstance(ax, list) and len(ax) == 3 and all(isinstance(v, (int, float)) for v in ax)
+                                                    and any(v != 0 for v in ax))):
+            raise BadRequest('rotation.axis: "vertical", "horizontal" or [x, y, z] (a direction in the world)')
     else:
         for k in keyframes:
             number(k.get("time", 0), "a keyframe's time")
         frames = keyframe_count(keyframes, fps)
+        # How layers switched on or off, and their settings, change between keyframes: the movie's, and a keyframe's own.
+        try:
+            for b in [spec.get("blend")] + [k.get("blend") for k in keyframes]:
+                blend_spec(b)
+        except ValueError as e:
+            raise BadRequest(str(e)) from None
     pixels = frames * w * h
     if frames > MAX_MOVIE_FRAMES or pixels > MAX_MOVIE_PIXELS or pixels * samples > MAX_MOVIE_WORK:
         raise BadRequest(f"{frames} frames of {w} x {h} at {samples} samples is more than one movie may be: at most {MAX_MOVIE_FRAMES} frames, "
@@ -1164,6 +1395,7 @@ class Job:
     memory (its frame, and a copy of the finer detail the view held) is counted against the budget when it starts."""
 
     kind = "job"
+    streams = True  # draws on the session's streamed pages (splats: the coarse level only)
 
     def __init__(self, jid: str, session: Session, out_dir: Path, width: int, height: int, detail: bool = False):
         from . import renderer as rmod
@@ -1193,11 +1425,18 @@ class Job:
             # The objects' bricks and tables, uploaded again for the job's renderer (the BVH is shared).
             _, ob, _ = session.loaded_objects
             self.gpu_need += int(ob.atlas.nbytes + ob.top.nbytes + ob.sub.nbytes)
+        # Streamed detail: the session's pool (shared), and this renderer's own part of it.
+        self.streams = self.streams and session.pool_share is not None and session.pool_share.upload is not None
+        if self.streams:
+            self.gpu_need += rmod.streamed_renderer_bytes(session.pool_share.upload.atlas.slots, session.stream_dims, shape)
+        self.stream_found: dict[str, Any] | None = None
+        self._froze = False
         if not self.gpu.budget.fits_ever(self.gpu_need):
             raise BadRequest(f"This {self.kind} needs about {gb(self.gpu_need)} of GPU memory, more than the render computer's "
                              f"budget of {gb(self.gpu.budget.total)}: make it smaller")
         self.vol_share = self.gpu.textures.ref(session.vol_share) if session.vol_share is not None else None
         self.lab_share = self.gpu.textures.ref(session.lab_share) if session.lab_share is not None else None
+        self.pool_share = self.gpu.textures.ref(session.pool_share) if self.streams else None
 
     # ------------------------------------------------------------ the GPU
     def renderer(self):
@@ -1215,12 +1454,43 @@ class Job:
             R.set_labels(rmod.Labels(LB.data, LB.affine), self.lab_share.upload if self.lab_share else None)
         if self.detail is not None:
             R.set_detail(rmod.Detail(self.detail[0], self.detail[1].copy()))
+        if self.pool_share is not None:
+            R.set_streamed(S.streamed_for())
         return R
+
+    def take_samples(self, R, n: int, progress: bool = False) -> None:
+        """n samples a pixel of the view set on R. Drawn on streamed pages: renderer.still (the pages found, then frozen
+        while the samples are taken; in tiles when the view needs more than the pool holds), what it did kept for
+        info()["pages"]; else passes until n."""
+        if getattr(R, "streamed", None) is None:
+            while R.samples < n:
+                if self.cancelled:
+                    raise RuntimeError("cancelled")
+                R.step_beside(min(8, n - R.samples), lambda: self.cancelled)
+                if progress:
+                    self.progress = 0.95 * R.samples / n
+                    self.message = f"{R.samples} of {n} samples"
+            return
+
+        def said(msg: str) -> None:
+            self.message = msg
+
+        self._froze = True
+        out = R.still(n, cancelled=lambda: self.cancelled, progress=said)
+        self._froze = False
+        self.stream_found = {**out.get("find", {}), "tiles": out["tiles"], "misses": out["misses"],
+                             "pool": self.session.stream_info() if self.session else None}
+
+    def unfreeze_pages(self) -> None:
+        if self._froze and self.pool_share is not None and self.pool_share.upload is not None:
+            self.pool_share.upload.unfreeze()
+        self._froze = False
 
     def state(self, view: dict[str, Any], R):
         return self.session._state(view, R, self.detail[1] if self.detail is not None else None)
 
     def close_renderer(self) -> None:
+        self.unfreeze_pages()
         R, self._R = self._R, None
         if R is not None:
             R.close()
@@ -1280,7 +1550,8 @@ class Job:
             self.reservation.release()
         self.gpu.textures.release(self.vol_share)
         self.gpu.textures.release(self.lab_share)
-        self.vol_share = self.lab_share = None
+        self.gpu.textures.release(self.pool_share)
+        self.vol_share = self.lab_share = self.pool_share = None
         self.detail = None
         self.session = None  # a finished job does not keep the session (and its volume) alive
         free_gpu_pool()
@@ -1300,7 +1571,8 @@ class Job:
         if pos:
             message = f"waiting for {ahead} job{'' if ahead == 1 else 's'} ahead" if ahead else "starting soon"
         return {"id": self.id, "kind": self.kind, "status": self.status, "progress": round(self.progress, 3), "message": message,
-                "error": self.error, "queue_position": pos, "jobs_ahead": ahead}
+                "error": self.error, "queue_position": pos, "jobs_ahead": ahead,
+                **({"pages": self.stream_found} if self.stream_found is not None else {})}
 
 
 class JobQueue:
@@ -1373,37 +1645,48 @@ class Still(Job):
         self.samples = samples
         self.spec = spec
         self.file: Path | None = None
+        self.partial: dict[str, int] | None = None
         super().__init__(jid, session, out_dir, view["width"], view["height"], detail=True)
 
-    def _run(self) -> None:
+    def _save(self, img, suffix: str = "") -> None:
         from PIL import Image
 
+        bg = self.spec.get("background")
+        pic = Image.fromarray(flatten(img, bg)) if bg is not None else Image.fromarray(img, "RGBA")
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        out = self.out_dir / f"{safe_name(self.spec.get('name'), 'still')}{suffix}.png"
+        pic.save(out, "PNG")
+        self.file = out
+
+    def _run(self) -> None:
         if self.session.loaded is None:
             raise RuntimeError("the session's volume is not loaded")
         # The still is of the view in the page: the finer detail held for it too.
         R = self.renderer()
         R.set_view(self.state(self.view, R))
         n = self.samples
-        while R.samples < n:
-            if self.cancelled:
-                raise RuntimeError("cancelled")
-            R.step_beside(min(8, n - R.samples), lambda: self.cancelled)
-            self.progress = 0.95 * R.samples / n
-            self.message = f"{R.samples} of {n} samples"
+        try:
+            self.take_samples(R, n, progress=True)
+        except Exception:
+            # Stopped part way (cancelled, or failed): what it has is saved, marked partial (renderer.still keeps the
+            # finished tiles and the tile being sampled; a GPU in trouble may leave nothing to read).
+            if getattr(R, "partial", None):
+                try:
+                    self._save(R.image(), "_partial")
+                    self.partial = dict(R.partial)
+                except Exception:  # noqa: BLE001 - the error that stopped it is the one reported
+                    traceback.print_exc()
+            raise
         img = R.image()
         self.close_renderer()
-        bg = self.spec.get("background")
-        pic = Image.fromarray(flatten(img, bg)) if bg is not None else Image.fromarray(img, "RGBA")
-        self.out_dir.mkdir(parents=True)
-        out = self.out_dir / f"{safe_name(self.spec.get('name'), 'still')}.png"
-        pic.save(out, "PNG")
-        self.file = out
+        self._save(img)
         self.progress = 1.0
         self.status = "done"
         self.message = f"{self.view['width']} x {self.view['height']} at {n} samples in {time.time() - self.started:.0f} s"
 
     def info(self) -> dict[str, Any]:
-        return {**super().info(), "file": str(self.file) if self.file else None}
+        return {**super().info(), "file": str(self.file) if self.file else None,
+                **({"partial": self.partial} if self.partial else {})}
 
 
 class Movie(Job):
@@ -1418,6 +1701,9 @@ class Movie(Job):
         self.ffmpeg = ffmpeg
         self.file: Path | None = None
         self.proc: subprocess.Popen | None = None
+        # Streamed: per frame, the pages its find asked for and those loaded for it (the pool is kept between frames,
+        # so a moving camera mostly finds its pages there; the least recently used leave when it is full).
+        self.frame_pages: list[dict[str, Any]] = []
         super().__init__(mid, session, out_dir, plan["width"], plan["height"])
 
     def _run(self) -> None:
@@ -1435,19 +1721,28 @@ class Movie(Job):
             r = sp["rotation"]
             views = rotation_frames(sp["keyframes"][0]["view"], r.get("axis", "vertical"), float(r.get("degrees", 360)), float(r.get("step", 2)), aspect=width / height)
         else:
-            views = frames_for(sp["keyframes"], pl["fps"], sp.get("easing", "smooth"), aspect=width / height)
+            views = frames_for(sp["keyframes"], pl["fps"], sp.get("easing", "smooth"), aspect=width / height, blend=sp.get("blend"))
         # A renderer of its own, so the interactive view goes on.
         R = self.renderer()
         frames = self.out_dir / "frames"
         frames.mkdir(parents=True)  # the job's own folder: nothing of another's is overwritten
         background = sp.get("background", (0.08, 0.08, 0.09))
+        first = int(sp.get("first_frame") or 0)  # movie.render_plan going on with a movie stopped part way
         for i, view in enumerate(views):
             if self.cancelled:
                 raise RuntimeError("cancelled")
+            if i < first:
+                continue
             view = dict(view)
             view["width"], view["height"], view["scale"] = width, height, 1.0
             R.set_view(self.state(view, R))
-            R.step_beside(samples, lambda: self.cancelled)
+            pool = self.pool_share.upload if self.pool_share is not None and getattr(R, "streamed", None) is not None else None
+            up0, t0 = (pool.stats.uploaded if pool is not None else 0), time.time()
+            self.take_samples(R, samples)
+            if pool is not None:
+                f = self.stream_found or {}
+                self.frame_pages.append({"frame": i, "asked": f.get("asked"), "loaded": pool.stats.uploaded - up0, "tiles": f.get("tiles"),
+                                         "misses": f.get("misses"), "find_s": f.get("seconds"), "seconds": round(time.time() - t0, 1)})
             Image.fromarray(flatten(R.image(), background)).save(frames / f"{i:05d}.png")
             self.progress = (i + 1) / len(views) * (0.97 if mp4 else 1.0)
             self.message = f"frame {i + 1} of {len(views)}"
@@ -1494,8 +1789,11 @@ class Movie(Job):
             super().cancel()
 
     def info(self) -> dict[str, Any]:
-        return {**super().info(), "file": str(self.file) if self.file else None,
-                "width": self.plan["width"], "height": self.plan["height"], "frames": self.plan["frames"]}
+        out = {**super().info(), "file": str(self.file) if self.file else None,
+               "width": self.plan["width"], "height": self.plan["height"], "frames": self.plan["frames"]}
+        if self.frame_pages:
+            out["frame_pages"] = self.frame_pages
+        return out
 
 
 def _die_with_parent() -> None:
@@ -1520,6 +1818,7 @@ class Splat(Job):
     Python, only the views."""
 
     kind = "splat"
+    streams = False  # many views all round: the coarse level (a find for each would read most of the image)
 
     def __init__(self, sid: str, session: Session, spec: dict[str, Any], out_dir: Path, python: str | None, plan: dict[str, Any] | None = None):
         self.spec = spec
@@ -1697,10 +1996,14 @@ class RenderServer(ThreadingHTTPServer):
             self.reap()
 
     def reap(self, now: float | None = None) -> list[str]:
-        """Closes the sessions nothing has asked about for IDLE_SECONDS; their ids."""
+        """Closes the sessions nothing has asked about for IDLE_SECONDS, and that have no still, movie or splat
+        queued or running (a client waiting on a long job asks about the job, not the session); their ids."""
         now = time.time() if now is None else now
         with self.lock:
-            idle = [self.sessions.pop(sid) for sid, s in list(self.sessions.items()) if now - s.last_used > IDLE_SECONDS]
+            busy = {id(j.session) for jobs in (self.stills, self.movies, self.splats) for j in list(jobs.values())
+                    if j.status in ("queued", "running")}
+            idle = [self.sessions.pop(sid) for sid, s in list(self.sessions.items())
+                    if now - s.last_used > IDLE_SECONDS and id(s) not in busy]
         for s in idle:
             self.close_session(s)
         return [s.id for s in idle]
@@ -1900,22 +2203,7 @@ class Handler(BaseHTTPRequestHandler):
             elif method == "GET" and parts == ["presets"]:
                 self._json(200, [p.to_dict() for p in builtin().values()])
             elif method == "POST" and parts == ["sessions"]:
-                spec = self._body()
-                if not (spec.get("volume") or {}).get("url"):
-                    raise BadRequest("volume.url is needed")
-                if objects_only(spec):
-                    # No image: the objects alone, a Zarr Vectors store's (the volume named by it, so sessions of
-                    # other stores do not share one empty volume).
-                    if (spec.get("objects") or {}).get("store") != "zarr-vectors" or not spec["objects"].get("url"):
-                        raise BadRequest("a volume of objects alone needs objects from a Zarr Vectors store")
-                    spec["volume"] = {"url": OBJECTS_ONLY + str(spec["objects"]["url"])}
-                for part in ("volume", "labels", "objects"):
-                    if (spec.get(part) or {}).get("url") and not (part == "volume" and objects_only(spec)):
-                        S.check_source(spec[part]["url"])
-                if spec.get("objects"):
-                    spec["objects"] = objects_spec(spec["objects"])
-                for k in ("channel", "time"):
-                    spec["volume"][k] = index_of(spec["volume"].get(k), k)
+                spec = session_spec(self._body(), S.check_source)
                 # Let in only when what it will hold fits the GPU budget beside the other sessions and jobs: a 503 that
                 # says why otherwise (the page shows it, with Retry).
                 need = session_need(spec, S.gpu_share)

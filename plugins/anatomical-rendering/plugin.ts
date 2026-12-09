@@ -31,6 +31,7 @@ import { allocateLevels, COARSEST, GEOMETRY_BUDGET, type GeometryRead, groupColo
 import { layerGeometry } from "./geometry/from_read.js";
 import { lodChunks } from "./geometry/lod.js";
 import { framesFor, type MovieView, rotationFrames } from "./movie_camera.js";
+import { BLENDS, type Blend, isBlend, makePlan, type PlanScene, readPlan, shows } from "./movie_plan.js";
 import { canEncodeMp4, encodeMp4 } from "@ngplatform/sdk/video";
 import type { BuiltChunk } from "../luxar/chunk_build.js";
 import { type Block, buildBlockAsync, packSurfaces } from "./geometry/surfaces.js";
@@ -191,9 +192,11 @@ export interface Saved {
   hidden: number[];
   /** Voxels the GPU holds of the whole volume (one level). */
   budget: number;
-  /** Finer detail where the view looks: a finer level's region beside the whole volume (on a host), and its voxels. */
-  detail: boolean;
+  /** Finer detail on a render computer: none, a finer level's region where the view looks (its voxels: detailBudget),
+   * or the finer levels streamed in pages within streamGb of GPU memory. */
+  detailMode: DetailMode;
   detailBudget: number;
+  streamGb: number;
   /** Hide the jar: render only a cylinder about the scan's axis (an organ scanned by HiP-CT in its jar), on the host. */
   jar: boolean;
   maxSamples: number;
@@ -219,7 +222,8 @@ export interface Saved {
   /** Presets loaded from files (as the service takes them). */
   customPresets: Record<string, unknown>[];
   rotation: { axis: "vertical" | "horizontal"; degrees: number; step: number };
-  movie: { fps: number; width: number; height: number; samples: number; easing: "smooth" | "linear" };
+  /** `blend`: how layers switched on or off between keyframes change (movie_plan.ts BLENDS; on a render computer). */
+  movie: { fps: number; width: number; height: number; samples: number; easing: "smooth" | "linear"; blend: Blend };
   /**
    * Objects (on a render computer): a segmentation layer's chosen segments drawn as their meshes, and the image
    * within them at full resolution where `budget` voxels allow. `surface`: how much the surfaces show (0 clear,
@@ -350,8 +354,10 @@ export function readSaved(raw: unknown): Saved {
     keep: Array.isArray(s.keep) ? s.keep.filter((x) => typeof x === "number") : [],
     hidden: Array.isArray(s.hidden) ? s.hidden.filter((x) => typeof x === "number") : [],
     budget: num(s.budget, 4e8),
-    detail: s.detail !== false,
+    // Saved before Streamed was offered: `detail` on or off (on: the box).
+    detailMode: isDetailMode(s.detailMode) ? s.detailMode : (s as { detail?: unknown }).detail === false ? "off" : "box",
     detailBudget: num(s.detailBudget, 2e8),
+    streamGb: Math.min(Math.max(num(s.streamGb, STREAM_GB), STREAM_GB_MIN), STREAM_GB_MAX),
     jar: s.jar === true,
     maxSamples: num(s.maxSamples, 512),
     denoise: s.denoise !== false,
@@ -371,7 +377,7 @@ export function readSaved(raw: unknown): Saved {
         : [],
     customPresets: Array.isArray(s.customPresets) ? s.customPresets.filter((p) => p && typeof (p as { name?: unknown }).name === "string") : [],
     rotation: { axis: "vertical", degrees: 360, step: 2, ...(s.rotation ?? {}) },
-    movie: { fps: 25, width: 1280, height: 720, samples: 128, easing: "smooth", ...(s.movie ?? {}) },
+    movie: { fps: 25, width: 1280, height: 720, samples: 128, easing: "smooth", ...(s.movie ?? {}), blend: isBlend(s.movie?.blend) ? s.movie.blend : "smooth" },
     splat: { views: 256, size: 1024, samples: 512, cover: 180, steps: 30000, ...(s.splat ?? {}) },
     objects: { on: false, layer: "", surface: 0.3, image: true, mix: 0, budget: 3e8, lod: 1, inside: "mesh", ...(s.objects ?? {}) },
   };
@@ -398,6 +404,16 @@ function idsInput(ids: number[], on: (ids: number[]) => void, label: string): Se
 /** A select whose options follow the scene (images, presets, computers): `update` puts in new options only when they differ, then shows `value`. */
 /** A select drawn again only when its options change: [value, text], or [value, text, group] in groups, in their first order. */
 type Choices = Settable<HTMLSelectElement, string> & { update(options: [string, string, string?][], value: string): void };
+/** A render computer's finer detail: none, a box of a finer level where the view looks, or every finer level in pages. */
+type DetailMode = "off" | "box" | "streamed";
+function isDetailMode(v: unknown): v is DetailMode {
+  return v === "off" || v === "box" || v === "streamed";
+}
+/** Streamed detail's GPU memory for its pages (GB): by default, and the least and most asked for. */
+const STREAM_GB = 0; // 0: as the render computer chooses (a share of its free GPU memory)
+const STREAM_GB_MIN = 0;
+const STREAM_GB_MAX = 64;
+
 function choices(onchange: (value: string) => void, label: string): Choices {
   const s = select([], "", onchange, label) as Choices;
   let last = "";
@@ -2244,12 +2260,17 @@ class AnatomicalRendering {
     const service = this.service!;
     const url = this.sourceOf(target)!;
     const labels = this.labelsSource();
-    const detailBudget = this.saved.detail ? this.saved.detailBudget : 0;
+    // Streamed pages are read without the jar's cut: with Hide the jar, the box instead.
+    const mode = this.saved.detailMode;
+    const streamed = mode === "streamed" && !this.saved.jar && !url.startsWith(OBJECTS_ONLY);
+    const detailBudget = mode === "box" || (mode === "streamed" && !streamed) ? this.saved.detailBudget : 0;
+    // 0 GB: the render computer sizes the pool from its free GPU memory.
+    const streamBytes = streamed ? Math.round(this.saved.streamGb * 2 ** 30) : 0;
     // The channel and time point: another of either is another session (the computer cannot change them in place).
     const at = this.volumeAt(target);
     const objects = this.objectsSpec();
     const alone = url.startsWith(OBJECTS_ONLY);
-    const key = JSON.stringify([service.link.base, url, labels, this.saved.budget, this.saved.jar, detailBudget, at.channel, at.time, objects ?? null]);
+    const key = JSON.stringify([service.link.base, url, labels, this.saved.budget, this.saved.jar, detailBudget, streamed, streamBytes, at.channel, at.time, objects ?? null]);
     if (key === this.sessionKey) return;
     this.closeSession();
     this.sessionKey = key;
@@ -2260,6 +2281,7 @@ class AnatomicalRendering {
         url,
         budget: this.saved.budget,
         detail_budget: alone ? 0 : detailBudget,
+        ...(streamed ? { streaming: streamBytes ? { gpu_bytes: streamBytes } : {} } : {}),
         ...(this.saved.jar && !alone ? { cylinder: JAR_FRACTION } : {}),
         ...(at.channel ? { channel: at.channel } : {}),
         ...(at.time ? { time: at.time } : {}),
@@ -3145,6 +3167,75 @@ class AnatomicalRendering {
     this.renderMovie({ keyframes: [{ time: 0, view: { ...view, scale: 1 } }], rotation: r, name: `rotation-${r.axis}-${r.degrees}` });
   }
 
+  /**
+   * The scene the render computer opens for the movie, as a session for the view now is opened (`ensureSession`):
+   * the image, the labels when a keyframe shows them, the objects when on; and what cannot go in it.
+   */
+  private planScene(): { scene?: PlanScene; problems: string[] } {
+    const target = this.target();
+    const url = target ? this.sourceOf(target) : undefined;
+    if (target === undefined || url === undefined) return { problems: ["Choose an image to render first."] };
+    const problems: string[] = [];
+    const alone = url.startsWith(OBJECTS_ONLY);
+    const at = this.volumeAt(target);
+    const volume = {
+      url,
+      budget: this.saved.budget,
+      ...(this.saved.jar && !alone ? { cylinder: JAR_FRACTION } : {}),
+      ...(at.channel ? { channel: at.channel } : {}),
+      ...(at.time ? { time: at.time } : {}),
+    };
+    const keys = this.saved.keyframes;
+    // The labels: those chosen, whether shown now or not, when a keyframe shows them.
+    const segs = this.segmentations();
+    const l = segs.find((s) => s.name === this.saved.labels) ?? segs[0];
+    const labels = keys.some((k) => shows(k, "labels")) && l ? omeZarrSource(l.sources[0]) : undefined;
+    if (keys.some((k) => shows(k, "labels")) && labels === undefined) problems.push("A keyframe shows labels, but there is no label image to read them from.");
+    const objects = this.objectsSpec();
+    if (keys.some((k) => shows(k, "objects")) && objects === undefined) problems.push("A keyframe shows objects: switch Objects on (on a render computer) so the plan has them.");
+    const remote = (u: string) => /^(https?|gs|s3):\/\//.test(u.replace(/^zarr:\/\//, "")) || u.startsWith(OBJECTS_ONLY);
+    for (const u of [url, labels, (objects as { url?: string } | undefined)?.url]) {
+      if (u !== undefined && !remote(u)) problems.push(`${u} is on this computer: another computer needs it at the same path.`);
+    }
+    return { scene: { volume, ...(labels ? { labels: { url: labels } } : {}), ...(objects ? { objects: objects as unknown as Record<string, unknown> } : {}) }, problems };
+  }
+
+  /** The keyframes, the movie's settings and the scene, saved as a movie plan (movie_plan.ts) for another computer to render. */
+  private savePlan(): void {
+    if (this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error");
+    const { scene, problems } = this.planScene();
+    if (scene === undefined) return this.ctx.ui.toast(problems[0], "error");
+    const m = movieSettings(this.saved.movie);
+    const name = (this.target()?.name ?? "movie").replace(/[^\w.-]+/g, "-").slice(0, 60) || "movie";
+    const plan = makePlan(scene, { fps: m.fps, width: m.width, height: m.height, samples: m.samples, easing: m.easing, blend: m.blend, name }, this.saved.keyframes);
+    downloadBlob(new Blob([JSON.stringify(plan, null, 1)], { type: "application/json" }), `${name}.movie.json`);
+    if (problems.length > 0) this.ctx.ui.toast(`Movie plan saved. ${problems.join(" ")}`, "info");
+  }
+
+  /** A movie plan's keyframes and settings taken in place of these (its scene is not opened: that is the layers'). */
+  private loadPlan(): void {
+    const input = el("input", { type: "file", accept: ".json,application/json" }) as HTMLInputElement;
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const plan = readPlan(await file.text());
+        this.save((x) => {
+          x.keyframes = plan.keyframes;
+          const { name: _name, ...movie } = plan.movie;
+          x.movie = { ...x.movie, ...movie };
+        });
+        const target = this.target();
+        const here = target ? this.sourceOf(target) : undefined;
+        if (here !== plan.scene.volume.url) this.ctx.ui.toast(`Movie plan loaded. Its image is ${plan.scene.volume.url}; the one rendered here is ${here ?? "none"}.`, "info");
+        this.panelUpdate?.();
+      } catch (e) {
+        this.ctx.ui.toast(`Movie plan: ${(e as Error).message}`, "error");
+      }
+    };
+    input.click();
+  }
+
   private loadPresetFile(): void {
     const input = el("input", { type: "file", accept: ".json,application/json" }) as HTMLInputElement;
     input.onchange = async () => {
@@ -3172,7 +3263,7 @@ class AnatomicalRendering {
   /** The movie's request: the keyframes (or `extra`'s, a rotation), at the movie's size and samples, or `small` for a preview. */
   private movieSpec(extra: Record<string, unknown> | undefined, small: boolean): Record<string, unknown> {
     const m = movieSettings(this.saved.movie);
-    const spec: Record<string, unknown> = { keyframes: this.saved.keyframes, fps: m.fps, width: m.width, height: m.height, samples: m.samples, easing: m.easing, name: "anatomical-rendering", ...(extra ?? {}) };
+    const spec: Record<string, unknown> = { keyframes: this.saved.keyframes, fps: m.fps, width: m.width, height: m.height, samples: m.samples, easing: m.easing, blend: m.blend, name: "anatomical-rendering", ...(extra ?? {}) };
     if (!small) return spec;
     // A quick look: about 384 pixels on the longer side, few samples, fewer frames.
     const k = 384 / Math.max(m.width, m.height, 1);
@@ -3681,10 +3772,16 @@ class AnatomicalRendering {
 
     // ------------------------------------------------------------- Quality
     const budget = slider(400, { min: 10, max: 2000, step: 10, unit: "M voxels", label: "Whole volume", onchange: (v) => this.save((x) => (x.budget = Math.max(1, v) * 1e6)) });
-    const detail = onHost(checkbox("Finer detail", true, (v) => {
-      this.save((x) => (x.detail = v));
+    const detail = select([["off", "Off"], ["box", "Box"], ["streamed", "Streamed"]], "box", (v) => {
+      this.save((x) => (x.detailMode = isDetailMode(v) ? v : "box"));
       this.update();
-    }, { info: "Where the view comes close, the region in view is read at a finer level; shadows and light from outside it stay at the whole volume's." }));
+    }, "Finer detail");
+    const detailChoice = onHost(field("Finer detail", detail, { info: "The render computer's finer levels, beside the whole volume. Off: the whole volume's level only. Box: where the view comes close, the region in view is read at one finer level; shadows and light from outside it stay at the whole volume's. Streamed: the finer levels are read in pages of 16³ voxels where the view's rays reach them, each sample at the level its size on screen calls for (finer near the camera, coarser far away; shadows and scattered light soon coarser), within the GPU memory set below. A still or movie frame first finds the pages it needs, then renders with them unchanged; the live view asks for pages as it goes and starts again as they come. Only the render computer streams: this browser's own drawing does not. With Hide the jar on, Box is used (pages are read without the jar's cut)." }));
+    const streamGb = slider(STREAM_GB, { min: STREAM_GB_MIN, max: STREAM_GB_MAX, step: 0.25, unit: "GB", label: "Pages", onchange: (v) => {
+      this.save((x) => (x.streamGb = Math.min(Math.max(v, STREAM_GB_MIN), STREAM_GB_MAX)));
+      this.update();
+    } });
+    const streamField = field("Pages", streamGb, { info: "The render computer's GPU memory for streamed pages (about 11.7 KB a page; 0: the render computer takes a share of its free GPU memory), shared by the views, stills and movies of this image there. Each of them also takes about 0.3 KB a page held and a bit for every page of every level. A view needing more pages than fit reads coarser levels where it lacks them." });
     const detailBudget = slider(200, { min: 10, max: 2000, step: 10, unit: "M voxels", label: "Detail", onchange: (v) => {
       this.save((x) => (x.detailBudget = Math.max(1, v) * 1e6));
       this.update();
@@ -3708,8 +3805,9 @@ class AnatomicalRendering {
     const frameReadout = el("p", { class: "readout" });
     const quality = card("anatomical.quality", "Quality", {},
       field("Whole volume", budget, { info: "One level of the whole image on the GPU: the finest stored level within this, or one made from a finer level." }),
-      detail,
+      detailChoice,
       detailField,
+      streamField,
       denoise,
       field("Object", objectVoxels, { info: "The voxels of the image this browser holds and draws as the object in the 3-D view: the finest level within this. More is sharper, and takes longer to read and more of this computer's GPU memory." }),
       geometryField,
@@ -3926,6 +4024,7 @@ class AnatomicalRendering {
     }, { class: "list" });
     const fps = bounded(saved().movie.fps, (v) => clampInt(v, 1, LIMITS.maxFps), (v) => this.save((x) => (x.movie.fps = v)), { min: "1", max: String(LIMITS.maxFps), "aria-label": "Frames a second" });
     const easing = select([["smooth", "slows at keyframes"], ["linear", "steady"]], saved().movie.easing, (v) => this.save((x) => (x.movie.easing = v as "smooth" | "linear")), "Camera");
+    const blend = select(BLENDS.map(([v, label]) => [v, label]), saved().movie.blend, (v) => this.save((x) => (x.movie.blend = v as Blend)), "Layers");
     const rotAxis = select([["vertical", "the vertical"], ["horizontal", "the horizontal"]], saved().rotation.axis, (v) => this.save((x) => (x.rotation.axis = v as "vertical" | "horizontal")), "About");
     const rotTurn = select([["360", "full turn"], ["180", "half turn"]], String(saved().rotation.degrees), (v) => this.save((x) => (x.rotation.degrees = Number(v))), "Turn");
     const rotStep = bounded(saved().rotation.step, (v) => Math.min(90, Math.max(0.25, v)), (v) => this.save((x) => (x.rotation.step = v)), { step: "1", min: "0.25", max: "90", "aria-label": "Step (degrees)" });
@@ -3939,7 +4038,8 @@ class AnatomicalRendering {
         button("Add keyframe", () => this.addKeyframe()),
         field("fps", fps),
         field("Camera", easing)),
-      el("div", { class: "row" }, movieButton),
+      el("div", { class: "row" }, field("Layers", blend, { info: "How a layer switched on or off between two keyframes (the image, the labels or a region of them, the objects) changes on the way to the next keyframe, with its tint and surfaces: fading (eased, or evenly), or switching halfway or at the next keyframe. On a render computer; a movie made in this browser keeps the look as it is now." })),
+      el("div", { class: "row" }, movieButton, button("Save plan…", () => this.savePlan(), "The keyframes, settings and scene as a file another computer renders: python -m ngplatform_render.movie render plan.json"), button("Load plan…", () => this.loadPlan())),
       el("h4", { class: "section-title" }, "Rotation"),
       el("div", { class: "row" }, field("About", rotAxis), field("Turn", rotTurn), field("Step °", rotStep)),
       el("div", { class: "row" }, rotationButton),
@@ -4182,8 +4282,10 @@ class AnatomicalRendering {
       // Quality.
       quality.hidden = !scene;
       budget.set(s.budget / 1e6);
-      detail.set(s.detail);
-      detailField.hidden = !onHost_ || !s.detail;
+      detail.set(s.detailMode);
+      detailField.hidden = !onHost_ || !(s.detailMode === "box" || (s.detailMode === "streamed" && s.jar));
+      streamField.hidden = !onHost_ || s.detailMode !== "streamed" || s.jar;
+      streamGb.set(s.streamGb);
       detailBudget.set(s.detailBudget / 1e6);
       denoise.set(s.denoise);
       restPicture.set(s.restPicture);
@@ -4267,6 +4369,7 @@ class AnatomicalRendering {
       keyframeTimes.forEach((t, i) => t.set(s.keyframes[i].time));
       fps.set(clampInt(s.movie.fps, 1, LIMITS.maxFps));
       easing.set(s.movie.easing);
+      blend.set(s.movie.blend);
       rotAxis.set(s.rotation.axis);
       rotTurn.set(String(s.rotation.degrees));
       rotStep.set(s.rotation.step);

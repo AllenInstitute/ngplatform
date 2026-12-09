@@ -20,10 +20,13 @@ from typing import Any
 import numpy as np
 
 from . import kernels
-from .presets import Preset, material_table, transfer_table
+from .presets import TONES, Preset, edge_table, edge_unit, material_table, transfer_table
 
 BRICK = 4  # majorant bricks: 4 voxels a side (8 took about 60% longer a pass, its majorants looser at surfaces)
 DENOISE_UNTIL = 12
+#: A streamed still whose find ended unsettled is drawn in one pass when the pool has this share of the pages the find
+#: asked for free (room for the pages its rare paths still read), else in tiles.
+TAIL_ROOM = 0.1
 
 
 def _cupy():
@@ -34,11 +37,19 @@ def _cupy():
 
 _module = None
 _module_lock = threading.Lock()
+_streamed_module = None
 
 
-def _kernels():
-    global _module
+def _kernels(streamed: bool = False):
+    """The kernels; `streamed`: those compiled with streamed volumes (kernels.STREAMED_SOURCE), whose trace and firsthit
+    take the pages' arrays too."""
+    global _module, _streamed_module
     with _module_lock:
+        if streamed:
+            if _streamed_module is None:
+                # At most 128 registers a thread: uncapped, trace took 255 (and spilled) and ran 1.5-2x slower on the heart.
+                _streamed_module = _cupy().RawModule(code=kernels.STREAMED_SOURCE, options=("--use_fast_math", "-std=c++14", "--maxrregcount=128"))
+            return _streamed_module
         if _module is None:
             cp = _cupy()
             _module = cp.RawModule(code=kernels.SOURCE, options=("--use_fast_math", "-std=c++14"))
@@ -89,6 +100,24 @@ class Objects:
     image: bool = True  # the image within the objects is a medium
     mix: float = 0.0  # how much the object's colour tints the image within it
     hide: np.ndarray | None = None  # (objects,) nonzero: not drawn (surfaces alone: a group not shown, a value outside the window)
+
+
+@dataclass
+class Streamed:
+    """The image's finer levels as pages on the GPU (streaming.pages.PagePool), beside the coarse level the volume holds
+    whole (plans/streamed-volumes.md). Pool level k is the image's level k (finest 0); levels 0 .. coarse - 1 are read
+    from pages, each sample at the level its footprint asks for (kernels: STREAM_SAMPLE_SOURCE), and the volume is the
+    image's level `coarse`, on the same 0..1 scale (PageSource's transform: volumes.Loaded.scale)."""
+
+    pool: Any  # streaming.pages.PagePool
+    world_from_voxel: list  # per pool level (index k < coarse): 4x4 voxel (x, y, z) -> world, or None (no pages)
+    coarse: int
+    ratio: float = 0.7  # detail.PIXEL_RATIO: a sample reads the finest level whose voxel is at least this of its footprint
+    band: float = 2.0  # each camera path takes its threshold from ratio .. band x ratio (the switch spread out; 1: hard)
+    spread: float = 0.25  # a shadow ray's or scattered path's footprint grows by this a unit of distance
+    bounce: float = 4.0  # a scattered path starts this many times wider (about two levels coarser)
+    hold: float = 2.0  # shadow rays and scattered paths read a coarser level only this many of its voxels from their start
+    finest: int = 0
 
 
 @dataclass
@@ -261,6 +290,30 @@ def label_index(data: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return ids.astype(np.int64), inverse.reshape(data.shape).astype(np.uint16)
 
 
+def _aces(v: np.ndarray) -> np.ndarray:
+    return np.clip((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0)
+
+
+def tone_curve(rgb, tone: str = "aces", srgb: bool = True) -> np.ndarray:
+    """What the tonemap kernel does to linear colour (after exposure), in float64: (..., 3) -> display values 0..1
+    (sRGB-encoded, or linear when not srgb). "aces": the ACES fit on each channel. "filmic": the same curve on the
+    brightest channel and the others scaled with it, moving to the per-channel result as the mapped brightest channel
+    goes from 0.8 to 1 (smoothstep)."""
+    c = np.maximum(np.asarray(rgb, np.float64), 0.0)
+    per = _aces(c)
+    if tone == "filmic":
+        m = c.max(axis=-1, keepdims=True)
+        tm = _aces(m)
+        sc = np.divide(tm, m, out=np.zeros_like(m), where=m > 0)
+        s = np.clip((tm - 0.8) / 0.2, 0.0, 1.0)
+        s = s * s * (3 - 2 * s)
+        per = c * sc + (per - c * sc) * s
+    elif tone != "aces":
+        raise ValueError(f"tone must be one of {', '.join(TONES)}")
+    v = np.clip(per, 0.0, 1.0)
+    return np.where(v <= 0.0031308, 12.92 * v, 1.055 * np.power(v, 1 / 2.4) - 0.055) if srgb else v
+
+
 def look_at(eye, target, up, fovy_deg: float, aspect: float, near: float, far: float) -> np.ndarray:
     """View-projection (column-major in the sense of OpenGL: returns the 4x4 as a numpy matrix M with clip = M @ p)."""
     eye, target, up = (np.asarray(a, np.float64) for a in (eye, target, up))
@@ -308,6 +361,8 @@ class Renderer:
         self._world_from_vox_label = None
         self.samples = 0
         self._frame = 0
+        self._rect: tuple[int, int, int, int] | None = None  # passes over a tile only (set_rect)
+        self._sub = (1, 0, 0)  # passes over every s-th pixel (the find's early rounds): s, ox, oy
         # A pass is cut short by writing its number here: an int in host memory the GPU reads (step with stop).
         # Mapped and portable; with unified addressing (64-bit Linux and Windows) the GPU uses the same address.
         # Freed by close(), or when the renderer goes (the array over it names no owner, so nothing keeps the
@@ -330,6 +385,9 @@ class Renderer:
         self.objects: Objects | None = None
         self._obj_gpu: dict[str, Any] | None = None
         self._tf_host: np.ndarray | None = None
+        self.streamed: Streamed | None = None
+        self._sg: dict[str, Any] = {}  # the streamed volume's arrays on the GPU (set_streamed)
+        self._stream_version: Any = None  # the pool's version and majorants' key the page majorants were made for
 
     # ------------------------------------------------------------ data
     def set_volume(self, volume: Volume, on_gpu: OnGpu | None = None) -> None:
@@ -432,11 +490,14 @@ class Renderer:
             packed = self._pack(state)
             self._params = cp.asarray(packed)
             key = (state.preset.key(), self.volume.lo, self.volume.hi, id(self.objects))
+            if self.streamed is not None:
+                self._stream_tables(state)
             if key != self._tf_key:
-                # Colour and opacity, then (after TF_SIZE of them) the surface's specular and roughness.
+                # Colour and opacity, then (after TF_SIZE of them) the surface's specular and roughness, then the edge colours.
                 # With objects, the preset is placed on the values inside them (their percentiles and window).
                 placed = self._objects_volume() if self.objects is not None else self.volume
-                self._tf_host = np.concatenate([transfer_table(state.preset, placed), material_table(state.preset, placed)])
+                self._tf_host = np.concatenate([transfer_table(state.preset, placed), material_table(state.preset, placed),
+                                                edge_table(state.preset, placed)])
                 self._tf = cp.asarray(self._tf_host)
                 self._tf_key = key
                 if self.objects is not None:
@@ -449,8 +510,11 @@ class Renderer:
             mkey = (self._tf_key, float(packed[kernels.OFFSETS["DENSITY"]]))
             if mkey != self._maj_key:
                 n = self._bmin.size
-                _kernels().get_function("majorant")((-(-n // 256),), (256,), (self._params, self._tf, self._bmin, self._bmax, self._maj, np.int32(n)))
+                self._mod().get_function("majorant")((-(-n // 256),), (256,), (self._params, self._tf, self._bmin, self._bmax, self._maj, np.int32(n)))
                 self._maj_key = mkey
+            if self.streamed is not None:
+                self._stream_empty()
+                self._stream_refresh(force=True)
             if self.detail is not None and mkey != self._dmaj_key:
                 n = self._dbmin.size
                 _kernels().get_function("majorant")((-(-n // 256),), (256,), (self._params, self._tf, self._dbmin, self._dbmax, self._dmaj, np.int32(n)))
@@ -458,7 +522,7 @@ class Renderer:
             if self.objects is not None and self.objects.bricks is not None:
                 _kernels().get_function("firsthit_obj")((-(-W // 16), -(-H // 8)), (16, 8), self._geo_args() + (self._depth_gpu, np.int32(W), np.int32(H)))
             else:
-                _kernels().get_function("firsthit")((-(-W // 16), -(-H // 8)), (16, 8), self._args() + (self._depth_gpu, np.int32(W), np.int32(H)))
+                self._mod().get_function("firsthit")((-(-W // 16), -(-H // 8)), (16, 8), self._args() + (self._depth_gpu, np.int32(W), np.int32(H)))
             self.reset()
 
     def _update_lut(self, state: RenderState) -> None:
@@ -520,6 +584,8 @@ class Renderer:
             P[O["DETAIL_DIMS"]:O["DETAIL_DIMS"] + 3] = (dx, dy, dz)
             P[O["DETAIL_MGRID"]:O["DETAIL_MGRID"] + 3] = self._dgrid
             P[O["DETAIL_GSCALE"]] = abs(np.linalg.det(wfv[:3, :3]) / np.linalg.det(dwfv[:3, :3])) ** (1 / 3)
+        if self.streamed is not None:
+            self._pack_streamed(P, s, inv)
         pr = s.preset
         # Density is given per mm; the world unit is unit_mm mm.
         P[O["DENSITY"]] = pr.density * s.unit_mm
@@ -552,8 +618,14 @@ class Renderer:
             P[O["ENV_ROT"]] = np.radians(float(env.get("rotation", 0.0)))
         P[O["BG"]:O["BG"] + 4] = s.background
         P[O["EXPOSURE"]] = pr.exposure
+        P[O["TONE"]] = TONES.index(pr.tone)
+        P[O["EDGE_MIX"]] = pr.edge_mix
+        P[O["EDGE_SCALE"]] = pr.edge_scale / edge_unit(pr, self._objects_volume() if self.objects is not None else self.volume)
         P[O["MAX_BOUNCES"]] = s.max_bounces
         P[O["FAST"]] = float(s.fast)
+        if self._rect is not None:
+            P[O["RECT"]:O["RECT"] + 4] = self._rect
+        P[O["SUBSAMPLE"]:O["SUBSAMPLE"] + 3] = self._sub
         clips = list(s.clips)[:6]
         P[O["NCLIP"]] = len(clips)
         for i, c in enumerate(clips):
@@ -649,7 +721,11 @@ class Renderer:
         else:
             z = np.uintp(0)
             geo = (z, z, z, z, z, np.int32(0), z, z)
-        return (self._params, self._tex, self._tf, self._maj, lab, self._lut, self._lutflags, self._env_tex, det, dmaj) + geo
+        out = (self._params, self._tex, self._tf, self._maj, lab, self._lut, self._lutflags, self._env_tex, det, dmaj) + geo
+        if self.streamed is not None:
+            g, t = self._sg, self.streamed.pool.tables
+            out += (self.streamed.pool.atlas.tex, t.top, t.sub, t.top_offset, t.top_dims, g["cmaj"], g["slv"], g["req"], g["boff"], g["smaj"])
+        return out
 
     def _geo_args(self):
         g = self.objects.bvh
@@ -695,14 +771,21 @@ class Renderer:
             W, H = s.width, s.height
             # Objects with an image within them are drawn alone; surfaces alone are drawn with the volume.
             objects = self.objects is not None and self.objects.bricks is not None
-            f = _kernels().get_function("trace_obj" if objects else "trace")
+            if self.streamed is not None and not objects:
+                self._stream_refresh()  # pages arrived or left since the last pass: their majorants
+            f = self._mod().get_function("trace_obj" if objects else "trace")
             O = kernels.OFFSETS["FRAME"]
+            gw, gh = W, H
+            if self._rect is not None and not objects:
+                gw, gh = self._rect[2] - self._rect[0], self._rect[3] - self._rect[1]
+            if self._sub[0] > 1 and not objects:
+                gw, gh = -(-(gw - self._sub[1]) // self._sub[0]), -(-(gh - self._sub[2]) // self._sub[0])
             for _ in range(n):
                 self._frame += 1
                 self._pass += 1
                 self._params[O] = float(self._frame % 16777216)
                 args = self._obj_args() if objects else self._args()
-                f((-(-W // 16), -(-H // 8)), (16, 8), args + (self._accum, np.int32(W), np.int32(H), self._cut, np.int32(self._pass)))
+                f((-(-gw // 16), -(-gh // 8)), (16, 8), args + (self._accum, np.int32(W), np.int32(H), self._cut, np.int32(self._pass)))
                 if stop is not None:
                     done = cp.cuda.Event(disable_timing=True)
                     done.record()
@@ -755,7 +838,7 @@ class Renderer:
                 src, inv_n = a * (1 - keep) + mean * keep, np.float32(1.0)
             _kernels().get_function("tonemap")(
                 (-(-W // 16), -(-H // 8)), (16, 8),
-                (src, inv_n, np.float32(s.preset.exposure), out, np.int32(W), np.int32(H)),
+                (src, inv_n, np.float32(s.preset.exposure), out, np.int32(W), np.int32(H), np.int32(TONES.index(s.preset.tone))),
             )
             if premultiplied:
                 return cp.asnumpy(out)
@@ -788,9 +871,442 @@ class Renderer:
                       "_dtex", "_darr", "_dmaj", "_dbmin", "_dbmax", "_env_tex", "_env_arr", "_depth_gpu", "_cut"):
                 setattr(self, k, None)
             self.volume = self.detail = self.labels = self.objects = None
+            self.streamed, self._sg = None, {}
             self._obj_gpu = None
             self._state = None
         self._free_host()
+
+    # ------------------------------------------------------------ streamed volumes
+    def _mod(self):
+        """The kernels this renderer launches: with streamed volumes when it has them."""
+        return _kernels(self.streamed is not None)
+
+    def set_streamed(self, streamed: Streamed | None) -> None:
+        """Read the finer levels from a page pool (or not: None); takes effect at the next set_view. Holds no box of
+        detail while it does (set_detail(None))."""
+        cp = self.cp
+        with self.lock, self.device:
+            self.streamed, self._sg, self._stream_version = None, {}, None
+            if streamed is None:
+                return
+            self.set_detail(None)
+            pool = streamed.pool
+            dims = [tuple(int(v) for v in pool.sources[k].pages) if k < len(pool.sources) and pool.sources[k] is not None
+                    and streamed.world_from_voxel[k] is not None else (0, 0, 0) for k in range(streamed.coarse)]
+            counts = [math.prod(d) for d in dims]
+            boff = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int64)
+            words = max(1, -(-int(sum(counts)) // 32))
+            self._sg = {
+                "dims": dims, "boff_host": boff,
+                "boff": cp.asarray(boff), "req": cp.zeros(words, cp.uint32),
+                "slv": cp.zeros(max(1, streamed.coarse) * 32, cp.float32),
+                "cmaj": cp.zeros(pool.atlas.slots * 64, cp.float32),
+                "smaj": cp.zeros(max(1, self._bmin.size if self._bmin is not None else 1), cp.float32),
+            }
+            self.streamed = streamed
+            _kernels(True)  # compiled now, not at the first frame
+
+    def _pack_streamed(self, P: np.ndarray, s: RenderState, inv: np.ndarray) -> None:
+        from .detail import pixel_angle
+
+        O = kernels.OFFSETS
+        st = self.streamed
+        P[O["STREAM"]] = 1
+        P[O["STREAM_NLEV"]] = st.coarse
+        P[O["STREAM_FINEST"]] = st.finest
+        P[O["STREAM_RATIO"]] = st.ratio
+        P[O["STREAM_BAND"]] = max(1.0, float(st.band))
+        P[O["STREAM_ANGLE"]] = pixel_angle(inv, int(s.width), int(s.height))
+        P[O["STREAM_SPREAD"]] = st.spread
+        P[O["STREAM_BOUNCE"]] = st.bounce
+        P[O["STREAM_HOLD"]] = max(0.0, float(st.hold))
+        # The camera's centre: where clip x, y and w are all 0 (the null vector of those rows of the view-projection).
+        vp = np.linalg.inv(inv)
+        e = np.linalg.svd(vp[[0, 1, 3], :])[2][-1]
+        P[O["STREAM_EYE"]:O["STREAM_EYE"] + 3] = e[:3] / e[3] if abs(e[3]) > 1e-12 else inv[:3, 3]
+        P[O["STREAM_ATLAS"]:O["STREAM_ATLAS"] + 3] = st.pool.atlas.grid
+        P[O["STREAM_TOP"]] = st.pool.tables.top_side
+
+    def _stream_tables(self, state: RenderState) -> None:
+        """Each paged level's affines, voxel size and pages (kernels: SLV floats a level), for the view's world."""
+        from .detail import voxel_size
+
+        st = self.streamed
+        coarse_vs = voxel_size(self.volume.world_from_voxel)
+        slv = np.zeros((max(1, st.coarse), 32), np.float32)
+        for k in range(st.coarse):
+            wfv = st.world_from_voxel[k] if k < len(st.world_from_voxel) else None
+            if wfv is None or self._sg["dims"][k] == (0, 0, 0):
+                slv[k, 24] = 1e30  # never asked for: its pages are none
+                continue
+            wfv = np.asarray(wfv, np.float64)
+            slv[k, 0:12] = np.linalg.inv(wfv)[:3, :4].ravel()
+            slv[k, 12:24] = wfv[:3, :4].ravel()
+            slv[k, 24] = voxel_size(wfv)
+            slv[k, 25] = coarse_vs / voxel_size(wfv)
+            slv[k, 26:29] = self._sg["dims"][k]
+        self._sg["slv"] = self.cp.asarray(slv.ravel())
+
+    def _stream_empty(self) -> None:
+        """Pages whose every value lies where the transfer function's opacity is 0 are empty (not uploaded, no medium):
+        below the last table entry before the first with opacity (values between two entries take both)."""
+        tf = self._tf_host
+        if tf is None:
+            return
+        op = tf[3:4 * kernels.TF_SIZE:4]
+        nz = np.flatnonzero(op > 0)
+        below = None if len(nz) == 0 or nz[0] == 0 else float(np.floor((nz[0] - 1) / (kernels.TF_SIZE - 1) * 65535.0))
+        if len(nz) == 0:
+            below = 65536.0
+        pool = self.streamed.pool
+        if pool.empty_below != below:
+            pool.set_empty_below(below)
+
+    def _stream_refresh(self, force: bool = False) -> None:
+        """The page cells' majorants (cellmajorant) and the coarse bricks' raised to their pages' (pagebricks), when the
+        pool has changed since they were made (or `force`)."""
+        cp = self.cp
+        pool = self.streamed.pool
+        key = (pool.version, self._maj_key)
+        if not force and key == self._stream_version:
+            return
+        pool.stream.synchronize()  # what the pool has uploaded is on the GPU
+        g, mod = self._sg, self._mod()
+        n = pool.atlas.slots * 64
+        mod.get_function("cellmajorant")((-(-n // 256),), (256,), (self._params, self._tf, pool.atlas.cmin, pool.atlas.cmax, g["cmaj"], np.int32(n)))
+        if g["smaj"].size != self._maj.size:
+            g["smaj"] = cp.zeros(self._maj.size, cp.float32)
+        g["smaj"][...] = self._maj
+        keys = cp.asarray(pool.slot_keys())
+        m = pool.atlas.slots
+        mod.get_function("pagebricks")((-(-m // 128),), (128,), (self._params, g["slv"], keys, g["cmaj"], g["smaj"], np.int32(m)))
+        self._stream_version = key
+
+    def take_requests(self) -> np.ndarray:
+        """The pages the passes since the last call asked for: (k, 4) int64 (level, px, py, pz); the bits cleared."""
+        cp = self.cp
+        with self.lock, self.device:
+            g = self._sg
+            req = g["req"]
+            idx = cp.flatnonzero(req)
+            words = cp.asnumpy(idx).astype(np.int64)
+            vals = cp.asnumpy(req[idx]) if len(words) else np.zeros(0, np.uint32)
+            req.fill(0)
+        if len(words) == 0:
+            return np.zeros((0, 4), np.int64)
+        bits = np.unpackbits(vals.astype("<u4").view(np.uint8), bitorder="little").reshape(-1, 32)
+        w, b = np.nonzero(bits)
+        gidx = words[w] * 32 + b
+        boff = g["boff_host"]
+        lv = np.searchsorted(boff, gidx, side="right") - 1
+        local = gidx - boff[lv]
+        dims = np.asarray(g["dims"], np.int64)[lv]
+        px = local % dims[:, 0]
+        py = (local // dims[:, 0]) % dims[:, 1]
+        pz = local // (dims[:, 0] * dims[:, 1])
+        return np.stack([lv, px, py, pz], 1)
+
+    def set_rect(self, rect: tuple[int, int, int, int] | None) -> None:
+        """Passes over a tile only: pixels x0, y0 to x1, y1 (exclusive) of the frame, each with the ray and random
+        numbers it has in the whole frame (None: the whole frame). The mean of the other pixels is left as it is."""
+        with self.lock, self.device:
+            self._rect = None if rect is None else tuple(int(v) for v in rect)
+            if self._params is not None:
+                O = kernels.OFFSETS["RECT"]
+                self._params[O:O + 4] = self.cp.asarray(np.asarray(self._rect or (0, 0, 0, 0), np.float32))
+
+    def _set_sub(self, s: int, ox: int = 0, oy: int = 0) -> None:
+        with self.lock, self.device:
+            self._sub = (int(s), int(ox), int(oy))
+            if self._params is not None:
+                O = kernels.OFFSETS["SUBSAMPLE"]
+                self._params[O:O + 3] = self.cp.asarray(np.asarray(self._sub, np.float32))
+
+    def stream_find(self, passes: int = 2, rounds: int = 24, settle: float = 0.002, freeze: bool = True,
+                    progress=None, stop_on_overflow: bool = False, subsample_from: int = 1_000_000) -> dict[str, Any]:
+        """Before a still or a movie frame (plans/streamed-volumes.md, "find, then render"): passes that ask for the pages
+        the view (or the tile set_rect gives) reads, the pool loading them, until a round asks for few pages not asked
+        for before (`settle` of those asked for so far); then, with `freeze`, the pool frozen so the samples that follow
+        see one set of pages (the caller unfreezes it). The pages asked for are kept from eviction while it runs, so
+        `missing` (pages asked for, not empty, not on the GPU at the end) says whether the view fits the pool; with
+        `stop_on_overflow` it stops at the first round that does not fit. Views of `subsample_from` pixels or more take
+        their first rounds over a quarter of the pixels each. The mean starts again after. Returns what it did."""
+        st = self.streamed
+        if st is None:
+            raise RuntimeError("no streamed volume")
+        pool = st.pool
+        t0 = time.time()
+        asked: set[tuple[int, int, int, int]] = set()
+        pool.unfreeze()
+        over0 = pool.stats.overflow
+        out: dict[str, Any] = {"rounds": 0, "settled": False}
+        tp = {"passes": 0.0, "loading": 0.0}
+        # Large views: the early rounds' passes cover every other pixel along x and y (a quarter of them, a different
+        # quarter each round; the pixels keep their own footprints), as neighbouring pixels read nearly the same
+        # pages; once those settle, rounds over every pixel.
+        s0 = self._state
+        area = 0 if s0 is None else ((self._rect[2] - self._rect[0]) * (self._rect[3] - self._rect[1]) if self._rect else s0.width * s0.height)
+        stride = 2 if area >= subsample_from else 1
+        out["subsampled_rounds"] = 0
+        try:
+            for r in range(rounds):
+                t1 = time.time()
+                if stride > 1:
+                    self._set_sub(stride, r % stride, (r // stride) % stride)
+                    out["subsampled_rounds"] += 1
+                else:
+                    self._set_sub(1)
+                self.reset()
+                self.step(passes)
+                keys = self.take_requests()
+                tp["passes"] += time.time() - t1
+                new = [k for k in map(tuple, keys.tolist()) if k not in asked]
+                asked.update(new)
+                out["rounds"] = r + 1
+                if progress:
+                    progress(r, len(new), len(asked))
+                if new:
+                    t1 = time.time()
+                    pool.keep(asked)
+                    pool.request(new)
+                    pool.wait()
+                    tp["loading"] += time.time() - t1
+                if stop_on_overflow and pool.stats.overflow > over0:
+                    break
+                if len(new) <= settle * max(1, len(asked)):
+                    if stride > 1:
+                        stride = 1  # settled over the quarters: on over every pixel
+                        continue
+                    out["settled"] = True
+                    break
+        finally:
+            pool.keep(None)
+            self._set_sub(1)
+        self._found = asked
+        if freeze:
+            pool.freeze()
+        with self.lock, self.device:
+            self._stream_refresh(force=True)
+            self._sg["req"].fill(0)
+            self.reset()
+        info = pool.info()
+        stt = pool.state(sorted(asked)) if asked else np.zeros(0, np.int64)  # -1: not loaded (streaming.pages.NOT_LOADED)
+        out.update({"asked": len(asked), "missing": int((stt == -1).sum()), "resident": info["resident"],
+                    "empty_pages": info["empty_pages"], "overflow": info["overflow"] - over0,
+                    "passes_s": round(tp["passes"], 2), "loading_s": round(tp["loading"], 2), "seconds": round(time.time() - t0, 2)})
+        return out
+
+    def still(self, n: int, frame: int | None = None, cancelled=None, progress=None, max_tiles: int = 256) -> dict[str, Any]:
+        """A still of n samples a pixel. Streamed: its pages found first (stream_find), the pool frozen while the samples
+        are taken; a view that needs more pages than the pool holds is drawn in tiles (rectangles of the frame), each
+        found, frozen and sampled in turn (a tile that still does not fit is split in four), into the one image.
+        Every pixel takes the same random numbers however the frame is split (passes numbered from `frame`).
+        Returns {"tiles", "find": the finds' sums, "misses", and with tiles "tile_misses": [(rect, misses)]}; the pool
+        is left unfrozen. When it is cancelled (or fails) part way, what it has is kept as the image (image()): the
+        finished tiles, the tile being sampled scaled to n samples, the tiles not reached empty (or, in one pass, the
+        samples taken), and `partial` says what that is ({"tiles", "tiles_done", "samples"}: the samples of the
+        unfinished part); None when there is nothing to keep."""
+        s = self._state
+        if s is None:
+            raise RuntimeError("no view")
+        f0 = self._frame if frame is None else int(frame)
+        say = progress or (lambda msg: None)
+        self.partial: dict[str, int] | None = None
+        # What the samples so far are, for a still stopped part way: the finished tiles' sums ("result"), the tile
+        # being sampled ("rect"), the tiles done and in all.
+        part: dict[str, Any] = {"result": None, "rect": None, "done": 0, "tiles": 1, "started": False}
+
+        def keep_part() -> None:
+            k = int(self.samples)
+            with self.lock, self.device:
+                if part["result"] is None:  # one pass over the frame: its samples so far are the image
+                    if part["started"] and k > 0:
+                        self.partial = {"tiles": 1, "tiles_done": 0, "samples": k}
+                    return
+                result = part["result"]
+                if part["rect"] is not None and k > 0:
+                    x0, y0, x1, y1 = part["rect"]
+                    result[y0:y1, x0:x1] = self._accum[y0:y1, x0:x1] * np.float32(n / k)
+                if part["done"] == 0 and (part["rect"] is None or k == 0):
+                    return
+                self._accum[...] = result
+                self.samples = n
+                self.partial = {"tiles": part["tiles"], "tiles_done": part["done"], "samples": k if part["rect"] is not None else 0}
+
+        def passes(label: str) -> int:
+            self._frame = f0
+            self.reset()
+            part["started"] = True
+            for i in range(0, n, 8):
+                if cancelled is not None and cancelled():
+                    raise RuntimeError("cancelled")
+                self.step_beside(min(8, n - i))
+                say(f"{label}{min(n, i + 8)} of {n} samples")
+            return self.misses()
+
+        def sample(rect, asked: int = 0, label: str = "") -> int:
+            """The samples; when they read a few pages the find did not (paths it did not take: rare bounces), those
+            pages loaded and the samples taken again (up to 3 times: the paths that then read the new pages go on
+            differently and may read others)."""
+            m = passes(label)
+            for _ in range(3):
+                if self.streamed is None or not 0 < m <= max(64, 0.02 * asked):
+                    break
+                keys = self.take_requests()
+                pool = self.streamed.pool
+                self._found = getattr(self, "_found", set()) | set(map(tuple, keys.tolist()))
+                pool.unfreeze()
+                pool.keep(self._found)  # the tile's own pages stay
+                pool.request(keys)
+                pool.wait()
+                pool.keep(None)
+                pool.freeze()
+                with self.lock, self.device:
+                    self._stream_refresh(force=True)
+                    self._sg["req"].fill(0)
+                m = passes(label + "again, with pages its samples missed: ")
+            return m
+
+        if self.streamed is None:
+            try:
+                sample(None)
+            except Exception:
+                keep_part()
+                raise
+            return {"tiles": 1, "misses": 0}
+        W, H = s.width, s.height
+        pool = self.streamed.pool
+        total: dict[str, Any] = {"rounds": 0, "asked": 0, "missing": 0, "overflow": 0, "passes_s": 0.0, "loading_s": 0.0, "seconds": 0.0}
+
+        def find(rect, label):
+            self.set_rect(rect)
+            # A tile's rounds take as many samples as the whole frame's (2 a pixel), up to 16 passes: a small tile's
+            # 2 passes see too few paths to find the pages its samples will read.
+            area = W * H if rect is None else (rect[2] - rect[0]) * (rect[3] - rect[1])
+            passes = int(min(16, max(2, round(2 * W * H / max(1, area)))))
+            def told(r, new, asked):
+                if cancelled is not None and cancelled():  # a cancel is honoured between the find's rounds too
+                    raise RuntimeError("cancelled")
+                say(f"{label}finding pages: round {r + 1}, {asked:,} asked ({new:,} new)")
+
+            fd = self.stream_find(passes=passes, stop_on_overflow=True, progress=told)
+            for k in total:
+                total[k] += fd.get(k, 0)
+            return fd
+
+        try:
+            fd = find(None, "")
+            # A view fits when its pages are on the GPU and either the find settled (a round asked for few new pages)
+            # or the pool has room for the pages its rare paths still ask for: a find that ran out of rounds still
+            # finding new pages, with the pool (nearly) full, is treated as not fitting: tiles. (Room: free slots of at
+            # least TAIL_ROOM of the pages it asked for, the share the rare paths' pages came to on the heart's close
+            # cut, 67 k of 679 k. In a movie a frame asks only for pages not on the GPU yet, a few thousand, so a find
+            # may end unsettled while the pool is far from full: that frame is drawn in one pass.)
+            def fits(fd):
+                if fd["missing"] or fd["overflow"]:
+                    return False
+                return fd.get("settled", True) or self._pool_room() >= TAIL_ROOM * fd["asked"]
+
+            if fits(fd):
+                misses = sample(None, fd["asked"])
+                return {"tiles": 1, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses}
+            # Tiles: about as many as the pages wanted need pools, then split again where one does not fit.
+            pool.unfreeze()
+            need = max(1, fd["asked"]) * max(1.0, fd["asked"] / max(1, fd["asked"] - fd["missing"])) * (1.0 if fd["settled"] else 1.25)
+            k = max(2, math.ceil(math.sqrt(need / (0.7 * pool.atlas.slots))))
+            nx = max(1, round(k * math.sqrt(W / H))) if W >= H else k
+            ny = max(1, math.ceil(k * k / nx))
+            xs = np.linspace(0, W, nx + 1).round().astype(int)
+            ys = np.linspace(0, H, ny + 1).round().astype(int)
+            todo = [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(ny) for i in range(nx)]
+            result = self.cp.zeros_like(self._accum)
+            part["result"] = result
+            done, misses, per = 0, 0, []
+            while todo:
+                x0, y0, x1, y1 = todo.pop(0)
+                fd = find((x0, y0, x1, y1), f"tile {done + 1} of {done + len(todo) + 1}: ")
+                if not fits(fd) and x1 - x0 >= 32 and y1 - y0 >= 32 and done + len(todo) + 4 <= max_tiles:
+                    pool.unfreeze()
+                    xm, ym = (x0 + x1) // 2, (y0 + y1) // 2
+                    todo[:0] = [(x0, y0, xm, ym), (xm, y0, x1, ym), (x0, ym, xm, y1), (xm, ym, x1, y1)]
+                    continue
+                part.update(rect=(x0, y0, x1, y1), tiles=done + len(todo) + 1)
+                m = sample((x0, y0, x1, y1), fd["asked"], f"tile {done + 1} of {done + len(todo) + 1}: ")
+                misses += m
+                per.append(((int(x0), int(y0), int(x1), int(y1)), m))
+                result[y0:y1, x0:x1] = self._accum[y0:y1, x0:x1]
+                pool.unfreeze()
+                done += 1
+                part.update(rect=None, done=done)
+            with self.lock, self.device:
+                self._accum[...] = result
+                self.samples = n
+            return {"tiles": done, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses, "tile_misses": per}
+        except Exception:
+            keep_part()
+            raise
+        finally:
+            self.set_rect(None)
+            pool.unfreeze()
+
+    def _pool_room(self) -> int:
+        """Free slots in the page pool."""
+        info = self.streamed.pool.info()
+        return int(info["slots"] - info["resident"])
+
+    def misses(self) -> int:
+        """Pages the passes since the last take_requests (or stream_find) wanted that were not on the GPU (they read a
+        coarser level)."""
+        cp = self.cp
+        with self.lock, self.device:
+            popc = cp.ElementwiseKernel("uint32 x", "uint64 y", "y = __popc(x)", "ngp_popc")
+            return int(popc(self._sg["req"]).sum())
+
+    def check_majorants(self, points: np.ndarray, levels: np.ndarray) -> np.ndarray:
+        """For tests: at world points (n, 3), each read at a level (n,), the extinction, the majorant tracking takes for it
+        and its coarse brick's: (n, 3)."""
+        cp = self.cp
+        with self.lock, self.device:
+            n = len(points)
+            out = cp.zeros(3 * n, cp.float32)
+            self._mod().get_function("streamcheck")((-(-n // 128),), (128,), self._args() + (
+                cp.asarray(np.ascontiguousarray(points, np.float32)), cp.asarray(np.ascontiguousarray(levels, np.int32)), np.int32(n), out))
+            return cp.asnumpy(out).reshape(n, 3)
+
+
+def pool_bytes(slots: int, page_dims: list[tuple[int, int, int]]) -> int:
+    """The GPU memory a page pool takes (shared by every renderer drawing from it): the atlas and its cells' bounds,
+    and the page tables (top tables, and sub-tables for some thousands of top cells, which grow when more are used)."""
+    from .streaming.pages import Atlas, TOP
+
+    top = sum(math.prod(-(-int(v) // TOP) for v in d) for d in page_dims) * 4
+    return Atlas.bytes_for(slots) + top + 4096 * TOP ** 3 * 4
+
+
+def streamed_renderer_bytes(slots: int, page_dims: list[tuple[int, int, int]], coarse_shape) -> int:
+    """The GPU memory one renderer drawing from a pool takes of its own: its cells' majorants and a key a slot, the
+    request bits (one a page of every level) and the coarse bricks' raised majorants."""
+    pages = sum(math.prod(int(v) for v in d) for d in page_dims)
+    return slots * (64 * 4 + 16) + pages // 8 + 4 * bricks(coarse_shape)
+
+
+def streamed_bytes(slots: int, page_dims: list[tuple[int, int, int]], coarse_shape) -> int:
+    """A pool and one renderer drawing from it (pool_bytes + streamed_renderer_bytes)."""
+    return pool_bytes(slots, page_dims) + streamed_renderer_bytes(slots, page_dims, coarse_shape)
+
+
+def slots_for(gpu_bytes: int, page_dims: list[tuple[int, int, int]]) -> int:
+    """The most pages a pool within `gpu_bytes` (pool_bytes) holds."""
+    from .streaming.pages import Atlas
+
+    lo, hi = 1, max(1, int(gpu_bytes) // (Atlas.bytes_for(1) // 2))
+    while lo < hi:  # pool_bytes grows with slots (the atlas in whole rows of bricks): the largest that fits
+        mid = (lo + hi + 1) // 2
+        if pool_bytes(mid, page_dims) <= gpu_bytes:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
 
 
 def _camera_axes(inv: np.ndarray):

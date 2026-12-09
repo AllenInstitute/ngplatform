@@ -233,6 +233,74 @@ which goes when the last of them closes. `/info` lists the budget
 (`budget`: `total_mb`, `used_mb`, `free_mb`, what holds it, the uploads and
 how many use each).
 
+**Streamed detail.** `POST /sessions {volume: {url, budget, streaming:
+{gpu_bytes, host_bytes, finest_level}}}` (or `streaming: true` for the
+defaults) reads the levels finer than the one loaded in pages of 16³
+voxels, beside it, in place of the box of detail (`detail_budget` is then
+not used). `gpu_bytes` left out (or `"auto"`): 0.6 of the budget free beside
+the session's other needs, from 256 MB to 32 GB, decided when the session
+opens (`volume.streaming.pool_bytes`); `host_bytes` 8 GB; `finest_level` 0.
+Each sample reads the finest level whose voxel is at least 0.7 of the
+pixel's footprint there. Each camera path draws that threshold between 0.7
+and 1.4, so a switch of level is spread over a band of distances. Shadow
+rays and scattered paths read their collision's level until they are
+`Streamed.hold` (2) voxels of the next coarser level from their start. A
+page not on the GPU is read from the nearest coarser level that is
+(`plans/streamed-volumes.md`; `ngplatform_render/streaming/`). A surface's
+colour is read `surface_inset` voxels of the loaded level beneath it at
+every level (the box of detail too).
+
+- **Stills and movie frames** (`renderer.still`) find their pages first:
+  passes of 2 samples a pixel ask for pages, which are loaded, until a round
+  asks for fewer than 0.2 % new pages or 24 rounds; frames of 1 Mpx or more
+  take their first rounds over a quarter of the pixels each. The pages a
+  find asks for are not evicted while it runs. The pages are then frozen
+  while the samples are taken; samples that read a few pages the find did
+  not are taken again with them (up to 3 times). A view whose pages do not
+  all fit, or whose find used all its rounds still asking for new pages
+  (`settled` false) while the pool has fewer free slots than 0.1 of the
+  pages it asked for (`TAIL_ROOM`: the rare paths' pages may not fit with
+  the rest), is drawn in tiles (`P_RECT`), each found, frozen and sampled in turn, split
+  in four again where one does not fit; a pixel's rays and
+  random numbers are the frame's in any tile. A still's answer has
+  `pages`: `rounds`, `asked`, `missing` (asked for, not on the GPU),
+  `overflow`, `tiles`, `misses` (pages still wanted while it rendered),
+  `passes_s`, `loading_s`, `seconds` and the pool's state. A still that is
+  cancelled (or fails) while it samples saves what it has as
+  `<name>_partial.png`: the finished tiles, the tile it was sampling (its
+  samples so far, scaled to the still's count) and nothing where tiles were
+  not reached; its answer has `partial`: `tiles`, `tiles_done`, `samples`. A movie keeps
+  the pool between frames; its answer has `frame_pages` (per frame: pages
+  asked for and loaded, tiles, misses, seconds), and
+  `python -m ngplatform_render.movie render plan.json --streaming [GB]`
+  streams a plan's frames and prints a line a frame (when it was done, in
+  GMT, its seconds, its find's seconds, pages asked and loaded, tiles,
+  misses) and the pages loaded per frame at the end. A frame asks for no
+  pages where the loaded level is already the finest its pixels justify
+  (voxel at least 0.7 of a pixel's footprint). `--from-frame N` (PNG frames)
+  goes on with a movie stopped part way, its frames keeping their numbers.
+- **A live view** asks for the pages its passes' samples read (a page is
+  asked for where a sample reads it, not wherever a ray crosses it) and
+  starts its mean again when pages arrive. Once the pool overflows in a
+  view it stops asking until the view changes. The session's
+  `detail.streaming` says how many pages are held, asked for, empty and
+  evicted.
+- **Splats** draw on the loaded level only.
+- **Memory.** One pool per image, level, channel, time point and these
+  settings, shared by its sessions and jobs and counted once as
+  `gpu_bytes` (listed in `/info` as an upload of kind `pages`). Each
+  renderer drawing on it also counts its own part:
+  `renderer.streamed_renderer_bytes`, 272 bytes a slot, a bit a page of
+  every paged level, and 4 bytes a coarse brick (193 MB for a 2 GB pool on
+  the 8 µm heart). Stored chunks are kept on disk
+  (`~/.cache/ngplatform/chunks`, 20 GB; `NGP_STREAM_DISK_CACHE`,
+  `NGP_STREAM_DISK_CACHE_GB`), and pages in RAM up to `host_bytes`.
+- **Limits.** Levels must be sharded zarr v3 with chunks of whole pages
+  (multiples of 16), else the box is used and `detail.streaming_error`
+  says why. `volume.cylinder` cannot be combined with streaming (400).
+  Moving frames use exact tracking (no fast mode), and samples cost 4–5
+  times the loaded level's alone.
+
 **Jobs.** Stills, movies and splats run one at a time, in the order asked
 for. While one waits its answer has `status: "queued"`, `queue_position`
 (1: next to start) and `jobs_ahead` (those before it, the one running
@@ -240,6 +308,55 @@ included); a 429 with `Retry-After` refuses one when 8 wait already. A job
 that could never fit the budget is a 400. At its turn a job waits (up to
 ten minutes) for the GPU memory its frame needs, saying so in `message`.
 `/info` has the queue (`queue`: `running`, `waiting`, `max_waiting`).
+
+**Movies between keyframes.** `POST /sessions/<id>/movies {keyframes: [{time,
+view, blend?}], fps, width, height, samples, easing, blend, format}`. The
+camera moves along the orbit about its target; clip planes, crop boxes, the
+preset's overrides, light, environment, aperture and focus change evenly.
+Layers switched on or off between two keyframes change as `blend` says (the
+movie's, or the earlier keyframe's own for the way to the next):
+
+| `blend` | Between the keyframes |
+|---|---|
+| `smooth` (default) | fades, eased in and out |
+| `linear` | fades evenly |
+| `midpoint` | switches halfway |
+| `cut` | switches at the next keyframe |
+
+`{"mode": "linear", "start": 0.5, "end": 1}` makes the change in that part
+of the way only (fractions, 0 to 1). The layers are the image (`view.volume`:
+`{show, opacity}`; a fade scales its density), the labels (`view.labels`:
+`show`, `mix` and each region in `hidden` fade; `keep` and colours change
+from the nearer keyframe) and the objects (`view.objects`: `show`, `surface`
+and `mix` fade; the image within them, `image`, is drawn from halfway to a
+keyframe that draws it). A layer's tint and surfaces change by the same
+blend when both keyframes show it. At each keyframe the view is that
+keyframe's own.
+
+**Movie plans** hold a movie and the scene it needs, so any computer with
+the render package and a GPU can make it, with no service or browser: the
+Movie card's **Save plan…** writes one.
+
+```json
+{"format": "ngplatform-movie", "version": 1,
+ "scene": {"volume": {"url": "gs://…/heart.ome.zarr", "budget": 400000000}, "labels": {"url": "…"}, "objects": {…}},
+ "movie": {"fps": 25, "width": 1920, "height": 1080, "samples": 256, "easing": "smooth", "blend": "smooth", "name": "heart"},
+ "keyframes": [{"time": 0, "view": {…}}, {"time": 4, "view": {…}, "blend": "cut"}]}
+```
+
+`scene` is what `POST /sessions` takes; `movie` and `keyframes` what
+`POST …/movies` takes.
+
+```bash
+python -m ngplatform_render.movie check heart.movie.json      # frames, stores, and what each step switches
+python -m ngplatform_render.movie render heart.movie.json --out heart.mp4 \
+    [--voxels 2e9] [--samples 512] [--blend linear] [--format png] [--device 0] [--gpu-budget 40G]
+```
+
+`--voxels` reads more of the image (finer, more GPU memory) than the
+computer that made the plan could. The stores must be readable there:
+http(s), `gs://` and `s3://` as given, a path on disk at the same path.
+`check` marks those it cannot find.
 
 **Disk.** A job is refused (507, with the space free and needed) when it
 would leave less than 1 GB free where it writes. A movie's frames are

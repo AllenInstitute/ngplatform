@@ -43,6 +43,8 @@ from . import kernels
 
 HERE = Path(__file__).parent / "presets"
 
+TONES = ("aces", "filmic")  # renderer.tone_curve; index = the kernels' tone
+
 DEFAULT_ENV = {"top": [0.85, 0.9, 1.0], "horizon": [0.55, 0.55, 0.6], "bottom": [0.12, 0.11, 0.1], "scale": 0.6}
 
 
@@ -55,6 +57,8 @@ class Stop:
     # The surface's gloss here (wet tissue is glossier than fat), when not the preset's own.
     specular: float | None = None
     roughness: float | None = None
+    # The colour a strong boundary at this value takes (Preset.edge_mix), when not the stop's own colour.
+    edge: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -74,6 +78,15 @@ class Preset:
     # medium around it (0: the colour where it is).
     surface_inset: float = 0.0
     exposure: float = 1.0
+    # The tone curve: "aces" (the ACES fit on each channel; bright saturated colours go pale) or "filmic" (the same
+    # curve on the brightest channel, hue and saturation kept, whitening only near the top): renderer.tone_curve.
+    tone: str = "aces"
+    # A second colour axis, by the gradient: at a collision on a strong boundary (an organ's exterior, a vessel's wall)
+    # the colour goes towards the stops' edge colours, by edge_mix * (1 - exp(-edge_scale * |gradient|)), the gradient
+    # in windows a voxel (edge_unit): exteriors and cut faces can differ in colour.
+    # Colour only, at collisions: tracking and the majorants do not change.
+    edge_mix: float = 0.0
+    edge_scale: float = 8.0
     light_scale: float = 1.0
     environment: dict[str, Any] = field(default_factory=lambda: dict(DEFAULT_ENV))
     modality: str = ""  # what it is for: "CT", "MR", "HiP-CT", "histology", "light-sheet", "labels"
@@ -101,7 +114,8 @@ class Preset:
         d = dict(d)
         opt = lambda s, k: None if s.get(k) is None else float(s[k])  # noqa: E731
         stops = [Stop(float(s["value"]), tuple(float(c) for c in s["color"]), float(s["opacity"]), str(s.get("tissue", "")),
-                      opt(s, "specular"), opt(s, "roughness")) for s in d.pop("stops", [])]
+                      opt(s, "specular"), opt(s, "roughness"),
+                      tuple(float(c) for c in s["edge"]) if s.get("edge") is not None else None) for s in d.pop("stops", [])]
         env = dict(DEFAULT_ENV)
         env.update(d.pop("environment", {}) or {})
         known = {f for f in Preset.__dataclass_fields__}
@@ -111,6 +125,8 @@ class Preset:
             if len(w) != 2 or not w[1] > w[0]:
                 raise ValueError(f"preset {p.name!r}: window must be [low, high] with high > low")
             p.window = w
+        if p.tone not in TONES:
+            raise ValueError(f"preset {p.name!r}: tone must be one of {', '.join(TONES)}")
         if p.domain not in ("data", "percentile", "window"):
             raise ValueError(f"preset {p.name!r}: domain must be 'data', 'percentile' or 'window'")
         if p.classes not in (1, 2, 3):
@@ -316,3 +332,24 @@ def material_table(preset: Preset, volume) -> np.ndarray:
             v = np.array([getattr(s, name) if getattr(s, name) is not None else own for _, s in placed], np.float64)
             tab[:, k] = np.interp(t, xs, v)
     return tab.ravel()
+
+
+def edge_table(preset: Preset, volume) -> np.ndarray:
+    """The stops' edge colours (their own colours where they give none) at TF_SIZE texture values: (TF_SIZE * 4,)
+    float32 r, g, b, 1, placed as the transfer function's."""
+    d = preset.to_dict()
+    d["stops"] = [dict(st, color=st["edge"] if st.get("edge") is not None else st["color"], opacity=1.0) for st in d["stops"]]
+    tab = transfer_table(Preset.from_dict(d), volume).reshape(-1, 4)
+    tab[:, 3] = 1.0
+    return tab.ravel()
+
+
+def edge_unit(preset: Preset, volume) -> float:
+    """Texture units a window spans (the preset's window, else the volume's guess; 1 when neither): edge_scale is in
+    windows a voxel, the kernels' gradient in texture units. Whatever the domain, so a preset resolved to data values
+    (the editor's) keeps its edges."""
+    w = preset.window or getattr(volume, "window", None)
+    span = volume.hi - volume.lo
+    if w and span:
+        return max((w[1] - w[0]) / span, 1e-9)
+    return 1.0

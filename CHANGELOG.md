@@ -11,6 +11,33 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### Streamed detail on the render computer
+
+- Anatomical rendering's **Finer detail** on a render computer is now
+  **Off**, **Box** or **Streamed**. Streamed reads every finer level in
+  pages of 16³ voxels where the rays reach them, each sample at the level
+  its size on screen calls for. A level switch is spread over a band of
+  distances. Stills and movie frames find their pages first, then render
+  with them unchanged. Pages are shared by the views of an image and
+  counted once in the GPU budget (`volume.streaming` in the service's API).
+  The browser does not stream. Streamed samples cost 4–5 times the whole
+  volume's alone.
+- Streamed views no longer show a regular pattern of stripes over surfaces:
+  shadow rays and scattered light keep their collision's level until they
+  are 2 voxels of the next coarser level away from the surface.
+- A surface's colour is read at the same depth beneath it at every level
+  (Box and Streamed), so finer levels no longer turn whiter than the
+  whole volume's level.
+- Stills that need more pages than the GPU holds, or whose page search
+  ends without settling while the pool is nearly full, are drawn in tiles. Movies
+  stream every frame and keep their pages between frames
+  (`movie render plan.json --streaming`). The pages' GPU memory is by
+  default a share of what the render computer has free.
+- A still that is cancelled part way saves what it has (`_partial.png`,
+  marked `partial`). A cancel is honoured between a page search's rounds,
+  and a plan's summary counts a turn's frames. `movie render --from-frame N`
+  goes on with a movie stopped part way.
+
 ### AWS sign-in for private S3 folders
 
 - A new sign-in, **AWS**, reads private S3 data a folder at a time: the
@@ -69,6 +96,35 @@ The production polish: the work of an audit of every panel and plugin
 - An image download that gets no data for 30 seconds fails rather than
   waiting for ever; a brick whose read fails or stalls is tried again
   twice.
+- **Movie plans**: the Movie card's **Save plan…** writes the keyframes,
+  the movie's settings and the scene as one JSON file, and
+  `python -m ngplatform_render.movie render plan.json` renders it on any
+  computer with the render package and a GPU, with no browser or service
+  (`check` says what it makes and which stores cannot be read there;
+  `--voxels` reads finer). **Load plan…** takes one back.
+- Movies on a render computer blend layers switched on or off between
+  keyframes (the image, the labels and each region, the objects) and their
+  tint and surfaces: **Layers** chooses a fade (eased or even), a switch
+  halfway, or a switch at the next keyframe; a keyframe in a plan may have
+  its own, over part of the way. Crop boxes and the light's surroundings
+  now move between keyframes too.
+- **Cinematic** presets for each HiP-CT organ (`Cinematic: heart`, …):
+  illustration colours rather than photographed ones, after cinematic
+  anatomy renders. Each tissue band of the scan's histogram has its own
+  hue ramp (dark, middle and light colours in OKLab), lightness follows
+  the equalised histogram, and opacity comes from a mean free path per
+  tissue. The colours are calibrated so that a cut face renders as
+  designed. `python -m ngplatform_render.cinematic build` remakes them.
+  On the heart's cut faces the spread of hue in the rendered pixels went
+  from 8° to 16°.
+- Presets may set a **tone** curve: `filmic` keeps the hue of bright
+  colours (the default, `aces`, washes bright reds out to pink), and
+  **edge colours**: each stop may have an `edge` colour, used where the
+  scan changes quickly (the outside of tissue, vessel walls), by
+  `edge_mix` and `edge_scale`. The render computer and the browser both
+  do this.
+- The render service no longer closes a session that still has a still,
+  a movie or a splat queued or running.
 - Multiscale's status line no longer stays on "1 to go" after the last
   brick is read (the last update could be dropped when it came within
   half a second of the one before).
