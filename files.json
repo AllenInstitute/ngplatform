@@ -1,5 +1,5 @@
 {
- "commit": "ff1945dd6042",
+ "commit": "55a534d2fa62",
  "files": [
   {
    "path": "assets/FreeSurferColorLUT-c2dMMQ80.js",
@@ -342,11 +342,6 @@
    "sha256": "4dfb9d09f28045431b75f59774ce666a0cc28dfd80023ba775cdea9bc66e7a96"
   },
   {
-   "path": "assets/index-DgIIP7df.js",
-   "size": 64312,
-   "sha256": "22aaf80e20a05f466a1f71aa9d6f0407c15e8a5543f542a986c59892373c0bcf"
-  },
-  {
    "path": "assets/index-DmFTeYIz.js",
    "size": 4462,
    "sha256": "47958bc13f6655fb252cccb4048481184c3ff8ec62ae7c2afc8360464546d25f"
@@ -355,6 +350,11 @@
    "path": "assets/index-DrRdPqSw.js",
    "size": 53234,
    "sha256": "d83026c2d475914553835d73d18e71be514b62ad249a7f0ae72c214894bd3efa"
+  },
+  {
+   "path": "assets/index-Jcuj1smQ.js",
+   "size": 64312,
+   "sha256": "5158f65b5eeb5695ed0139f0426db89dcf9b8cfe573c18a72af1fec096f578bb"
   },
   {
    "path": "assets/jpeg-DTGYmCge.js",
@@ -422,14 +422,14 @@
    "sha256": "5981646e7de2d52a2a13d4fd6e9b502b916c6df237409ce9aee92ebbfbbbb14d"
   },
   {
+   "path": "assets/main-4JdNQLch.js",
+   "size": 447820,
+   "sha256": "ecea5f850e181d16309c29de433f9d78151091cb644c2c6c2c892ae980b4f035"
+  },
+  {
    "path": "assets/main-C9NiTHrx.css",
    "size": 92088,
    "sha256": "e774ab3997b0d653d0e77f3e161abfed7ef20be5973f154e85e9047f9d54bbcf"
-  },
-  {
-   "path": "assets/main-_TLzMfSS.js",
-   "size": 447820,
-   "sha256": "43825f592f97f767147871f375da22f36b53ecafd0eefd61eb3351e3e04c32ab"
   },
   {
    "path": "assets/manifest-BQbWtMgY.js",
@@ -502,9 +502,9 @@
    "sha256": "e35508186972e5405b1b919c68089f62630607ed9438109775b97c479f87feec"
   },
   {
-   "path": "assets/neuroglancer-pLXn3505.js",
+   "path": "assets/neuroglancer-wf1jXT2S.js",
    "size": 12464,
-   "sha256": "5a913a081027cb04fe8819887c1f85fc35f13d8880958fb3e6b14e763fb2185c"
+   "sha256": "dd2453d010d0e6fe28c2ddfbb3381b13c85d9b79d8a901d23de8916ea80394f2"
   },
   {
    "path": "assets/neuroglancer_draco-DghDCUD5.wasm",
@@ -582,11 +582,6 @@
    "sha256": "56092d26bef4be05423b0929c5b16338e49d7f624658c9edb25a31b875ad7adf"
   },
   {
-   "path": "assets/plugin-D8cuW47m.js",
-   "size": 674789,
-   "sha256": "1cd0d7a70a74518226689550a6eebf45aa11b9b4c50c71075f2966ef2b7c25e6"
-  },
-  {
    "path": "assets/plugin-DDQZp4U8.js",
    "size": 30973,
    "sha256": "316c72d13b179ce8efee36310dfcc73f5f0a35208753072c74bef9539d8458d6"
@@ -595,6 +590,11 @@
    "path": "assets/plugin-DtmGMhc7.js",
    "size": 176592,
    "sha256": "d496ba4df7016b6ea94317a9347441da1a2a4d8522c03f7ce64c247fa0f71187"
+  },
+  {
+   "path": "assets/plugin-DzmkYzCh.js",
+   "size": 755196,
+   "sha256": "6b3a613c9c42711c03abb25d22980e173bd17f0f10ece1a11d7e17cf57e40426"
   },
   {
    "path": "assets/plugin-s6dZ7FWT.js",
@@ -869,17 +869,17 @@
   {
    "path": "index.html",
    "size": 5736,
-   "sha256": "4ef61bca96928252ec55e4d665a2a5a481c9101b5c287bc0fce934f7306b9efe"
+   "sha256": "229fea5682f07555f2ce1adf129d6f22b3dff7174f5ef68b905e5b0eb9265ad9"
   },
   {
    "path": "neuroglancer.html",
    "size": 2929,
-   "sha256": "cdc2d419d8152351d6d8b81d3176615f617237e3100c3b2c68b35f36e2c66cc0"
+   "sha256": "5cd06012b89a746f20c873ea31cc6e9eba56dc85a9c02db76019c1df38a813ac"
   },
   {
    "path": "sw.js",
    "size": 10939,
-   "sha256": "7bcc32c68a5fdd589dc3f60c5ecf1b47806723b3fb388d2b2218287558c908b6"
+   "sha256": "62be93c10a039dc497b1e5641d226412c464b10b027f9a9582dcf86ee174117f"
   },
   {
    "path": "theme.js",
