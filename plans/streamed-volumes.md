@@ -294,3 +294,30 @@ A third multires mode, **Streamed**, beside Off and the current Box.
   - Open: misses of about 300 pages in most movie frames are above the retry threshold (2 % of the frame's newly
     asked pages, about 200) and are read a level coarser; the find's 0.2 % settle rule counts only newly asked pages,
     so later movie frames take 15-24 rounds (a quarter to a third of a frame's time).
+  - Efficiency, 9 Dec (measured on the LADAF-2021-17 heart, RTX A6000):
+    - Denoiser: OIDN (`pyoidn`, denoise.py) on the GPU at any sample count, guided by the albedo and normal where each
+      ray first scatters (summed with the samples, kernels ADD_AUX; prefiltered for stills and movie frames). Against
+      1,024 plain samples at 960 x 540: 16 denoised 32.7 dB (both shots), 64 plain 28.6-29.4 dB, 64 denoised 35 dB.
+      16 denoised softens the finest specks; 64 denoised keeps them. 30 ms a 1080p frame, 0.15 s at 4K; the guides
+      cost about 2 % a pass. Owner, 9 Dec: too aggressive (X-ray data's grain and fine structure are lost with the
+      noise), so it is used only for the live view's first 12 samples, fading out as before; stills and movie frames
+      are not denoised unless Smoothing (a view's denoise_strength, 0..1, default 0) asks; then the view at rest, stills
+      and movies mix in that share of the denoised image, and sum the guides.
+    - Skipping empty pages before reading them, from the coarse level: not done. Of the 333,881 pages the surface
+      close view asks for at 1920 x 1080, 226,543 are empty, but their coarse maxima sit just under the threshold
+      as the non-empty pages' do: a rule that skipped 99 % of the empty pages also skipped 49,336 of the 107,338
+      non-empty ones (some up to 44 k above the threshold: thin bright structures the coarse level averages
+      away); with a margin of 2,000 it skips none. The coarse level cannot tell which pages are empty.
+    - Pixels taken again: the trace kernel marks pixels whose samples asked for a page (Foot.missed, smiss); once the
+      pages are loaded only those pixels are sampled again, from the same random numbers (a pass over a list of
+      them, P_REDO). Retries are allowed while the misses are few against the pool's free slots, not only against
+      2 % of the pages asked. 2,000 listed pixels at 4K: 11 ms a pass.
+    - Movie frames after the first: at most 4 find rounds (server.MOVIE_FIND_ROUNDS). 4K, 64 spp, same 7 frames,
+      GPU otherwise idle: frames 2-7 before 67-71 s (find 17-21 s, 15+ rounds, 319-545 pages missed and read a level
+      coarser); after 61-64 s (find 3.3-4.2 s, 0 pages missed, about 2,000 pixels taken again), with whole-frame
+      redo launches then still costing about 6 s a frame, since replaced by the list (not timed again: another job
+      took the GPU).
+    - `detail_ratio` (a view's, `movie render --detail-ratio`): at 1.0 the surface close view at 1920 x 1080 asked
+      for 128,913 pages (334 k at 0.7), held 46,985 on the GPU (107 k) and found them in 21 s (40 s).
+    - Disk cache on /hdd: not moved. /hdd is a spinning disk: random 256 KB reads 8.6 ms each (29 MB/s), no faster
+      than Cloud Storage here; the NVMe disk has 26 GB free.

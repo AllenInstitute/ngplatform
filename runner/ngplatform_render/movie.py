@@ -449,8 +449,8 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
                 fp = list(job.frame_pages)
                 for f in fp[shown:]:
                     say(f"{time.strftime('%H:%M:%S', time.gmtime())} GMT frame {f['frame'] + 1}: {f['seconds']} s (find "
-                        f"{f['find_s']} s), pages asked {f['asked'] or 0:,}, loaded {f['loaded']:,}, tiles {f['tiles']}, "
-                        f"misses {f['misses']}")
+                        f"{f['find_s']} s, {f.get('rounds')} rounds), pages asked {f['asked'] or 0:,}, loaded {f['loaded']:,}, "
+                        f"tiles {f['tiles']}, pixels taken again {f.get('redone_pixels') or 0:,}, misses left {f['misses']}")
                 shown = len(fp)
                 if job.message != last and not job.message.endswith(" samples"):
                     say(f"{time.strftime('%H:%M:%S', time.gmtime())} GMT {job.message} ({job.progress:.0%})")
@@ -501,6 +501,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="stream the finer levels for every frame, in pages within GB of GPU memory (no value, or 0: a share of what is free)")
     r.add_argument("--from-frame", type=int, default=1, metavar="N",
                    help="start at frame N (from 1; PNG frames only), to go on with a movie stopped part way")
+    r.add_argument("--detail-ratio", type=float, metavar="R",
+                   help="streamed detail: each sample reads the finest level whose voxel is at least R of its footprint "
+                        "(default 0.7; 1: no finer than the pixel, fewer pages, a little softer)")
     r.add_argument("--blend", help=f"how layers switched on or off change between keyframes: {', '.join(BLENDS)} (default: the plan's, else {DEFAULT_BLEND})")
     args = p.parse_args(argv)
     try:
@@ -517,6 +520,8 @@ def main(argv: list[str] | None = None) -> int:
             blend_spec(args.blend)
             movie["blend"] = args.blend
         plan = {**plan, "movie": movie}
+        if args.detail_ratio is not None:
+            plan["keyframes"] = [{**k, "view": {**k["view"], "detail_ratio": args.detail_ratio}} for k in plan["keyframes"]]
         fmt = movie.get("format", "mp4")
         name = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in str(movie.get("name") or "movie"))
         out = Path(args.out or (name if fmt == "png" else f"{name}.mp4")).expanduser().resolve()

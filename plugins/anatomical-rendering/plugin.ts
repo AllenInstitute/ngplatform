@@ -202,6 +202,8 @@ export interface Saved {
   maxSamples: number;
   /** Smooth the first frames after the view changes (the host's denoiser). */
   denoise: boolean;
+  /** How much of the denoised image the render computer shows at any number of samples, in stills and movies too (0..1). */
+  smoothing: number;
   /** The voxels of the image this browser holds and draws as the object (the finest level within them). */
   objectVoxels: number;
   /** The primitives (triangles, spheres, tubes) this browser reads across the geometry layers it traces. */
@@ -361,6 +363,7 @@ export function readSaved(raw: unknown): Saved {
     jar: s.jar === true,
     maxSamples: num(s.maxSamples, 512),
     denoise: s.denoise !== false,
+    smoothing: Math.min(Math.max(num(s.smoothing, 0), 0), 1),
     restPicture: s.restPicture === true,
     multiscale: s.multiscale === true,
     msSurface: s.msSurface !== false,
@@ -2543,6 +2546,7 @@ class AnatomicalRendering {
       background: [0, 0, 0, 0],
       max_samples: s.maxSamples,
       denoise: s.denoise,
+      denoise_strength: s.smoothing,
       frame_format: "jpeg",
     };
   }
@@ -2550,7 +2554,7 @@ class AnatomicalRendering {
   private onFrame(frame: Frame3d): void {
     this.lastFrame = frame;
     this.syncShapes();
-    const look = JSON.stringify([this.objectsView(), this.saved.boxes, this.saved.customPresets.length, this.saved.preset, this.saved.density, this.saved.looks, this.renderedLayers().map((l) => l.name), this.saved.exposure, this.saved.windows, this.saved.tunings, this.resolved?.key, this.saved.lightFrom, this.saved.lightAzimuth, this.saved.lightElevation, this.saved.lightMap, this.saved.lightMapRotation, this.saved.lightStyle, this.saved.envScale, this.saved.lightKey, this.saved.planes, this.saved.cuts, this.saved.regions, this.saved.labelMix, this.saved.keep, this.saved.hidden, this.saved.maxSamples, this.saved.denoise, frame.position]);
+    const look = JSON.stringify([this.objectsView(), this.saved.boxes, this.saved.customPresets.length, this.saved.preset, this.saved.density, this.saved.looks, this.renderedLayers().map((l) => l.name), this.saved.exposure, this.saved.windows, this.saved.tunings, this.resolved?.key, this.saved.lightFrom, this.saved.lightAzimuth, this.saved.lightElevation, this.saved.lightMap, this.saved.lightMapRotation, this.saved.lightStyle, this.saved.envScale, this.saved.lightKey, this.saved.planes, this.saved.cuts, this.saved.regions, this.saved.labelMix, this.saved.keep, this.saved.hidden, this.saved.maxSamples, this.saved.denoise, this.saved.smoothing, frame.position]);
     this.drawer.look = look;
     this.drawer.pictureAtRest = this.saved.restPicture;
     this.msRoute();
@@ -3787,7 +3791,9 @@ class AnatomicalRendering {
       this.update();
     } });
     const detailField = field("Detail", detailBudget, { info: "The voxels the finer region may hold." });
-    const denoise = checkbox("Denoise", true, (v) => this.save((x) => (x.denoise = v)), { info: "Smooths the first frames after the view changes (the computer's denoiser)." });
+    const denoise = checkbox("Denoise", true, (v) => this.save((x) => (x.denoise = v)), { info: "Smooths the first frames after the view changes (the computer's denoiser), less with each sample and not at all from 12 samples on." });
+    const smoothing = slider(0, { min: 0, max: 1, step: 0.05, label: "Smoothing", onchange: (v) => this.save((x) => (x.smoothing = Math.min(Math.max(v, 0), 1))) });
+    const smoothingField = onHost(field("Smoothing", smoothing, { info: "How much of the denoised image the render computer shows at any number of samples: in the view at rest, stills and movies. 0 (the default) keeps the image as sampled: a denoiser cannot tell a scan's own grain and fine structure from the path tracer's noise, and takes away some of both. Some images, noisy with little fine structure, look better with a little." }));
     const objectVoxels = slider(64, { min: 8, max: 512, step: 8, unit: "M voxels", label: "Object", onchange: (v) => {
       this.save((x) => (x.objectVoxels = Math.max(1, v) * 1e6));
       this.update();
@@ -3809,6 +3815,7 @@ class AnatomicalRendering {
       detailField,
       streamField,
       denoise,
+      smoothingField,
       field("Object", objectVoxels, { info: "The voxels of the image this browser holds and draws as the object in the 3-D view: the finest level within this. More is sharper, and takes longer to read and more of this computer's GPU memory." }),
       geometryField,
       restPicture,
@@ -4288,6 +4295,7 @@ class AnatomicalRendering {
       streamGb.set(s.streamGb);
       detailBudget.set(s.detailBudget / 1e6);
       denoise.set(s.denoise);
+      smoothing.set(s.smoothing);
       restPicture.set(s.restPicture);
       objectVoxels.set(s.objectVoxels / 1e6);
       geometryBudget.set(s.geometryBudget / 1e6);

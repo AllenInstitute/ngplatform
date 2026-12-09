@@ -18,9 +18,12 @@ dependencies = []
 [project.optional-dependencies]
 jobs = ["zarr-vectors-tools"]
 # The render service (ngplatform_render), on a computer with an NVIDIA GPU; `gpu` is the same, for
-# `pip install ngplatform[gpu]`.
-gpu = ["numpy", "zarr>=3", "fsspec", "aiohttp", "pillow", "cupy-cuda12x", "DracoPy", "zarr-vectors"]
-render = ["numpy", "zarr>=3", "fsspec", "aiohttp", "pillow", "cupy-cuda12x", "DracoPy", "zarr-vectors"]
+# `pip install ngplatform[gpu]`. pyoidn: the denoiser (Intel Open Image Denoise on the GPU; wheels for x86-64
+# Linux and Windows only: without it the service keeps its own, weaker, filter).
+gpu = ["numpy", "zarr>=3", "fsspec", "aiohttp", "pillow", "cupy-cuda12x", "DracoPy", "zarr-vectors",
+       "pyoidn>=2.5; platform_machine == 'x86_64' or platform_machine == 'AMD64'"]
+render = ["numpy", "zarr>=3", "fsspec", "aiohttp", "pillow", "cupy-cuda12x", "DracoPy", "zarr-vectors",
+          "pyoidn>=2.5; platform_machine == 'x86_64' or platform_machine == 'AMD64'"]
 # Fitting splats (the render service's --splat-python, a Python of its own): torch with CUDA, and the gsplat
 # whose API splat/fit.py is written against (GSPLAT_VERSION there).
 splat = ["numpy", "pillow", "torch", "gsplat==1.4.0"]

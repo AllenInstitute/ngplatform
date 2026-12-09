@@ -137,7 +137,7 @@ __device__ float objtrans(const Scene& S, const Obj& O, V3 ow, V3 dw, bool insid
 
 extern "C" __global__ void trace_obj(const float* P, const float* tf, cudaTextureObject_t env, const float* tris, const int* gkind, const int* tobj,
                                      const float* nodes, const int* kids, int ntri, cudaTextureObject_t atlas, const int* top,
-                                     const int* sub, const float* col, float4* accum, int W, int H, const volatile int* cutp, int pass) {
+                                     const int* sub, const float* col, float4* accum, float4* aux, int W, int H, const volatile int* cutp, int pass) {
   __shared__ int stop;
   if (threadIdx.x == 0 && threadIdx.y == 0) stop = *cutp >= pass;
   __syncthreads();
@@ -154,6 +154,7 @@ extern "C" __global__ void trace_obj(const float* P, const float* tf, cudaTextur
   float alpha = 0.f;
   bool inside = P[P_OBJ_EYE_INSIDE] > 0.f;
   int obj = -1;  // the object the path is in (its colour tints the image there)
+  V3 auxa = v3(0.f, 0.f, 0.f), auxn = v3(0.f, 0.f, 0.f);  // the denoiser's guides: albedo and normal where the ray first scatters
   int maxb = (int)P[P_MAX_BOUNCES];
   V3 ldir = pv(P, P_LIGHT_DIR), lrgb = pv(P, P_LIGHT_RGB);
   for (int bounce = 0; bounce <= maxb; ++bounce) {
@@ -180,6 +181,7 @@ extern "C" __global__ void trace_obj(const float* P, const float* tf, cudaTextur
       if (bounce == 0) {
         L = pv(P, P_BG) * P[P_BG + 3];
         alpha = P[P_BG + 3];
+        auxa = L;
       } else {
         L = L + thr * envlight(S, dw);
       }
@@ -197,6 +199,7 @@ extern "C" __global__ void trace_obj(const float* P, const float* tf, cudaTextur
       const float* A = P + P_OBJ_PHYS_FROM_WORLD;
       V3 nw = norm3(v3(A[0] * np.x + A[4] * np.y + A[8] * np.z, A[1] * np.x + A[5] * np.y + A[9] * np.z, A[2] * np.x + A[6] * np.y + A[10] * np.z));
       if (dot3(nw, wo) < 0.f) nw = nw * -1.f;
+      if (bounce == 0) { auxa = albedo; auxn = nw; }
       V3 sw = w + nw * P[P_OBJ_EPS];
       // The light reaches the surface on the path's side: inside or not as the path was there.
       float Tl = dot3(nw, ldir) > 0.f ? objtrans(S, O, sw, ldir, inside, rng) : 0.f;
@@ -221,6 +224,10 @@ extern "C" __global__ void trace_obj(const float* P, const float* tf, cudaTextur
       float gm = len3(gv);
       float tm = objval(P, O, q);
       float psurf = P[P_SHADE_MIX] * (1.f - expf(-P[P_GRAD_SCALE] * gm));
+      if (bounce == 0) {
+        auxa = albedo;
+        if (gm > 1e-6f) auxn = norm3(lin3(P + P_OBJ_NORMAL, gv)) * (-(1.f - expf(-P[P_GRAD_SCALE] * gm)));
+      }
       float Tl = objtrans(S, O, w, ldir, true, rng);
       if (rnd(rng) < psurf) {
         V3 n = norm3(lin3(P + P_OBJ_NORMAL, gv)) * -1.f;
@@ -247,6 +254,7 @@ extern "C" __global__ void trace_obj(const float* P, const float* tf, cudaTextur
   int i = y * W + x;
   float4 a = accum[i];
   accum[i] = make_float4(a.x + L.x, a.y + L.y, a.z + L.z, a.w + alpha);
+  ADD_AUX(aux, i, auxa, auxn);
 }
 
 // The first surface each pixel's ray meets (not cut away): GL depth (0..1) and the world distance, or 1 / -1.
@@ -282,6 +290,11 @@ SOURCE = (
     "#define TF_SIZE %d\n" % TF_SIZE
     + _DEFINES
     + r"""
+// The denoiser's guides, summed as the samples are (aux: 2 float4 a pixel, albedo then normal; none when null).
+#define ADD_AUX(aux, i, a_, n_) do { if (aux) { float4 u = aux[2 * (i)], v = aux[2 * (i) + 1]; \
+    aux[2 * (i)] = make_float4(u.x + fminf((a_).x, 1.f), u.y + fminf((a_).y, 1.f), u.z + fminf((a_).z, 1.f), u.w); \
+    aux[2 * (i) + 1] = make_float4(v.x + (n_).x, v.y + (n_).y, v.z + (n_).z, v.w); } } while (0)
+
 typedef unsigned long long u64;
 typedef unsigned int u32;
 
@@ -325,7 +338,9 @@ __device__ __forceinline__ V3 lin3(const float* A, V3 d) {  // 3x3 row-major
 #ifdef STREAMED
 // Where a path's footprint (the width a sample stands for) comes from: f0 at o, growing by `spread` a unit of distance
 // from o; k >= 0: the level the tracking chose (kernels.STREAM_SOURCE), else found from the footprint.
-struct Foot { V3 o; float f0, spread, u, hold; int k, kmin, kc; };
+// missed: a sample of the path wanted a page not on the GPU (it read a coarser level), so its pixel is done again
+// (renderer.still) once the page is there.
+struct Foot { V3 o; float f0, spread, u, hold; int k, kmin, kc, missed; };
 #endif
 
 struct Scene {
@@ -353,6 +368,7 @@ struct Scene {
   unsigned int* sreq;        // pages asked for: one bit a page of every level
   const long long* sboff;    // per level: its first bit
   const float* smaj;         // per coarse brick: the larger of its own majorant and its pages'
+  unsigned char* smiss;      // per pixel: 1 when its samples missed a page
   Foot* foot;
 #endif
 };
@@ -787,7 +803,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
                                  const unsigned short* lab, const float* lut, const float* lutflags, cudaTextureObject_t env,
                                  cudaTextureObject_t det, const float* dmaj, const float* gtris, const int* gkind,
                                  const int* gtobj, const float* gnodes, const int* gkids, int gn, const float* gcol,
-                                 const unsigned char* ghide STREAM_ARGS, float4* accum, int W, int H, const volatile int* cut, int pass) {
+                                 const unsigned char* ghide STREAM_ARGS, float4* accum, float4* aux, int W, int H, const volatile int* cut, int pass) {
   // A pass is cut short (a new view came) when the host writes its number to `cut` (host memory the GPU
   // reads): blocks that have not started then return at once. Read once a block, not once a thread.
   __shared__ int stop;
@@ -797,12 +813,27 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
   // A tile (P_RECT): the grid covers it and starts at its corner; a pixel's ray and random numbers are the frame's.
   // P_SUBSAMPLE: every s-th pixel (the find's early rounds), the grid covering those only.
   int x = blockIdx.x * blockDim.x + threadIdx.x, y = blockIdx.y * blockDim.y + threadIdx.y;
+#ifdef STREAMED
+  // P_REDO: the pixels to be done again (P_REDO of them, listed in sredo; the grid one-dimensional over the list).
+  if (P[P_REDO] > 0.f) {
+    int id = blockIdx.x * (blockDim.x * blockDim.y) + threadIdx.y * blockDim.x + threadIdx.x;
+    if (id >= (int)P[P_REDO]) return;
+    int pix = sredo[id];
+    x = pix % W; y = pix / W;
+    goto pixel;
+  }
+#endif
+  {
   int ss = (int)P[P_SUBSAMPLE];
   if (ss > 1) { x = x * ss + (int)P[P_SUBSAMPLE + 1]; y = y * ss + (int)P[P_SUBSAMPLE + 2]; }
   x += (int)P[P_RECT];
   y += (int)P[P_RECT + 1];
   if (P[P_RECT + 2] > 0.f && (x >= (int)P[P_RECT + 2] || y >= (int)P[P_RECT + 3])) return;
   if (x >= W || y >= H) return;
+  }
+#ifdef STREAMED
+pixel:
+#endif
   Scene S; S.P = P; S.vol = vol; S.tf = tf; S.maj = maj; S.lab = lab; S.lut = lut; S.lutflags = lutflags; S.env = env;
   S.det = det; S.dmaj = dmaj;
   S.G.tris = gtris; S.G.kind = gkind; S.G.tobj = gtobj; S.G.nodes = gnodes; S.G.kids = gkids; S.G.n = gn; S.G.hide = ghide; S.gcol = gcol;
@@ -814,6 +845,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
   const float* A = P + P_VOX_FROM_WORLD;
   V3 L = v3(0.f, 0.f, 0.f), thr = v3(1.f, 1.f, 1.f);
   float alpha = 0.f;
+  V3 auxa = v3(0.f, 0.f, 0.f), auxn = v3(0.f, 0.f, 0.f);  // the denoiser's guides: albedo and normal where the ray first scatters
   int maxb = (int)P[P_MAX_BOUNCES];
   V3 ldir = pv(P, P_LIGHT_DIR), lrgb = pv(P, P_LIGHT_RGB);
   for (int bounce = 0; bounce <= maxb; ++bounce) {
@@ -835,6 +867,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       if (dot3(nw, wo) < 0.f) nw = nw * -1.f;
       int ob = S.G.tobj[stri];
       V3 albedo = v3(S.gcol[3 * ob], S.gcol[3 * ob + 1], S.gcol[3 * ob + 2]) * P[P_ALBEDO];
+      if (bounce == 0) { auxa = albedo; auxn = nw; }
       V3 sw = w + nw * P[P_OBJ_EPS];
       if (dot3(nw, ldir) > 0.f) {
         FOOT_SHADOW(S, sw, fpc);
@@ -860,6 +893,7 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
       if (bounce == 0) {
         L = pv(P, P_BG) * P[P_BG + 3];
         alpha = P[P_BG + 3];
+        auxa = L;
       } else {
         L = L + thr * envlight(S, dw);
       }
@@ -915,6 +949,15 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
     }
     float psurf = P[P_SHADE_MIX] * (1.f - expf(-P[P_GRAD_SCALE] * gm * (det ? GSCALE(S) : 1.f)));
     V3 wo = dw * -1.f;
+    if (bounce == 0) {
+      // The guides: the colour, and the normal by how much the collision is on a surface (none in the medium).
+      auxa = albedo;
+      if (gm > 1e-6f) {
+        V3 n = norm3(lin3(P + (det ? DETAIL_NORMAL : P_WORLD_NORMAL), gv)) * -1.f;
+        if (dot3(n, wo) < 0.f) n = n * -1.f;
+        auxn = n * (1.f - expf(-P[P_GRAD_SCALE] * gm * (det ? GSCALE(S) : 1.f)));
+      }
+    }
     V3 sw = w;
     // Key light: a shadow ray by ratio tracking.
     V3 lvo = aff(A, sw), lvd = lin(A, ldir);
@@ -959,6 +1002,10 @@ extern "C" __global__ void trace(const float* P, cudaTextureObject_t vol, const 
   int i = y * W + x;
   float4 a = accum[i];
   accum[i] = make_float4(a.x + L.x, a.y + L.y, a.z + L.z, a.w + alpha);
+  ADD_AUX(aux, i, auxa, auxn);
+#ifdef STREAMED
+  if (foot_.missed) smiss[i] |= 1;
+#endif
 }
 
 // Where each pixel's ray first becomes mostly opaque: GL depth (0..1) and the world distance, or 1 / -1.
@@ -1185,6 +1232,7 @@ __device__ __forceinline__ void request(const Scene& S, int k, long long pg) {
   unsigned int m = 1u << (b & 31);
   unsigned int* w = S.sreq + (b >> 5);
   if (!(*w & m)) atomicOr(w, m);
+  S.foot->missed = 1;
 }
 
 // The texture value at world point w (the coarse level's voxel point v) from level k's page, or the nearest coarser
@@ -1259,10 +1307,11 @@ __device__ __forceinline__ void foothit(const Scene& S, V3 w, bool fresh) {
 }
 
 #define STREAM_ARGS , cudaTextureObject_t satlas, const int* stop_, const int* ssub, const int* stoff, const int* stdims, \
-  const float* cmaj, const float* slv, unsigned int* sreq, const long long* sboff, const float* smaj
+  const float* cmaj, const float* slv, unsigned int* sreq, const long long* sboff, const float* smaj, unsigned char* smiss, \
+  const int* sredo
 #define STREAM_INIT(S) Foot foot_; foot_.o = v3(0.f, 0.f, 0.f); foot_.f0 = 0.f; foot_.spread = 0.f; foot_.u = 1.f; foot_.hold = 0.f; foot_.k = -1; foot_.kmin = 0; foot_.kc = 0; \
-  S.foot = &foot_; S.atlas = satlas; S.stop = stop_; S.ssub = ssub; S.stoff = stoff; S.stdims = stdims; S.cmaj = cmaj; \
-  S.slv = slv; S.sreq = sreq; S.sboff = sboff; S.smaj = smaj
+  foot_.missed = 0; S.foot = &foot_; S.atlas = satlas; S.stop = stop_; S.ssub = ssub; S.stoff = stoff; S.stdims = stdims; S.cmaj = cmaj; \
+  S.slv = slv; S.sreq = sreq; S.sboff = sboff; S.smaj = smaj; S.smiss = smiss
 #define FOOT_CAMERA(S, o_) do { (S).foot->o = (o_); (S).foot->u = -1.f; (S).foot->f0 = (S).P[P_STREAM_ANGLE] * len3((o_) - pv((S).P, P_STREAM_EYE)); \
   (S).foot->spread = (S).P[P_STREAM_ANGLE]; (S).foot->hold = 0.f; (S).foot->k = -1; (S).foot->kmin = 0; } while (0)
 #define FOOTPRINT(S, t_) ((S).foot->f0 + (S).foot->spread * (t_))

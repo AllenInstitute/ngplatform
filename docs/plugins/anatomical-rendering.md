@@ -735,10 +735,23 @@ it rather than the values between it and the medium around it (which would
 otherwise colour a kidney's capsule as fat); a collision inside tissue, as
 on a cut, keeps its own colour. Each pass adds one sample per pixel and the
 image is their mean, so it refines while the view is still. Frames made
-while the camera moves (see below) are half size, and for the first 12
-samples after a change the host smooths the image with an edge-avoiding
-wavelet filter guided by the distance to the tissue (about half the error at
-4 samples; **Denoise** switches it off).
+while the camera moves (see below) are half size. For the first 12 samples
+after a change the view is denoised, less with each sample and not at all
+from 12 on. A render computer with the `pyoidn` package (Intel Open Image
+Denoise, installed with the runner's `render` extra on x86-64 Linux and
+Windows) does this on its GPU, guided by the colour where each pixel's ray
+first scatters and the surface's normal there (30 ms a frame at 1080p);
+without it, an edge-avoiding wavelet filter guided by the distance to the
+tissue does. **Denoise** switches it off. Past those first samples, and in
+stills and movie frames, the image is not denoised unless **Smoothing**
+(render computer, 0 to 1, default 0; a view's `denoise_strength`) asks for
+it: that share of the denoised image is mixed in, in the view at rest,
+stills and movies alike. A denoiser cannot tell a scan's own grain and fine
+structure from the path tracer's noise, and takes away some of both; some
+images, noisy with little fine structure, look better with a little. On the
+LADAF-2021-17 heart, 16 samples fully denoised were nearer a 1,024-sample
+render by PSNR (32.7 dB) than 64 plain samples (28.6–29.4 dB), but with fine
+specks and texture visibly softened.
 
 Each frame comes with the distance along each pixel's ray to where it meets
 tissue, and the page draws it as a surface in space (a vertex a pixel) with
@@ -855,9 +868,18 @@ streams; this browser's own drawing does not.
   whose search used all 24 rounds still finding new pages while the pool
   had little room left, is drawn in tiles, each found, held and sampled in turn; every pixel takes
   the same random numbers whatever tile it is in. A movie keeps its pages
-  between frames, so a turning camera mostly finds them there. The still's
-  answer says how many pages were asked for, the tiles, and how many pages
-  were still wanted while it rendered. A still stopped part way keeps what it has, as a PNG
+  between frames, so a turning camera mostly finds them there; its frames
+  after the first search for at most 4 rounds. Where a still's or frame's
+  samples read a page that was not on the GPU, the page is loaded and only
+  those pixels are rendered again (up to 3 times), with the same random
+  numbers, so they come out as if the page had been there from the start.
+  The still's answer says how many pages were asked for, the tiles, the
+  pixels rendered again and how many pages were still wanted at the end.
+- **Detail ratio.** A view's `detail_ratio` (0.25 to 4; default 0.7) sets
+  how fine a level a sample reads: the finest whose voxel is at least that
+  share of the pixel's footprint. At 1 a sample reads no finer than the
+  pixel: a level coarser in many places, about 8 times fewer pages there,
+  and a little softer. `movie render --detail-ratio 1` sets it for a movie. A still stopped part way keeps what it has, as a PNG
   marked partial: the tiles it finished and the samples of the one it was
   drawing.
 - **The live view** asks for pages as it renders. Each time pages arrive,

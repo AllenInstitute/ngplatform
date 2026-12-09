@@ -458,7 +458,8 @@ def test_window_presets_take_the_window():
     assert tab[t < 0.5, 3].max() == 0 and tab[t > 0.9, 3].min() == pytest.approx(1)
     with pytest.raises(ValueError):
         p.with_overrides(window=[5, 5])
-    organs = [q for q in presets.builtin().values() if q.modality == "HiP-CT" and q.organ]
+    # The photographed organ presets; the cinematic ones are chosen for the look (no reference), tested in test_cinematic.
+    organs = [q for q in presets.builtin().values() if q.modality == "HiP-CT" and q.organ and not q.name.startswith("Cinematic:")]
     assert len(organs) >= 10 and all(q.domain == "window" and q.reference for q in organs)
 
 
@@ -580,7 +581,9 @@ def test_presets_spread_lightness_over_the_tissue():
     shading from the data's gradient), so a cut keeps the map's contrast; an inset, where there is one, takes the
     colour beneath only in a surface's partial volume (kernels: the collision under 0.3 of the opacity beneath)."""
     ps = presets.builtin()
-    names = ["HiP-CT brain", "MR T1 brain", "Histology (BigBrain)"] + [n for n, q in ps.items() if q.organ and q.histogram]
+    # Not the cinematic presets: half of each tissue's lightness is its own, so it may step down between tissues
+    # (test_cinematic checks it rises within each).
+    names = ["HiP-CT brain", "MR T1 brain", "Histology (BigBrain)"] + [n for n, q in ps.items() if q.organ and q.histogram and not n.startswith("Cinematic:")]
     assert len(names) >= 16
     for name in names:
         p = ps[name]

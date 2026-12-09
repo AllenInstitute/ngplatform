@@ -33,6 +33,21 @@ The production polish: the work of an audit of every panel and plugin
   stream every frame and keep their pages between frames
   (`movie render plan.json --streaming`). The pages' GPU memory is by
   default a share of what the render computer has free.
+- The live view's first samples are denoised with Intel Open Image Denoise
+  (`pyoidn`, in the runner's `render` extra) when the render computer has it,
+  guided by the colour and surface normal where each ray first scatters, and
+  less with each sample, as before. **Smoothing** (Quality, render
+  computer; 0 by default) mixes in that share of the denoised image at any
+  number of samples, in the view at rest, stills and movies. At 0 nothing
+  past the first samples is denoised: a denoiser also takes away a scan's
+  grain and fine structure.
+- A still or movie frame whose samples missed pages now renders again only
+  the pixels that missed them, once the pages are loaded, not the whole
+  frame. A movie's frames after the first search for pages in at most 4
+  rounds and leave the rest to that.
+- A view's `detail_ratio` (and `movie render --detail-ratio`) sets how fine
+  a level streamed samples read: 1 reads no finer than the pixel, with far
+  fewer pages.
 - A still that is cancelled part way saves what it has (`_partial.png`,
   marked `partial`). A cancel is honoured between a page search's rounds,
   and a plan's summary counts a turn's frames. `movie render --from-frame N`

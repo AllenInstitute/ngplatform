@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from . import denoise as _denoise
 from . import kernels
 from .presets import TONES, Preset, edge_table, edge_unit, material_table, transfer_table
 
@@ -146,6 +147,18 @@ class RenderState:
     background: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     max_bounces: int = 4
     denoise: bool = True  # filter the image while it has few samples (none from DENOISE_UNTIL samples on)
+    # Smoothing: how much of the filtered image is shown at any number of samples (0..1; the larger of this and the
+    # first samples' share). 0 by default: a denoiser cannot tell a scan's own grain and fine structure from the path
+    # tracer's noise, and takes away some of both. Some images (noisy, with no fine structure to keep) look better.
+    denoise_strength: float = 0.0
+    # The first samples filtered (`denoise`, fading out by DENOISE_UNTIL): the live view; not stills or movie frames.
+    fade_first: bool = True
+    # Prefilter the denoiser's guides (sharper with few samples, 3 times the filter's cost).
+    prefilter: bool = False
+    # Streamed detail: a sample reads the finest level whose voxel is at least this of its footprint (None: the
+    # Streamed's, detail.PIXEL_RATIO). 1: no finer than the pixel, about 8 times fewer pages where it reads a level
+    # coarser; for previews and long movies.
+    detail_ratio: float | None = None
     aperture: float = 0.0
     focus: float = 0.0
     unit_mm: float = 1.0  # how many mm one world (display) unit is
@@ -213,11 +226,12 @@ def labels_bytes(shape) -> int:
     return 2 * math.prod(int(n) for n in shape)
 
 
-#: GPU memory a renderer takes for each pixel of its frame: the running mean, the depth, the image and
-#: the denoiser's buffers while it filters.
-BYTES_PER_PIXEL = 112
-#: A renderer's own memory beyond its frame: its parameters, transfer table, light map and kernels' scratch.
-RENDERER_OVERHEAD = 64 << 20
+#: GPU memory a renderer takes for each pixel of its frame: the running mean, the depth, the image, the
+#: denoiser's guides (32) and its buffers (denoise.BYTES_PER_PIXEL, and the image it gives, 16).
+BYTES_PER_PIXEL = 112 + 32 + _denoise.BYTES_PER_PIXEL + 16
+#: A renderer's own memory beyond its frame: its parameters, transfer table, light map and kernels' scratch, and the
+#: denoiser's scratch (OIDN's, at most denoise.MAX_MEMORY_MB).
+RENDERER_OVERHEAD = (64 << 20) + (_denoise.MAX_MEMORY_MB << 20)
 
 
 def renderer_bytes(width: int, height: int, shape=None) -> int:
@@ -356,6 +370,9 @@ class Renderer:
         self._tf = None
         self._maj = None
         self._accum = None
+        self._denoiser = None  # denoise.Denoiser for the frame's size, made when first wanted
+        self.denoised = False  # whether the last image() was denoised by it
+        self._aux = None  # the denoiser's guides, summed with the samples: (H, W, 8) albedo (+ unused) and normal (+ unused)
         self._params = None
         self._state: RenderState | None = None
         self._world_from_vox_label = None
@@ -476,6 +493,9 @@ class Renderer:
         self.samples = 0
         if self._accum is not None:
             self._accum.fill(0)
+            self._aux.fill(0)
+        if self._sg.get("miss") is not None:
+            self._sg["miss"].fill(0)
 
     def set_view(self, state: RenderState) -> None:
         """A new camera or look: the mean starts again."""
@@ -486,12 +506,17 @@ class Renderer:
             W, H = int(state.width), int(state.height)
             if self._accum is None or self._accum.shape[:2] != (H, W):
                 self._accum = cp.zeros((H, W, 4), cp.float32)
+                self._aux = cp.zeros((H, W, 8), cp.float32)
             self._state = state
             packed = self._pack(state)
             self._params = cp.asarray(packed)
             key = (state.preset.key(), self.volume.lo, self.volume.hi, id(self.objects))
             if self.streamed is not None:
                 self._stream_tables(state)
+                if self._sg.get("miss") is None or self._sg["miss"].size != W * H:
+                    self._sg["miss"] = cp.zeros(W * H, cp.uint8)  # per pixel: its samples missed a page (kernels: smiss)
+                if self._sg.get("redo") is None:
+                    self._sg["redo"] = cp.zeros(1, cp.int32)  # the pixels a pass does again (still(): P_REDO of them)
             if key != self._tf_key:
                 # Colour and opacity, then (after TF_SIZE of them) the surface's specular and roughness, then the edge colours.
                 # With objects, the preset is placed on the values inside them (their percentiles and window).
@@ -724,7 +749,7 @@ class Renderer:
         out = (self._params, self._tex, self._tf, self._maj, lab, self._lut, self._lutflags, self._env_tex, det, dmaj) + geo
         if self.streamed is not None:
             g, t = self._sg, self.streamed.pool.tables
-            out += (self.streamed.pool.atlas.tex, t.top, t.sub, t.top_offset, t.top_dims, g["cmaj"], g["slv"], g["req"], g["boff"], g["smaj"])
+            out += (self.streamed.pool.atlas.tex, t.top, t.sub, t.top_offset, t.top_dims, g["cmaj"], g["slv"], g["req"], g["boff"], g["smaj"], g["miss"], g["redo"])
         return out
 
     def _geo_args(self):
@@ -776,6 +801,7 @@ class Renderer:
             f = self._mod().get_function("trace_obj" if objects else "trace")
             O = kernels.OFFSETS["FRAME"]
             gw, gh = W, H
+            redo = int(self._sg["redo_n"]) if self.streamed is not None and self._sg.get("redo_n") else 0
             if self._rect is not None and not objects:
                 gw, gh = self._rect[2] - self._rect[0], self._rect[3] - self._rect[1]
             if self._sub[0] > 1 and not objects:
@@ -785,7 +811,8 @@ class Renderer:
                 self._pass += 1
                 self._params[O] = float(self._frame % 16777216)
                 args = self._obj_args() if objects else self._args()
-                f((-(-gw // 16), -(-gh // 8)), (16, 8), args + (self._accum, np.int32(W), np.int32(H), self._cut, np.int32(self._pass)))
+                grid = (-(-redo // 128), 1) if redo else (-(-gw // 16), -(-gh // 8))  # with P_REDO: over the list of pixels
+                f(grid, (16, 8), args + (self._accum, self._guides(), np.int32(W), np.int32(H), self._cut, np.int32(self._pass)))
                 if stop is not None:
                     done = cp.cuda.Event(disable_timing=True)
                     done.record()
@@ -826,16 +853,25 @@ class Renderer:
             W, H = s.width, s.height
             out = cp.zeros((H, W, 4), cp.uint8)
             src, inv_n = self._accum, np.float32(1.0 / max(self.samples, 1))
-            if s.denoise and 0 < self.samples < DENOISE_UNTIL:
+            dn = None
+            strength = self._denoise_strength()
+            if strength > 0 and self.samples > 0:
+                dn = self._denoiser = _denoise.get(cp, self.device.id, W, H, self._denoiser)
+            self.denoised = dn is not None
+            if dn is not None:
+                # The filtered image, mixed with the mean by `strength` (the live view's: less as samples come, none
+                # from DENOISE_UNTIL on).
+                mean = self._accum * inv_n
+                filtered = dn(self._accum, self._aux, self.samples, alpha=s.background[3] < 1.0, prefilter=s.prefilter)
+                src, inv_n = mean + (filtered - mean) * np.float32(strength), np.float32(1.0)
+            elif strength > 0 and self.samples > 0:
                 mean = self._accum * inv_n
                 a, b = mean, cp.empty_like(mean)
                 f = _kernels().get_function("atrous")
                 for it, step in enumerate((1, 2, 4)):
                     f((-(-W // 16), -(-H // 8)), (16, 8), (a, b, self._depth_gpu, np.int32(W), np.int32(H), np.int32(step), np.float32(0.3 / 2**it), np.float32(1.0 / max(s.unit_mm, 1e-6))))
                     a, b = b, a
-                # Less of the filtered image as samples come: none at DENOISE_UNTIL.
-                keep = self.samples / DENOISE_UNTIL
-                src, inv_n = a * (1 - keep) + mean * keep, np.float32(1.0)
+                src, inv_n = mean + (a - mean) * np.float32(strength), np.float32(1.0)
             _kernels().get_function("tonemap")(
                 (-(-W // 16), -(-H // 8)), (16, 8),
                 (src, inv_n, np.float32(s.preset.exposure), out, np.int32(W), np.int32(H), np.int32(TONES.index(s.preset.tone))),
@@ -845,6 +881,22 @@ class Renderer:
             a = out[..., 3:4].astype(cp.uint16)
             rgb = cp.where(a > 0, cp.minimum((out[..., :3].astype(cp.uint16) * 255 + a // 2) // cp.maximum(a, 1), 255), 0).astype(cp.uint8)
             return cp.asnumpy(rgb), cp.asnumpy(out[..., 3])
+
+    def _denoise_strength(self) -> float:
+        """How much of the filtered image the view shows now (0: none)."""
+        s = self._state
+        if s is None:
+            return 0.0
+        first = max(0.0, 1.0 - self.samples / DENOISE_UNTIL) if s.denoise and s.fade_first else 0.0
+        return max(first, min(max(float(s.denoise_strength), 0.0), 1.0))
+
+    def _guides(self):
+        """The guides' buffer for the passes, or a null pointer when the view is not denoised past its first samples
+        (a still with no filtering does not sum them)."""
+        s = self._state
+        if s is None or not _denoise.available() or (s.denoise_strength <= 0 and not (s.denoise and s.fade_first)):
+            return np.uintp(0)
+        return self._aux
 
     def depth(self) -> np.ndarray:
         """(H, W, 2) float32: GL depth 0..1 where the view first becomes mostly opaque (1: nothing), and the world distance (-1)."""
@@ -867,13 +919,16 @@ class Renderer:
         with self.lock, self.device:
             self.cp.cuda.Stream.null.synchronize()
             self.closed = True
-            for k in ("_tex", "_arr", "_bmin", "_bmax", "_maj", "_lab", "_lut", "_lutflags", "_tf", "_accum", "_params",
+            for k in ("_tex", "_arr", "_bmin", "_bmax", "_maj", "_lab", "_lut", "_lutflags", "_tf", "_accum", "_aux", "_params",
                       "_dtex", "_darr", "_dmaj", "_dbmin", "_dbmax", "_env_tex", "_env_arr", "_depth_gpu", "_cut"):
                 setattr(self, k, None)
             self.volume = self.detail = self.labels = self.objects = None
             self.streamed, self._sg = None, {}
             self._obj_gpu = None
             self._state = None
+            if self._denoiser is not None:
+                self._denoiser.close()
+                self._denoiser = None
         self._free_host()
 
     # ------------------------------------------------------------ streamed volumes
@@ -914,7 +969,7 @@ class Renderer:
         P[O["STREAM"]] = 1
         P[O["STREAM_NLEV"]] = st.coarse
         P[O["STREAM_FINEST"]] = st.finest
-        P[O["STREAM_RATIO"]] = st.ratio
+        P[O["STREAM_RATIO"]] = st.ratio if s.detail_ratio is None else float(s.detail_ratio)
         P[O["STREAM_BAND"]] = max(1.0, float(st.band))
         P[O["STREAM_ANGLE"]] = pixel_angle(inv, int(s.width), int(s.height))
         P[O["STREAM_SPREAD"]] = st.spread
@@ -1096,11 +1151,14 @@ class Renderer:
                     "passes_s": round(tp["passes"], 2), "loading_s": round(tp["loading"], 2), "seconds": round(time.time() - t0, 2)})
         return out
 
-    def still(self, n: int, frame: int | None = None, cancelled=None, progress=None, max_tiles: int = 256) -> dict[str, Any]:
+    def still(self, n: int, frame: int | None = None, cancelled=None, progress=None, max_tiles: int = 256,
+              rounds: int = 24) -> dict[str, Any]:
         """A still of n samples a pixel. Streamed: its pages found first (stream_find), the pool frozen while the samples
         are taken; a view that needs more pages than the pool holds is drawn in tiles (rectangles of the frame), each
         found, frozen and sampled in turn (a tile that still does not fit is split in four), into the one image.
         Every pixel takes the same random numbers however the frame is split (passes numbered from `frame`).
+        `rounds`: the most rounds the whole frame's find takes (a movie's later frames take few: the pool holds most of
+        what they read, and the pixels whose samples miss a page are taken again once it is there).
         Returns {"tiles", "find": the finds' sums, "misses", and with tiles "tile_misses": [(rect, misses)]}; the pool
         is left unfrozen. When it is cancelled (or fails) part way, what it has is kept as the image (image()): the
         finished tiles, the tile being sampled scaled to n samples, the tiles not reached empty (or, in one pass, the
@@ -1111,6 +1169,7 @@ class Renderer:
             raise RuntimeError("no view")
         f0 = self._frame if frame is None else int(frame)
         say = progress or (lambda msg: None)
+        self.redone_pixels = 0
         self.partial: dict[str, int] | None = None
         # What the samples so far are, for a still stopped part way: the finished tiles' sums ("result"), the tile
         # being sampled ("rect"), the tiles done and in all.
@@ -1119,6 +1178,12 @@ class Renderer:
         def keep_part() -> None:
             k = int(self.samples)
             with self.lock, self.device:
+                if part.get("redo") is not None:
+                    # Stopped while pixels were being done again: they keep the samples they had (complete, with a
+                    # coarser level where pages were missing).
+                    mask, acc, aux = part.pop("redo")
+                    self._accum[mask], self._aux[mask] = acc, aux
+                    k = self.samples = n
                 if part["result"] is None:  # one pass over the frame: its samples so far are the image
                     if part["started"] and k > 0:
                         self.partial = {"tiles": 1, "tiles_done": 0, "samples": k}
@@ -1127,9 +1192,11 @@ class Renderer:
                 if part["rect"] is not None and k > 0:
                     x0, y0, x1, y1 = part["rect"]
                     result[y0:y1, x0:x1] = self._accum[y0:y1, x0:x1] * np.float32(n / k)
+                    part["aux"][y0:y1, x0:x1] = self._aux[y0:y1, x0:x1] * np.float32(n / k)
                 if part["done"] == 0 and (part["rect"] is None or k == 0):
                     return
                 self._accum[...] = result
+                self._aux[...] = part["aux"]
                 self.samples = n
                 self.partial = {"tiles": part["tiles"], "tiles_done": part["done"], "samples": k if part["rect"] is not None else 0}
 
@@ -1144,13 +1211,50 @@ class Renderer:
                 say(f"{label}{min(n, i + 8)} of {n} samples")
             return self.misses()
 
+        def redo(label: str) -> int:
+            """The pixels whose samples missed pages (kernels: smiss) sampled again, from the start (the same random
+            numbers: as the whole frame taken again would give them), the others left as they are."""
+            cp = self.cp
+            with self.lock, self.device:
+                miss = self._sg["miss"]
+                again = (miss & 1) != 0
+                idx = cp.flatnonzero(again).astype(cp.int32)
+                miss.fill(0)
+                mask = again.reshape(s.height, s.width)
+                part["redo"] = (mask, self._accum[mask].copy(), self._aux[mask].copy())
+                self._accum[mask] = 0
+                self._aux[mask] = 0
+                pixels = int(idx.size)
+                self._sg["redo"], self._sg["redo_n"] = (idx if pixels else cp.zeros(1, cp.int32)), pixels
+                self._params[kernels.OFFSETS["REDO"]] = float(pixels)
+            if pixels == 0:
+                part.pop("redo", None)
+                return self.misses()
+            self.redone_pixels += pixels
+            try:
+                self._frame = f0
+                self.samples = 0
+                for i in range(0, n, 8):
+                    if cancelled is not None and cancelled():
+                        raise RuntimeError("cancelled")
+                    self.step_beside(min(8, n - i))
+                    say(f"{label}{min(n, i + 8)} of {n} samples ({pixels:,} pixels)")
+            finally:
+                with self.lock, self.device:
+                    self._params[kernels.OFFSETS["REDO"]] = 0.0
+                    self._sg["redo_n"] = 0
+            part.pop("redo", None)
+            return self.misses()
+
         def sample(rect, asked: int = 0, label: str = "") -> int:
             """The samples; when they read a few pages the find did not (paths it did not take: rare bounces), those
-            pages loaded and the samples taken again (up to 3 times: the paths that then read the new pages go on
-            differently and may read others)."""
+            pages loaded and the pixels whose samples missed them taken again (up to 3 times: the paths that then read
+            the new pages go on differently and may read others)."""
             m = passes(label)
             for _ in range(3):
-                if self.streamed is None or not 0 < m <= max(64, 0.02 * asked):
+                # Taken again when the pages missed are few: of the pages asked for, or of the pool's free slots (the
+                # pixels taken again cost in proportion to their number, not the frame's).
+                if self.streamed is None or not 0 < m <= max(64, 0.02 * asked, self._pool_room() // 2):
                     break
                 keys = self.take_requests()
                 pool = self.streamed.pool
@@ -1164,7 +1268,7 @@ class Renderer:
                 with self.lock, self.device:
                     self._stream_refresh(force=True)
                     self._sg["req"].fill(0)
-                m = passes(label + "again, with pages its samples missed: ")
+                m = redo(label + "again where samples missed pages: ")
             return m
 
         if self.streamed is None:
@@ -1173,13 +1277,14 @@ class Renderer:
             except Exception:
                 keep_part()
                 raise
-            return {"tiles": 1, "misses": 0}
+            return {"tiles": 1, "misses": 0, "redone_pixels": 0}
         W, H = s.width, s.height
         pool = self.streamed.pool
         total: dict[str, Any] = {"rounds": 0, "asked": 0, "missing": 0, "overflow": 0, "passes_s": 0.0, "loading_s": 0.0, "seconds": 0.0}
 
         def find(rect, label):
             self.set_rect(rect)
+            whole = rect is None
             # A tile's rounds take as many samples as the whole frame's (2 a pixel), up to 16 passes: a small tile's
             # 2 passes see too few paths to find the pages its samples will read.
             area = W * H if rect is None else (rect[2] - rect[0]) * (rect[3] - rect[1])
@@ -1189,7 +1294,7 @@ class Renderer:
                     raise RuntimeError("cancelled")
                 say(f"{label}finding pages: round {r + 1}, {asked:,} asked ({new:,} new)")
 
-            fd = self.stream_find(passes=passes, stop_on_overflow=True, progress=told)
+            fd = self.stream_find(passes=passes, stop_on_overflow=True, progress=told, **({"rounds": rounds} if whole else {}))
             for k in total:
                 total[k] += fd.get(k, 0)
             return fd
@@ -1209,7 +1314,7 @@ class Renderer:
 
             if fits(fd):
                 misses = sample(None, fd["asked"])
-                return {"tiles": 1, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses}
+                return {"tiles": 1, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses, "redone_pixels": self.redone_pixels}
             # Tiles: about as many as the pages wanted need pools, then split again where one does not fit.
             pool.unfreeze()
             need = max(1, fd["asked"]) * max(1.0, fd["asked"] / max(1, fd["asked"] - fd["missing"])) * (1.0 if fd["settled"] else 1.25)
@@ -1220,7 +1325,7 @@ class Renderer:
             ys = np.linspace(0, H, ny + 1).round().astype(int)
             todo = [(xs[i], ys[j], xs[i + 1], ys[j + 1]) for j in range(ny) for i in range(nx)]
             result = self.cp.zeros_like(self._accum)
-            part["result"] = result
+            part["result"], part["aux"] = result, self.cp.zeros_like(self._aux)
             done, misses, per = 0, 0, []
             while todo:
                 x0, y0, x1, y1 = todo.pop(0)
@@ -1235,13 +1340,16 @@ class Renderer:
                 misses += m
                 per.append(((int(x0), int(y0), int(x1), int(y1)), m))
                 result[y0:y1, x0:x1] = self._accum[y0:y1, x0:x1]
+                part["aux"][y0:y1, x0:x1] = self._aux[y0:y1, x0:x1]
                 pool.unfreeze()
                 done += 1
                 part.update(rect=None, done=done)
             with self.lock, self.device:
                 self._accum[...] = result
+                self._aux[...] = part["aux"]
                 self.samples = n
-            return {"tiles": done, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses, "tile_misses": per}
+            return {"tiles": done, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses, "tile_misses": per,
+                    "redone_pixels": self.redone_pixels}
         except Exception:
             keep_part()
             raise

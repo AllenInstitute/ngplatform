@@ -415,6 +415,11 @@
    "name": "SUBSAMPLE",
    "size": 3,
    "about": "a pass over every s-th pixel along x and y (from offset ox, oy within the frame or tile): s, ox, oy; s 0 or 1: every pixel (the find's early rounds)"
+  },
+  {
+   "name": "REDO",
+   "size": 1,
+   "about": "a pass over only these many pixels, listed (renderer.still: those whose samples missed pages, once the pages are there); 0: every pixel"
   }
  ]
 }

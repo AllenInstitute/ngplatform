@@ -21,6 +21,7 @@ for frames newer than the last it has.  See the API section of
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import io
 import json
 import math
@@ -62,10 +63,12 @@ UNWATCHED_SECONDS = 5.0
 # the new image has HOLD_STILL[0] samples or HOLD_STILL[1] s have passed; when finer detail comes, until
 # it has as many samples as the frame shown (at most HOLD_SWAP[0]: past the denoiser's blur) or
 # HOLD_SWAP[1] s have passed. (The page fades each frame of the same camera in over the one before.)
-HOLD_STILL = (12, 0.4)  # 12: renderer.DENOISE_UNTIL, so the denoiser's blur is not shown and then lost
+HOLD_STILL = (12, 0.4)  # 12: renderer.DENOISE_UNTIL, so the denoiser's filtering is not shown and then lost
 HOLD_SWAP = (24, 2.0)
 # A still view's first samples are tracked fast (as the moving frames are), then exactly.
 FAST_FIRST = 32
+# A movie's frames after its first: the most rounds their finds take (renderer.still).
+MOVIE_FIND_ROUNDS = 4
 # While the camera moves, the detail is planned at most this often (s).
 PLAN_MOVING_S = 0.3
 # A detail region of more voxels than this is read at the next coarser level first.
@@ -125,6 +128,24 @@ def number(v: Any, name: str) -> float:
 def side(v: Any, name: str) -> int:
     """A frame's width or height, within MIN_SIDE..MAX_SIDE."""
     return max(MIN_SIDE, min(MAX_SIDE, int(round(number(v, name)))))
+
+
+def denoise_strength_of(v) -> float:
+    """A view's denoise_strength (renderer.RenderState.denoise_strength): 0 (the default) to 1."""
+    r = number(v if v is not None else 0.0, "denoise_strength")
+    if not 0.0 <= r <= 1.0:
+        raise ValueError("denoise_strength: from 0 (none, the default) to 1")
+    return r
+
+
+def detail_ratio_of(v) -> float | None:
+    """A view's detail_ratio (renderer.RenderState.detail_ratio): None, or a number from 0.25 to 4."""
+    if v is None:
+        return None
+    r = number(v, "detail_ratio")
+    if not 0.25 <= r <= 4.0:
+        raise ValueError("detail_ratio: from 0.25 to 4 (0.7 is the default; 1: no finer than the pixel)")
+    return r
 
 
 def samples_of(v: Any, default: int) -> int:
@@ -973,6 +994,8 @@ class Session:
             max_bounces=int(view.get("max_bounces", 4)),
             fast=1.0 if scale < 1 else 0.0,
             denoise=bool(view.get("denoise", True)),
+            detail_ratio=detail_ratio_of(view.get("detail_ratio")),
+            denoise_strength=denoise_strength_of(view.get("denoise_strength")),
             aperture=float(view.get("aperture", 0.0)), focus=float(view.get("focus", 0.0)),
             unit_mm=float(view.get("unit_mm", 1.0)),
         )
@@ -1458,7 +1481,7 @@ class Job:
             R.set_streamed(S.streamed_for())
         return R
 
-    def take_samples(self, R, n: int, progress: bool = False) -> None:
+    def take_samples(self, R, n: int, progress: bool = False, rounds: int = 24) -> None:
         """n samples a pixel of the view set on R. Drawn on streamed pages: renderer.still (the pages found, then frozen
         while the samples are taken; in tiles when the view needs more than the pool holds), what it did kept for
         info()["pages"]; else passes until n."""
@@ -1476,10 +1499,10 @@ class Job:
             self.message = msg
 
         self._froze = True
-        out = R.still(n, cancelled=lambda: self.cancelled, progress=said)
+        out = R.still(n, cancelled=lambda: self.cancelled, progress=said, rounds=rounds)
         self._froze = False
         self.stream_found = {**out.get("find", {}), "tiles": out["tiles"], "misses": out["misses"],
-                             "pool": self.session.stream_info() if self.session else None}
+                             "redone_pixels": out.get("redone_pixels", 0), "pool": self.session.stream_info() if self.session else None}
 
     def unfreeze_pages(self) -> None:
         if self._froze and self.pool_share is not None and self.pool_share.upload is not None:
@@ -1487,7 +1510,10 @@ class Job:
         self._froze = False
 
     def state(self, view: dict[str, Any], R):
-        return self.session._state(view, R, self.detail[1] if self.detail is not None else None)
+        # Stills and movie frames: not filtered unless the view asks (denoise_strength 0..1; the denoiser cannot tell
+        # the scan's own grain and fine structure from the path tracer's noise), then with prefiltered guides.
+        st = self.session._state(view, R, self.detail[1] if self.detail is not None else None)
+        return dataclasses.replace(st, fade_first=False, prefilter=st.denoise_strength > 0)
 
     def close_renderer(self) -> None:
         self.unfreeze_pages()
@@ -1738,11 +1764,14 @@ class Movie(Job):
             R.set_view(self.state(view, R))
             pool = self.pool_share.upload if self.pool_share is not None and getattr(R, "streamed", None) is not None else None
             up0, t0 = (pool.stats.uploaded if pool is not None else 0), time.time()
-            self.take_samples(R, samples)
+            # Frames after the job's first find their pages in a few rounds (MOVIE_FIND_ROUNDS): the pool holds most of what
+            # they read, and the pixels whose samples miss a page are taken again once it is there (renderer.still).
+            self.take_samples(R, samples, rounds=24 if i == first else MOVIE_FIND_ROUNDS)
             if pool is not None:
                 f = self.stream_found or {}
                 self.frame_pages.append({"frame": i, "asked": f.get("asked"), "loaded": pool.stats.uploaded - up0, "tiles": f.get("tiles"),
-                                         "misses": f.get("misses"), "find_s": f.get("seconds"), "seconds": round(time.time() - t0, 1)})
+                                         "misses": f.get("misses"), "redone_pixels": f.get("redone_pixels"), "find_s": f.get("seconds"),
+                                         "rounds": f.get("rounds"), "seconds": round(time.time() - t0, 1)})
             Image.fromarray(flatten(R.image(), background)).save(frames / f"{i:05d}.png")
             self.progress = (i + 1) / len(views) * (0.97 if mp4 else 1.0)
             self.message = f"frame {i + 1} of {len(views)}"

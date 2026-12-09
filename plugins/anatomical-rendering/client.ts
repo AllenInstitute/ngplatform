@@ -237,6 +237,8 @@ export interface ViewSpec {
   max_bounces?: number;
   /** Filter the image while it has few samples (the service's; default on). */
   denoise?: boolean;
+  /** Smoothing: how much of the denoised image is shown at any number of samples, stills and movies too (0..1; 0). */
+  denoise_strength?: number;
   /** "jpeg": frames as a JPEG and an alpha plane (quicker to make than the default WebP). */
   frame_format?: "jpeg" | "webp";
   /** The light: a light map by name ("" for the preset's sky colours), turned about the camera's up by `rotation` degrees. */

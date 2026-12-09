@@ -508,3 +508,43 @@ def test_the_finds_early_rounds_over_a_quarter_of_the_pixels_find_the_same_pages
     print(a, b)
     assert a["subsampled_rounds"] == 0 and b["subsampled_rounds"] >= 1
     assert pa == pb and b["missing"] == 0
+
+
+def test_pixels_whose_samples_missed_pages_are_done_again_and_no_others(image, gpu):
+    """A still whose find stops after one round of one pass (pages its samples then read are not on the GPU: they read
+    the coarse level there) has only the pixels whose samples missed a page taken again, once the pages are there:
+    every other pixel keeps the samples it had, and the pixels taken again are what a still with a complete find gives
+    (to the shadows' estimates, as in the tiles' test: the same random numbers, majorants from other pages)."""
+    root, _, l1 = image
+    whole, ow = tiled_still(root, l1, 128)
+    assert ow["misses"] == 0
+    pool = pool_of(root, 128)
+    R = renderer.Renderer(0)
+    seen = {}
+    try:
+        R.set_volume(volume_of(l1))
+        R.set_streamed(renderer.Streamed(pool, [affine(0)], coarse=1, ratio=0.0))
+        R.set_view(state())
+        find, take = R.stream_find, R.take_requests
+        R.stream_find = lambda **kw: find(**{**kw, "rounds": 1, "passes": 1})
+
+        def taken():  # the still's samples and which pixels missed pages, before any are taken again (the find's own call first)
+            seen["calls"] = seen.get("calls", 0) + 1
+            if seen["calls"] == 2:
+                seen["before"], seen["missed"] = R._accum.get(), (R._sg["miss"].get() & 1).reshape(R._accum.shape[:2]).astype(bool)
+            return take()
+
+        R.take_requests = taken
+        out = R.still(32, frame=1000)
+        after = R._accum.get()
+    finally:
+        R.close()
+        pool.close()
+    missed = seen["missed"]
+    print(out, missed.sum(), missed.size)
+    assert 0 < out["redone_pixels"] == missed.sum() < 0.5 * missed.size
+    assert np.array_equal(after[~missed], seen["before"][~missed])
+    assert not np.array_equal(after[missed], seen["before"][missed])
+    same = np.all(after[missed] == whole[missed], axis=-1).mean()
+    print("taken again: identical to the complete still", round(same, 4), "largest difference", np.abs(after[missed] - whole[missed]).max())
+    assert same > 0.9 and np.abs(after[missed] - whole[missed]).max() < 0.05

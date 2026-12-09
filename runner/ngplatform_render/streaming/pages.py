@@ -584,7 +584,12 @@ class PagePool:
         asked for, so its later rounds do not push out its earlier ones and a view that needs more pages than the
         pool holds shows as overflow."""
         with self._lock:
-            self._kept = set() if pages is None else {tuple(int(v) for v in p) for p in pages}
+            if pages is None:
+                self._kept = set()
+            elif isinstance(pages, (set, frozenset)):
+                self._kept = pages  # a find's pages asked for (tuples), taken as they are: not copied each round
+            else:
+                self._kept = {tuple(int(v) for v in p) for p in pages}
 
     def slot_keys(self) -> np.ndarray:
         """(slots, 4) int32: each slot's page (level, px, py, pz), or -1 in every column for a free slot."""
