@@ -916,18 +916,20 @@ def guess_window(q: np.ndarray, lo: float, hi: float) -> tuple[float, float] | N
     return None
 
 
-def hide_outside_cylinder(q: np.ndarray, fraction: float, origin: tuple[int, int, int] = (0, 0, 0),
-                          whole: tuple[int, int, int] | None = None) -> None:
-    """Clears (to the lowest value) what lies outside a cylinder about the volume's z axis, of
-    `fraction` of its half widths in x and y: the jar around a specimen scanned by HiP-CT, whose
-    wall is as dense as tissue. In place. For a region of a level (detail.py): its first voxel
-    `origin` (x, y, z) in the level, and the level's size `whole` (x, y, z)."""
+def hide_outside_cylinder(q: np.ndarray, cylinder: float | tuple[float, float, float, float],
+                          origin: tuple[int, int, int] = (0, 0, 0), whole: tuple[int, int, int] | None = None) -> None:
+    """Clears (to the lowest value) what lies outside a cylinder along the volume's z: the jar around a specimen
+    scanned by HiP-CT, whose wall is as dense as tissue. `cylinder`: a fraction of the volume's half widths in x and
+    y, about its axis; or (centre x, centre y, radius along x, radius along y), fractions of the volume's extent along
+    x and y, for a jar off the volume's middle (a volume cropped from the scan). In place. For a region of a level
+    (detail.py): its first voxel `origin` (x, y, z) in the level, and the level's size `whole` (x, y, z)."""
     _, Y, X = q.shape
     WX, WY = (whole[0], whole[1]) if whole else (X, Y)
+    cx, cy, rx, ry = (0.5, 0.5, float(cylinder) / 2, float(cylinder) / 2) if np.isscalar(cylinder) else cylinder
     yy, xx = np.mgrid[:Y, :X]
     yy, xx = yy + origin[1], xx + origin[0]
-    r = np.hypot((yy - (WY - 1) / 2) / (WY / 2), (xx - (WX - 1) / 2) / (WX / 2))
-    q[:, r > fraction] = 0
+    r = np.hypot((yy - (cy * WY - 0.5)) / (ry * WY), (xx - (cx * WX - 0.5)) / (rx * WX))
+    q[:, r > 1] = 0
 
 
 def tissue_box(q: np.ndarray, affine: np.ndarray, background: float, lo: float, hi: float) -> tuple[list[float], list[float]] | None:

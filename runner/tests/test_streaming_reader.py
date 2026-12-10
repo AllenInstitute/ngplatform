@@ -101,3 +101,79 @@ def test_unnamed_zyx(tmp_path):
     data = write_store(tmp_path, shape=(40, 33, 70), names=None)
     r = reader.ChunkReader(str(tmp_path), "0", workers=4)
     assert np.array_equal(r.read_box((0, 0, 0), (40, 33, 70)), data)
+
+
+def test_zarr_v2_store(tmp_path):
+    """A zarr v2 array (a chunk an object, keys with "/" or "."): every chunk as zarr wrote it, never-written chunks
+    None, through the disk cache too."""
+    import numcodecs
+
+    rng = np.random.default_rng(3)
+    data = rng.integers(1, 60000, size=(70, 50, 90), dtype=np.uint16)
+    data[:32, :32, :32] = 0  # never written
+    for sep, comp in (("/", numcodecs.Blosc(cname="zstd", clevel=5, shuffle=1)), (".", numcodecs.Zlib(level=3)), (".", None)):
+        root = tmp_path / f"v2{sep}{comp is None}"
+        arr = zarr.create_array(store=zarr.storage.LocalStore(str(root)), name="0", shape=data.shape, chunks=(32, 32, 32), dtype="<u2",
+                                fill_value=0, zarr_format=2, compressors=comp, chunk_key_encoding={"name": "v2", "separator": sep},
+                                overwrite=True)
+        arr[...] = data
+        for disk in (None, reader.DiskCache(tmp_path / f"cache{sep}{comp is None}", max_bytes=1 << 30, min_free=0)):
+            for _ in range(2 if disk is not None else 1):  # a second time from the disk cache
+                r = reader.ChunkReader(str(root), "0", workers=4, disk=disk)
+                assert r.level.layout == "v2" and r.level.chunk == (32, 32, 32)
+                got = r.read(all_chunks(r.level))
+                for c, a in got.items():
+                    lo, hi = r.level.chunk_box(c)
+                    want = data[tuple(slice(a0, a1) for a0, a1 in zip(lo, hi))]
+                    if c == (0, 0, 0):
+                        assert a is None
+                    else:
+                        assert a.shape == (32, 32, 32) and np.array_equal(a[tuple(slice(0, n) for n in want.shape)], want), c
+                r.close()
+
+
+def _write_n5(root, data_xyz: np.ndarray, block=(32, 32, 32), compression=None, skip=()):
+    """An N5 dataset written by hand: attributes.json (dimensions and blockSize x first), a block a file x/y/z
+    (header: mode 0, the block's dimensions, big-endian; values big-endian, x fastest; edge blocks short)."""
+    import gzip
+    import json as _json
+
+    root.mkdir(parents=True)
+    (root / "attributes.json").write_text(_json.dumps({"dimensions": list(data_xyz.shape), "blockSize": list(block), "dataType": "uint16",
+                                                      "compression": compression or {"type": "raw"}, "axes": ["x", "y", "z"]}))
+    grid = [-(-n // b) for n, b in zip(data_xyz.shape, block)]
+    for b in itertools.product(*[range(g) for g in grid]):
+        if b in skip:
+            continue
+        a = data_xyz[tuple(slice(i * k, (i + 1) * k) for i, k in zip(b, block))]
+        head = (0).to_bytes(2, "big") + (3).to_bytes(2, "big") + b"".join(int(n).to_bytes(4, "big") for n in a.shape)
+        body = np.asfortranarray(a).astype(">u2").tobytes(order="F")
+        if compression and compression["type"] == "gzip":
+            body = gzip.compress(body)
+        p = root / str(b[0]) / str(b[1])
+        p.mkdir(parents=True, exist_ok=True)
+        (p / str(b[2])).write_bytes(head + body)
+
+
+def test_n5_store(tmp_path):
+    """An N5 dataset read as the runner reads N5 (z, y, x): every block as written, edge blocks padded with zero,
+    a block not there None; raw and gzip."""
+    rng = np.random.default_rng(4)
+    xyz = rng.integers(1, 60000, size=(70, 50, 90), dtype=np.uint16)
+    for comp in (None, {"type": "gzip", "level": 5}):
+        root = tmp_path / ("n5" + ("gz" if comp else "raw")) / "s0"
+        _write_n5(root, xyz, compression=comp, skip={(1, 0, 2)})
+        r = reader.ChunkReader("n5://" + str(root.parent), "s0", workers=4)
+        lv = r.level
+        assert lv.layout == "n5" and lv.shape == (90, 50, 70) and lv.names == ("z", "y", "x")
+        zyx = xyz.transpose(2, 1, 0)
+        for c, a in r.read(all_chunks(lv)).items():
+            if c == (2, 0, 1):  # block x 1, y 0, z 2
+                assert a is None
+                continue
+            lo, hi = lv.chunk_box(c)
+            want = zyx[tuple(slice(a0, a1) for a0, a1 in zip(lo, hi))]
+            assert a.shape == (32, 32, 32), c
+            assert np.array_equal(a[tuple(slice(0, n) for n in want.shape)], want), c
+            assert not a[tuple(slice(n, None) for n in want.shape)].any()
+        r.close()

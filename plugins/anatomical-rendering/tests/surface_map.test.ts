@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { brickCount, finerLevels, REGION, SLOT } from "../adaptive.js";
-import { brickGrid, fineMap, levelOfDepth, levelsFromDepth, mapCost, mapKey, mapNeeds, mapNifti, opticalDepth, regionExtinction, regionToRas, shownLevels, surfaceMap, voxelLevels } from "../surface_map.js";
+import { brickGrid, COARSE_MARKS, fineMap, Needs, levelOfDepth, levelsFromDepth, mapCost, mapKey, mapNeeds, mapNifti, opticalDepth, regionExtinction, regionToRas, shownLevels, surfaceMap, voxelLevels } from "../surface_map.js";
 
 type V3 = [number, number, number];
 
@@ -213,3 +213,33 @@ describe("the fine map", () => {
   });
 });
 
+describe("the bricks a voxel seen needs", () => {
+  it("are the same worked out when asked as listed, at every scale", () => {
+    // Levels 2 … 128 times finer (anisotropic too), offsets as finerLevels makes them; random voxels marked.
+    const size: [number, number, number] = [40, 36, 12];
+    const mk = (s: [number, number, number]) => ({ index: 0, path: "l", size: size.map((n, k) => Math.ceil(n * s[k])) as [number, number, number], scale: s, offset: s.map((x) => (x - 1) / 2) as [number, number, number], voxelMm: 1 / Math.max(...s) });
+    const levels = [mk([2, 2, 2]), mk([8, 8, 2]), mk([16, 16, 4]), mk([128, 128, 32])];
+    const needs = new Needs(regionGridOf(size), levels, size);
+    let seed = 7;
+    const rand = (n: number) => ((seed = (seed * 1103515245 + 12345) % 2147483648) % n);
+    const voxels = Array.from({ length: 30 }, () => [rand(size[0]), rand(size[1]), rand(size[2])]);
+    for (const [x, y, z] of voxels) needs.mark(x, y, z, 1);
+    levels.forEach((lv, j) => {
+      // What mark lists: level voxels (v ± 1) × scale + offset, + 0.5, over 32.
+      const g = brickGrid(lv);
+      const listed = new Set<number>();
+      for (const v of voxels) {
+        const b0 = v.map((c, k) => Math.max(0, Math.floor(((c - 1) * lv.scale[k] + lv.offset[k] + 0.5) / 32)));
+        const b1 = v.map((c, k) => Math.min(g[k] - 1, Math.floor(((c + 1) * lv.scale[k] + lv.offset[k] + 0.5) / 32)));
+        for (let z = b0[2]; z <= b1[2]; ++z) for (let y = b0[1]; y <= b1[1]; ++y) for (let x = b0[0]; x <= b1[0]; ++x) listed.add(x + g[0] * (y + g[1] * z));
+      }
+      let wrong = 0;
+      for (let b = 0; b < g[0] * g[1] * g[2]; ++b) if (needs.bricks[j].has(b) !== listed.has(b)) ++wrong;
+      expect(wrong, `level ${j} (${lv.scale.every((s) => s <= COARSE_MARKS) ? "listed" : "asked"})`).toBe(0);
+    });
+  });
+});
+
+function regionGridOf(size: [number, number, number]): [number, number, number] {
+  return size.map((n) => Math.ceil(n / 8)) as [number, number, number];
+}

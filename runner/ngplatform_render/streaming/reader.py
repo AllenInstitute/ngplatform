@@ -20,6 +20,11 @@ call per chunk, 32 threads: detail.read_region) carried a few MB/s from GCS. Her
 Chunks are named by their index in the level's grid of inner chunks, in the array's axis order, and come
 back as arrays of the whole inner chunk shape in that order (zarr stores edge chunks whole, padded with
 the fill value): the caller crops at the array's edge (`chunk_box`).
+
+Stores without shards are read too, a chunk an object (one request each, no index): zarr v2 (.zarray; a
+compressor of blosc, zstd, gzip or zlib, or none; C order; no filters) and N5 (attributes.json with a
+blockSize). An N5 level is given in the order the runner reads N5 in (volumes.N5Array): z, y, x, its blocks
+(stored x fastest, big-endian, edge blocks cut short) decoded to that order and padded to the whole block.
 """
 
 from __future__ import annotations
@@ -45,7 +50,11 @@ Coord = tuple[int, ...]
 
 
 def _http_url(url: str) -> str:
-    """gs:// and s3:// as public HTTPS; anything else as given (without a trailing slash)."""
+    """gs:// and s3:// as public HTTPS; anything else as given (without a trailing slash), and without a format's
+    prefix (zarr2://, n5://, ... as Neuroglancer writes them)."""
+    for p in ("zarr3://", "zarr2://", "zarr://", "n5://"):
+        if url.startswith(p):
+            url = url[len(p):]
     if url.startswith("gs://"):
         url = "https://storage.googleapis.com/" + url[5:]
     elif url.startswith("s3://"):
@@ -116,6 +125,9 @@ class _Http:
             body = body[-length:]
         return body
 
+    def whole(self, key: str) -> bytes | None:
+        return self._get(key, None)
+
 
 class _Files:
     """Byte ranges of files under a folder."""
@@ -148,6 +160,10 @@ class _Files:
     def suffix(self, key: str, length: int) -> bytes | None:
         return self._read(key, 0, length, True)
 
+    def whole(self, key: str) -> bytes | None:
+        p = self.base / key
+        return self._read(key, 0, p.stat().st_size, False) if p.is_file() else None
+
 
 def _source(base: str):
     return _Http(base) if base.startswith(("http://", "https://")) else _Files(base)
@@ -159,7 +175,8 @@ def _source(base: str):
 @dataclass
 class ShardedLevel:
     """A zarr v3 array stored with the sharding codec: its shape, shard and inner chunk shapes (array axis
-    order), data type, fill value, how its chunks are encoded and where each shard's index is."""
+    order), data type, fill value, how its chunks are encoded and where each shard's index is. Or a store
+    without shards (layout "v2" or "n5": a chunk an object; its shard is the chunk, `inner` its compressor)."""
 
     base: str  # the array's folder (URL or path)
     path: str  # its path within the store (the level's name)
@@ -174,6 +191,7 @@ class ShardedLevel:
     inner: list[dict]  # the inner chunks' codecs
     index_at_end: bool
     index_crc: bool
+    layout: str = "sharded"  # "sharded" (zarr v3), "v2" (zarr v2) or "n5"
     per_shard: tuple[int, ...] = field(init=False)
 
     def __post_init__(self):
@@ -190,6 +208,8 @@ class ShardedLevel:
 
     def shard_key(self, shard: Coord) -> str:
         parts = [str(int(i)) for i in shard]
+        if self.layout == "n5":
+            parts.reverse()  # N5 names a block x/y/z; the level is given z, y, x
         return self.key_sep.join(([self.key_prefix] if self.key_prefix else []) + parts)
 
     def shard_of(self, c: Coord) -> tuple[Coord, int]:
@@ -206,13 +226,20 @@ class ShardedLevel:
 
 
 def open_level(url: str, path: str) -> ShardedLevel:
-    """The layout of a level (`path` within the store at `url`), from its zarr.json. A ValueError when it is
-    not a sharded zarr v3 array, or its codecs are not ones decoded here."""
+    """The layout of a level (`path` within the store at `url`), from its zarr.json (or a zarr v2 .zarray, or an
+    N5 attributes.json). A ValueError when it is a zarr v3 array without shards, or its codecs are not ones
+    decoded here."""
     base = f"{_http_url(url)}/{path}".rstrip("/")
     src = _source(base)
-    raw = src.range("zarr.json", 0, 1 << 24) if isinstance(src, _Files) else src._get("zarr.json", None)
+    raw = src.whole("zarr.json")
     if raw is None:
-        raise ValueError(f"{base}: no zarr.json (not a zarr v3 array)")
+        v2 = src.whole(".zarray")
+        if v2 is not None:
+            return _open_v2(base, path, json.loads(v2))
+        n5 = src.whole("attributes.json")
+        if n5 is not None and "blockSize" in (a := json.loads(n5)):
+            return _open_n5(base, path, a)
+        raise ValueError(f"{base}: no zarr.json, .zarray or N5 attributes.json (not an array)")
     meta = json.loads(raw)
     if meta.get("zarr_format") != 3 or meta.get("node_type") != "array":
         raise ValueError(f"{base}: not a zarr v3 array")
@@ -240,10 +267,88 @@ def open_level(url: str, path: str) -> ShardedLevel:
                         inner, cfg.get("index_location", "end") == "end", "crc32c" in idx)
 
 
+def _open_v2(base: str, path: str, meta: dict) -> ShardedLevel:
+    """A zarr v2 array (its .zarray) as a level whose chunks are objects of their own."""
+    if meta.get("filters"):
+        raise ValueError(f"{base}: zarr v2 filters {[f.get('id') for f in meta['filters']]} are not read here")
+    if meta.get("order", "C") != "C":
+        raise ValueError(f"{base}: zarr v2 chunks in {meta.get('order')} order are not read here")
+    comp = meta.get("compressor")
+    if comp is not None and comp.get("id") not in ("blosc", "zstd", "gzip", "zlib"):
+        raise ValueError(f"{base}: zarr v2 compressor {comp.get('id')!r} is not read here")
+    stored = np.dtype(meta["dtype"])
+    chunk = tuple(int(v) for v in meta["chunks"])
+    fill = meta.get("fill_value", 0)
+    return ShardedLevel(base, path, tuple(int(v) for v in meta["shape"]), chunk, chunk, stored.newbyteorder("<"),
+                        float(fill if isinstance(fill, (int, float)) else 0), ("",) * len(chunk),
+                        meta.get("dimension_separator", "."), "", [{"compressor": comp, "dtype": stored.str}], True, False, "v2")
+
+
+def _open_n5(base: str, path: str, a: dict) -> ShardedLevel:
+    """An N5 dataset (its attributes.json) as a level given z, y, x (as volumes.N5Array reads N5), a block an object."""
+    comp = a.get("compression") or {"type": "raw"}
+    if comp.get("type", "raw") not in ("raw", "blosc", "gzip", "zstd", "xz", "bzip2"):
+        raise ValueError(f"{base}: N5 compression {comp.get('type')!r} is not read here")
+    shape = tuple(int(v) for v in reversed(a["dimensions"]))
+    chunk = tuple(int(v) for v in reversed(a["blockSize"]))
+    axes = a.get("axes")
+    names = tuple(str(n) for n in reversed(axes)) if axes and len(axes) == len(shape) else (("z", "y", "x") if len(shape) == 3 else ("",) * len(shape))
+    return ShardedLevel(base, path, shape, chunk, chunk, np.dtype(a["dataType"]).newbyteorder("<"), 0.0, names, "/", "",
+                        [comp], True, False, "n5")
+
+
+def _codec(cfg: dict | None):
+    """A numcodecs codec for a zarr v2 compressor or an N5 compression (None: raw)."""
+    import numcodecs
+
+    if not cfg:
+        return None
+    kind = cfg.get("id") or cfg.get("type")
+    if kind == "raw":
+        return None
+    if kind == "blosc":
+        return numcodecs.Blosc()  # its own header says how the bytes were packed
+    if kind == "zstd":
+        return numcodecs.Zstd()
+    if kind == "gzip":
+        return numcodecs.Zlib() if cfg.get("useZlib") else numcodecs.GZip()
+    if kind == "zlib":
+        return numcodecs.Zlib()
+    if kind == "xz":
+        return numcodecs.LZMA()
+    if kind == "bzip2":
+        return numcodecs.BZ2()
+    raise ValueError(f"compression {kind!r} is not read here")
+
+
+def _decode_n5(level: ShardedLevel, data: bytes) -> np.ndarray:
+    """An N5 block (header: mode, dimensions, each big-endian; then the compressed values, big-endian, x
+    fastest) as the whole block z, y, x: a block at the edge (stored short) padded with zero."""
+    mode, nd = int.from_bytes(data[0:2], "big"), int.from_bytes(data[2:4], "big")
+    if mode not in (0, 1):
+        raise ValueError(f"{level.base}: N5 block mode {mode} is not read here")
+    dims = [int.from_bytes(data[4 + 4 * i: 8 + 4 * i], "big") for i in range(nd)]  # x, y, z
+    off = 4 + 4 * nd + (4 if mode == 1 else 0)
+    codec = _codec(level.inner[0])
+    b = codec.decode(data[off:]) if codec is not None else data[off:]
+    a = np.frombuffer(b, level.dtype.newbyteorder(">"), count=math.prod(dims)).reshape(dims[::-1]).astype(level.dtype)
+    if a.shape == level.chunk:
+        return a
+    out = np.zeros(level.chunk, level.dtype)
+    out[tuple(slice(0, n) for n in a.shape)] = a
+    return out
+
+
 def decode_chunk(level: ShardedLevel, data: bytes) -> np.ndarray:
     """A stored inner chunk's bytes as an array of the inner chunk's shape (array order)."""
     import numcodecs
 
+    if level.layout == "n5":
+        return _decode_n5(level, data)
+    if level.layout == "v2":
+        codec = _codec(level.inner[0]["compressor"])
+        b = codec.decode(data) if codec is not None else data
+        return np.frombuffer(b, np.dtype(level.inner[0]["dtype"])).astype(level.dtype, copy=False).reshape(level.chunk)
     b = data
     for c in reversed(level.inner):
         name = c["name"]
@@ -512,6 +617,23 @@ class ChunkReader:
                 continue
             s, i = lv.shard_of(c)
             todo.setdefault(s, []).append((c, i))
+
+        if lv.layout != "sharded":
+            # A chunk an object: each read whole (none there: never written).
+            def whole(c: Coord) -> None:
+                if cancelled():
+                    return
+                b = self.src.whole(lv.shard_key(c)) or b""
+                if self.disk is not None:
+                    self.disk.put(lv, c, b)
+                finish(c, b, False)
+
+            st.requests = len(todo)
+            for f in [self._pool.submit(whole, s) for s in todo]:
+                f.result()
+            st.seconds = time.perf_counter() - t0
+            self.last = st
+            return out
 
         # The shards' indexes first (once each), then every range at once.
         shards = list(todo)

@@ -288,16 +288,29 @@ export function brickGrid(level: Pick<MsLevel, "size">): V3 {
  * What a voxel seen at a level needs: every finer level's bricks reaching its neighbours' centres (as far as sampling
  * between it and them reaches), and the regions within a voxel of it at least that level. Shared by the fine map and
  * the camera's rays (visibility.ts).
+ *
+ * The bricks are not listed for every finer level: a voxel seen needs the bricks within a voxel of it at each of them,
+ * and at a level 128 times finer that is some 2,000 bricks a voxel (tens of millions for a view of MICrONS EM). So the
+ * voxels seen are kept (a byte a base voxel), and a fine level's brick is needed when a voxel seen lies within a voxel
+ * of it, worked out when asked. Levels at most COARSE_MARKS times finer along every axis list their bricks as before
+ * (a voxel marks at most 8 of theirs, and one of their bricks spans too many voxels to look through when asked).
  */
 export class Needs {
   readonly regionLevel: Uint8Array;
-  readonly bricks: Uint8Array[];
+  /** Per finer level: whether a brick (its index over `brickGrid`) is needed. */
+  readonly bricks: BrickMarks;
   private readonly nb: V3[];
+  /** The base voxels seen (1), x fastest. */
+  private readonly seen: Uint8Array;
+  /** Per finer level, its bricks listed (`COARSE_MARKS`); undefined where they are worked out when asked. */
+  private readonly listed: (Set<number> | undefined)[];
 
-  constructor(readonly grid: V3, readonly levels: MsLevel[]) {
+  constructor(readonly grid: V3, readonly levels: MsLevel[], readonly size: V3) {
     this.regionLevel = new Uint8Array(grid[0] * grid[1] * grid[2]);
     this.nb = levels.map(brickGrid);
-    this.bricks = this.nb.map((g) => new Uint8Array(g[0] * g[1] * g[2]));
+    this.seen = new Uint8Array(levels.length === 0 ? 0 : size[0] * size[1] * size[2]);
+    this.listed = levels.map((l) => (l.scale.every((s) => s <= COARSE_MARKS) ? new Set<number>() : undefined));
+    this.bricks = levels.map((_, j) => this.listed[j] ?? { has: (b: number) => this.near(j, b) });
   }
 
   /** Base voxel `v` (integer x, y, z) seen, wanting level `lvl` (1: the coarsest finer). */
@@ -312,7 +325,12 @@ export class Needs {
           const r = rx + gx * (ry + gy * rz);
           if (this.regionLevel[r] < lvl) this.regionLevel[r] = lvl;
         }
+    const at = x + this.size[0] * (y + this.size[1] * z);
+    if (this.seen[at] === 1) return;
+    this.seen[at] = 1;
     for (let j = 0; j < this.levels.length; ++j) {
+      const marks = this.listed[j];
+      if (marks === undefined) continue;
       const lv = this.levels[j], g = this.nb[j];
       const b0 = [0, 0, 0], b1 = [0, 0, 0];
       for (let k = 0; k < 3; ++k) {
@@ -321,17 +339,45 @@ export class Needs {
         b0[k] = Math.max(0, Math.floor((ulo + 0.5) / BRICK_SIDE));
         b1[k] = Math.min(g[k] - 1, Math.floor((uhi + 0.5) / BRICK_SIDE));
       }
-      const marks = this.bricks[j];
-      for (let bz = b0[2]; bz <= b1[2]; ++bz) for (let by = b0[1]; by <= b1[1]; ++by) for (let bx = b0[0]; bx <= b1[0]; ++bx) marks[bx + g[0] * (by + g[1] * bz)] = 1;
+      for (let bz = b0[2]; bz <= b1[2]; ++bz) for (let by = b0[1]; by <= b1[1]; ++by) for (let bx = b0[0]; bx <= b1[0]; ++bx) marks.add(bx + g[0] * (by + g[1] * bz));
     }
   }
+
+  /**
+   * Whether a voxel seen lies within a voxel of brick `b` of finer level `j` (0: the coarsest finer): the voxels v
+   * whose marks (as `mark` lists them: level voxels (v ± 1) × scale + offset, + 0.5, over BRICK_SIDE) reach it.
+   */
+  private near(j: number, b: number): boolean {
+    const lv = this.levels[j], g = this.nb[j];
+    const brick = [b % g[0], Math.floor(b / g[0]) % g[1], Math.floor(b / (g[0] * g[1]))];
+    const lo = [0, 0, 0], hi = [0, 0, 0];
+    for (let k = 0; k < 3; ++k) {
+      const s = lv.scale[k], o = lv.offset[k];
+      lo[k] = Math.max(0, Math.ceil((brick[k] * BRICK_SIDE - 0.5 - o) / s - 1));
+      hi[k] = Math.min(this.size[k] - 1, Math.ceil(((brick[k] + 1) * BRICK_SIDE - 0.5 - o) / s + 1) - 1);
+    }
+    const [nx, ny] = this.size;
+    for (let z = lo[2]; z <= hi[2]; ++z) for (let y = lo[1]; y <= hi[1]; ++y) for (let x = lo[0]; x <= hi[0]; ++x) if (this.seen[x + nx * (y + ny * z)] === 1) return true;
+    return false;
+  }
 }
+
+/** Levels at most this many times finer than the base along every axis list their bricks marked (`Needs`). */
+export const COARSE_MARKS = 8;
+
+/** A finer level's bricks needed: whether brick `b` (its index, x fastest over `brickGrid`) is. */
+export interface LevelMarks {
+  has(b: number): boolean;
+}
+
+/** Per finer level (coarsest first), its bricks needed. */
+export type BrickMarks = LevelMarks[];
 
 export interface FineMap {
   /** Each region's level: the finest any voxel within a voxel of it wants (0: the base). */
   regionLevel: Uint8Array;
-  /** Per finer level (coarsest first): 1 for each of its bricks (x fastest over `brickGrid`) the shell needs. */
-  bricks: Uint8Array[];
+  /** Per finer level (coarsest first): its bricks (x fastest over `brickGrid`) the shell needs. */
+  bricks: BrickMarks;
   /** Voxels whose depth was found (the band's). */
   voxels: number;
   /** With `keepVoxels`: the band's regions, and each of their voxels' level (REGION³ a region, x fastest; 0: the base). */
@@ -354,7 +400,7 @@ export async function fineMap(
   const [gx, gy, gz] = coarse.grid;
   const [nx, ny, nz] = input.size;
   const nr = gx * gy * gz;
-  const needs = new Needs(coarse.grid, levels);
+  const needs = new Needs(coarse.grid, levels, input.size);
   if (L === 0) return { regionLevel: needs.regionLevel, bricks: needs.bricks, voxels: 0 };
   // From this depth on a voxel is drawn at the base.
   const limit = shell * 2 ** (L - 1);
@@ -548,7 +594,7 @@ export interface SurfaceMap extends RegionExtinction {
 
 /** Whether the map needs brick `brick` (its index over `brickGrid`) of finer level `level` (1: the coarsest finer). */
 export function mapNeeds(map: Pick<SurfaceMap, "fine">, level: number, brick: number): boolean {
-  return map.fine === undefined || map.fine.bricks[level - 1][brick] === 1;
+  return map.fine === undefined || map.fine.bricks[level - 1].has(brick);
 }
 
 /** The whole map for an image's base and its finer levels (`finerLevels`): the regions', then the fine one. */

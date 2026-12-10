@@ -199,7 +199,10 @@ export interface ObjectsSpec {
   /** For a store: the vertex attributes (shader ids) read with it, that a view's `colour` colours it by. */
   attributes?: string[];
   ids?: string[];
-  lod?: number;
+  /** The meshes' level of detail: "auto" (the default: piece by piece, each at the level the view needs, a piece's typical triangle edge at most `edge_px` pixels, within `triangles`), or one level for all (0 the finest). */
+  lod?: number | "auto";
+  edge_px?: number;
+  triangles?: number;
   budget?: number;
   /** What is inside: the meshes (the default), or the segmentation's own labels (as exact as its voxels). */
   inside?: "mesh" | "labels";

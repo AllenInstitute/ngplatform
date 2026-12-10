@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BRICK_SIDE, brickCount, chooseLevels, finerLevels, levelShares, REGION, regionBricks, regionGrid } from "../adaptive.js";
+import { BRICK_SIDE, brickCount, chooseLevels, finerLevels, levelShares, MAX_SCALE, REGION, regionBricks, regionGrid } from "../adaptive.js";
 
 /** A level's voxel to RAS (row-major): `s` mm voxels, voxel 0's centre at s / 2 (as Neuroglancer places a level). */
 const affine = (s: number) => [s, 0, 0, s / 2, 0, s, 0, s / 2, 0, 0, s, s / 2, 0, 0, 0, 1];
@@ -24,6 +24,14 @@ describe("finer levels over the base", () => {
   it("leave out a level turned against the base", () => {
     const turned = [0, -0.5, 0, 0, 0.5, 0, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 1];
     expect(finerLevels({ voxelToRas: affine(1), voxelMm: 1 }, [{ ...levels[1], voxelToRas: turned }])).toEqual([]);
+  });
+
+  it("leave out levels more than MAX_SCALE times finer than the base (MICrONS EM: 8 nm on a 4.4 µm base)", () => {
+    const zyx = (xy: number, z: number, i: number) => ({ index: i, path: `${xy}x${xy}x${z}`, size: [1, 1, 1] as [number, number, number], voxelMm: xy * 1e-6, voxelToRas: [xy * 1e-6, 0, 0, 0, 0, xy * 1e-6, 0, 0, 0, 0, z * 1e-6, 0, 0, 0, 0, 1] });
+    const em = [zyx(8, 40, 0), zyx(16, 40, 1), zyx(32, 40, 2), zyx(64, 80, 3), zyx(128, 160, 4), zyx(256, 320, 5), zyx(512, 640, 6), zyx(1024, 1280, 7), zyx(2048, 2560, 8), zyx(4096, 5120, 9)];
+    const f = finerLevels({ voxelToRas: em[9].voxelToRas, voxelMm: 4096e-6 }, em);
+    expect(f.map((l) => l.path)).toEqual(["2048x2560", "1024x1280", "512x640", "256x320", "128x160", "64x80", "32x40"].map((p) => p.replace(/^(\d+)x/, "$1x$1x")));
+    expect(Math.max(...f.flatMap((l) => l.scale))).toBeCloseTo(MAX_SCALE);
   });
 
   it("cover a region with the bricks it needs", () => {

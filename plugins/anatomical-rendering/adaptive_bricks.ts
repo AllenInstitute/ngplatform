@@ -25,7 +25,7 @@
  * - A read not done in READ_TIMEOUT_MS, or failed, is tried again (RETRIES times).
  */
 import { APRON, BRICK_SIDE, chooseLevels, finerLevels, levelShares, MAX_LEVELS, type MsLevel, REGION, regionBricks, regionGrid, SLOT } from "./adaptive.js";
-import { brickGrid, type MapCost, mapCost, type MapInput, mapKey } from "./surface_map.js";
+import { brickGrid, type BrickMarks, type MapCost, mapCost, type MapInput, mapKey } from "./surface_map.js";
 import { castSight } from "./visibility.js";
 import { type Level8, readerUrl } from "./local/local.js";
 import { VolumeClient } from "../volume-view/volume_client.js";
@@ -120,8 +120,8 @@ interface ImageMap {
   view: number[];
   /** Each region's finest level (undefined: the map could not be made; the camera alone chooses). */
   cap?: Uint8Array;
-  /** Per finer level (1 the coarsest finer, at 0): 1 for each brick the map needs; undefined: all of them. */
-  bricks?: Uint8Array[];
+  /** Per finer level (1 the coarsest finer, at 0): the bricks the map needs; undefined: all of them. */
+  bricks?: BrickMarks;
   /** Each finer level's bricks along x, y, z. */
   nb: V3[];
   /** What drawing everything seen at the level it calls for would hold. */
@@ -678,7 +678,7 @@ export class Multiscale {
     const cost = (r: number, l: number) => {
       const k = r * (MAX_LEVELS + 1) + l;
       let c = costs.get(k);
-      if (c === undefined) costs.set(k, (c = this.regionBricks(image, r, l).filter((b) => b.key !== "").length));
+      if (c === undefined) costs.set(k, (c = this.regionBrickCount(image, r, l)));
       return c;
     };
     // The bytes it reads: the chunks of the bricks it lacks, at the levels it steps through (only its own in Complete
@@ -793,9 +793,10 @@ export class Multiscale {
     const image = this.images.get(url);
     const map = image?.map;
     if (image === undefined || map?.bricks === undefined) return undefined;
-    const bricks = map.bricks.map((b) => b.slice());
+    // (A later cast makes new marks: these do not change.)
+    const bricks = map.bricks;
     const nb = map.nb.map((g) => [...g] as V3);
-    return { levels: image.levels, needed: (level, b) => bricks[level - 1][b[0] + nb[level - 1][0] * (b[1] + nb[level - 1][1] * b[2])] === 1 };
+    return { levels: image.levels, needed: (level, b) => bricks[level - 1].has(b[0] + nb[level - 1][0] * (b[1] + nb[level - 1][1] * b[2])) };
   }
 
   /** The values (0…255, x fastest, through the image's window) of finer level `level`'s box lo … hi (exclusive). */
@@ -911,7 +912,7 @@ export class Multiscale {
       const sight = await castSight(input, image.levels, { invViewProjection: view.invViewProjection, width: view.width ?? view.height, height: view.height }, { pause: () => new Promise((r) => setTimeout(r, 0)), stop: () => !alive() });
       if (sight === undefined || !alive()) return;
       const nb = image.levels.map(brickGrid);
-      const needed = (l: number, b: number) => sight.bricks[l - 1][b] === 1;
+      const needed = (l: number, b: number) => sight.bricks[l - 1].has(b);
       made = { key, view: sig, cap: sight.regionLevel, bricks: sight.bricks, nb, cost: mapCost(sight.regionLevel, image.grid, image.levels, image.size, needed), rays: sight.rays };
     } catch (e) {
       if (!alive()) return;
@@ -1116,10 +1117,23 @@ export class Multiscale {
       for (let y = 0; y < n[1]; ++y)
         for (let x = 0; x < n[0]; ++x) {
           const brick = [b0[0] + x, b0[1] + y, b0[2] + z] as V3;
-          const needed = marks === undefined || nb === undefined || marks[brick[0] + nb[0] * (brick[1] + nb[1] * brick[2])] === 1;
+          const needed = marks === undefined || nb === undefined || marks.has(brick[0] + nb[0] * (brick[1] + nb[1] * brick[2]));
           out.push({ brick, key: needed ? `${image.url}|${lv.index}|${brick.join(",")}` : "" });
         }
     return out;
+  }
+
+  /** How many of a region's bricks at a level the rays need (all of them without rays): `regionBricks`' keyed ones, counted without keys. */
+  private regionBrickCount(image: Image, r: number, level: number): number {
+    const lv = image.levels[level - 1];
+    const g = [r % image.grid[0], Math.floor(r / image.grid[0]) % image.grid[1], Math.floor(r / (image.grid[0] * image.grid[1]))] as V3;
+    const { b0, n } = regionBricks(g, lv, image.size);
+    const marks = image.map?.bricks?.[level - 1];
+    const nb = image.map?.nb[level - 1];
+    if (marks === undefined || nb === undefined) return n[0] * n[1] * n[2];
+    let count = 0;
+    for (let z = 0; z < n[2]; ++z) for (let y = 0; y < n[1]; ++y) for (let x = 0; x < n[0]; ++x) if (marks.has(b0[0] + x + nb[0] * (b0[1] + y + nb[1] * (b0[2] + z)))) ++count;
+    return count;
   }
 
   /**

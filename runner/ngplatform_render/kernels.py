@@ -340,7 +340,9 @@ __device__ __forceinline__ V3 lin3(const float* A, V3 d) {  // 3x3 row-major
 // from o; k >= 0: the level the tracking chose (kernels.STREAM_SOURCE), else found from the footprint.
 // missed: a sample of the path wanted a page not on the GPU (it read a coarser level), so its pixel is done again
 // (renderer.still) once the page is there.
-struct Foot { V3 o; float f0, spread, u, hold; int k, kmin, kc, missed; };
+// ck, cpg, ce: the last page streamat looked up (its level, its index among the level's pages) and what its table
+// held: the next samples in the same page (most of them: a page is 16 voxels a side) skip the two table reads.
+struct Foot { V3 o; float f0, spread, u, hold; int k, kmin, kc, missed; int ck, ce; long long cpg; };
 #endif
 
 struct Scene {
@@ -1205,18 +1207,30 @@ __device__ __forceinline__ int footlevel(const Scene& S, V3 w) {
 
 // Level k's page holding its voxel point q: the page's slot (>= 0), PG_EMPTY, PG_NOT_LOADED or PG_OUTSIDE (no such page);
 // *pg: its index among the level's pages (x fastest), *l: q within the page (voxels from its first).
-__device__ __forceinline__ int pagefind(const Scene& S, int k, V3 q, long long* pg, V3* l) {
+// Split in two: pagexyz (where q is: the page, its index, q within it; false outside the level) and pagetable (the two
+// table reads), so streamat can skip the reads for the page it read last.
+__device__ __forceinline__ bool pagexyz(const Scene& S, int k, V3 q, int* px, int* py, int* pz, long long* pg, V3* l) {
   const float* L = S.slv + SLV * k;
   int nx = (int)L[26], ny = (int)L[27], nz = (int)L[28];
-  int px = (int)floorf((q.x + 0.5f) * 0.0625f), py = (int)floorf((q.y + 0.5f) * 0.0625f), pz = (int)floorf((q.z + 0.5f) * 0.0625f);
-  if (px < 0 || py < 0 || pz < 0 || px >= nx || py >= ny || pz >= nz) return PG_OUTSIDE;
-  *pg = ((long long)pz * ny + py) * nx + px;
-  *l = v3(q.x - 16.f * px, q.y - 16.f * py, q.z - 16.f * pz);
-  int T = (int)S.P[P_STREAM_TOP];
+  *px = (int)floorf((q.x + 0.5f) * 0.0625f); *py = (int)floorf((q.y + 0.5f) * 0.0625f); *pz = (int)floorf((q.z + 0.5f) * 0.0625f);
+  if (*px < 0 || *py < 0 || *pz < 0 || *px >= nx || *py >= ny || *pz >= nz) return false;
+  *pg = ((long long)*pz * ny + *py) * nx + *px;
+  *l = v3(q.x - 16.f * *px, q.y - 16.f * *py, q.z - 16.f * *pz);
+  return true;
+}
+// The tables' entry for page (px, py, pz) of level k. TOP (pages a top cell holds, each side) is a power of 2
+// (PageTables): shifts and masks, not integer divisions.
+__device__ __forceinline__ int pagetable(const Scene& S, int k, int px, int py, int pz) {
+  int T = (int)S.P[P_STREAM_TOP], sh = __ffs(T) - 1, mk = T - 1;
   const int* td = S.stdims + 3 * k;
-  int s = S.stop[S.stoff[k] + ((u64)(pz / T) * td[1] + (py / T)) * td[0] + (px / T)];
+  int s = S.stop[S.stoff[k] + ((u64)(pz >> sh) * td[1] + (py >> sh)) * td[0] + (px >> sh)];
   if (s < 0) return PG_NOT_LOADED;
-  return S.ssub[(((u64)s * T + (pz % T)) * T + (py % T)) * T + (px % T)];
+  return S.ssub[((((u64)s << sh) + (pz & mk)) << (2 * sh)) + ((py & mk) << sh) + (px & mk)];
+}
+__device__ __forceinline__ int pagefind(const Scene& S, int k, V3 q, long long* pg, V3* l) {
+  int px, py, pz;
+  if (!pagexyz(S, k, q, &px, &py, &pz, pg, l)) return PG_OUTSIDE;
+  return pagetable(S, k, px, py, pz);
 }
 
 // The atlas at point l of the page in slot e (l: -0.5 .. 15.5 along each axis; the brick's voxel 0 is the apron).
@@ -1239,12 +1253,22 @@ __device__ __forceinline__ void request(const Scene& S, int k, long long pg) {
 // level's page on the GPU, or the coarse level; *empty when the page found is known empty. Level k's page, when not
 // on the GPU, is asked for: pages are asked for where samples read them, not wherever a ray passes.
 // Not inlined: medium() and the gradient call it in many places, and inlined copies took trace to 255 registers.
+// The page last looked up (Foot.ck, cpg, ce) is taken without the tables: while a still samples the pool is frozen, so
+// the entry cannot change; in a live view a page let go part way through a path is read until the path moves to another
+// page, as cellwalk's majorants already were.
 __device__ __noinline__ float streamat(const Scene& S, int k, V3 w, V3 v, bool* empty) {
   int c = (int)S.P[P_STREAM_NLEV];
+  Foot* F = S.foot;
   for (int j = k; j < c; ++j) {
     V3 l;
     long long pg;
-    int e = pagefind(S, j, aff(S.slv + SLV * j, w), &pg, &l);
+    int px, py, pz, e;
+    if (!pagexyz(S, j, aff(S.slv + SLV * j, w), &px, &py, &pz, &pg, &l)) e = PG_OUTSIDE;
+    else if (j == F->ck && pg == F->cpg) e = F->ce;
+    else {
+      e = pagetable(S, j, px, py, pz);
+      F->ck = j; F->cpg = pg; F->ce = e;
+    }
     if (e == PG_NOT_LOADED && j == k) request(S, j, pg);
     if (e >= 0) return atlasval(S, e, l);
     if (e == PG_EMPTY) {
@@ -1310,7 +1334,7 @@ __device__ __forceinline__ void foothit(const Scene& S, V3 w, bool fresh) {
   const float* cmaj, const float* slv, unsigned int* sreq, const long long* sboff, const float* smaj, unsigned char* smiss, \
   const int* sredo
 #define STREAM_INIT(S) Foot foot_; foot_.o = v3(0.f, 0.f, 0.f); foot_.f0 = 0.f; foot_.spread = 0.f; foot_.u = 1.f; foot_.hold = 0.f; foot_.k = -1; foot_.kmin = 0; foot_.kc = 0; \
-  foot_.missed = 0; S.foot = &foot_; S.atlas = satlas; S.stop = stop_; S.ssub = ssub; S.stoff = stoff; S.stdims = stdims; S.cmaj = cmaj; \
+  foot_.missed = 0; foot_.ck = -1; foot_.ce = 0; foot_.cpg = -1; S.foot = &foot_; S.atlas = satlas; S.stop = stop_; S.ssub = ssub; S.stoff = stoff; S.stdims = stdims; S.cmaj = cmaj; \
   S.slv = slv; S.sreq = sreq; S.sboff = sboff; S.smaj = smaj; S.smiss = smiss
 #define FOOT_CAMERA(S, o_) do { (S).foot->o = (o_); (S).foot->u = -1.f; (S).foot->f0 = (S).P[P_STREAM_ANGLE] * len3((o_) - pv((S).P, P_STREAM_EYE)); \
   (S).foot->spread = (S).P[P_STREAM_ANGLE]; (S).foot->hold = 0.f; (S).foot->k = -1; (S).foot->kmin = 0; } while (0)

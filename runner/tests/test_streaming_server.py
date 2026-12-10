@@ -235,8 +235,9 @@ def test_streaming_is_asked_for_plainly():
     for bad in ({"gpu_bytes": 1}, {"finest_level": -1}, "yes"):
         with pytest.raises(server.BadRequest):
             server.session_spec({"volume": {"url": "/x", "streaming": bad}})
-    with pytest.raises(server.BadRequest, match="cylinder"):
-        server.session_spec({"volume": {"url": "/x", "streaming": True, "cylinder": 0.9}})
+    # The jar left out of the pages too (streaming.pages.PageSource's cylinder).
+    both = server.session_spec({"volume": {"url": "/x", "streaming": True, "cylinder": 0.9}})["volume"]
+    assert both["cylinder"] == 0.9 and both["streaming"]["finest_level"] == 0
     # The budget counts the pool unless one asked for alike is there; no box of detail beside it.
     from ngplatform_render.gpu import Gpu
 

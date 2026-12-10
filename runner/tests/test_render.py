@@ -600,6 +600,36 @@ def test_hide_the_jar():
     volumes.hide_outside_cylinder(q, 0.9)
     assert q[:, 0, 0].max() == 0 and q[:, 32, 2].max() == 0  # a corner, and the jar's side
     assert q[32, 32, 30] > 25000  # the tissue stays
+    # The same cylinder given by its centre and radii (fractions of the extent) clears the same voxels.
+    a, b = _specimen(30000, 20000), _specimen(30000, 20000)
+    volumes.hide_outside_cylinder(a, 0.9)
+    volumes.hide_outside_cylinder(b, (0.5, 0.5, 0.45, 0.45))
+    assert np.array_equal(a, b)
+    # Off the middle (a volume cropped from its scan): the side away from the centre is cleared, the side by it kept.
+    c = _specimen(30000, 20000)
+    volumes.hide_outside_cylinder(c, (0.25, 0.5, 0.3, 0.3))
+    assert c[32, 32, 60].max() == 0 and c[32, 32, 16] > 0
+    # A region of a level is cleared as the same part of the whole level.
+    d = _specimen(30000, 20000)
+    part = d[:, :, 32:].copy()
+    volumes.hide_outside_cylinder(d, (0.25, 0.5, 0.3, 0.3))
+    volumes.hide_outside_cylinder(part, (0.25, 0.5, 0.3, 0.3), (32, 0, 0), d.shape[::-1])
+    assert np.array_equal(part, d[:, :, 32:])
+
+
+def test_the_jar_cylinder_as_asked_for():
+    from ngplatform_render import server
+
+    assert server.cylinder_of(0.95) == 0.95 and server.cylinder_of(None) is None
+    assert server.cylinder_of({"centre": [0.4, 0.6], "radius": [0.3, 0.35]}) == (0.4, 0.6, 0.3, 0.35)
+    assert server.cylinder_of({"radius": 0.45}) == (0.5, 0.5, 0.45, 0.45)
+    assert server.cylinder_of([0.4, 0.6, 0.3, 0.35]) == (0.4, 0.6, 0.3, 0.35)  # as kept, saved as JSON and read back
+    spec = server.session_spec({"volume": {"url": "/x", "cylinder": {"centre": [0.4, 0.6], "radius": 0.3}}})
+    assert spec["volume"]["cylinder"] == (0.4, 0.6, 0.3, 0.3)
+    hash(server.spec_key(spec["volume"]))  # volumes asked for alike are shared by this key
+    for bad in (0, 3, True, "0.9", {"centre": [0.5, 0.5]}, {"radius": 0}, {"radius": [0.3]}, {"centre": [5, 0], "radius": 0.3}):
+        with pytest.raises(server.BadRequest, match="cylinder"):
+            server.cylinder_of(bad)
 
 
 def test_detail_plan_picks_the_level_the_view_needs():

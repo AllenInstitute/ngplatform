@@ -31,15 +31,32 @@ function view(eye: number[], f = 3, width = 200, height = 200) {
 }
 
 /** Whether the fine level's brick holding base voxel (x, y, z) is marked. */
-function seen(bricks: Uint8Array[], x: number, y: number, z: number): boolean {
+function seen(bricks: { has(b: number): boolean }[], x: number, y: number, z: number): boolean {
   const g = brickGrid(levels[0]);
   const b = [x, y, z].map((c) => Math.floor((c * 16 + 7.5 + 0.5) / 32));
-  return bricks[0][b[0] + g[0] * (b[1] + g[1] * b[2])] === 1;
+  return bricks[0].has(b[0] + g[0] * (b[1] + g[1] * b[2]));
 }
 /** A region's index (8³ base voxels; 4 a side). */
 const region = (x: number, y: number, z: number) => Math.floor(x / 8) + 4 * (Math.floor(y / 8) + 4 * Math.floor(z / 8));
 
 describe("what the camera sees", () => {
+  it("marks bricks of a level too large to hold a byte a brick (MICrONS EM's 8 nm: 1.5e10 bricks)", async () => {
+    const huge = [{ ...levels[0], size: [212992, 180224, 13088] as V3 }];
+    const s = (await castSight(input(), huge, view([16, 16, -60])))!;
+    const g = brickGrid(huge[0]);
+    const b = [16, 16, 5].map((c) => Math.floor((c * 16 + 7.5 + 0.5) / 32));
+    expect(s.bricks[0].has(b[0] + g[0] * (b[1] + g[1] * b[2]))).toBe(true);
+    expect(s.bricks[0].has(b[0] + g[0] * (b[1] + g[1] * (b[2] + 8)))).toBe(false);
+  });
+
+  it("marks no level finer than a pixel there resolves", async () => {
+    // A pixel 0.2 voxels wide at the face resolves the level 16 times finer; one 2 voxels wide does not.
+    expect(seen((await castSight(input(), levels, view([16, 16, -60])))!.bricks, 16, 16, 5)).toBe(true);
+    const far = (await castSight(input(), levels, view([16, 16, -60], 3, 20, 20)))!;
+    expect(seen(far.bricks, 16, 16, 5)).toBe(false);
+    expect(far.regionLevel.every((l) => l === 0)).toBe(true);
+  });
+
   it("marks the face the rays meet and nothing behind it", async () => {
     const s = (await castSight(input(), levels, view([16, 16, -60])))!;
     expect(seen(s.bricks, 16, 16, 5)).toBe(true);

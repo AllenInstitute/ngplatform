@@ -18,6 +18,13 @@ export const APRON = 1;
 export const SLOT = BRICK_SIDE + 2 * APRON;
 /** Finer levels an image may draw (besides its base). */
 export const MAX_LEVELS = 7;
+/**
+ * The most a finer level may be finer than the base along an axis: a region (REGION³ base voxels) then holds at most
+ * REGION × 128 / BRICK_SIDE = 32 bricks along it (32,768 in all, each counted in 8 bits along an axis in the table).
+ * Finer levels than that (MICrONS EM: 8 nm on a 4.4 µm base, 512 times finer) are left out: a region of them would
+ * be half a million bricks.
+ */
+export const MAX_SCALE = 128;
 
 type V3 = [number, number, number];
 
@@ -60,7 +67,8 @@ function mul(a: number[], b: ArrayLike<number>): number[] {
 
 /**
  * The levels finer than the base (`base`: its voxel to RAS, row-major), as base to level maps, coarsest first; at
- * most MAX_LEVELS. A level not lined up with the base's axes (a rotation or shear between them) is left out.
+ * most MAX_LEVELS (the finest of them). A level not lined up with the base's axes (a rotation or shear between them),
+ * or more than MAX_SCALE times finer along an axis, is left out.
  */
 export function finerLevels(base: { voxelToRas: ArrayLike<number>; voxelMm: number }, levels: { index: number; path: string; size: V3; voxelMm: number; voxelToRas: ArrayLike<number> }[]): MsLevel[] {
   const out: MsLevel[] = [];
@@ -71,7 +79,7 @@ export function finerLevels(base: { voxelToRas: ArrayLike<number>; voxelMm: numb
     const m = mul(inv, base.voxelToRas);
     const scale = [m[0], m[5], m[10]] as V3;
     const off = Math.abs(m[1]) + Math.abs(m[2]) + Math.abs(m[4]) + Math.abs(m[6]) + Math.abs(m[8]) + Math.abs(m[9]);
-    if (off > 1e-6 * Math.max(...scale.map(Math.abs)) || scale.some((s) => !(s > 1))) continue;
+    if (off > 1e-6 * Math.max(...scale.map(Math.abs)) || scale.some((s) => !(s > 1) || s > MAX_SCALE * 1.01)) continue;
     out.push({ index: l.index, path: l.path, size: l.size, scale, offset: [m[3], m[7], m[11]], voxelMm: l.voxelMm });
   }
   return out.sort((a, b) => b.voxelMm - a.voxelMm).slice(-MAX_LEVELS);

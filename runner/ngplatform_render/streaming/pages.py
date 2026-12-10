@@ -61,6 +61,11 @@ MAX_ATLAS_SIDE = 16384 // BRICK  # bricks along one side of the largest 3-D CUDA
 
 Page = tuple[int, int, int, int]  # (level, px, py, pz)
 
+#: Decoded chunks a PageSource keeps (bytes; env NGP_STREAM_MEMO_GB, default 8): a find's rounds each ask for a few
+#: pages of many chunks, so a chunk let go of is decoded again by a later round (the placenta's wide view at half size:
+#: 16 s of reading with 2 GB, 6.5 s with 8).
+MEMO_BYTES = int(float(__import__("os").environ.get("NGP_STREAM_MEMO_GB", 8)) * (1 << 30))
+
 
 # ---------------------------------------------------------------- bricks from the store
 
@@ -71,10 +76,13 @@ class PageSource:
     spatial: the array axes of x, y, z (by the dimension names x, y, z when given; else the last three axes
     taken as z, y, x, as OME orders them). fixed: the index read on every other axis (0 when not given).
     transform: the values as the renderer holds them, uint16 (a block of the level's values to the coarse level's
-    scale: volumes.onto_scale with Loaded.scale()); none: as stored (uint16 stores only)."""
+    scale: volumes.onto_scale with Loaded.scale()); none: as stored (uint16 stores only).
+    cylinder: volume.cylinder (volumes.hide_outside_cylinder): what lies outside it cleared in every brick, as in the
+    coarse level, so a page wholly outside is empty."""
 
     def __init__(self, chunks: ChunkReader, spatial: tuple[int, int, int] | None = None, fixed: dict[int, int] | None = None,
-                 memo_bytes: int = 2 << 30, transform: Callable[[np.ndarray], np.ndarray] | None = None):
+                 memo_bytes: int | None = None, transform: Callable[[np.ndarray], np.ndarray] | None = None,
+                 cylinder: float | tuple[float, float, float, float] | None = None):
         lv = chunks.level
         nd = len(lv.shape)
         if spatial is None:
@@ -82,6 +90,10 @@ class PageSource:
         self.reader = chunks
         self.level = lv
         self.spatial = tuple(int(a) for a in spatial)
+        # x, y, z (0, 1, 2) slowest first as a decoded chunk lies in memory (array order, C): build() makes its regions in
+        # this order, so its copies from the chunks run along memory (across it, x, y, z regions of a store whose x is the
+        # last axis took 70 ms a chunk, and z, y, x ones of a store whose x is the first did as badly).
+        self._mem = tuple(int(v) for v in np.argsort(self.spatial))
         self.fixed = {a: int((fixed or {}).get(a, 0)) for a in range(nd) if a not in self.spatial}
         self.shape = tuple(int(lv.shape[a]) for a in self.spatial)  # x, y, z
         self.chunk = tuple(int(lv.chunk[a]) for a in self.spatial)
@@ -89,14 +101,18 @@ class PageSource:
             raise ValueError(f"{lv.base}: chunks {self.chunk} are not whole pages of {PAGE}")
         self.pages = tuple(-(-n // PAGE) for n in self.shape)  # pages along x, y, z
         self.transform = transform
+        self.cylinder = cylinder
         self.dtype = np.dtype(np.uint16) if transform is not None else lv.dtype
         # The fill value as the bricks hold it (a page all of it is empty).
         self.fill = float(transform(np.array([lv.fill], lv.dtype))[0]) if transform is not None else lv.fill
         self._memo: OrderedDict[tuple[int, int, int], np.ndarray | None] = OrderedDict()
         self._memo_bytes = 0
-        self.memo_max = int(memo_bytes)
+        self.memo_max = int(MEMO_BYTES if memo_bytes is None else memo_bytes)
         self._lock = threading.Lock()
         self.chunks_read = 0
+        self.read_seconds = 0.0  # build(): reading the chunks its pages lie in (incl. decoding)
+        self.cut_seconds = 0.0  # build(): cutting the bricks from them
+        self.outside_pages = 0  # build(): pages wholly outside the cylinder (not read)
 
     def _array_coord(self, c: tuple[int, int, int]) -> tuple[int, ...]:
         out = [0] * len(self.level.shape)
@@ -141,68 +157,194 @@ class PageSource:
                     self._memo_bytes -= old.nbytes if old is not None else 0
         return out
 
-    def build(self, pages: Iterable[tuple[int, int, int]], minmax: dict | None = None) -> dict[tuple[int, int, int], np.ndarray]:
+    def _rspan(self, a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """For pages (k, 3: px, py, pz): the least and greatest distance from the cylinder's axis, as a fraction of its
+        radius (hide_outside_cylinder's r), over their brick's voxels (apron included; past the volume's edge clamped,
+        as the apron there repeats the edge voxel)."""
+        WX, WY = self.shape[0], self.shape[1]
+        c = self.cylinder
+        cx, cy, rx, ry = (0.5, 0.5, float(c) / 2, float(c) / 2) if np.isscalar(c) else c
+        near, far = [], []
+        for k, (W, cc, rr) in enumerate(((WX, cx, rx), (WY, cy, ry))):
+            v0 = np.clip(a[:, k] * PAGE - APRON, 0, W - 1)
+            v1 = np.clip((a[:, k] + 1) * PAGE + APRON - 1, 0, W - 1)
+            ctr = cc * W - 0.5
+            near.append(np.maximum(0.0, np.maximum(v0 - ctr, ctr - v1)) / (rr * W))
+            far.append(np.maximum(np.abs(v0 - ctr), np.abs(v1 - ctr)) / (rr * W))
+        return np.hypot(near[0], near[1]), np.hypot(far[0], far[1])
+
+    def outside(self, a: np.ndarray) -> np.ndarray:
+        """Which pages (k, 3: px, py, pz) lie wholly outside the cylinder, apron included (every voxel of their brick
+        cleared by hide_outside_cylinder): the voxel of the brick's box nearest the ellipse's centre is outside it.
+        All False without a cylinder."""
+        if self.cylinder is None or not len(a):
+            return np.zeros(len(a), bool)
+        return self._rspan(a)[0] > 1
+
+    def _inside(self, a: np.ndarray) -> np.ndarray:
+        """(n, 18, 18) bool, y then x: whether each brick voxel column of pages `a` (n, 3) lies inside the cylinder, as
+        volumes.hide_outside_cylinder decides it (in float64, cut where r > 1); a column of the apron past the
+        volume's edge as the edge voxel it repeats."""
+        WX, WY = self.shape[0], self.shape[1]
+        c = self.cylinder
+        cx, cy, rx, ry = (0.5, 0.5, float(c) / 2, float(c) / 2) if np.isscalar(c) else c
+        j = np.arange(BRICK)
+        xx = np.clip(a[:, 0:1] * PAGE - APRON + j, 0, WX - 1)  # (n, 18)
+        yy = np.clip(a[:, 1:2] * PAGE - APRON + j, 0, WY - 1)
+        dx = (xx - (cx * WX - 0.5)) / (rx * WX)
+        dy = (yy - (cy * WY - 0.5)) / (ry * WY)
+        return ~(np.hypot(dy[:, :, None], dx[:, None, :]) > 1)
+
+    def build(self, pages: Iterable[tuple[int, int, int]], minmax: dict | None = None,
+              skip_fill: bool = False) -> dict[tuple[int, int, int], np.ndarray]:
         """Bricks of pages (px, py, pz): {page: (18, 18, 18) z, y, x array}; with `minmax`, each page's least and
-        greatest value put in it too. A group's bricks are cut from its region in one strided copy (pages lie 16
-        voxels apart in it), not a page at a time."""
+        greatest value put in it too. Pages are grouped by the chunk they lie in; a group's bricks are cut from its
+        region in one strided copy (pages lie 16 voxels apart in it), not a page at a time, and the groups are cut on
+        BUILD_THREADS threads at once (numpy lets go of the GIL while it copies and reduces).
+        Pages wholly outside the cylinder (outside()) are not read: all 0. With `skip_fill` (and `minmax`), pages that
+        are all the fill value are left out of what is returned (their least and greatest value is all a pool needs
+        of them: they are empty)."""
+        t0 = time.perf_counter()
+        a_all = np.asarray(pages if isinstance(pages, np.ndarray) else list(pages), np.int64).reshape(-1, 3)
+        if not len(a_all):
+            return {}
+        skip_fill = skip_fill and minmax is not None
+        out: dict[tuple[int, int, int], np.ndarray] = {}
+        gone = self.outside(a_all)
+        if gone.any():
+            self.outside_pages += int(gone.sum())
+            keys = list(map(tuple, a_all[gone].tolist()))
+            if minmax is not None:
+                minmax.update(dict.fromkeys(keys, (0, 0)))
+            if not (skip_fill and self.fill == 0):
+                zero = np.zeros((BRICK, BRICK, BRICK), self.dtype)
+                zero.flags.writeable = False
+                out.update(dict.fromkeys(keys, zero))
+            a_all = a_all[~gone]
+            if not len(a_all):
+                return out
         P = np.asarray(self.chunk) // PAGE  # pages a chunk holds, each side
         n = np.asarray(self.shape)
-        groups: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
-        for p in pages:
-            p = tuple(int(v) for v in p)
-            groups.setdefault(tuple(int(v) for v in np.asarray(p) // P), []).append(p)
-        # The region a group needs (its pages with aprons, within the volume), and the chunks it touches.
-        need: dict[tuple, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
-        all_chunks: set[tuple[int, int, int]] = set()
         C = np.asarray(self.chunk)
-        for g, ps in groups.items():
-            a = np.asarray(ps)
+        gk = a_all // P
+        order = np.lexsort((gk[:, 2], gk[:, 1], gk[:, 0]))
+        a_all, gk = a_all[order], gk[order]
+        groups = np.split(a_all, np.flatnonzero(np.any(np.diff(gk, axis=0) != 0, axis=1)) + 1)
+        # The region a group needs (its pages with aprons, within the volume), and the chunks it touches.
+        need = []
+        all_chunks: set[tuple[int, int, int]] = set()
+        for a in groups:
             lo_req = a.min(0) * PAGE - APRON
             hi_req = (a.max(0) + 1) * PAGE + APRON
             lo, hi = np.clip(lo_req, 0, n), np.clip(hi_req, 0, n)
-            need[g] = (lo_req, hi_req, lo, hi)
+            need.append((a, lo_req, hi_req, lo, hi))
             rng = [range(int(lo[k] // C[k]), int((hi[k] - 1) // C[k]) + 1) for k in range(3)]
             all_chunks.update((x, y, z) for x in rng[0] for y in rng[1] for z in rng[2])
         got = self.chunks_xyz(all_chunks)
-        out: dict[tuple[int, int, int], np.ndarray] = {}
-        for g, ps in groups.items():
-            lo_req, hi_req, lo, hi = need[g]
-            region = np.empty(tuple(int(v) for v in hi - lo), self.level.dtype)
+        t1 = time.perf_counter()
+
+        m = self._mem
+        to_zyx = (0, 1 + m.index(2), 1 + m.index(1), 1 + m.index(0))  # a stack (n, axes m) as (n, z, y, x)
+        offs = np.cumsum([0] + [len(it[0]) for it in need])
+        N = int(offs[-1])
+        raw = np.empty((N, BRICK, BRICK, BRICK), self.level.dtype)  # every brick, z, y, x, as read
+
+        def one(i):
+            """Group i's bricks into raw: its region (the chunks' memory order m, so the copies into it run along
+            memory), every page of the region's box a view, the ones asked for taken. Only copies here: the rest
+            (transform, cut, least and greatest) is done on all the bricks at once below, as a group's few numpy calls
+            each, under the GIL, took longer than its copies (a find round's pages are few to a chunk)."""
+            a, lo_req, hi_req, lo, hi = need[i]
+            region = np.empty(tuple(int((hi - lo)[k]) for k in m), self.level.dtype)
             rng = [range(int(lo[k] // C[k]), int((hi[k] - 1) // C[k]) + 1) for k in range(3)]
             for cx in rng[0]:
                 for cy in rng[1]:
                     for cz in rng[2]:
-                        c0 = np.asarray((cx, cy, cz)) * C
-                        a0, a1 = np.maximum(lo, c0), np.minimum(hi, c0 + C)
-                        dst = tuple(slice(int(a0[k] - lo[k]), int(a1[k] - lo[k])) for k in range(3))
+                        c0 = (cx * int(C[0]), cy * int(C[1]), cz * int(C[2]))
+                        a0 = [max(int(lo[k]), c0[k]) for k in range(3)]
+                        a1 = [min(int(hi[k]), c0[k] + int(C[k])) for k in range(3)]
+                        dst = tuple(slice(a0[k] - int(lo[k]), a1[k] - int(lo[k])) for k in m)
                         ch = got[(cx, cy, cz)]
                         if ch is None:
                             region[dst] = self.level.fill
                         else:
-                            region[dst] = ch[tuple(slice(int(a0[k] - c0[k]), int(a1[k] - c0[k])) for k in range(3))]
-            pad = [(int(lo[k] - lo_req[k]), int(hi_req[k] - hi[k])) for k in range(3)]
+                            region[dst] = ch.transpose(m)[tuple(slice(a0[k] - c0[k], a1[k] - c0[k]) for k in m)]
+            pad = [(int(lo[k] - lo_req[k]), int(hi_req[k] - hi[k])) for k in m]
             if any(p for pp in pad for p in pp):
-                region = np.pad(region, pad, mode="edge")  # the edge voxel repeated, as clamped addressing reads
-            if self.transform is not None:
-                region = self.transform(region)
-            region = np.ascontiguousarray(region)
-            # Every page of the group's box as a view (page x, y, z, then voxel x, y, z), the ones asked for taken.
-            a = np.asarray(ps)
+                region = np.ascontiguousarray(np.pad(region, pad, mode="edge"))  # the edge voxel repeated, as clamped addressing reads
             base = a.min(0)
-            npg = a.max(0) - base + 1
+            npg = (a.max(0) - base + 1)[list(m)]
             st = region.strides
-            view = np.lib.stride_tricks.as_strided(region, shape=(*npg, BRICK, BRICK, BRICK),
-                                                   strides=(st[0] * PAGE, st[1] * PAGE, st[2] * PAGE, *st), writeable=False)
+            view = np.ndarray((*npg, BRICK, BRICK, BRICK), region.dtype, region, 0, (st[0] * PAGE, st[1] * PAGE, st[2] * PAGE, *st))
             rel = a - base
-            stack = np.ascontiguousarray(view[rel[:, 0], rel[:, 1], rel[:, 2]].transpose(0, 3, 2, 1))  # (n, z, y, x)
+            got_m = view[rel[:, m[0]], rel[:, m[1]], rel[:, m[2]]]  # (n, axes m)
+            raw[offs[i]:offs[i + 1]] = got_m if to_zyx == (0, 1, 2, 3) else got_m.transpose(to_zyx)
+
+        pool = _build_pool()
+        if len(need) > 1:
+            list(pool.map(one, range(len(need))))
+        else:
+            one(0)
+        a_cat = np.concatenate([it[0] for it in need])
+        # The transform, the cut (where a brick crosses the cylinder's wall) and each brick's least and greatest value:
+        # on all the bricks, in a few large slices across the threads.
+        final = raw if self.transform is None else np.empty((N, BRICK, BRICK, BRICK), self.dtype)
+        wall = np.flatnonzero(self._rspan(a_cat)[1] > 1) if self.cylinder is not None else None
+        lo_v = np.empty(N, final.dtype)
+        hi_v = np.empty(N, final.dtype)
+        cuts = np.linspace(0, N, max(1, min(BUILD_THREADS, N // 256)) + 1).astype(int)
+
+        def post(j):
+            i0, i1 = int(cuts[j]), int(cuts[j + 1])
+            if i1 <= i0:
+                return
+            if self.transform is not None:
+                final[i0:i1] = self.transform(raw[i0:i1])
+            if wall is not None:
+                w = wall[(wall >= i0) & (wall < i1)]
+                if len(w):
+                    final[w] *= self._inside(a_cat[w])[:, None, :, :].astype(final.dtype)  # z: every one alike
             if minmax is not None:
-                flat = stack.reshape(len(ps), -1)
-                lo, hi = flat.min(1), flat.max(1)
-            for i, p in enumerate(ps):
-                out[p] = stack[i]
-                if minmax is not None:
-                    minmax[p] = (int(lo[i]), int(hi[i]))
+                flat = final[i0:i1].reshape(i1 - i0, -1)
+                lo_v[i0:i1] = flat.min(1)
+                hi_v[i0:i1] = flat.max(1)
+
+        if len(cuts) > 2:
+            list(pool.map(post, range(len(cuts) - 1)))
+        else:
+            post(0)
+        keys = list(map(tuple, a_cat.tolist()))
+        if minmax is None:
+            out.update(zip(keys, final))
+        else:
+            minmax.update(zip(keys, zip(lo_v.tolist(), hi_v.tolist())))
+            if skip_fill:
+                keep = np.flatnonzero(~((lo_v == hi_v) & (lo_v == self.fill)))
+                out.update((keys[i], final[i]) for i in keep.tolist())
+            else:
+                out.update(zip(keys, final))
+        self.read_seconds += t1 - t0
+        self.cut_seconds += time.perf_counter() - t1
         return out
+
+
+#: Pages prefetch() builds at a time (a request arriving meanwhile waits for at most this many).
+PREFETCH_BATCH = 8192
+
+#: Threads cutting a build's groups of pages (env NGP_STREAM_BUILD_THREADS).
+BUILD_THREADS = int(__import__("os").environ.get("NGP_STREAM_BUILD_THREADS", 16))
+_build_executor = None
+_build_lock = threading.Lock()
+
+
+def _build_pool():
+    global _build_executor
+    with _build_lock:
+        if _build_executor is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            _build_executor = ThreadPoolExecutor(max_workers=BUILD_THREADS, thread_name_prefix="ngp-build")
+        return _build_executor
 
 
 # ---------------------------------------------------------------- the host cache
@@ -239,6 +381,9 @@ class HostPages:
                 self.minmax[key] = minmax if minmax is not None else (int(brick.min()), int(brick.max()))
             if key in self._d or not keep:
                 return
+            # A copy: a brick built with others is a view of their one array (PageSource.build), which a view kept
+            # here would keep whole, uncounted (RAM grew far past max_bytes).
+            brick = brick.copy() if brick.base is not None else brick
             self._d[key] = brick
             self.bytes += brick.nbytes
             while self.bytes > self.max_bytes and len(self._d) > 1:
@@ -383,6 +528,8 @@ class PageTables:
     def __init__(self, page_dims: list[tuple[int, int, int]], top: int = TOP, subtables: int = 1024, device: int = 0):
         cp = _cupy()
         self.top_side = int(top)
+        if self.top_side < 1 or self.top_side & (self.top_side - 1):
+            raise ValueError(f"top {top}: a power of 2 (the kernels find a page's cell by shifts)")
         self.page_dims = [tuple(int(v) for v in d) for d in page_dims]
         self.cell_dims = [tuple(-(-v // self.top_side) for v in d) for d in self.page_dims]
         sizes = [math.prod(d) for d in self.cell_dims]
@@ -418,6 +565,22 @@ class PageTables:
         cell, local = self._where(key)
         s = self.h_top[cell]
         return NOT_LOADED if s < 0 else int(self.h_sub[s, local])
+
+    def get_many(self, keys) -> np.ndarray:
+        """get() of each of (k, 4) keys (level, px, py, pz) at once: int64 entries."""
+        k = np.asarray(keys, np.int64).reshape(-1, 4)
+        out = np.full(len(k), NOT_LOADED, np.int64)
+        if not len(k):
+            return out
+        T = self.top_side
+        lv, px, py, pz = k.T
+        cd = np.asarray(self.cell_dims, np.int64).reshape(-1, 3)[lv]
+        cell = self.offsets[lv] + ((pz // T) * cd[:, 1] + (py // T)) * cd[:, 0] + (px // T)
+        local = ((pz % T) * T + (py % T)) * T + (px % T)
+        sub = self.h_top[cell]
+        has = sub >= 0
+        out[has] = self.h_sub[sub[has], local[has]]
+        return out
 
     def set(self, key: Page, value: int) -> None:
         cell, local = self._where(key)
@@ -481,8 +644,10 @@ class PoolStats:
     built: int = 0  # bricks built from the store
     from_host: int = 0  # bricks found in RAM
     overflow: int = 0  # pages of a request that did not fit the pool
+    prefetched: int = 0  # pages built ahead into RAM (prefetch())
     upload_seconds: float = 0.0
     build_seconds: float = 0.0
+    prefetch_seconds: float = 0.0
     extra: dict = field(default_factory=dict)
 
 
@@ -507,6 +672,9 @@ class PagePool:
         self.host = HostPages(host_bytes)
         self.slot_page: list[Page | None] = [None] * self.atlas.slots
         self.page_slot: dict[Page, int] = {}
+        # Each slot's page (level, px, py, pz; -1 for a free slot), kept as slots are filled and let go: slot_keys()
+        # copies it (built from page_slot each time it took seconds a call with a million pages resident).
+        self._keys = np.full((self.atlas.slots, 4), -1, np.int32)
         self.lru: OrderedDict[Page, None] = OrderedDict()  # resident pages, least recently used first
         self.free = list(range(self.atlas.slots - 1, -1, -1))
         self.empty: set[Page] = set()
@@ -521,6 +689,7 @@ class PagePool:
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._queue: list[list[Page]] = []
+        self._ahead: list[list[Page]] = []  # prefetch(): pages to build into RAM when no request waits
         self._busy = False  # a request is being worked on (reading, building or uploading)
         self._uploading = False  # the GPU's pages or tables are being changed
         self._frozen = False
@@ -540,10 +709,22 @@ class PagePool:
             self._queue.append(ps)
             self._cond.notify_all()
 
+    def prefetch(self, pages) -> None:
+        """Build these pages ((k, 4)) into RAM (the host cache) ahead of a request for them, while the pool has
+        nothing else to do (a still's next tile's pages, while this one samples: frozen, the pool takes no requests).
+        Nothing goes on the GPU; requests come first (a request waits at most for the PREFETCH_BATCH being built);
+        wait() does not wait for these."""
+        ps = [tuple(int(v) for v in p) for p in np.asarray(pages, np.int64).reshape(-1, 4)]
+        if not ps:
+            return
+        with self._cond:
+            self._ahead.append(ps)
+            self._cond.notify_all()
+
     def state(self, pages) -> np.ndarray:
         """Each page's table entry: its slot, NOT_LOADED or EMPTY (as the host's tables have it)."""
         with self._lock:
-            return np.asarray([self.tables.get(tuple(int(v) for v in p)) for p in np.asarray(pages, np.int64).reshape(-1, 4)], np.int64)
+            return self.tables.get_many(pages)
 
     def resident(self, pages) -> np.ndarray:
         """Whether each page is on the GPU (or known empty: nothing to load)."""
@@ -594,11 +775,7 @@ class PagePool:
     def slot_keys(self) -> np.ndarray:
         """(slots, 4) int32: each slot's page (level, px, py, pz), or -1 in every column for a free slot."""
         with self._lock:
-            out = np.full((self.atlas.slots, 4), -1, np.int32)
-            if self.page_slot:
-                keys = np.asarray(list(self.page_slot.keys()), np.int32)
-                out[np.fromiter(self.page_slot.values(), np.int64, len(self.page_slot))] = keys
-            return out
+            return self._keys.copy()
 
     def set_empty_below(self, threshold: float | None) -> None:
         """A new emptiness threshold (a new transfer function): pages on the GPU that are empty under it are
@@ -634,6 +811,7 @@ class PagePool:
                 "gpu_bytes": self.atlas.nbytes + self.tables.nbytes, "host_bytes": self.host.bytes, "host_pages": len(self.host),
                 "requested": s.requested, "uploaded": s.uploaded, "evicted": s.evicted, "built": s.built, "from_host": s.from_host,
                 "overflow": s.overflow, "upload_s": round(s.upload_seconds, 3), "build_s": round(s.build_seconds, 3),
+                "prefetched": s.prefetched, "prefetch_s": round(s.prefetch_seconds, 3),
                 "frozen": self._frozen, "queued": sum(len(q) for q in self._queue)}
 
     def close(self) -> None:
@@ -656,6 +834,7 @@ class PagePool:
     def _evict(self, key: Page) -> None:
         s = self.page_slot.pop(key)
         self.slot_page[s] = None
+        self._keys[s] = -1
         self.lru.pop(key, None)
         self.free.append(s)
         self.tables.set(key, NOT_LOADED)
@@ -666,13 +845,23 @@ class PagePool:
         with cp.cuda.Device(self.device):
             while True:
                 with self._cond:
-                    while not self._closed and not self._queue:
+                    while not self._closed and not self._queue and not self._ahead:
                         self._cond.wait(1.0)
                     if self._closed:
                         return
-                    req = list(dict.fromkeys(p for q in self._queue for p in q))
-                    self._queue.clear()
-                    self._busy = True
+                    if not self._queue:
+                        ahead = self._take_ahead()
+                    else:
+                        ahead = None
+                        req = list(dict.fromkeys(p for q in self._queue for p in q))
+                        self._queue.clear()
+                        self._busy = True
+                if ahead is not None:
+                    try:
+                        self._build_ahead(ahead)
+                    except BaseException as e:  # noqa: BLE001 - raised again by wait()
+                        self.error = e
+                    continue
                 try:
                     self._load(req)
                 except BaseException as e:  # noqa: BLE001 - raised again by wait()
@@ -681,6 +870,41 @@ class PagePool:
                     with self._cond:
                         self._busy = False
                         self._cond.notify_all()
+
+    def _take_ahead(self) -> list[Page]:
+        """Up to PREFETCH_BATCH pages from the prefetch queue (the lock held)."""
+        out: list[Page] = []
+        while self._ahead and len(out) < PREFETCH_BATCH:
+            q = self._ahead[0]
+            take = PREFETCH_BATCH - len(out)
+            out.extend(q[:take])
+            if len(q) > take:
+                self._ahead[0] = q[take:]
+            else:
+                self._ahead.pop(0)
+        return out
+
+    def _build_ahead(self, pages: list[Page]) -> None:
+        """Pages not on the GPU, not known empty and not built before: built into RAM (their least and greatest value
+        kept, their bricks when not empty)."""
+        t0 = time.perf_counter()
+        with self._lock:
+            todo = [k for k in dict.fromkeys(pages) if k not in self.page_slot and k not in self.empty and k not in self.host.minmax]
+        by_level: dict[int, list[tuple[int, int, int]]] = {}
+        for k in todo:
+            if self.sources[k[0]] is not None:
+                by_level.setdefault(k[0], []).append(k[1:])
+        for lv, ps in by_level.items():
+            mm: dict = {}
+            got = self.sources[lv].build(ps, mm, skip_fill=True)
+            for p, m in mm.items():
+                key = (lv, *p)
+                b = got.get(p)
+                self.host.put(key, b, m, keep=False)
+                if b is not None and not self._is_empty(key):
+                    self.host.put(key, b)
+            self.stats.prefetched += len(mm)
+        self.stats.prefetch_seconds += time.perf_counter() - t0
 
     def _load(self, req: list[Page]) -> None:
         # Pages already there: used now. Known empty: nothing to do.
@@ -698,6 +922,8 @@ class PagePool:
         bricks: dict[Page, np.ndarray] = {}
         missing: dict[int, list[tuple[int, int, int]]] = {}
         for k in todo:
+            if k in self.host.minmax and self._is_empty(k):
+                continue  # known empty (built before, its brick not kept): _place marks it, nothing to build
             b = self.host.get(k)
             if b is not None:
                 bricks[k] = b
@@ -709,12 +935,17 @@ class PagePool:
             if src is None:
                 raise ValueError(f"no source for level {lv}")
             mm: dict = {}
-            for p, b in src.build(ps, mm).items():
+            # Pages all the fill value (or wholly outside the cylinder) come back without a brick: only their least
+            # and greatest value, which marks them empty (_is_empty) under any threshold.
+            got = src.build(ps, mm, skip_fill=True)
+            for p, m in mm.items():
                 key = (lv, *p)
-                self.host.put(key, b, mm[p], keep=False)
-                if not self._is_empty(key):
-                    self.host.put(key, b)
-                bricks[key] = b
+                b = got.get(p)
+                self.host.put(key, b, m, keep=False)
+                if b is not None:
+                    if not self._is_empty(key):
+                        self.host.put(key, b)
+                    bricks[key] = b
                 self.stats.built += 1
         self.stats.build_seconds += time.perf_counter() - t0
         # Empty pages: marked, not uploaded.
@@ -785,6 +1016,7 @@ class PagePool:
             self.tables.flush(self.stream)
             self.atlas.put(dev, sl, n, self.stream)
             self._events[which] = self.stream.record()
+        self._keys[np.asarray(slots, np.int64)] = np.asarray(part, np.int32)
         for k, s in zip(part, slots):
             self.slot_page[s] = k
             self.page_slot[k] = s

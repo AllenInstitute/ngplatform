@@ -231,7 +231,7 @@ export interface Saved {
    * within them at full resolution where `budget` voxels allow. `surface`: how much the surfaces show (0 clear,
    * 1 opaque); `image`: the image within them is drawn; `mix`: how much the segment's colour tints it.
    */
-  objects: { on: boolean; layer: string; surface: number; image: boolean; mix: number; budget: number; lod: number; inside: "mesh" | "labels" };
+  objects: { on: boolean; layer: string; surface: number; image: boolean; mix: number; budget: number; inside: "mesh" | "labels" };
   /** Gaussian splats: views path-traced from all round (`cover` degrees about the view's direction; 180: every side), their size (the longer side) and samples, and the fit's steps (0: the views only). */
   splat: { views: number; size: number; samples: number; cover: number; steps: number };
 }
@@ -382,7 +382,7 @@ export function readSaved(raw: unknown): Saved {
     rotation: { axis: "vertical", degrees: 360, step: 2, ...(s.rotation ?? {}) },
     movie: { fps: 25, width: 1280, height: 720, samples: 128, easing: "smooth", ...(s.movie ?? {}), blend: isBlend(s.movie?.blend) ? s.movie.blend : "smooth" },
     splat: { views: 256, size: 1024, samples: 512, cover: 180, steps: 30000, ...(s.splat ?? {}) },
-    objects: { on: false, layer: "", surface: 0.3, image: true, mix: 0, budget: 3e8, lod: 1, inside: "mesh", ...(s.objects ?? {}) },
+    objects: { on: false, layer: "", surface: 0.3, image: true, mix: 0, budget: 3e8, inside: "mesh", ...(s.objects ?? {}) },
   };
 }
 
@@ -1685,7 +1685,8 @@ class AnatomicalRendering {
     const seen = this.ctx.viewer.visibleSegments(layer.name);
     if (seen === undefined || seen.all || seen.size === 0) return undefined;
     const ids = Array.from(seen.ids().slice(0, MAX_OBJECTS), (x) => x.toString()).sort();
-    return { url, ids, lod: o.lod, budget: o.budget, inside: o.inside };
+    // The meshes piece by piece, each at the level the render computer's view needs (as this browser draws them).
+    return { url, ids, lod: "auto", budget: o.budget, inside: o.inside };
   }
 
   /** How the objects are drawn in a view: shown, surfaces, the image within them, its tint, and each segment's colour as Neuroglancer colours it. */

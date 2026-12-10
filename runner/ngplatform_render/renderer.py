@@ -28,6 +28,16 @@ DENOISE_UNTIL = 12
 #: A streamed still whose find ended unsettled is drawn in one pass when the pool has this share of the pages the find
 #: asked for free (room for the pages its rare paths still read), else in tiles.
 TAIL_ROOM = 0.1
+#: The most rounds a tile's find takes (the whole frame's: still's `rounds`). A tile's rounds rarely settle (each finds
+#: a few per cent new pages, read by rare paths deep in the tissue), so a tile took all 24. With 8, the placenta's wide
+#: cut (1440 x 1920, 9 tiles) took 114 s, not 244 s, and differed from 24 rounds only in loose debris outside the
+#: organ (mean 0.35 of 255 over the tissue; the organ's face unchanged). Env NGP_STREAM_TILE_ROUNDS for trying others.
+import os as _os
+
+TILE_ROUNDS = int(_os.environ.get("NGP_STREAM_TILE_ROUNDS", 8))
+#: Tiles: before a tile samples, the next tile's first find round, its pages built into RAM while this one samples
+#: (PagePool.prefetch). Env NGP_STREAM_PREFETCH=0: not.
+PREFETCH_TILES = _os.environ.get("NGP_STREAM_PREFETCH", "1") != "0"
 
 
 def _cupy():
@@ -548,6 +558,12 @@ class Renderer:
                 _kernels().get_function("firsthit_obj")((-(-W // 16), -(-H // 8)), (16, 8), self._geo_args() + (self._depth_gpu, np.int32(W), np.int32(H)))
             else:
                 self._mod().get_function("firsthit")((-(-W // 16), -(-H // 8)), (16, 8), self._args() + (self._depth_gpu, np.int32(W), np.int32(H)))
+                if self.streamed is not None:
+                    # firsthit reads pages through streamat with no camera footprint (Foot as STREAM_INIT leaves it), so it
+                    # asks for the finest level all along every pixel's ray: pages the view's samples do not read (the
+                    # placenta's wide view at half size: 935 k asked by the first find round, 110 k without them; loading
+                    # them took 20 s and filled the pool). Its depth needs none of them: not asked for.
+                    self._sg["req"].fill(0)
             self.reset()
 
     def _update_lut(self, state: RenderState) -> None:
@@ -1078,14 +1094,17 @@ class Renderer:
                 self._params[O:O + 3] = self.cp.asarray(np.asarray(self._sub, np.float32))
 
     def stream_find(self, passes: int = 2, rounds: int = 24, settle: float = 0.002, freeze: bool = True,
-                    progress=None, stop_on_overflow: bool = False, subsample_from: int = 1_000_000) -> dict[str, Any]:
+                    progress=None, stop_on_overflow: bool = False, subsample_from: int = 1_000_000,
+                    give_up_over: int | None = None) -> dict[str, Any]:
         """Before a still or a movie frame (plans/streamed-volumes.md, "find, then render"): passes that ask for the pages
         the view (or the tile set_rect gives) reads, the pool loading them, until a round asks for few pages not asked
         for before (`settle` of those asked for so far); then, with `freeze`, the pool frozen so the samples that follow
         see one set of pages (the caller unfreezes it). The pages asked for are kept from eviction while it runs, so
         `missing` (pages asked for, not empty, not on the GPU at the end) says whether the view fits the pool; with
         `stop_on_overflow` it stops at the first round that does not fit. Views of `subsample_from` pixels or more take
-        their first rounds over a quarter of the pixels each. The mean starts again after. Returns what it did."""
+        their first rounds over a quarter of the pixels each. The mean starts again after. With `give_up_over`, a round
+        that asks for more new pages than that ends the find before they are loaded (`gave_up`: the view cannot fit; a
+        still draws it in tiles, each tile's pages loaded then, most while the tile before samples). Returns what it did."""
         st = self.streamed
         if st is None:
             raise RuntimeError("no streamed volume")
@@ -1120,6 +1139,9 @@ class Renderer:
                 out["rounds"] = r + 1
                 if progress:
                     progress(r, len(new), len(asked))
+                if give_up_over is not None and len(new) > give_up_over:
+                    out["gave_up"] = True
+                    break
                 if new:
                     t1 = time.time()
                     pool.keep(asked)
@@ -1145,20 +1167,21 @@ class Renderer:
             self._sg["req"].fill(0)
             self.reset()
         info = pool.info()
-        stt = pool.state(sorted(asked)) if asked else np.zeros(0, np.int64)  # -1: not loaded (streaming.pages.NOT_LOADED)
-        out.update({"asked": len(asked), "missing": int((stt == -1).sum()), "resident": info["resident"],
+        stt = pool.state(np.array(list(asked), np.int64)) if asked else np.zeros(0, np.int64)  # -1: not loaded (streaming.pages.NOT_LOADED)
+        out.update({"asked": len(asked), "missing": int((stt == -1).sum()), "held": int((stt >= 0).sum()), "resident": info["resident"],
                     "empty_pages": info["empty_pages"], "overflow": info["overflow"] - over0,
                     "passes_s": round(tp["passes"], 2), "loading_s": round(tp["loading"], 2), "seconds": round(time.time() - t0, 2)})
         return out
 
     def still(self, n: int, frame: int | None = None, cancelled=None, progress=None, max_tiles: int = 256,
-              rounds: int = 24) -> dict[str, Any]:
+              rounds: int = 24, tile_rounds: int | None = None) -> dict[str, Any]:
         """A still of n samples a pixel. Streamed: its pages found first (stream_find), the pool frozen while the samples
         are taken; a view that needs more pages than the pool holds is drawn in tiles (rectangles of the frame), each
         found, frozen and sampled in turn (a tile that still does not fit is split in four), into the one image.
         Every pixel takes the same random numbers however the frame is split (passes numbered from `frame`).
         `rounds`: the most rounds the whole frame's find takes (a movie's later frames take few: the pool holds most of
-        what they read, and the pixels whose samples miss a page are taken again once it is there).
+        what they read, and the pixels whose samples miss a page are taken again once it is there). `tile_rounds`: the
+        most a tile's find takes (TILE_ROUNDS).
         Returns {"tiles", "find": the finds' sums, "misses", and with tiles "tile_misses": [(rect, misses)]}; the pool
         is left unfrozen. When it is cancelled (or fails) part way, what it has is kept as the image (image()): the
         finished tiles, the tile being sampled scaled to n samples, the tiles not reached empty (or, in one pass, the
@@ -1246,7 +1269,7 @@ class Renderer:
             part.pop("redo", None)
             return self.misses()
 
-        def sample(rect, asked: int = 0, label: str = "") -> int:
+        def sample(rect, asked: int = 0, label: str = "", room: int | None = None) -> int:
             """The samples; when they read a few pages the find did not (paths it did not take: rare bounces), those
             pages loaded and the pixels whose samples missed them taken again (up to 3 times: the paths that then read
             the new pages go on differently and may read others)."""
@@ -1254,7 +1277,7 @@ class Renderer:
             for _ in range(3):
                 # Taken again when the pages missed are few: of the pages asked for, or of the pool's free slots (the
                 # pixels taken again cost in proportion to their number, not the frame's).
-                if self.streamed is None or not 0 < m <= max(64, 0.02 * asked, self._pool_room() // 2):
+                if self.streamed is None or not 0 < m <= max(64, 0.02 * asked, (self._pool_room() if room is None else room) // 2):
                     break
                 keys = self.take_requests()
                 pool = self.streamed.pool
@@ -1280,24 +1303,52 @@ class Renderer:
             return {"tiles": 1, "misses": 0, "redone_pixels": 0}
         W, H = s.width, s.height
         pool = self.streamed.pool
-        total: dict[str, Any] = {"rounds": 0, "asked": 0, "missing": 0, "overflow": 0, "passes_s": 0.0, "loading_s": 0.0, "seconds": 0.0}
+        total: dict[str, Any] = {"rounds": 0, "asked": 0, "missing": 0, "overflow": 0, "passes_s": 0.0, "loading_s": 0.0, "seconds": 0.0,
+                                 "ahead": 0, "ahead_s": 0.0}
+
+        def find_passes(rect) -> int:
+            # A tile's rounds take as many samples as the whole frame's (2 a pixel), up to 16 passes: a small tile's
+            # 2 passes see too few paths to find the pages its samples will read.
+            area = W * H if rect is None else (rect[2] - rect[0]) * (rect[3] - rect[1])
+            return int(min(16, max(2, round(2 * W * H / max(1, area)))))
 
         def find(rect, label):
             self.set_rect(rect)
             whole = rect is None
-            # A tile's rounds take as many samples as the whole frame's (2 a pixel), up to 16 passes: a small tile's
-            # 2 passes see too few paths to find the pages its samples will read.
-            area = W * H if rect is None else (rect[2] - rect[0]) * (rect[3] - rect[1])
-            passes = int(min(16, max(2, round(2 * W * H / max(1, area)))))
+            passes = find_passes(rect)
             def told(r, new, asked):
                 if cancelled is not None and cancelled():  # a cancel is honoured between the find's rounds too
                     raise RuntimeError("cancelled")
                 say(f"{label}finding pages: round {r + 1}, {asked:,} asked ({new:,} new)")
 
-            fd = self.stream_find(passes=passes, stop_on_overflow=True, progress=told, **({"rounds": rounds} if whole else {}))
+            # The whole frame: given up on (not loaded) once a round asks for more new pages than the pool holds; it
+            # cannot fit, and loading them would only build every page of the frame while the GPU waits (the tiles then
+            # find them again, most built ahead while the tile before samples: ahead()).
+            fd = self.stream_find(passes=passes, stop_on_overflow=True, progress=told,
+                                  rounds=rounds if whole else (TILE_ROUNDS if tile_rounds is None else int(tile_rounds)),
+                                  give_up_over=pool.atlas.slots if whole and PREFETCH_TILES else None)
             for k in total:
                 total[k] += fd.get(k, 0)
             return fd
+
+        def ahead(rect, nxt) -> None:
+            """The next tile's first find round (as stream_find takes it), now, the pool frozen with this tile's pages:
+            the pages it asks for built into RAM (pool.prefetch) while this tile samples, so the next find takes them
+            from there instead of reading the store while the GPU waits."""
+            t1 = time.time()
+            self.set_rect(nxt)
+            area = (nxt[2] - nxt[0]) * (nxt[3] - nxt[1])
+            try:
+                self._set_sub(2 if area >= 1_000_000 else 1)  # stream_find's first round over large views: a quarter
+                self.reset()
+                self.step(find_passes(nxt))
+                keys = self.take_requests()
+            finally:
+                self._set_sub(1)
+                self.set_rect(rect)
+            pool.prefetch(keys)
+            total["ahead"] += len(keys)
+            total["ahead_s"] += time.time() - t1
 
         try:
             fd = find(None, "")
@@ -1307,17 +1358,26 @@ class Renderer:
             # least TAIL_ROOM of the pages it asked for, the share the rare paths' pages came to on the heart's close
             # cut, 67 k of 679 k. In a movie a frame asks only for pages not on the GPU yet, a few thousand, so a find
             # may end unsettled while the pool is far from full: that frame is drawn in one pass.)
-            def fits(fd):
+            def fits(fd, room=None):
                 if fd["missing"] or fd["overflow"]:
                     return False
-                return fd.get("settled", True) or self._pool_room() >= TAIL_ROOM * fd["asked"]
+                return fd.get("settled", True) or (self._pool_room() if room is None else room) >= TAIL_ROOM * fd["asked"]
+
+            def tile_room(fd) -> int:
+                # A tile's room: the slots not holding its own pages. The earlier tiles' pages fill the pool but may be
+                # let go (they are not kept); counted as taken (free slots only), every tile after the pool first
+                # filled looked as if it did not fit, and was split again and again (a wide view: 12 tiles became 102).
+                return pool.atlas.slots - fd["held"]
 
             if fits(fd):
                 misses = sample(None, fd["asked"])
                 return {"tiles": 1, "find": {**total, "resident": pool.info()["resident"]}, "misses": misses, "redone_pixels": self.redone_pixels}
             # Tiles: about as many as the pages wanted need pools, then split again where one does not fit.
             pool.unfreeze()
-            need = max(1, fd["asked"]) * max(1.0, fd["asked"] / max(1, fd["asked"] - fd["missing"])) * (1.0 if fd["settled"] else 1.25)
+            if fd.get("gave_up"):
+                need = max(1, fd["asked"]) * 1.25  # one round's pages, none loaded: as a find that ran on would count
+            else:
+                need = max(1, fd["asked"]) * max(1.0, fd["asked"] / max(1, fd["asked"] - fd["missing"])) * (1.0 if fd["settled"] else 1.25)
             k = max(2, math.ceil(math.sqrt(need / (0.7 * pool.atlas.slots))))
             nx = max(1, round(k * math.sqrt(W / H))) if W >= H else k
             ny = max(1, math.ceil(k * k / nx))
@@ -1330,13 +1390,15 @@ class Renderer:
             while todo:
                 x0, y0, x1, y1 = todo.pop(0)
                 fd = find((x0, y0, x1, y1), f"tile {done + 1} of {done + len(todo) + 1}: ")
-                if not fits(fd) and x1 - x0 >= 32 and y1 - y0 >= 32 and done + len(todo) + 4 <= max_tiles:
+                if not fits(fd, tile_room(fd)) and x1 - x0 >= 32 and y1 - y0 >= 32 and done + len(todo) + 4 <= max_tiles:
                     pool.unfreeze()
                     xm, ym = (x0 + x1) // 2, (y0 + y1) // 2
                     todo[:0] = [(x0, y0, xm, ym), (xm, y0, x1, ym), (x0, ym, xm, y1), (xm, ym, x1, y1)]
                     continue
+                if todo and PREFETCH_TILES:
+                    ahead((x0, y0, x1, y1), todo[0])
                 part.update(rect=(x0, y0, x1, y1), tiles=done + len(todo) + 1)
-                m = sample((x0, y0, x1, y1), fd["asked"], f"tile {done + 1} of {done + len(todo) + 1}: ")
+                m = sample((x0, y0, x1, y1), fd["asked"], f"tile {done + 1} of {done + len(todo) + 1}: ", tile_room(fd))
                 misses += m
                 per.append(((int(x0), int(y0), int(x1), int(y1)), m))
                 result[y0:y1, x0:x1] = self._accum[y0:y1, x0:x1]

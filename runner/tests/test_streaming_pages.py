@@ -266,3 +266,30 @@ def test_bricks_onto_the_coarse_levels_scale(store):
     for p in [(0, 0, 0), (4, 3, 5), (2, 1, 3), (1, 2, 0)]:
         assert np.array_equal(got[p], expected_brick(want, p)), p
     assert any(b.max() == 65535 for b in got.values()) and any(b.min() == 0 for b in got.values())
+
+
+def test_bricks_cut_by_the_cylinder(store):
+    """volume.cylinder in the pages: each brick as the whole volume cut by volumes.hide_outside_cylinder gives it,
+    so a page wholly outside is empty."""
+    from ngplatform_render import volumes
+
+    root, data = store
+    for cyl in (0.8, (0.3, 0.6, 0.35, 0.5)):
+        src = pages.PageSource(reader.ChunkReader(str(root), "0", workers=4), cylinder=cyl)
+        cut = np.ascontiguousarray(data.transpose(2, 1, 0))  # z, y, x
+        volumes.hide_outside_cylinder(cut, cyl)
+        xyz = cut.transpose(2, 1, 0)
+        mm: dict = {}
+        got = src.build(all_pages(src), minmax=mm)
+        for p, b in got.items():
+            # The apron past the volume's edge repeats the edge voxel's value (cut or not), as the cut volume does.
+            assert np.array_equal(b, expected_brick(xyz, p)), (cyl, p)
+        assert any(mm[p] == (0, 0) for p in got)  # some pages lie wholly outside
+        assert src.outside_pages > 0  # and were found so without being read (their bricks checked above)
+        # skip_fill: the pages all the fill value left out, the others as before; every page's least and greatest kept.
+        mm2: dict = {}
+        some = src.build(all_pages(src), minmax=mm2, skip_fill=True)
+        assert mm2 == mm
+        assert set(some) == {p for p in got if mm[p] != (src.fill, src.fill)}
+        for p, b in some.items():
+            assert np.array_equal(b, got[p])

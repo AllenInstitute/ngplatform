@@ -10,9 +10,14 @@
  * The rays march voxel by voxel (Amanatides & Woo), each step's optical depth its extinction (`density × opacity`
  * of the voxel's value, as the shaders' `sigma`) times its world length; a ray stops once it is past the depth at
  * which the base takes over.
+ *
+ * A voxel is marked no finer than a pixel there resolves: the coarsest level whose voxel is no larger than the pixel
+ * (as the planner, adaptive.ts `chooseLevels`, refines no further than that). Without this, a view of a whole large
+ * image (MICrONS EM, 8 nm to 4.4 µm) marked its finest level's bricks over every surface it met: tens of millions,
+ * none of them drawn.
  */
 import { type MsLevel, regionGrid } from "./adaptive.js";
-import { levelOfDepth, type MapInput, Needs, SHELL } from "./surface_map.js";
+import { type BrickMarks, levelOfDepth, type MapInput, Needs, SHELL } from "./surface_map.js";
 
 type V3 = [number, number, number];
 
@@ -30,8 +35,8 @@ export interface CastView {
 export interface Sight {
   /** Each region's level: the finest any voxel the rays met within a voxel of it wants (0: the base). */
   regionLevel: Uint8Array;
-  /** Per finer level (coarsest first): 1 for each brick (x fastest over `brickGrid`) within a voxel of what was seen. */
-  bricks: Uint8Array[];
+  /** Per finer level (coarsest first): the bricks (x fastest over `brickGrid`) within a voxel of what was seen. */
+  bricks: BrickMarks;
   /** Rays cast, voxels stepped through, and voxels seen (marked). */
   rays: number;
   steps: number;
@@ -76,7 +81,7 @@ export async function castSight(
   const { data, size, density } = input;
   const [nx, ny] = size;
   const L = levels.length;
-  const needs = new Needs(regionGrid(size), levels);
+  const needs = new Needs(regionGrid(size), levels, size);
   const shell = options.shell ?? SHELL;
   // Past this optical depth a voxel is drawn at the base: the ray need go no further.
   const limit = L === 0 ? 0 : shell * 2 ** (L - 1);
@@ -95,6 +100,14 @@ export async function castSight(
     const p = [0, 1, 2].map((col) => c[0] * W[4 * col] + c[1] * W[4 * col + 1] + c[2] * W[4 * col + 2]);
     planes.push([...p, c[0] * W[12] + c[1] * W[13] + c[2] * W[14] + c[3]]);
   }
+  // A level's voxel in the world (the longest of its edges, as the planner's `voxelWorld`).
+  const baseVoxel = Math.max(...[0, 1, 2].map((c) => Math.hypot(W[4 * c], W[4 * c + 1], W[4 * c + 2])));
+  const voxelWorld = [baseVoxel, ...levels.map((l) => baseVoxel / Math.max(...l.scale))];
+  // The finest level a pixel of `size` (world) resolves: the coarsest whose voxel is no larger.
+  const pixelLevel = (size: number) => {
+    for (let l = 0; l <= L; ++l) if (voxelWorld[l] <= size) return l;
+    return L;
+  };
   const inv = view.invViewProjection;
   const un = (x: number, y: number, z: number): V3 => {
     const w = [0, 1, 2, 3].map((r) => inv[r] * x + inv[4 + r] * y + inv[8 + r] * z + inv[12 + r]);
@@ -115,6 +128,11 @@ export async function castSight(
       const dw = [far[0] - near[0], far[1] - near[1], far[2] - near[2]];
       const len = Math.hypot(dw[0], dw[1], dw[2]);
       if (!(len > 0)) continue;
+      // A pixel's size along the ray (world): between its size on the near plane and on the far one.
+      const px = 2 / Math.max(1, view.width);
+      const near1 = un(x + px, y, -1), far1 = un(x + px, y, 1);
+      const pNear = Math.hypot(near1[0] - near[0], near1[1] - near[1], near1[2] - near[2]);
+      const pFar = Math.hypot(far1[0] - far[0], far1[1] - far[1], far1[2] - far[2]);
       const u = dw.map((c) => c / len);
       // The ray in voxel coordinates, t in world units from the near plane.
       const o = [0, 1, 2].map((r) => V[r] * near[0] + V[4 + r] * near[1] + V[8 + r] * near[2] + V[12 + r]);
@@ -154,7 +172,7 @@ export async function castSight(
         const s = sig[data[at]];
         ++steps;
         if (s > 0) {
-          const lvl = levelOfDepth(tau, L, shell);
+          const lvl = Math.min(levelOfDepth(tau, L, shell), pixelLevel(pNear + ((pFar - pNear) * t) / len));
           if (lvl > 0 && (marked.get(at) ?? 0) < lvl) {
             marked.set(at, lvl);
             needs.mark(cell[0], cell[1], cell[2], lvl);

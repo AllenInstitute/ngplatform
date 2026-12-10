@@ -260,12 +260,23 @@ every level (the box of detail too).
   all fit, or whose find used all its rounds still asking for new pages
   (`settled` false) while the pool has fewer free slots than 0.1 of the
   pages it asked for (`TAIL_ROOM`: the rare paths' pages may not fit with
-  the rest), is drawn in tiles (`P_RECT`), each found, frozen and sampled in turn, split
-  in four again where one does not fit; a pixel's rays and
-  random numbers are the frame's in any tile. A still's answer has
+  the rest), is drawn in tiles (`P_RECT`), each found (at most
+  `TILE_ROUNDS`, 8, rounds: a tile's rounds rarely settle), frozen and
+  sampled in turn, split in four again where one does not fit (its pages
+  overflow the pool, or its find did not settle and its own pages leave
+  less than 0.1 of them free: the earlier tiles' pages count as room, as
+  they may be let go); a pixel's rays and
+  random numbers are the frame's in any tile. The whole frame's find gives
+  up, before loading, at a round that asks for more new pages than the pool
+  holds (it cannot fit). Before a tile samples, the next tile's first find
+  round is taken (`ahead`); its pages are built into RAM while this tile
+  samples (`PagePool.prefetch`: nothing goes on the GPU, requests come
+  first), so the next find takes them from there (env
+  `NGP_STREAM_PREFETCH=0`: neither). A still's answer has
   `pages`: `rounds`, `asked`, `missing` (asked for, not on the GPU),
   `overflow`, `tiles`, `misses` (pages still wanted while it rendered),
-  `passes_s`, `loading_s`, `seconds` and the pool's state. A still that is
+  `passes_s`, `loading_s`, `seconds`, `ahead` (pages asked for ahead),
+  `ahead_s` and the pool's state. A still that is
   cancelled (or fails) while it samples saves what it has as
   `<name>_partial.png`: the finished tiles, the tile it was sampling (its
   samples so far, scaled to the still's count) and nothing where tiles were
@@ -295,9 +306,26 @@ every level (the box of detail too).
   the 8 µm heart). Stored chunks are kept on disk
   (`~/.cache/ngplatform/chunks`, 20 GB; `NGP_STREAM_DISK_CACHE`,
   `NGP_STREAM_DISK_CACHE_GB`), and pages in RAM up to `host_bytes`.
-- **Limits.** Levels must be sharded zarr v3 with chunks of whole pages
-  (multiples of 16), else the box is used and `detail.streaming_error`
-  says why. `volume.cylinder` cannot be combined with streaming (400).
+  Decoded chunks are kept, 8 GB a level (`NGP_STREAM_MEMO_GB`): a find's
+  rounds each ask for a few pages of many chunks. glibc's malloc is held to
+  4 arenas (`NGP_MALLOC_ARENAS`; 0: its own, 8 a core), set when the
+  package is imported: with its own, the loading threads' arenas kept
+  freed arrays (42 GB of RAM against 33 GB for the same still).
+- **Building pages** (`PageSource.build`). Pages wholly outside the
+  cylinder are not read (their brick is all 0); pages all the fill value
+  give only their least and greatest value to the pool (no brick kept).
+  The pages are grouped by chunk; each group's region is copied in the
+  chunks' memory order (across it took 70 ms a chunk) and its bricks taken
+  from it on `NGP_STREAM_BUILD_THREADS` (16) threads; the transform, the
+  cylinder's cut (only bricks crossing its wall) and each brick's least and
+  greatest value are done on all of a build's bricks at once, as a group's
+  own numpy calls, few pages to a chunk in a find's rounds, held the GIL
+  longer than its copies took.
+- **Limits.** Levels must be sharded zarr v3, zarr v2 or N5 (a chunk an
+  object, one request each: the Human Organ Atlas's stores), with chunks
+  of whole pages (multiples of 16), else the box is used and
+  `detail.streaming_error` says why. `volume.cylinder` is cut in every
+  page as it is built (a page wholly outside it is empty).
   Moving frames use exact tracking (no fast mode), and samples cost 4–5
   times the loaded level's alone.
 
@@ -379,6 +407,14 @@ a 400; out of the image's range, the session fails saying how many it
 has). A loaded session's `volume` says which it shows and how many there
 are: `channel`, `time`, `channels`, `times`, `axes`. Images need x, y and z
 axes; 2-D images are not rendered.
+
+**The jar left out.** `POST /sessions {volume: {url, cylinder}}` clears
+what lies outside a cylinder along the volume's z (a HiP-CT organ's jar,
+whose wall is as dense as tissue), in the loaded level and the box of
+detail (or the streamed pages): `cylinder` is a fraction of the volume's half widths about its axis
+(the plugin's Hide the jar sends 0.95), or `{"centre": [x, y], "radius": r
+or [rx, ry]}` as fractions of the volume's extent along x and y, for a jar
+off the middle of a volume cropped from its scan. Anything else is a 400.
 
 **Splats.** Fitting needs a Python of its own with torch (with CUDA) and
 gsplat 1.4.0 (`pip install "./runner[splat]"`), given with `--splat-python`;

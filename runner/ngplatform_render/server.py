@@ -93,6 +93,13 @@ MAX_MOVIE_PIXELS = 3e10  # its frames' PNGs on disk, about a byte a pixel
 MAX_MOVIE_WORK = 4e12
 #: Voxels of the image within objects read first, so they show while the whole budget's are read.
 COARSE_OBJECTS = 16_000_000
+#: Multi-resolution meshes piece by piece (mesh_levels.py): the pixels a piece's typical triangle edge may cover before
+#: its finer pieces are read, the triangles drawn at most, and a BVH's bytes a triangle (geometry.Bvh: 96, and some over).
+MESH_EDGE_PX = 3.0
+MESH_TRIANGLES = 24_000_000
+BVH_BYTES_PER_TRIANGLE = 104
+#: The level of detail the image within the objects is cut out by, when the meshes are drawn piece by piece.
+MASK_LOD = 1
 #: How many finished movies, stills and splats are listed.
 KEEP_FINISHED = 20
 FINISHED = ("done", "failed", "cancelled")
@@ -180,6 +187,29 @@ def index_of(v: Any, name: str) -> int | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 0:
         raise BadRequest(f"volume.{name}: a whole number from 0")
     return int(v)
+
+
+def cylinder_of(v: Any) -> float | tuple[float, float, float, float] | None:
+    """volume.cylinder as asked for: a fraction of the volume's half widths about its axis (0 to 2), or {"centre":
+    [x, y], "radius": r or [rx, ry]} as fractions of its extent along x and y (a jar off the middle of a cropped
+    volume), kept as (centre x, centre y, radius x, radius y); else a 400."""
+    if v is None or v is False:
+        return None
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        if not 0 < v <= 2:
+            raise BadRequest("volume.cylinder: a fraction of the half width, above 0 and at most 2")
+        return float(v)
+    if isinstance(v, (list, tuple)) and len(v) == 4:  # as kept (a spec saved as JSON and read back)
+        v = {"centre": v[:2], "radius": v[2:]}
+    try:
+        c, r = v.get("centre", (0.5, 0.5)), v["radius"]
+        rx, ry = (r, r) if isinstance(r, (int, float)) else r
+        out = (float(c[0]), float(c[1]), float(rx), float(ry))
+    except (AttributeError, KeyError, TypeError, ValueError, IndexError):
+        raise BadRequest('volume.cylinder: a number, or {"centre": [x, y], "radius": r or [rx, ry]} (fractions of the volume along x, y)') from None
+    if not (0 < out[2] <= 1 and 0 < out[3] <= 1 and all(-1 <= a <= 2 for a in out[:2])):
+        raise BadRequest("volume.cylinder: radii above 0 and at most 1, the centre within -1 to 2 (fractions of the volume)")
+    return out
 
 
 def _cube(voxels: float) -> tuple[int, int, int]:
@@ -272,7 +302,17 @@ def objects_spec(o: Any) -> dict[str, Any]:
     inside = str(o.get("inside") or "mesh")
     if inside not in ("mesh", "labels"):
         raise BadRequest("objects.inside: mesh or labels")
-    return {"url": str(o["url"]), "ids": ids, "lod": int(number(o.get("lod", 1), "objects.lod")), "budget": budget, "inside": inside,
+    # The meshes' level of detail: "auto" (multi-resolution meshes piece by piece at the level each view needs,
+    # mesh_levels.py: a piece's typical triangle edge at most `edge_px` pixels, within `triangles`), or one level for all.
+    lod = o.get("lod", "auto")
+    lod = "auto" if lod == "auto" else int(number(lod, "objects.lod"))
+    edge_px = float(number(o.get("edge_px", MESH_EDGE_PX), "objects.edge_px"))
+    if not 0.5 <= edge_px <= 100:
+        raise BadRequest("objects.edge_px: 0.5 to 100 pixels")
+    triangles = int(number(o.get("triangles", MESH_TRIANGLES), "objects.triangles"))
+    if not 100_000 <= triangles <= 200_000_000:
+        raise BadRequest("objects.triangles: 100 k to 200 M")
+    return {"url": str(o["url"]), "ids": ids, "lod": lod, "edge_px": edge_px, "triangles": triangles, "budget": budget, "inside": inside,
             **({"level": str(o["level"])} if o.get("level") else {})}
 
 
@@ -284,10 +324,10 @@ def session_spec(spec: Any, check_source=None) -> dict[str, Any]:
         raise BadRequest("volume.url is needed")
     spec = {**spec, "volume": dict(spec["volume"])}
     if objects_only(spec):
-        # No image: the objects alone, a Zarr Vectors store's (the volume named by it, so sessions of other stores
-        # do not share one empty volume).
-        if (spec.get("objects") or {}).get("store") != "zarr-vectors" or not spec["objects"].get("url"):
-            raise BadRequest("a volume of objects alone needs objects from a Zarr Vectors store")
+        # No image: the objects alone, a Zarr Vectors store's or a precomputed segmentation's meshes (the volume named
+        # by them, so sessions of other stores do not share one empty volume).
+        if not (spec.get("objects") or {}).get("url"):
+            raise BadRequest("a volume of objects alone needs objects (a Zarr Vectors store, or a precomputed segmentation's meshes)")
         spec["volume"] = {"url": OBJECTS_ONLY + str(spec["objects"]["url"])}
     if check_source is not None:
         for part in ("volume", "labels", "objects"):
@@ -297,9 +337,9 @@ def session_spec(spec: Any, check_source=None) -> dict[str, Any]:
         spec["objects"] = objects_spec(spec["objects"])
     for k in ("channel", "time"):
         spec["volume"][k] = index_of(spec["volume"].get(k), k)
+    if "cylinder" in spec["volume"]:
+        spec["volume"]["cylinder"] = cylinder_of(spec["volume"]["cylinder"])
     st = None if objects_only(spec) else streaming_spec(spec["volume"].get("streaming"))
-    if st is not None and spec["volume"].get("cylinder"):
-        raise BadRequest("volume.streaming: pages are read whole, without volume.cylinder's cut; use the box of detail with a cylinder")
     spec["volume"]["streaming"] = st
     return spec
 
@@ -341,8 +381,11 @@ def session_need(spec: dict[str, Any], gpu: Gpu) -> dict[str, int]:
             # The BVH: a primitive (36 bytes), its box and two nodes', and its object, about a vertex each.
             out["objects"] = int(o.get("vertices") or 4_000_000) * 120
         else:
-            # The image within the objects (a byte a voxel, within its budget) and their meshes' BVH (a guess).
-            out["objects"] = int(o.get("budget") or 300_000_000) + (64 << 20)
+            # The image within the objects (a byte a voxel, within its budget; none alone), the BVH of the meshes it is cut
+            # out by (a guess), and the drawn pieces' BVH (piece by piece: within its triangles).
+            image = 0 if objects_only(spec) else int(o.get("budget") or 300_000_000) + (64 << 20)
+            pieces = int(o.get("triangles") or MESH_TRIANGLES) * BVH_BYTES_PER_TRIANGLE if o.get("lod", "auto") == "auto" else (64 << 20)
+            out["objects"] = image + pieces
     st = v.get("streaming")
     if st and out.get("pages") == 0 and st["gpu_bytes"] is None and gpu.textures.find(pages_key(v)) is None:
         # The pool's size not given: a share of what the budget has free beside the session's other needs (kept in
@@ -358,6 +401,11 @@ def safe_name(name: Any, fallback: str = "movie") -> str:
     """A file name of letters, digits, dots, dashes and underscores only (no folders)."""
     s = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name or "")).strip("._")
     return s[:80] or fallback
+
+
+def _wfp_of(view: dict[str, Any]) -> np.ndarray:
+    """A view's world_from_physical (identity when it gives none)."""
+    return _mat(view["world_from_physical"], "world_from_physical") if view.get("world_from_physical") else np.eye(4)
 
 
 def _mat(v, name: str) -> np.ndarray:
@@ -397,7 +445,14 @@ class Session:
         self.objects_meta: dict[str, Any] | None = None
         # The image within the objects read again within the whole budget, after a coarse first one: waiting to be taken up.
         self._objects_pending: Any = None
-        self._object_colours: np.ndarray | None = None
+        # Multi-resolution meshes piece by piece (mesh_levels.MeshLevels): the choice drawn, the one asked for last (read
+        # by a thread of its own), one read and its BVH built, waiting to be taken up; the box of all their pieces.
+        self.mesh_levels: Any = None
+        self._mesh_held: Any = None
+        self._mesh_want: Any = None
+        self._mesh_thread: threading.Thread | None = None
+        self._meshes_pending: tuple[Any, Any] | None = None
+        self._objects_box: tuple[np.ndarray, np.ndarray] | None = None
         # A store's surfaces (vectors.Surfaces), coloured afresh as a view's look asks; the last look and its colours.
         self._surfaces: Any = None
         self._coloured: tuple[str, np.ndarray, np.ndarray | None] | None = None
@@ -451,8 +506,10 @@ class Session:
 
     def _load_objects(self, spec: dict[str, Any], url: str, L, closed) -> None:
         """The objects' meshes (a precomputed segmentation's, by segment id), their BVH on the session's GPU, and the
-        image within them at the finest level within spec["budget"] (objects.py)."""
-        from . import geometry, objects, volumes
+        image within them at the finest level within spec["budget"] (objects.py); with no image (L None), the meshes
+        alone. Multi-resolution meshes asked for piece by piece (lod "auto"): their coarsest pieces first, finer ones
+        as views need them (_plan_meshes); the image within them is cut out by their level MASK_LOD."""
+        from . import geometry, mesh_levels, objects, volumes
         from .meshes import MeshSource
 
         if spec.get("store") == "zarr-vectors":
@@ -468,22 +525,50 @@ class Session:
             self.objects_meta = {"url": spec["url"], "store": "zarr-vectors", **surf.meta}
             return
         src = MeshSource(spec["url"])
-        parts, ids = [], []
-        for k, sid in enumerate(spec["ids"]):
+        drawn = None
+        ids = [int(i) for i in spec["ids"]]
+        if spec.get("lod", "auto") == "auto" and src.kind == "neuroglancer_multilod_draco":
+            ML = mesh_levels.MeshLevels(src, ids, spec.get("edge_px", MESH_EDGE_PX), spec.get("triangles", MESH_TRIANGLES),
+                                        self._set_progress, closed)
+            ids = ML.ids
+            first = ML.coarsest()
+            self._set_progress(0.0, "reading the meshes' coarsest pieces")
+            tris, obj = ML.load(first, self._set_progress, closed)
+            with self.gpu_device():
+                drawn = geometry.build(tris, obj, self.device)
+            self.mesh_levels, self._mesh_held = ML, first.key
+            self._objects_box = ML.bounds()
+            pieces_meta = {"lod": "auto", "edge_px": ML.edge_px, "max_triangles": ML.max_triangles, **first.meta()}
+        if drawn is not None and L is None:
+            self.loaded_objects = (drawn, None, ids)
+            self.objects_meta = {"url": spec["url"], "ids": [str(i) for i in ids], **pieces_meta}
+            return
+        # One level for all (or the level the image within is cut out by): every piece of it.
+        lod = MASK_LOD if drawn is not None else int(spec.get("lod", 1)) if spec.get("lod", "auto") != "auto" else 1
+        parts, kept = [], []
+        for k, sid in enumerate(ids):
             if closed():
                 return
-            self._set_progress(0.0, f"reading the mesh of {sid} ({k + 1} of {len(spec['ids'])})")
-            m = src.mesh(int(sid), int(spec.get("lod", 1)))
+            self._set_progress(0.0, f"reading the mesh of {sid} ({k + 1} of {len(ids)})")
+            m = src.mesh(int(sid), lod)
             if m is None or len(m.faces) == 0:
                 continue
-            parts.append((m.vertices[m.faces] * 1e-6, len(ids)))  # nm -> physical mm
-            ids.append(int(sid))
+            # nm -> physical mm; each segment's object index that of the drawn pieces when there are any.
+            parts.append((m.vertices[m.faces] * 1e-6, k if drawn is not None else len(kept)))
+            kept.append(int(sid))
         if not parts:
             raise ValueError("none of the chosen segments has a mesh")
+        if drawn is None:
+            ids = kept
         tris = np.concatenate([t for t, _ in parts])
         obj = np.concatenate([np.full(len(t), i, np.int32) for t, i in parts])
         with self.gpu_device():
             bvh = geometry.build(tris.astype(np.float32), obj, self.device)
+        if L is None:
+            # The meshes alone, at one level.
+            self.loaded_objects = (bvh, None, ids)
+            self.objects_meta = {"url": spec["url"], "ids": [str(i) for i in ids], "lod": lod, "triangles": int(len(tris))}
+            return
         ms = volumes.open_multiscale(url)
         lo, hi = float(L.lo), float(L.hi)
 
@@ -499,9 +584,12 @@ class Session:
         first = budget if spec.get("level") or budget <= COARSE_OBJECTS else COARSE_OBJECTS
         with self.gpu_device():
             ob = objects.build(url, ms, tris, bvh, first, to_u8, self._set_progress, closed, spec.get("level"), labels)
-        self.loaded_objects = (bvh, ob, ids)
+        # Drawn: the pieces when there are (the BVH the image is cut out by kept for the finer read, below), else these.
+        self.loaded_objects = (drawn if drawn is not None else bvh, ob, ids)
         self.objects_meta = {"url": spec["url"], "ids": [str(i) for i in ids], "triangles": int(len(tris)), "level": ob.level,
                              "page": list(ob.page), "bricks": ob.bricks, "inside_voxels": ob.inside_voxels, **ob.stats}
+        if drawn is not None:
+            self.objects_meta.update({**pieces_meta, "cut_out_by": {"lod": lod, "triangles": int(len(tris))}})
         if first < budget:
             def finer() -> None:
                 try:
@@ -539,8 +627,11 @@ class Session:
             if alone:
                 # No image: the objects alone, in an empty volume about them.
                 self._load_objects(self.spec["objects"], url, None, closed)
+                if self.loaded_objects is None:
+                    raise volumes.Cancelled("closed while loading")
+                # About every piece the meshes may draw (piece by piece: all levels' boxes), else the BVH's.
                 b = self.loaded_objects[0]
-                L = volumes.empty(b.lo, b.hi)
+                L = volumes.empty(*(self._objects_box if self._objects_box is not None else (b.lo, b.hi)))
             elif shared is not None and shared.loaded is not None:
                 # Another session shows the same image, asked for alike: its volume, not read again.
                 L = shared.loaded
@@ -550,7 +641,7 @@ class Session:
                                  channel=v.get("channel"), time=v.get("time"), cancelled=closed)
                 if v.get("cylinder"):
                     # Only a cylinder about the scan's axis (the specimen inside its jar).
-                    volumes.hide_outside_cylinder(L.data, float(v["cylinder"]))
+                    volumes.hide_outside_cylinder(L.data, v["cylinder"])
             self.loaded = L
             self.meta = {
                 "url": url, "level": L.level, "shape": list(L.data.shape), "dtype": str(L.data.dtype),
@@ -664,8 +755,9 @@ class Session:
 
     def _start_streaming(self, url: str, L, v: dict[str, Any]) -> None:
         """The levels finer than L as pages (streaming.pages.PagePool), shared with every session and job showing the
-        same image asked for alike; counted against the budget once. A store the pages cannot be read from (not
-        sharded zarr v3, chunks not whole pages): the box of detail instead, and the reason kept (info()["detail"])."""
+        same image asked for alike (volume.cylinder's cut made in every page); counted against the budget once. A store
+        the pages cannot be read from (zarr v3 without shards, chunks not whole pages): the box of detail instead, and
+        the reason kept (info()["detail"])."""
         from . import detail, renderer, volumes
         from .streaming import pages, reader
 
@@ -690,14 +782,15 @@ class Session:
                     srcs.append(None)
                     continue
                 cr = reader.ChunkReader(url, lv.path, disk=stream_disk())
-                srcs.append(pages.PageSource(cr, spatial=tuple(ms.spatial), fixed=fixed, transform=transform))
+                srcs.append(pages.PageSource(cr, spatial=tuple(ms.spatial), fixed=fixed, transform=transform, cylinder=v.get("cylinder")))
         except (ValueError, OSError) as e:
             self.stream_error = f"pages cannot be read from this store ({e}): the box of detail is used"
             return
         dims = [tuple(s.pages) if s is not None else (1, 1, 1) for s in srcs]
         gpu_bytes, host_bytes = int(st["gpu_bytes"] or st.get("pool_bytes") or STREAM_GPU_MIN), int(st["host_bytes"])
         name = (url.rstrip("/").split("/")[-1] or "the image")[:60]
-        key = ("pages", volumes.http_url(url), L.level, L.channel, L.time, finest, st["gpu_bytes"] or "auto", host_bytes, self.device)
+        key = ("pages", volumes.http_url(url), L.level, v.get("cylinder"), L.channel, L.time, finest, st["gpu_bytes"] or "auto", host_bytes,
+               self.device)
         self.pool_share = self.gpu.textures.acquire(
             key, "pages", gpu_bytes,
             lambda: pages.PagePool(srcs, slots=renderer.slots_for(gpu_bytes, dims), host_bytes=host_bytes, device=self.device),
@@ -764,7 +857,7 @@ class Session:
         if cyl:
             from . import volumes
 
-            volumes.hide_outside_cylinder(data, float(cyl), req["lo"], tuple(lv.shape[a] for a in self.detail_loader.ms.spatial))
+            volumes.hide_outside_cylinder(data, cyl, req["lo"], tuple(lv.shape[a] for a in self.detail_loader.ms.spatial))
         T = np.eye(4)
         T[:3, 3] = req["lo"]
         self._detail_affine = lv.affine @ T  # region voxel -> physical mm
@@ -894,9 +987,10 @@ class Session:
             out.append((lo, hi, bool(b.get("keep", True))))
         return out
 
-    def _state(self, view: dict[str, Any], R=None, detail_affine: np.ndarray | None = None):
+    def _state(self, view: dict[str, Any], R=None, detail_affine: np.ndarray | None = None, objects=None):
         """The view as the renderer takes it, placing the volume and labels on `R` (the session's own by default;
-        another's finer detail placed by its own `detail_affine`, region voxel to physical mm)."""
+        another's finer detail placed by its own `detail_affine`, region voxel to physical mm), and the objects (the
+        session's, or `objects`: a still's or movie's own pieces, as loaded_objects holds them)."""
         from . import renderer
         from .luts import freesurfer
 
@@ -973,7 +1067,7 @@ class Session:
                 colors[int(k)] = (c[0], c[1], c[2], c[3] * min(1.0, max(0.0, float(a))))
             keep = {int(k) for k in lab_spec.get("keep", [])}
             mix = float(lab_spec.get("mix", 1.0))
-        self._place_objects(R, view.get("objects"), wfp)
+        self._place_objects(R, view.get("objects"), wfp, objects)
         light = view.get("light") or {}
         crop = view.get("crop")
         if crop is None and view.get("crop_fraction"):
@@ -1014,15 +1108,109 @@ class Session:
             R.set_objects(None)  # placed again, with these bricks, as the view is set
         return True
 
-    def _place_objects(self, R, view: dict[str, Any] | None, wfp: np.ndarray) -> None:
-        """The objects on the renderer as the view asks (shown or not, surfaces, the image within them, colours by id)."""
+    # ---------------------------------------------------------------- meshes piece by piece
+    def _plan_meshes(self, view: dict[str, Any]) -> None:
+        """Ask for the mesh pieces this view needs (at its full size), when they differ from those drawn: read, and their
+        BVH built, by a thread of its own; a newer view's ask takes the place of one not yet read."""
+        from . import mesh_levels
+
+        ML = self.mesh_levels
+        choice = ML.choose([mesh_levels.camera(view, _wfp_of(view))])
+        with self.cond:
+            if choice.key == self._mesh_held:
+                self._mesh_want = None
+                self.objects_meta.pop("pieces_reading", None)
+                return
+            if self._mesh_want is not None and self._mesh_want.key == choice.key:
+                return
+            self._mesh_want = choice
+            if self._mesh_thread is None:
+                self._mesh_thread = threading.Thread(target=self._read_meshes, daemon=True)
+                self._mesh_thread.start()
+
+    def _read_meshes(self) -> None:
+        from . import geometry, mesh_levels, volumes
+
+        ML = self.mesh_levels
+        while True:
+            with self.cond:
+                choice = self._mesh_want
+                if choice is None or self.closed:
+                    self._mesh_thread = None
+                    return
+            try:
+                newer = lambda: self.closed or self._mesh_want is not choice  # noqa: E731 - a newer view's ask stops this read
+                tris, obj = ML.load(choice, lambda f, m: self.objects_meta.__setitem__("pieces_reading", m), newer)
+                if newer():
+                    continue
+                with self.gpu_device():
+                    bvh = geometry.build(tris, obj, self.device)
+            except volumes.Cancelled:
+                continue
+            except Exception as e:  # noqa: BLE001 - the pieces drawn stay
+                traceback.print_exc()
+                with self.cond:
+                    self.objects_meta["pieces_reading"] = f"stopped: {type(e).__name__}: {e}"
+                    if self._mesh_want is choice:
+                        self._mesh_want = None
+                continue
+            with self.cond:
+                if self._mesh_want is choice:
+                    self._mesh_want = None
+                self._meshes_pending = (choice, bvh)
+                self.cond.notify_all()
+
+    def _take_meshes(self, R) -> bool:
+        """The mesh pieces read for a view, in place of those drawn, when they have come."""
+        with self.cond:
+            got, self._meshes_pending = self._meshes_pending, None
+        if got is None or self.loaded_objects is None:
+            return False
+        choice, bvh = got
+        _, ob, ids = self.loaded_objects
+        self.loaded_objects = (bvh, ob, ids)
+        self._mesh_held = choice.key
+        self.objects_meta.update(choice.meta())
+        if self._mesh_want is None:
+            self.objects_meta.pop("pieces_reading", None)
+        if R.objects is not None:
+            R.set_objects(None)  # placed again, with these pieces, as the view is set
+        return True
+
+    def objects_for(self, views: list[dict[str, Any]], job: "Job") -> tuple[tuple[Any, Any, list[int]] | None, dict[str, Any] | None]:
+        """For a still or movie: the mesh pieces its views need (their cameras together), and what was chosen; None for
+        the objects when the session's will do (not piece by piece, or the same pieces as drawn)."""
+        from . import geometry, mesh_levels
+
+        ML = self.mesh_levels
+        if ML is None or self.loaded_objects is None:
+            return None, None
+        choice = ML.choose([mesh_levels.camera(v, _wfp_of(v)) for v in views])
+        if choice.key == self._mesh_held:
+            return None, {**choice.meta(), "triangles": int(self.loaded_objects[0].n)}
+
+        def said(f: float, m: str) -> None:
+            job.message = m
+
+        tris, obj = ML.load(choice, said, lambda: job.cancelled)
+        job.reserve(job.gpu_need + int(len(tris)) * BVH_BYTES_PER_TRIANGLE, f"a {job.kind}")
+        with self.gpu_device():
+            bvh = geometry.build(tris, obj, self.device)
+        _, ob, ids = self.loaded_objects
+        return (bvh, ob, ids), {**choice.meta(), "read_s": choice.seconds}
+
+    def _place_objects(self, R, view: dict[str, Any] | None, wfp: np.ndarray, loaded=None) -> None:
+        """The objects on the renderer as the view asks (shown or not, surfaces, the image within them, colours by id);
+        `loaded` in place of the session's (bvh, bricks, ids)."""
         from . import renderer
 
-        if self.loaded_objects is None or R is None or not (view or {}).get("show", True):
+        loaded = loaded if loaded is not None else self.loaded_objects
+        view = view or {}
+        if loaded is None or R is None or not view.get("show", True):
             if R is not None and R.objects is not None:
                 R.set_objects(None)
             return
-        bvh, ob, ids = self.loaded_objects
+        bvh, ob, ids = loaded
         hide = None
         if ob is None and self._surfaces is not None:
             # A store's surfaces, each primitive coloured as the view's look asks (as the layer is coloured), else
@@ -1034,12 +1222,12 @@ class Session:
             if self._coloured is None or self._coloured[0] != key:
                 self._coloured = (key, *vectors.colour(self._surfaces, look))
             _, colours, hide = self._coloured
-        elif ob is None:
-            colours = self._object_colours
         else:
+            # Segments (with the image within them or not): each in the colour the view gives its id.
             given = {str(k): v for k, v in (view.get("colors") or {}).items()}
             colours = np.array([[float(x) for x in given.get(str(i), (0.85, 0.6, 0.45))[:3]] for i in ids], np.float32)
-        if R.objects is None or R.objects.bricks is not ob or (R.objects.colours is not colours and not np.array_equal(R.objects.colours, colours)) or R.objects.hide is not hide:
+        if (R.objects is None or R.objects.bvh is not bvh or R.objects.bricks is not ob or R.objects.hide is not hide
+                or (R.objects.colours is not colours and not np.array_equal(R.objects.colours, colours))):
             R.set_objects(renderer.Objects(bvh, ob, colours, wfp, hide=hide))
         R.objects.world_from_physical = wfp
         R.set_object_look(float(view.get("surface", 0.3)), bool(view.get("image", True)), float(view.get("mix", 0.0)))
@@ -1068,14 +1256,14 @@ class Session:
         still_fast = False
         while not self.closed:
             with self.cond:
-                while not self.closed and (self._unwatched() or (self._detail_pending is None and self._objects_pending is None and (
+                while not self.closed and (self._unwatched() or (self._detail_pending is None and self._objects_pending is None and self._meshes_pending is None and (
                         self.view is None or (self.applied_version == self.view_version and R.samples >= self.max_samples)))):
                     self.cond.wait(timeout=1.0)
                 if self.closed:
                     return
                 version, view = self.view_version, self.view
             try:
-                swapped = self._take_detail(R) | self._take_objects(R)
+                swapped = self._take_detail(R) | self._take_objects(R) | self._take_meshes(R)
                 if swapped:
                     self.applied_version = -1  # the view starts again, with the detail
                 if view is None:
@@ -1092,6 +1280,9 @@ class Session:
                     if self.detail_loader is not None and (not st.fast or time.time() - self._last_plan > PLAN_MOVING_S):
                         self._plan_detail(R, st, d[..., 1], int(view["width"]), int(view["height"]))
                         self._last_plan = time.time()
+                    # Mesh pieces for a still view only: a moving one keeps those drawn.
+                    if self.mesh_levels is not None and not st.fast:
+                        self._plan_meshes(view)
                     self.applied_version = version
                     batch = 1
                     last_publish = 0.0
@@ -1454,6 +1645,9 @@ class Job:
             self.gpu_need += rmod.streamed_renderer_bytes(session.pool_share.upload.atlas.slots, session.stream_dims, shape)
         self.stream_found: dict[str, Any] | None = None
         self._froze = False
+        # Mesh pieces of its own (Session.objects_for), when its views need others than the session draws; what was chosen.
+        self.objects: tuple[Any, Any, list[int]] | None = None
+        self.objects_meta: dict[str, Any] | None = None
         if not self.gpu.budget.fits_ever(self.gpu_need):
             raise BadRequest(f"This {self.kind} needs about {gb(self.gpu_need)} of GPU memory, more than the render computer's "
                              f"budget of {gb(self.gpu.budget.total)}: make it smaller")
@@ -1512,7 +1706,7 @@ class Job:
     def state(self, view: dict[str, Any], R):
         # Stills and movie frames: not filtered unless the view asks (denoise_strength 0..1; the denoiser cannot tell
         # the scan's own grain and fine structure from the path tracer's noise), then with prefiltered guides.
-        st = self.session._state(view, R, self.detail[1] if self.detail is not None else None)
+        st = self.session._state(view, R, self.detail[1] if self.detail is not None else None, self.objects)
         return dataclasses.replace(st, fade_first=False, prefilter=st.denoise_strength > 0)
 
     def close_renderer(self) -> None:
@@ -1579,6 +1773,7 @@ class Job:
         self.gpu.textures.release(self.pool_share)
         self.vol_share = self.lab_share = self.pool_share = None
         self.detail = None
+        self.objects = None
         self.session = None  # a finished job does not keep the session (and its volume) alive
         free_gpu_pool()
 
@@ -1598,7 +1793,8 @@ class Job:
             message = f"waiting for {ahead} job{'' if ahead == 1 else 's'} ahead" if ahead else "starting soon"
         return {"id": self.id, "kind": self.kind, "status": self.status, "progress": round(self.progress, 3), "message": message,
                 "error": self.error, "queue_position": pos, "jobs_ahead": ahead,
-                **({"pages": self.stream_found} if self.stream_found is not None else {})}
+                **({"pages": self.stream_found} if self.stream_found is not None else {}),
+                **({"objects": self.objects_meta} if self.objects_meta is not None else {})}
 
 
 class JobQueue:
@@ -1687,7 +1883,8 @@ class Still(Job):
     def _run(self) -> None:
         if self.session.loaded is None:
             raise RuntimeError("the session's volume is not loaded")
-        # The still is of the view in the page: the finer detail held for it too.
+        # The still is of the view in the page: the finer detail held for it too, and the mesh pieces its camera needs.
+        self.objects, self.objects_meta = self.session.objects_for([self.view], self)
         R = self.renderer()
         R.set_view(self.state(self.view, R))
         n = self.samples
@@ -1748,6 +1945,8 @@ class Movie(Job):
             views = rotation_frames(sp["keyframes"][0]["view"], r.get("axis", "vertical"), float(r.get("degrees", 360)), float(r.get("step", 2)), aspect=width / height)
         else:
             views = frames_for(sp["keyframes"], pl["fps"], sp.get("easing", "smooth"), aspect=width / height, blend=sp.get("blend"))
+        # The mesh pieces every frame needs (their cameras together: one set for the movie).
+        self.objects, self.objects_meta = S.objects_for([{**v, "width": width, "height": height} for v in views[int(sp.get("first_frame") or 0):]], self)
         # A renderer of its own, so the interactive view goes on.
         R = self.renderer()
         frames = self.out_dir / "frames"
