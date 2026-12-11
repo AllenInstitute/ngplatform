@@ -31,6 +31,19 @@ folder) or MP4 export. See [Supported browsers](docs/index.md#supported-browsers
 **Docs:** https://ngplatform.readthedocs.io/ has the user guide, a page for
 each plugin and how to contribute (sources in [`docs/`](docs/)).
 
+## Rendering
+
+The [Anatomical rendering](plugins/anatomical-rendering/) plugin path-traces
+images on an NVIDIA GPU through the runner's
+[render service](runner/README.md#the-render-service), reading finer detail
+from cloud storage as each view needs it. Below, cut faces of four
+[Human Organ Atlas](https://human-organ-atlas.esrf.fr/) scans: each organ's
+whole cut on the left, framed where the close view on the right comes from.
+
+<p align="center">
+  <img src="docs/images/organ-cuts.webp" alt="Path-traced cut faces of four Human Organ Atlas scans, one row per organ, each a whole-organ cut with a frame that lines lead from to a close view: brain (grey and white matter, vessels in a sulcus), lung (airways and vessels in the parenchyma), kidney (cortex, and vessels and fat in the renal sinus) and uterus (myometrium and endometrial glands)" width="800" />
+</p>
+
 ## Add a plugin
 
 Each plugin is a folder in [`plugins/`](plugins/):
