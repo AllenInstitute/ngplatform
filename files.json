@@ -1,5 +1,5 @@
 {
- "commit": "55a534d2fa62",
+ "commit": "59edca4f2470",
  "files": [
   {
    "path": "assets/FreeSurferColorLUT-c2dMMQ80.js",
@@ -332,6 +332,11 @@
    "sha256": "0b96c70c570d52c883b661800d8f5893fe11d1bcb3b57782101d9587b82b9104"
   },
   {
+   "path": "assets/index-C31J9xy_.js",
+   "size": 64312,
+   "sha256": "34ebf05274cd10619dd40ae2407b076be972ef94ac7808e3775f214a03992368"
+  },
+  {
    "path": "assets/index-Cs3bcJTL.js",
    "size": 56839,
    "sha256": "00f736d830dd08b535da23bd6b2306fba0ec9e775c78964209ac31b70a9554a4"
@@ -350,11 +355,6 @@
    "path": "assets/index-DrRdPqSw.js",
    "size": 53234,
    "sha256": "d83026c2d475914553835d73d18e71be514b62ad249a7f0ae72c214894bd3efa"
-  },
-  {
-   "path": "assets/index-Jcuj1smQ.js",
-   "size": 64312,
-   "sha256": "5158f65b5eeb5695ed0139f0426db89dcf9b8cfe573c18a72af1fec096f578bb"
   },
   {
    "path": "assets/jpeg-DTGYmCge.js",
@@ -422,14 +422,14 @@
    "sha256": "5981646e7de2d52a2a13d4fd6e9b502b916c6df237409ce9aee92ebbfbbbb14d"
   },
   {
-   "path": "assets/main-4JdNQLch.js",
-   "size": 447820,
-   "sha256": "ecea5f850e181d16309c29de433f9d78151091cb644c2c6c2c892ae980b4f035"
-  },
-  {
    "path": "assets/main-C9NiTHrx.css",
    "size": 92088,
    "sha256": "e774ab3997b0d653d0e77f3e161abfed7ef20be5973f154e85e9047f9d54bbcf"
+  },
+  {
+   "path": "assets/main-DHZVGxB_.js",
+   "size": 447820,
+   "sha256": "763d6f1ec7b0d29a03ec79bccdd25125925c991a1200a2e461b1624c54c675f3"
   },
   {
    "path": "assets/manifest-BQbWtMgY.js",
@@ -497,14 +497,14 @@
    "sha256": "e2262b8cd98e3b9355d21756f658a88a4d1b83defe80047d094acd94ad43c923"
   },
   {
+   "path": "assets/neuroglancer-DSmVVe0y.js",
+   "size": 12464,
+   "sha256": "da3dcec3f9cc5488d597410d5d3689629d418781bb35ed507ff9b19f8ea8d670"
+  },
+  {
    "path": "assets/neuroglancer-DgPbtY9s.css",
    "size": 2531,
    "sha256": "e35508186972e5405b1b919c68089f62630607ed9438109775b97c479f87feec"
-  },
-  {
-   "path": "assets/neuroglancer-wf1jXT2S.js",
-   "size": 12464,
-   "sha256": "dd2453d010d0e6fe28c2ddfbb3381b13c85d9b79d8a901d23de8916ea80394f2"
   },
   {
    "path": "assets/neuroglancer_draco-DghDCUD5.wasm",
@@ -577,6 +577,11 @@
    "sha256": "8b3e4b72f2e6f6e8922ed3c93ae6ee60d255a0d25a01b0cfed7049f4b776f90c"
   },
   {
+   "path": "assets/plugin-CwInLmqG.js",
+   "size": 757646,
+   "sha256": "78485d222e50b42aa4a8fc471622a6dda3a9508eddac89421ce8a42d2043ed0c"
+  },
+  {
    "path": "assets/plugin-Cyuwxdwx.js",
    "size": 35386,
    "sha256": "56092d26bef4be05423b0929c5b16338e49d7f624658c9edb25a31b875ad7adf"
@@ -590,11 +595,6 @@
    "path": "assets/plugin-DtmGMhc7.js",
    "size": 176592,
    "sha256": "d496ba4df7016b6ea94317a9347441da1a2a4d8522c03f7ce64c247fa0f71187"
-  },
-  {
-   "path": "assets/plugin-DzmkYzCh.js",
-   "size": 755196,
-   "sha256": "6b3a613c9c42711c03abb25d22980e173bd17f0f10ece1a11d7e17cf57e40426"
   },
   {
    "path": "assets/plugin-s6dZ7FWT.js",
@@ -869,17 +869,17 @@
   {
    "path": "index.html",
    "size": 5736,
-   "sha256": "229fea5682f07555f2ce1adf129d6f22b3dff7174f5ef68b905e5b0eb9265ad9"
+   "sha256": "3e9985dd99e439d0550b1c2f903cbd9e7b12996fb92c38f19b0b6cb34935183d"
   },
   {
    "path": "neuroglancer.html",
    "size": 2929,
-   "sha256": "5cd06012b89a746f20c873ea31cc6e9eba56dc85a9c02db76019c1df38a813ac"
+   "sha256": "a8eb2b5bd43927edff50b0cba7d362cfe88fbfafb410ceb473f976e55383f8b0"
   },
   {
    "path": "sw.js",
    "size": 10939,
-   "sha256": "62be93c10a039dc497b1e5641d226412c464b10b027f9a9582dcf86ee174117f"
+   "sha256": "a8e4e72d198288f07b6ea1f69e2ab7d730381f9d59e3159e7aa5551e846ccdc1"
   },
   {
    "path": "theme.js",
