@@ -420,6 +420,11 @@
    "name": "REDO",
    "size": 1,
    "about": "a pass over only these many pixels, listed (renderer.still: those whose samples missed pages, once the pages are there); 0: every pixel"
+  },
+  {
+   "name": "OBJ_UNCUT",
+   "size": 1,
+   "about": "1: the cuts (planes, crops, boxes) leave the surfaces drawn with the volume whole (meshes beside a cut image); 0: they cut them too"
   }
  ]
 }

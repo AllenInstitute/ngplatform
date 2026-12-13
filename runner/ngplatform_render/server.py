@@ -300,8 +300,9 @@ def objects_spec(o: Any) -> dict[str, Any]:
     if not 1_000_000 <= budget <= 4_000_000_000:
         raise BadRequest("objects.budget: 1 M to 4 G voxels")
     inside = str(o.get("inside") or "mesh")
-    if inside not in ("mesh", "labels"):
-        raise BadRequest("objects.inside: mesh or labels")
+    # "none": no image within them; the meshes drawn as surfaces with the volume (which shows round them).
+    if inside not in ("mesh", "labels", "none"):
+        raise BadRequest("objects.inside: mesh, labels or none")
     # The meshes' level of detail: "auto" (multi-resolution meshes piece by piece at the level each view needs,
     # mesh_levels.py: a piece's typical triangle edge at most `edge_px` pixels, within `triangles`), or one level for all.
     lod = o.get("lod", "auto")
@@ -524,6 +525,8 @@ class Session:
             self._surfaces = surf
             self.objects_meta = {"url": spec["url"], "store": "zarr-vectors", **surf.meta}
             return
+        if spec.get("inside") == "none":
+            L = None  # the meshes alone, drawn with the session's volume
         src = MeshSource(spec["url"])
         drawn = None
         ids = [int(i) for i in spec["ids"]]
@@ -1230,7 +1233,8 @@ class Session:
                 or (R.objects.colours is not colours and not np.array_equal(R.objects.colours, colours))):
             R.set_objects(renderer.Objects(bvh, ob, colours, wfp, hide=hide))
         R.objects.world_from_physical = wfp
-        R.set_object_look(float(view.get("surface", 0.3)), bool(view.get("image", True)), float(view.get("mix", 0.0)))
+        R.set_object_look(float(view.get("surface", 0.3)), bool(view.get("image", True)), float(view.get("mix", 0.0)),
+                          bool(view.get("cut", True)))
 
     # ---------------------------------------------------------------- the loop
     def _loop(self) -> None:

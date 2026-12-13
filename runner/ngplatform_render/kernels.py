@@ -515,7 +515,7 @@ __device__ float surfacehit(const Scene& S, V3 ow, V3 dw, float t, int* tri) {
     float th = geohit(S.G, o, d, t, 1e30f, tri);
     if (th < 0.f) return -1.f;
     V3 w = ow + dw * th;
-    if (!cut(P, w, aff(P + P_VOX_FROM_WORLD, w))) return th;
+    if (P[P_OBJ_UNCUT] > 0.f || !cut(P, w, aff(P + P_VOX_FROM_WORLD, w))) return th;
     t = th + P[P_OBJ_EPS];
   }
   return -1.f;

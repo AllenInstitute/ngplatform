@@ -111,6 +111,7 @@ class Objects:
     image: bool = True  # the image within the objects is a medium
     mix: float = 0.0  # how much the object's colour tints the image within it
     hide: np.ndarray | None = None  # (objects,) nonzero: not drawn (surfaces alone: a group not shown, a value outside the window)
+    cut: bool = True  # surfaces drawn with the volume (no bricks) cut by the view's cuts as the volume is; False: whole
 
 
 @dataclass
@@ -474,10 +475,12 @@ class Renderer:
         win = (to_data(b.window[0]), to_data(b.window[1])) if b.window else v.window
         return Volume(v.data, v.world_from_voxel, v.lo, v.hi, pct, win, None, "")
 
-    def set_object_look(self, surface: float, image: bool, mix: float) -> None:
-        """How the objects are drawn (surfaces, the image within them, its tint); takes effect at the next set_view."""
+    def set_object_look(self, surface: float, image: bool, mix: float, cut: bool = True) -> None:
+        """How the objects are drawn (surfaces, the image within them, its tint, whether the cuts cut surfaces drawn
+        with the volume); takes effect at the next set_view."""
         if self.objects is not None:
             self.objects.surface, self.objects.image, self.objects.mix = float(surface), bool(image), float(mix)
+            self.objects.cut = bool(cut)
 
     def set_labels(self, labels: Labels | None, on_gpu: LabelsOnGpu | None = None) -> None:
         """The labels to colour by (or none); uploaded here, or `on_gpu`: their upload, shared."""
@@ -712,6 +715,7 @@ class Renderer:
         eye = inv @ np.array([0.0, 0.0, -1.0, 1.0])
         eye = (pfw @ np.append(eye[:3] / eye[3], 1.0))[:3]
         if b is None:
+            P[O["OBJ_UNCUT"]] = 0.0 if ob.cut else 1.0
             P[O["OBJ_EM"]] = 0.0
             P[O["OBJ_PAGE"]:O["OBJ_PAGE"] + 3] = (1, 1, 1)
             P[O["OBJ_TOPDIMS"]:O["OBJ_TOPDIMS"] + 3] = (1, 1, 1)
