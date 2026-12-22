@@ -343,8 +343,12 @@ Checked on this machine only, with a second runner on another port standing in f
 - `/etc`, other Python, and addresses of the browser's computer are refused. Scrolling away stops the work.
 - The computer stopped and started again: the error is shown, and the layer comes back.
 
-**Not checked:** real SSH, a second computer, a slow connection, a GPU render of an image opened this way, and a
-cluster. The check that step 1 ends with, one real run on your workstation, is still to do.
+- Over real SSH, 22 December, with this machine logging in to itself: `tunnel --start-remote` starts the runner, proves
+  it and pairs; a public Human Organ Atlas scan (I74, 20 µm) is filtered through it; with the connection broken, the
+  tunnel and the filtered layer come back by themselves. This found that `--start-remote` hung under bash, and that its
+  log showed the token to other users. Both are fixed.
+
+**Not checked:** a second computer, a slow connection, a GPU render of an image opened this way, and a cluster.
 
 **A risk that remains.** On a shared computer, if your runner stops while the page is paired, another user's program
 could take its port, and the page would send it the token. The proof covers only the `tunnel` command. The private

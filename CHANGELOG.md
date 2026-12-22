@@ -46,6 +46,9 @@ The production polish: the work of an audit of every panel and plugin
   Vectors.
 - `tunnel` has the runner prove that it knows its token before sending the
   token, so another person's program at that port gets nothing.
+- `tunnel --start-remote` no longer hangs when the other computer's shell is
+  bash, and the log it writes there, which holds the pairing link, can be
+  read by your account only.
 - A layer that failed because its computer was away opens again when the
   computer answers. **Reload the scene's layers** now really asks again for
   layers that had failed; before, the first failure was remembered until

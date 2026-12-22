@@ -106,9 +106,11 @@ def start_command(start_remote: str, *, state_dir: str = DEFAULT_STATE_DIR, loca
     if not _has_option(words, "--state-dir"):
         command += f" --state-dir {remote_path(state_dir)}"
     log = remote_path(_join(state_dir, "remote.log"))
+    # The log has the pairing link, token included: for this account only, before anything is written to it.
     # sh -c: the command may be "cd somewhere && python -m ngplatform_runner ...".  Every stream is
-    # redirected, so ssh returns at once instead of waiting for the runner to close them.
-    return f"mkdir -p {remote_path(state_dir)} && nohup sh -c {shlex.quote(command)} > {log} 2>&1 < /dev/null &"
+    # redirected, so ssh returns at once instead of waiting for the runner to close them.  ";" and not "&&":
+    # bash puts a whole "a && b &" in a shell of its own, which keeps ssh's streams until the runner ends.
+    return f"mkdir -p {remote_path(state_dir)}; touch {log}; chmod 600 {log}; nohup sh -c {shlex.quote(command)} > {log} 2>&1 < /dev/null &"
 
 
 def pairing_link(app: str, local_port: int, token: str, name: str) -> str:

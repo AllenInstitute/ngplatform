@@ -50,7 +50,7 @@ class CommandsTest(unittest.TestCase):
 
     def test_start(self):
         line = tunnel.start_command("/env/bin/python -m ngplatform_runner --root /data", local_port=7000, remote_port=8765)
-        self.assertTrue(line.startswith("mkdir -p ~/.ngplatform-runner && nohup sh -c "), line)
+        self.assertTrue(line.startswith("mkdir -p ~/.ngplatform-runner; "), line)
         self.assertTrue(line.endswith(" > ~/.ngplatform-runner/remote.log 2>&1 < /dev/null &"), line)
         inner = shlex.split(line.split("nohup sh -c ", 1)[1].split(" > ", 1)[0])[0]
         self.assertEqual(inner, "/env/bin/python -m ngplatform_runner --root /data --public-url http://localhost:7000 --port 8765 --state-dir ~/.ngplatform-runner")
@@ -58,6 +58,22 @@ class CommandsTest(unittest.TestCase):
         line = tunnel.start_command("python -m ngplatform_runner --root /d --port=9000 --public-url http://localhost:7100 --state-dir /s", state_dir="/s")
         inner = shlex.split(line.split("nohup sh -c ", 1)[1].split(" > ", 1)[0])[0]
         self.assertEqual(inner, "python -m ngplatform_runner --root /d --port=9000 --public-url http://localhost:7100 --state-dir /s")
+
+    @unittest.skipUnless(Path("/bin/bash").is_file(), "no bash")
+    def test_start_lets_ssh_return(self):
+        # A login's own shell runs it, bash more often than not: ssh waits until every stream it gave is closed.
+        with tempfile.TemporaryDirectory() as folder:
+            line = tunnel.start_command("sh -c 'echo started; exec sleep 4' runner", state_dir=folder)
+            started = time.monotonic()
+            subprocess.run(["/bin/bash", "-c", line], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+            self.assertLess(time.monotonic() - started, 3)
+            log = Path(folder, "remote.log")
+            deadline = time.monotonic() + 3
+            while not log.read_text() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(log.read_text(), "started\n")
+            # The runner writes its pairing link there, token included.
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
 
     def test_link_and_help(self):
         link = tunnel.pairing_link("https://app.example/", 7000, "tok_en-1", "workstation")
