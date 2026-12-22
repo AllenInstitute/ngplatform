@@ -298,6 +298,11 @@ class JobManager:
 
     # ------------------------------------------------------------------ running
 
+    def working(self) -> bool:
+        """Whether a job runs or waits (files served by a process are no job)."""
+        with self.lock:
+            return any(j["state"] in ("queued", "running") and "serve" not in j for j in self.jobs.values())
+
     def _running(self) -> int:
         return sum(1 for j in self.jobs.values() if j["state"] == "running" and "serve" not in j)
 

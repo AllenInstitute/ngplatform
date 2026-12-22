@@ -28,6 +28,7 @@ that the program on this port is the runner and not somebody else's.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import html
@@ -47,6 +48,7 @@ from pathlib import Path
 from typing import Any
 
 from . import RUNNER_API, __version__, hostinfo
+from .idle import Idle, automatic, service_busy
 from .jobs import JobManager
 from .kinds import BadRequest, check_servable, plan_serve
 from .paths import PathRefused, Roots, find, listing, store_source
@@ -129,6 +131,7 @@ class RunnerServer(ThreadingHTTPServer):
         public_url: str | None = None,
         services: Services | None = None,
         app_dir: Path | None = None,
+        idle_stop: float | None = None,
     ):
         public_hosts = public_netlocs(public_url)
         super().__init__(("127.0.0.1", port), Handler)
@@ -149,6 +152,11 @@ class RunnerServer(ThreadingHTTPServer):
         self.serves_lock = threading.RLock()
         self.serves: dict[str, dict[str, Any]] = {s["id"]: s for s in manager.extra.get("serves", [])}
         self._restore_serves()
+        self.idle = Idle(idle_stop, manager.working, self._services_busy, self.shutdown) if idle_stop else None
+
+    def _services_busy(self) -> bool:
+        targets = [s.target() for s in self.services.services.values()] if self.services is not None else []
+        return any(service_busy(*t) for t in targets if t is not None)
 
     @property
     def local_base(self) -> str:
@@ -296,6 +304,7 @@ class RunnerServer(ThreadingHTTPServer):
             "python": self.python,
             "tools": self.tools,
             "maxRunning": self.manager.max_running,
+            "idleStop": {"after": round(self.idle.after), "left": self.idle.left()} if self.idle is not None else None,
             "kinds": [{"kind": k.name, "title": k.title, "description": k.description} for k in self.manager.kinds.values()],
         }
 
@@ -440,6 +449,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self) -> None:
         self._route("DELETE")
 
+    def _in_use(self, use: bool):
+        """Around what is done for a request, for --idle-stop (idle.py): whether it is somebody's use of the runner."""
+        return self.server.idle.request(use) if self.server.idle is not None else contextlib.nullcontext()
+
     def _route(self, method: str) -> None:
         try:
             if not self._host_allowed():
@@ -449,7 +462,8 @@ class Handler(BaseHTTPRequestHandler):
             path = split.path
             query = urllib.parse.parse_qs(split.query)
             if path.startswith("/stores/") and method in ("GET", "HEAD"):
-                self._stores(path)
+                with self._in_use(True):
+                    self._stores(path)
                 return
             if path == "/service/source" and method == "GET":
                 self._source_for_service((query.get("url") or [""])[0])
@@ -470,9 +484,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._error(401, "the pairing token is missing or wrong")
                 return
             if path.startswith("/svc/"):
-                self._service(method, path[len("/svc/"):], split.query)
+                # A page asks a service for news by itself (GET); what it sends one is somebody's doing.
+                with self._in_use(True) if method not in ("GET", "HEAD") else contextlib.nullcontext():
+                    self._service(method, path[len("/svc/"):], split.query)
                 return
-            self._api(method, path, query)
+            if automatic(method, [p for p in path.split("/") if p]):
+                self._api(method, path, query)
+            else:
+                with self._in_use(True):
+                    self._api(method, path, query)
         except TooLarge:
             self.close_connection = True
             self._error(413, f"the request is larger than {MAX_BODY >> 20} MB")
@@ -627,7 +647,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not slow and response.getheader("Content-Length") is None:
                 self._watch(upstream, done)
-            self._stream_back(response, method)
+            with self._in_use(False):
+                self._stream_back(response, method)
         finally:
             done.set()
             connection.close()

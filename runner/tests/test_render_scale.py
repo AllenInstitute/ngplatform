@@ -115,6 +115,35 @@ def test_a_session_counts_its_parts_and_shares_what_it_can():
     gpu.textures.release(s)
 
 
+def test_says_it_is_at_work_while_a_job_runs(tmp_path):
+    """For the runner's --idle-stop, which must not end a movie nobody is watching."""
+    from ngplatform_runner.idle import service_busy
+
+    go, ran = threading.Event(), threading.Event()
+
+    class Slow(Job):
+        kind, id = "movie", "m1"
+
+        def __init__(self):
+            pass
+
+        def run(self):
+            ran.set()
+            go.wait(10)
+
+    srv, call = serve(tmp_path)
+    try:
+        assert call("GET", "/info")[1]["busy"] is False and not service_busy(srv.server_port, "tok")
+        srv.queue.submit(Slow())
+        assert ran.wait(5)
+        assert service_busy(srv.server_port, "tok")
+        go.set()
+        assert wait_for(lambda: not service_busy(srv.server_port, "tok"))
+    finally:
+        go.set()
+        srv.shutdown()
+
+
 def test_sessions_beyond_the_budget_are_refused_with_the_reason(tmp_path, monkeypatch):
     monkeypatch.setattr(Session, "_load", lambda self: None)
     spec = {"volume": {"url": str(tmp_path / "a.ome.zarr"), "budget": 1_000_000, "detail_budget": 0}}

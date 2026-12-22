@@ -26,6 +26,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .idle import clock, seconds
+
 SETTINGS = "~/.config/ngplatform/clusters"
 SERVICES = {"filters": "ngplatform_filters.server", "render": "ngplatform_render.server"}
 #: Seconds between the scheduler's warning (its soft limit) and the end: to stop the runner and clear up.
@@ -44,6 +46,8 @@ login = me@login.cluster
 scheduler = sge
 # The job ends then, whatever it is doing.
 wall_time = 4:00:00
+# It ends sooner, and frees the GPU, after this long without use. Empty: only at the wall time.
+idle_stop = 0:30:00
 # What the job asks for, one option a line, as in a job script of your own.
 resources =
     -l gpu=true
@@ -95,19 +99,8 @@ class Settings:
     scratch: str = ""
     setup: list[str] = field(default_factory=list)
     local_port: int = 7000
-
-
-def seconds(text: str) -> int:
-    """``4:00:00`` (hours, minutes, seconds)."""
-    m = re.match(r"^(\d{1,4}):([0-5]\d):([0-5]\d)$", text.strip())
-    if m is None:
-        raise SettingsError(f"wall_time is hours:minutes:seconds, such as 4:00:00 (not {text!r})")
-    h, m_, s = (int(x) for x in m.groups())
-    return h * 3600 + m_ * 60 + s
-
-
-def clock(n: int) -> str:
-    return f"{n // 3600}:{n // 60 % 60:02d}:{n % 60:02d}"
+    #: Seconds; 0 is never.
+    idle_stop: int = 1800
 
 
 def _lines(text: str) -> list[str]:
@@ -144,9 +137,15 @@ def read_settings(name: str, text: str) -> Settings:
     scheduler = given.get("scheduler", "sge").strip().lower()
     if scheduler != "sge":
         raise SettingsError(f"only the sge scheduler (qsub) is built so far, not {scheduler}")
-    wall = seconds(given["wall_time"])
+    given.setdefault("idle_stop", "0:30:00")
+    try:
+        wall, idle = (seconds(given[k], k) if given[k].strip() else 0 for k in ("wall_time", "idle_stop"))
+    except ValueError as e:
+        raise SettingsError(str(e)) from e
     if wall < SHORTEST:
         raise SettingsError(f"wall_time is at least {clock(SHORTEST)}")
+    if 0 < idle < 60:
+        raise SettingsError("idle_stop is at least 0:01:00, or empty for never")
     resources = _lines(given["resources"])
     for line in resources:
         try:
@@ -171,7 +170,7 @@ def read_settings(name: str, text: str) -> Settings:
         raise SettingsError("folders are your data folders, not the whole computer")
     optional = {k: _folder(k, given[k].strip()) for k in ("container", "scratch") if given.get(k, "").strip()}
     return Settings(
-        name=name, login=given["login"].strip(), wall_time=wall, resources=resources, folders=folders, services=services, cores=cores, local_port=port,
+        name=name, login=given["login"].strip(), wall_time=wall, resources=resources, folders=folders, services=services, cores=cores, local_port=port, idle_stop=idle,
         source=_folder("source", given["source"].strip()), python=_folder("python", given["python"].strip()), state=_folder("state", given["state"].strip()),
         setup=_lines(given.get("setup", "")), **optional,
     )  # fmt: skip
@@ -192,7 +191,7 @@ def job_script(s: Settings, app: str | None = None) -> str:
         limits = f" --threads {s.cores} --processes {s.cores}" if name == "filters" else ""
         services.append(f"{name}={s.python} -m {SERVICES[name]}{limits}")
     runner = ["-m", "ngplatform_runner", *(x for f in s.folders for x in ("--root", f)), "--port", "0", "--public-url", f"http://localhost:{s.local_port}",
-              *(["--app", app] if app else []), *(x for v in services for x in ("--service", v))]  # fmt: skip
+              *(["--idle-stop", clock(s.idle_stop)] if s.idle_stop else []), *(["--app", app] if app else []), *(x for v in services for x in ("--service", v))]  # fmt: skip
     if s.container:
         binds = dict.fromkeys([*s.folders, s.source, s.state])
         bound = " ".join("-B " + q(b + ":" + b) for b in binds)
@@ -293,6 +292,7 @@ def notes(s: Settings) -> str:
     """What the script expects, and what to do with it, for the person."""
     q = shlex.quote
     run = f"{s.state}/job-JOB"
+    idle = f", or after {clock(s.idle_stop)} without use (also when nobody has connected yet)" if s.idle_stop else ". It does not stop when nobody uses it: idle_stop is empty"
     return f"""
 Nothing was submitted, and {s.login} was not contacted.
 
@@ -306,7 +306,7 @@ Once a job of it runs, {run}/connection.json names its NODE and PORT. Then, on y
   python -m ngplatform_runner tunnel NODE --jump {q(s.login)} --remote-port PORT --local-port {s.local_port} --state-dir {run}
 This needs the cluster to let you ssh to a node your job is on.
 
-It ends after {clock(s.wall_time)}, or with qdel. It does not yet stop by itself when idle."""
+It ends after {clock(s.wall_time)}, or with qdel{idle}."""
 
 
 def main(argv: list[str] | None = None) -> int:

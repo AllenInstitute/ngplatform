@@ -900,6 +900,8 @@ export interface HostDetails {
   platform: string;
   gpus: HostGpu[];
   services: Record<string, HostServiceState>;
+  /** Minutes until its runner stops by itself for want of use (`--idle-stop`); given only in the last five. */
+  stopsIn?: number;
 }
 
 /** A computer with a runner the app is paired with: This computer, or another reached through an SSH tunnel. */

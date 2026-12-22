@@ -56,6 +56,10 @@ The production polish: the work of an audit of every panel and plugin
 - `python -m ngplatform_runner cluster start NAME --dry-run` prints a Grid
   Engine job script that runs the runner on a cluster node, from a settings
   file of yours. It submits nothing.
+- `--idle-stop 0:30:00` makes a runner stop by itself, and free the GPU,
+  after 30 minutes without use. The cluster script has it. An open page that
+  nobody touches is not use; a running job, movie or filter is. Settings ›
+  Compute says so in the last five minutes.
 
 ### Streamed detail on the render computer
 

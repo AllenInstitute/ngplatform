@@ -18,6 +18,7 @@ import urllib.parse
 from pathlib import Path
 
 from . import DEFAULT_APP, __version__
+from .idle import clock, seconds
 from .jobs import JobManager
 from .kinds import kinds_for
 from .paths import Roots
@@ -78,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--public-url", metavar="URL", help="the address the browser reaches the runner at through a tunnel, such as http://localhost:7000 (ssh -L 7000:127.0.0.1:8765)")
     p.add_argument("--service", action="append", default=[], metavar="NAME=COMMAND", help="a program to run beside the runner, reached by the app at /svc/NAME/ (repeat for more)")
     p.add_argument("--same-as", action="append", default=[], metavar="ADDRESS=FOLDER", help="this computer has its own copy of the store (or stores) at a web, gs:// or s3:// address: services read the folder instead. It must be under a --root (repeat for more)")
+    p.add_argument("--idle-stop", metavar="H:MM:SS", help="stop by itself after this long without use: no job, nothing read or sent (default: never). An open page alone is not use")
     p.add_argument("--new-token", action="store_true", help="make a new pairing token (apps paired before must pair again)")
     p.add_argument("--test-kinds", action="store_true", help="also offer the 'sleep' job kind, for tests")
     p.add_argument("--version", action="version", version=f"ngplatform-runner {__version__}")
@@ -88,6 +90,9 @@ def main(argv: list[str] | None = None) -> int:
         roots = Roots(args.root)
         public_netlocs(args.public_url)
         specs = [parse_spec(text) for text in args.service]
+        idle_stop = seconds(args.idle_stop, "--idle-stop") if args.idle_stop else None
+        if idle_stop == 0:
+            raise ValueError("--idle-stop is more than 0:00:00; leave it out for never")
         same_as = [parse_same_as(text) for text in args.same_as]
         for _, folder in same_as:
             roots.existing(folder)
@@ -104,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         manager.stop()
         p.error(str(e))
     try:
-        server = RunnerServer(args.port, token, roots, manager, origins=args.allow_origin, python=args.python, tools=tools, public_url=args.public_url, services=services)
+        server = RunnerServer(args.port, token, roots, manager, origins=args.allow_origin, python=args.python, tools=tools, public_url=args.public_url, services=services, idle_stop=idle_stop)
     except OSError as e:
         manager.stop()
         print(f"error: cannot listen on 127.0.0.1:{args.port}: {e}", file=sys.stderr)
@@ -127,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  state:  {state_dir}")
     for name, service in services.services.items():
         print(f"  service {name}: {' '.join(service.argv)}  (log: {service.log_path})")
+    if idle_stop:
+        print(f"  stops by itself after {clock(idle_stop)} without use")
     print()
     print("Pair the app with it: open this link (it pairs this browser once)")
     print(f"  {link}")
@@ -144,7 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, stop)
     try:
+        if server.idle is not None:
+            server.idle.start()
         server.serve_forever(poll_interval=0.25)
+        if server.idle is not None and server.idle.reached:
+            print(f"not used for {clock(idle_stop)}: stopping", flush=True)
     except KeyboardInterrupt:
         pass
     finally:

@@ -2428,8 +2428,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and parts in ([], ["info"]):
                 from .volumes import cache_info
 
+                queue = S.queue.info()
                 self._json(200, {"service": "render", "version": __version__, "gpu": S.gpu(), "presets": list(builtin()), "lightmaps": lightmap_names(), "splats": S.splat_check,
-                                 "ffmpeg": S.ffmpeg is not None, "budget": S.gpu_share.info(), "queue": S.queue.info(),
+                                 "ffmpeg": S.ffmpeg is not None, "budget": S.gpu_share.info(), "queue": queue, "busy": queue["running"] is not None or bool(queue["waiting"]),
                                  "disk": {"output": str(S.out_root), "free_mb": S.disk_free(S.out_root) >> 20}, "cache": cache_info()})
             elif method == "GET" and parts == ["presets"]:
                 self._json(200, [p.to_dict() for p in builtin().values()])

@@ -65,6 +65,8 @@ export interface RunnerInfo {
   platform?: string;
   gpus?: HostGpu[];
   services?: Record<string, HostServiceState>;
+  /** Started with --idle-stop: it stops after so many seconds without use, and in how many as things are. */
+  idleStop?: { after: number; left: number } | null;
 }
 
 export interface RunnerServe {

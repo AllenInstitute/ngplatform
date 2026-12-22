@@ -233,7 +233,7 @@ node, scheduler type, resource lines, container, folders, scratch, wall time.
 6. The page shows *queued*, *running on this computer until 17:40*, or *ended*. It warns 10 minutes before the end.
 7. The runner is told its end time at the start. It does not depend on warning signals, which differ between
    schedulers.
-8. With no session, job or request for the idle time, it stops and frees the GPU.
+8. With no job or request of yours for the idle time, it stops and frees the GPU.
 
 If nodes refuse `ssh`, the job can open the connection outwards to the login node instead. Build that only if needed.
 
@@ -351,7 +351,12 @@ Checked on this machine only, with a second runner on another port standing in f
 **Step 5, its first part, is built (22 December):** `cluster start NAME --dry-run` (`runner/ngplatform_runner/cluster.py`)
 prints the `qsub` job script. It uses a free port of the node and a folder and token for each job, not yet the private
 socket. The script has run here under bash, with the scheduler's signals sent by hand; no scheduler has seen it.
-Submitting, following the queue, stopping when idle, and the page's *queued* and *ends at* are not built.
+Submitting, following the queue, and the page's *queued* and *ends at* are not built.
+
+**Stopping when idle is built (22 December):** `--idle-stop 0:30:00` on any runner, and `idle_stop` in a cluster's
+settings (30 minutes unless changed). An open view that nobody moves does not count as use, or a tab left open overnight
+would hold the GPU; section 4.4 had said an open session would. A job, still, movie or splat does. The page says so in
+the last five minutes.
 
 **Not checked:** a second computer, a slow connection, a GPU render of an image opened this way, and a cluster.
 

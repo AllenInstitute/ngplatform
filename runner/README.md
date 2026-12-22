@@ -61,12 +61,31 @@ Pair the app with it: open this link (it pairs this browser once)
 | `--public-url URL` | The address the browser reaches the runner at through an SSH tunnel, such as `http://localhost:7000`. The runner then answers requests addressed to it too, prints it, and hands back addresses (of served files) made from it. See [below](#using-a-gpu-on-another-machine-over-ssh). |
 | `--service NAME=COMMAND` | A program to run beside the runner, which the app reaches at `/svc/NAME/`. Repeat for more. See [Services](#services). |
 | `--same-as ADDRESS=FOLDER` | This computer has its own copy of the images at a web, `gs://` or `s3://` address: services read them from the folder (under a root) instead. Repeat for more. See [What an image's address means here](#what-an-images-address-means-here). |
+| `--idle-stop H:MM:SS` | Stop by itself after this long without use (default: never). See [below](#stopping-when-not-used). |
 | `--new-token` | A new pairing token; browsers paired before must pair again. |
 
 Ctrl-C stops the runner. Jobs still running carry on; when the runner
 starts again it shows them, still running or finished. Files it served
 through a process of their own (see `/serve`) stop with it and are served
 again when it starts.
+
+### Stopping when not used
+
+With `--idle-stop 0:30:00` the runner stops after 30 minutes without use,
+and its services with it, which frees the GPU. It is for a computer you
+share or pay for. A cluster's job script has it already.
+
+An open page alone is not use: it asks how the runner is and waits for new
+frames whether or not you are there. These are use:
+
+- a file it serves being read, or a folder listed
+- anything you send a service: a moved view, an image to filter
+- a job, still, movie or splat, running or waiting
+- a download, until it has finished
+
+So a render you only look at stops after that time. In the last five
+minutes the computer's line in Settings › Compute says when; moving the view
+starts the time again.
 
 ## Safety
 
@@ -139,7 +158,7 @@ and `/stores/` needs the token.
 
 | Request | Answer |
 |---|---|
-| `GET /status`, `GET /info` | Version, PID, `address` (the one this request reached), `publicUrl`, roots, the jobs' Python and its zarr-vectors-tools version, the job kinds; the computer's `hostname` and `platform`; `gpus` (`[{index, name, memoryTotal, memoryUsed, memoryFree, busId, ok, problem?}]`, memory in MiB, from `nvidia-smi`, at most 10 s old; empty without it; a card that "requires reset" or does not answer has `ok: false`); `services` (`{name: {ready, error, pid}}`) |
+| `GET /status`, `GET /info` | Version, PID, `address` (the one this request reached), `publicUrl`, roots, the jobs' Python and its zarr-vectors-tools version, the job kinds; the computer's `hostname` and `platform`; `gpus` (`[{index, name, memoryTotal, memoryUsed, memoryFree, busId, ok, problem?}]`, memory in MiB, from `nvidia-smi`, at most 10 s old; empty without it; a card that "requires reset" or does not answer has `ok: false`); `services` (`{name: {ready, error, pid}}`); `idleStop` (`{after, left}`, in seconds, with `--idle-stop`; else null) |
 | `GET /proof?nonce=` | Proof that this runner knows its token, without giving it: an HMAC-SHA256 with the token over the port and the nonce. No token needed; the `tunnel` command asks for it before it sends any |
 | `GET /jobs` | `{jobs: [...]}`, newest first: `id, kind, title, args, pid, state` (queued, running, done, failed, cancelled), `created, started, finished` (seconds since 1970), `progress` (0–1 or null), `message, outputs` (`[{path, type}]`), `returncode` |
 | `POST /jobs` `{kind, args}` | The job, started or queued (201). An `input` that is a URL this runner serves is read as its file. |
@@ -184,6 +203,10 @@ again (after 1 s, 2 s, 4 s … up to 30 s); after 5 ends in a row each within
 30 s of starting, the runner stops trying and `/info` shows the error with
 the log's last lines. It is stopped (SIGTERM, then SIGKILL after 5 s) when
 the runner stops.
+
+A service that works on after answering, such as on a queue of movies,
+should have `"busy": true` in its `GET /info` meanwhile: `--idle-stop`
+would else stop it.
 
 `/svc/<name>/<rest>?<query>` needs the pairing token and an allowed origin,
 like the rest of the API, and goes to `http://127.0.0.1:<port>/<rest>?<query>`
@@ -619,7 +642,12 @@ Each job has a folder of its own that only your account can open, with a
 token of its own, which is deleted when the job ends. The runner takes a
 free port, so two on one node do not collide, and `connection.json` in that
 folder names the node and the port for the `tunnel` command. The job stops
-the runner 2 minutes before the wall time. It does not stop when idle.
+the runner 2 minutes before the wall time.
+
+It also stops, and frees the GPU, after 30 minutes without use
+(`idle_stop` in the settings; empty for never). Those minutes run from the
+start of the job, so one that starts while you are away ends too. See
+[Stopping when not used](#stopping-when-not-used).
 
 ### What the browser sees
 

@@ -42,7 +42,7 @@ def script(**changed) -> str:
 class SettingsTest(unittest.TestCase):
     def test_the_example_is_good_settings(self):
         s = cluster.read_settings("hpc", cluster.EXAMPLE)
-        self.assertEqual((s.wall_time, s.services, s.container, s.setup), (4 * 3600, ["filters", "render"], "", []))
+        self.assertEqual((s.wall_time, s.idle_stop, s.services, s.container, s.setup), (4 * 3600, 1800, ["filters", "render"], "", []))
 
     def test_directives(self):
         lines = [line for line in script().splitlines() if line.startswith("#$")]
@@ -51,6 +51,12 @@ class SettingsTest(unittest.TestCase):
             "#$ -l gpu=true,gpu_type=h100", "#$ -pe gpu 1", "#$ -l tmem=48G", "#$ -l h_rt=4:00:00,s_rt=3:58:00", "#$ -notify",
         ])  # fmt: skip
 
+    def test_the_idle_stop(self):
+        self.assertIn("--idle-stop 0:30:00", script())
+        self.assertIn("--idle-stop 1:00:00", script(idle_stop="1:00:00"))
+        self.assertNotIn("--idle-stop", script(idle_stop=""))
+        self.assertIn("It does not stop when nobody uses it", cluster.notes(cluster.read_settings("hpc", settings(idle_stop=""))))
+
     def test_what_is_refused(self):
         for changed, why in [
             ({"login": None}, "missing settings: login"),
@@ -58,6 +64,8 @@ class SettingsTest(unittest.TestCase):
             ({"scheduler": "slurm"}, "only the sge"),
             ({"wall_time": "4h"}, "hours:minutes:seconds"),
             ({"wall_time": "0:05:00"}, "at least 0:10:00"),
+            ({"idle_stop": "30"}, "idle_stop is hours"),
+            ({"idle_stop": "0:00:10"}, "at least 0:01:00"),
             ({"resources": "-l h_rt=48:00:00"}, "from the other settings"),
             ({"resources": "-l tmem=4G,s_rt=1:00:00"}, "from the other settings"),
             ({"resources": "-o /tmp/x"}, "from the other settings"),
@@ -115,6 +123,8 @@ class ScriptTest(unittest.TestCase):
             text = text.replace(module, "ngplatform_runner.echo_service")
         # The echo service takes none of the filter service's options.
         text = text.replace(" --threads 4 --processes 4", "")
+        # Settings take a minute or more; a test does not wait for one.
+        text = text.replace("--idle-stop 0:01:00", "--idle-stop 0:00:03")
         path = self.at / "job.sh"
         path.write_text(text)
         self.assertEqual(subprocess.run([BASH, "-n", path]).returncode, 0)
@@ -172,6 +182,13 @@ class ScriptTest(unittest.TestCase):
         self.connection(job)
         os.killpg(job.pid, signal.SIGUSR2)
         self.assertIn("stopping: asked to by the scheduler", self.ended(job))
+
+    def test_ends_when_nobody_uses_it(self):
+        job = self.start(services="filters", idle_stop="0:01:00")
+        self.connection(job)
+        said = self.ended(job)
+        self.assertEqual(job.returncode, 0, said)
+        self.assertIn("not used for 0:00:03", (self.folder / "runner.log").read_text())
 
     def test_in_a_container(self):
         # A stand-in that notes what it was asked, then runs the command as the container would.

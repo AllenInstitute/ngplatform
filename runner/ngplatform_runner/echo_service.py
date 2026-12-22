@@ -9,6 +9,7 @@ Through the runner, at ``/svc/echo/``:
 - ``GET /stream?n=5&delay=0.2``: n lines, one every delay seconds, with no Content-Length (chunked),
 - ``GET /wait?seconds=2``: answers after that long (a long poll),
 - ``GET /bytes?n=1000000``: n bytes, with a Content-Length,
+- ``GET /info``: whether it is busy, as ``POST /busy?for=SECONDS`` last said (for ``--idle-stop``),
 - ``POST /exit``: ends the process (code 3), so the runner starts it again.
 
 ``--fail`` ends at once with code 2, before the ready line (for the runner's give-up).
@@ -29,6 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     token = ""
+    busy_until = 0.0
 
     def log_message(self, format, *args):  # noqa: A002
         pass
@@ -81,6 +83,11 @@ class Handler(BaseHTTPRequestHandler):
         elif split.path == "/bytes":
             n = int((query.get("n") or ["1000"])[0])
             self._send(200, bytes(i % 251 for i in range(n)), "application/octet-stream")
+        elif split.path == "/info":
+            self._json(200, {"busy": time.monotonic() < Handler.busy_until})
+        elif split.path == "/busy" and self.command == "POST":
+            Handler.busy_until = time.monotonic() + float((query.get("for") or ["1"])[0])
+            self._json(200, {"busy": True})
         elif split.path == "/exit" and self.command == "POST":
             self._json(200, {"exiting": os.getpid()})
             self.wfile.flush()

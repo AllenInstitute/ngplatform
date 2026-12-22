@@ -23,6 +23,7 @@ interface FakeHost {
   hostname: string;
   gpus: HostGpu[];
   services: Record<string, { ready: boolean; error: string | null; pid: number | null }>;
+  idleStop?: { after: number; left: number };
   down: boolean;
   /** A half-open tunnel: asked, it never answers (until the request is given up). */
   hung: boolean;
@@ -50,7 +51,7 @@ function fakeHosts(hosts: Record<string, Partial<FakeHost>>) {
     if (headers.get("Authorization") !== `Bearer ${host.token}`) return reply(401, { error: "the pairing token is missing or wrong" });
     const path = url.slice(address.length);
     if (path === "/status")
-      return reply(200, { name: "ngplatform-runner", version: "0.1.0", pid: 1, address, roots: ["/data"], python: "python", tools: null, maxRunning: 2, kinds: [], hostname: host.hostname, platform: "Linux", gpus: host.gpus, services: host.services });
+      return reply(200, { name: "ngplatform-runner", version: "0.1.0", pid: 1, address, roots: ["/data"], python: "python", tools: null, maxRunning: 2, kinds: [], idleStop: host.idleStop, hostname: host.hostname, platform: "Linux", gpus: host.gpus, services: host.services });
     if (path === "/jobs") return reply(200, { jobs: [] });
     if (path.startsWith("/svc/")) {
       // A streamed answer, in two parts.
@@ -120,6 +121,27 @@ describe("HostList", () => {
     await third.add(LOCAL_HOST, LOCAL, TOKEN);
     expect(third.others()).toEqual([]);
     expect(third.local.pairing()?.address).toBe(LOCAL);
+  });
+
+  it("says when a host is about to stop for want of use, and only then", async () => {
+    const fake = fakeHosts({ [WS]: { hostname: "ws", idleStop: { after: 1800, left: 1700 } } });
+    const storage = memory();
+    const hosts = new HostList(new RunnerService(storage, fake.fetchImpl, 10), storage, fake.fetchImpl, 5, 1000, 0);
+    await hosts.add("ws", WS, TOKEN);
+    await hosts.check();
+    let heard = 0;
+    hosts.onChange(() => heard++);
+    const line = async (left: number) => {
+      fake.hosts.get(WS)!.idleStop = { after: 1800, left };
+      await hosts.check();
+      return hostStatusLine(hosts.list()[0]);
+    };
+    expect(await line(1200)).toBe("ws: no GPU");
+    expect(heard).toBe(0);
+    expect(await line(230)).toBe("ws: no GPU — not in use: stops in 4 min");
+    expect(await line(225)).toContain("4 min");
+    expect(heard).toBe(1);
+    expect(await line(1800)).toBe("ws: no GPU");
   });
 
   it("checks every host and marks it up or down", async () => {
@@ -234,6 +256,7 @@ describe("HostList", () => {
       "ws: RTX A6000, 47 GB free; RTX A6000, 2 GB free — render starting",
     );
     expect(hostStatusLine(host({ info: { hostname: "ws", platform: "", gpus: [], services: { render: { ready: false, error: "render ended …; not started again (log: x)", pid: null } } } }))).toBe("ws: no GPU — render failed");
+    expect(hostStatusLine(host({ info: { hostname: "ws", platform: "", gpus: [], services: {}, stopsIn: 4 } }))).toBe("ws: no GPU — not in use: stops in 4 min");
   });
 });
 

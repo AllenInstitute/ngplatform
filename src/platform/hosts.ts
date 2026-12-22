@@ -47,7 +47,9 @@ export function hostName(text: string): string {
 }
 
 function details(info: RunnerInfo): HostDetails {
-  return { hostname: info.hostname ?? "", platform: info.platform ?? "", gpus: info.gpus ?? [], services: info.services ?? {} };
+  // In whole minutes and only near the end: a host's listeners are called when what it reports changes.
+  const minutes = info.idleStop ? Math.ceil(info.idleStop.left / 60) : undefined;
+  return { hostname: info.hostname ?? "", platform: info.platform ?? "", gpus: info.gpus ?? [], services: info.services ?? {}, ...(minutes !== undefined && minutes <= 5 ? { stopsIn: minutes } : {}) };
 }
 
 const shortGpu = (name: string) => name.replace(/^NVIDIA\s+/i, "");
@@ -60,7 +62,8 @@ export function hostStatusLine(host: HostInfo): string {
   const info = host.info!;
   const gpus = info.gpus.map((g) => (g.ok ? `${shortGpu(g.name)}${g.memoryFree !== null ? `, ${gb(g.memoryFree)} free` : ""}` : `${shortGpu(g.name)} (${(g.problem ?? "not usable").toLowerCase()})`));
   const services = Object.entries(info.services).map(([name, s]) => `${name} ${s.ready ? "ready" : s.error ? (/not started again/.test(s.error) ? "failed" : "restarting") : "starting"}`);
-  return `${head}: ${gpus.length > 0 ? gpus.join("; ") : "no GPU"}${services.length > 0 ? ` — ${services.join(", ")}` : ""}`;
+  const stops = info.stopsIn === undefined ? "" : ` — not in use: stops in ${info.stopsIn < 1 ? "less than a minute" : `${info.stopsIn} min`}`;
+  return `${head}: ${gpus.length > 0 ? gpus.join("; ") : "no GPU"}${services.length > 0 ? ` — ${services.join(", ")}` : ""}${stops}`;
 }
 
 /** What the checks need of the page: whether it is hidden, and to hear when that changes. */
