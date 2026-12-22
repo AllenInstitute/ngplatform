@@ -123,6 +123,15 @@ export class Toolbar {
         } }, label));
       }
       option = group(dims);
+    } else if (selects(e.tool) && e.organ) {
+      // The organ's mask: what a click does now, or what is being done (its card in the panel has the rest).
+      const o = e.organ;
+      const text = o.state === "running" ? (o.status?.text ?? "") : o.state === "boxes" ? `Drag a tight box in each section (${o.boxes.length} drawn)` : "Click: add a piece. Shift+click: take it away";
+      option = group(
+        el("span", { class: "sg-status", title: text }, text),
+        o.status?.fraction === undefined ? null : el("progress", { class: "sg-progress", max: "1", value: String(o.status.fraction) }),
+        ...(o.state === "review" ? [iconButton("check", "Accept: paint the mask with the active segment (Enter)", () => e.acceptPreview()), iconButton("close", "Drop the mask (Escape)", () => e.cancelPreview())] : []),
+      );
     } else if (selects(e.tool) && e.quickStatus) {
       // A download, an embedding or spreading under way: what, how far, and Stop.
       const s = e.quickStatus;

@@ -5,7 +5,8 @@
  * threads when the page is cross-origin isolated, else one).  The model's
  * files are downloaded on first use and kept in the browser's Cache
  * Storage; each section's image embedding is kept here (the last few), so
- * a second prompt on a section runs the decoder alone.
+ * a second prompt on a section runs the decoder alone.  A whole organ's
+ * sections (./organ_model.ts) are held until let go, at 16 bits.
  *
  * Calls run one at a time, in order (as chunkmirage's `exclusive` in
  * vendor/chunkmirage/web/src/onnx.ts: ORT's WebGPU build allows one
@@ -35,8 +36,9 @@ interface Ort {
 
 export type SamRequest =
   | { id: number; op: "load"; ort: string; provider: "auto" | "webgpu" | "wasm"; cache: string; encoder: ModelFile; decoder: ModelFile }
-  | { id: number; op: "encode"; key: string; image: Float32Array; size: number }
-  | { id: number; op: "decode"; key: string; coords: Float32Array; labels: Float32Array; size: number }
+  | { id: number; op: "encode"; key: string; image: Float32Array; size: number; hold?: boolean }
+  | { id: number; op: "decode"; key: string; coords: Float32Array; labels: Float32Array; size: number; prior?: Float32Array }
+  | { id: number; op: "letGo" }
   | { id: number; op: "forget" };
 
 export type SamReply =
@@ -54,6 +56,8 @@ let threads = 1;
 /** Embeddings by key, the last used last; about 4 MB each. */
 const embeddings = new Map<string, Tensor>();
 const KEEP = 12;
+/** Embeddings held until let go (an organ's sections), at 16 bits: 2 MB each. */
+const held = new Map<string, { values: Int16Array; scale: number; dims: readonly number[] }>();
 
 let turn: Promise<unknown> = Promise.resolve();
 
@@ -73,29 +77,38 @@ async function handle(r: SamRequest): Promise<void> {
         const t0 = performance.now();
         const o = ort!;
         const out = await encoder!.run({ [encoder!.inputNames[0]]: new o.Tensor("float32", r.image, [r.size, r.size, 3]) });
+        const made = out[encoder!.outputNames[0]];
+        if (r.hold) {
+          held.set(r.key, pack(made));
+          post({ id: r.id, ok: true, ms: performance.now() - t0 });
+          return;
+        }
         embeddings.delete(r.key);
-        embeddings.set(r.key, out[encoder!.outputNames[0]]);
+        embeddings.set(r.key, made);
         while (embeddings.size > KEEP) embeddings.delete(embeddings.keys().next().value!);
         post({ id: r.id, ok: true, ms: performance.now() - t0 });
         return;
       }
       case "decode": {
-        const embedding = embeddings.get(r.key);
+        const o = ort!;
+        const packed = held.get(r.key);
+        const embedding = packed ? unpack(packed) : embeddings.get(r.key);
         if (embedding === undefined) {
           post({ id: r.id, ok: true, has: false });
           return;
         }
-        embeddings.delete(r.key);
-        embeddings.set(r.key, embedding);
-        const o = ort!;
+        if (packed === undefined) {
+          embeddings.delete(r.key);
+          embeddings.set(r.key, embedding);
+        }
         const n = r.labels.length;
         const t0 = performance.now();
         const out = await decoder!.run({
           image_embeddings: embedding,
           point_coords: new o.Tensor("float32", r.coords, [1, n, 2]),
           point_labels: new o.Tensor("float32", r.labels, [1, n]),
-          mask_input: new o.Tensor("float32", new Float32Array(256 * 256), [1, 1, 256, 256]),
-          has_mask_input: new o.Tensor("float32", new Float32Array([0]), [1]),
+          mask_input: new o.Tensor("float32", r.prior ?? new Float32Array(256 * 256), [1, 1, 256, 256]),
+          has_mask_input: new o.Tensor("float32", new Float32Array([r.prior ? 1 : 0]), [1]),
           orig_im_size: new o.Tensor("float32", new Float32Array([r.size, r.size]), [2]),
         });
         const low = out.low_res_masks;
@@ -104,14 +117,36 @@ async function handle(r: SamRequest): Promise<void> {
         post({ id: r.id, ok: true, has: true, lowRes, low: low.dims[3], iou, ms: performance.now() - t0 }, [lowRes.buffer]);
         return;
       }
+      case "letGo":
+        held.clear();
+        post({ id: r.id, ok: true });
+        return;
       case "forget":
         embeddings.clear();
+        held.clear();
         post({ id: r.id, ok: true });
         return;
     }
   } catch (e) {
     post({ id: r.id, ok: false, error: e instanceof Error ? e.message : String(e) });
   }
+}
+
+/** An embedding at 16 bits, scaled by its largest value. */
+function pack(t: Tensor): { values: Int16Array; scale: number; dims: readonly number[] } {
+  const f = t.data;
+  let most = 0;
+  for (let i = 0; i < f.length; ++i) most = Math.max(most, Math.abs(f[i]));
+  const scale = most / 32767 || 1;
+  const values = new Int16Array(f.length);
+  for (let i = 0; i < f.length; ++i) values[i] = Math.round(f[i] / scale);
+  return { values, scale, dims: [...t.dims] };
+}
+
+function unpack(p: { values: Int16Array; scale: number; dims: readonly number[] }): Tensor {
+  const f = new Float32Array(p.values.length);
+  for (let i = 0; i < f.length; ++i) f[i] = p.values[i] * p.scale;
+  return new ort!.Tensor("float32", f, [...p.dims]);
 }
 
 function post(reply: SamReply, transfer: Transferable[] = []): void {

@@ -1,6 +1,7 @@
 /** The main thread's side of the volume worker: requests as promises, with progress and cancel. */
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import type { LevelInfo } from "./volume_worker.js";
+import type { MaskedInfo } from "./masked.js";
 import type { Region } from "./volume_reader.js";
 import { withSharedChunks } from "./chunk_host.js";
 
@@ -17,7 +18,7 @@ export class VolumeClient {
   }
 
   /** The image's levels; `window`: the data values read as 0 and 255 (with `full`, all of the image's values: for rendering). */
-  open(stores: string[], space: string | undefined, options: { full?: boolean } = {}): Promise<{ levels: LevelInfo[]; name: string; description?: string; window: [number, number] }> {
+  open(stores: string[], space: string | undefined, options: { full?: boolean } = {}): Promise<{ levels: LevelInfo[]; name: string; description?: string; window: [number, number]; masked?: MaskedInfo }> {
     return this.request({ type: "open", stores, space, full: options.full === true });
   }
 

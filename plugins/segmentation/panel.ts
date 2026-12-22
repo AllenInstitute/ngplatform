@@ -20,12 +20,16 @@ import { iconButton } from "./icons.js";
 import { age, type KeptInfo, keptBytes } from "./keep.js";
 import { LABEL_MAX, type LabelType } from "./label_volume.js";
 import { MOBILE_SAM, MODEL_BYTES, ORT_VERSION, type Provider, type SamModel } from "./sam_model.js";
+import { BOXES, LEAST_BOXES } from "./organ_flow.js";
+import { AGREEMENT, type Keep } from "./organ_mask.js";
+import { READ_VOXELS } from "./organ_model.js";
 import { MEDSAM2, type MedSam2Model, medsam2Base } from "./medsam2_model.js";
 import { niftiBytes } from "./save.js";
 import { groupOf, grouped } from "./segment_groups.js";
 import { segmentName } from "./segments.js";
 import type { Session } from "./session.js";
 import { brushes, selects, TOOLS } from "./tools.js";
+import { MASK_BUDGET } from "./sammed3d.js";
 import { SAMMED3D, type SamMed3dModel, sammed3dBase } from "./sammed3d_model.js";
 
 /** Past this many items (rows and group heads) the segment list draws only those in view. */
@@ -34,6 +38,10 @@ export const VIRTUAL_MIN = 200;
 const ROW_HEIGHT = 27;
 const LIST_HEIGHT = 320;
 const OVERSCAN = 8;
+
+const ORGAN_INFO = `A 3-D mask of the whole organ from ${MOBILE_SAM.name} (${MOBILE_SAM.licence}, ${(MODEL_BYTES / 1e6).toFixed(1)} MB, downloaded on first use and kept in this browser), run in this page. It looks at 24 sections in each of the three directions of a coarse level and puts their masks together. The mask is worked out at about 1/200 of the image's length whatever the Mask level: a finer level gives a smoother edge, not a more exact one. It takes tissue to be brighter than what surrounds it.`;
+
+const MASK_INFO = `Shows an image only inside the mask, as Freeview does: in the sections, and in renders made in this browser. The rest is hidden, not deleted: Remove shows the whole image again. The image keeps its name, colours and render settings, and the mask follows later edits of the segment. It can be any image that lies in the same place, not only the one the mask was drawn on.`;
 
 /** A hash of the segment rows (value, name, colour, voxels, shown): the list is drawn again when it changes. */
 export function rowsHash(rows: { value: number; name: string; colour: string; voxels: number; visible: boolean }[]): number {
@@ -66,6 +74,10 @@ export class Panel {
   /** A segment row is being dragged (onto a group): the list waits to be redrawn. */
   private dragging = false;
   private levels: { store: string; levels: ImageLevel[] } | undefined;
+  // Mask the organ's choices for a new label volume (its level: undefined for the one suggested).
+  private organLayer = "";
+  private organLevel: number | undefined;
+  private organLevels: { store: string; levels: ImageLevel[] } | undefined;
 
   constructor(
     private readonly ctx: PlatformContext,
@@ -79,18 +91,22 @@ export class Panel {
     const status = statusLine();
     const head = region(() => (e.current ? this.head(e.current) : []), { class: "sg-head" });
     const newBody = region(() => this.newForm());
+    const organBody = region(() => this.organ());
+    const maskBody = region(() => this.mask());
     const segmentsBody = region(() => (e.current ? this.segmentList(e.current) : []));
     const toolBody = region(() => [this.toolRow(), this.toolOptions()]);
     const valuesBody = region(() => (e.current ? this.intensity(e.current) : []));
     const saveBody = region(() => (e.current ? this.saveRow(e.current) : []));
     const keptBody = region(() => this.keptList());
     const newCard = card("segmentation.new", "New segmentation layer", { open: true }, newBody);
+    const organCard = card("segmentation.organ", "Mask the organ", { open: true, info: ORGAN_INFO }, organBody);
+    const maskCard = card("segmentation.mask", "Use as a mask", { open: true, badge: " ", info: MASK_INFO }, maskBody);
     const segmentsCard = card("segmentation.segments", "Segments", { open: true, badge: " " }, segmentsBody);
     const toolCard = card("segmentation.tool", "Tool", { open: true }, toolBody);
     const valuesCard = card("segmentation.values", "Image values", {}, valuesBody);
     const saveCard = card("segmentation.save", "Save", { badge: " " }, saveBody);
     const keptCard = card("segmentation.kept", "Kept in this browser", { badge: " ", info: "Copies of label volumes as drawn, kept by this browser so a reload or a closed tab does not lose them. They are not saved files: save a volume to keep it." }, keptBody);
-    host.append(el("div", { class: "sg" }, head, status, newCard, segmentsCard, toolCard, valuesCard, saveCard, keptCard));
+    host.append(el("div", { class: "sg" }, head, status, organCard, newCard, maskCard, segmentsCard, toolCard, valuesCard, saveCard, keptCard));
     const badge = (c: HTMLElement, text: string) => (c.querySelector(".card-badge")!.textContent = text);
     // The last failed save shown: its card is opened once for it.
     let failures = e.saveFailures;
@@ -100,6 +116,12 @@ export class Panel {
       head.update(s && [s.fileName, s.layer, e.inScene().map((x) => [x.fileName, x.layer]), e.editing, s.volume.size, s.volume.type, s.volume instanceof CowVolume ? s.volume.original.layer : ""]);
       newCard.hidden = s !== undefined && !this.showForm;
       if (!newCard.hidden) newBody.update(this.newKey());
+      organCard.hidden = s === undefined && this.choices().images.length === 0;
+      if (!organCard.hidden) organBody.update(this.organKey());
+      const masked = e.masks.list();
+      maskCard.hidden = masked.length === 0 && (s === undefined || this.choices().images.length === 0);
+      badge(maskCard, masked.length ? String(masked.length) : "");
+      if (!maskCard.hidden) maskBody.update([s?.fileName, s?.layer, s?.reference?.layer, e.value, s?.labels.get(e.value)?.name, s && [s.counts.size, (s.counts.get(e.value) ?? 0) > 0], this.choices().images, this.maskImage, this.maskAll, e.masks.status, masked]);
       for (const c of [segmentsCard, toolCard, valuesCard, saveCard]) c.hidden = s === undefined;
       if (s !== undefined) {
         const rows = e.rows();
@@ -302,6 +324,163 @@ export class Panel {
       ),
       tooLarge ? el("p", { class: "hint" }, `Level ${this.newLevel} is too large to copy (${levels[this.newLevel].size.join(" × ")} voxels): edited in place at the finest level.`) : null,
       el("div", { class: "row" }, create, ...opens, cancel),
+    );
+  }
+
+  // --------------------------------------------------------------- organ
+
+  /** The image to mask, and whether every segment is the mask (else the active one). */
+  private maskImage = "";
+  private maskAll = false;
+
+  /** Use as a mask: which image, which segment, and the images masked now. */
+  private mask(): HTMLElement {
+    const e = this.editor;
+    const s = e.current;
+    const nameOf = (value: number) => (value === 0 ? "every segment" : `segment ${value}`);
+    const rows = e.masks.list().map((m) =>
+      el(
+        "div",
+        { class: "row" },
+        el("span", {}, m.layer),
+        el("span", { class: "muted" }, `inside ${nameOf(m.value)}${m.labels === undefined ? "" : ` of ${m.labels}`}`),
+        el("span", { class: "spacer" }),
+        button("Remove", () => e.masks.remove(m.layer), `Show the whole of ${m.layer} again`),
+      ),
+    );
+    if (s === undefined) return el("div", { class: "stack" }, ...rows);
+    const images = this.choices().images;
+    if (!images.includes(this.maskImage)) this.maskImage = s.reference !== undefined && images.includes(s.reference.layer) ? s.reference.layer : (images[0] ?? "");
+    const own = s.labels.get(e.value)?.name;
+    const apply = button("Apply", () => void e.maskImage(this.maskImage, this.maskAll ? 0 : e.value), "Show the image only inside the mask; the image itself is not changed", "btn outline small");
+    apply.disabled = e.masks.status !== undefined || this.maskImage === "" || (this.maskAll ? s.counts.size === 0 : !((s.counts.get(e.value) ?? 0) > 0));
+    return el(
+      "div",
+      { class: "stack" },
+      el(
+        "div",
+        { class: "grid-2" },
+        field("Image", select(images.map((n): [string, string] => [n, n]), this.maskImage, (v) => {
+          this.maskImage = v;
+          e.changed();
+        }, "Image to mask")),
+        field("Inside", select([["one", own ? `${e.value} · ${own}` : `Segment ${e.value}`], ["all", "Every segment"]], this.maskAll ? "all" : "one", (v) => {
+          this.maskAll = v === "all";
+          e.changed();
+        }, "Inside")),
+      ),
+      el("div", { class: "row" }, apply, e.masks.status === undefined ? null : el("span", { class: "muted", role: "status" }, e.masks.status)),
+      ...rows,
+    );
+  }
+
+  private organKey(): unknown {
+    const e = this.editor;
+    const s = e.current;
+    const o = e.organ;
+    return [s?.fileName, s?.reference?.layer, e.value, s === undefined ? [this.choices().images, this.organLayer, this.organLevel, this.organLevels?.store, this.organLevels?.levels.length] : 0, o && [o.state, o.status, o.keep, o.agreement, o.marked, o.boxes.length, o.boxes[0]?.axis], e.pending?.voxels, this.creating];
+  }
+
+  private organ(): HTMLElement {
+    const e = this.editor;
+    const o = e.organ;
+    const stack = (...of: (Node | null)[]) => el("div", { class: "stack" }, ...of);
+    if (o === undefined) return e.current ? this.organHere(e.current) : this.organNew();
+    if (o.state === "running") {
+      return stack(
+        el("div", { class: "row" }, el("span", { class: "muted", role: "status" }, o.status?.text ?? ""), el("span", { class: "spacer" }), o.agreement === undefined ? button("Stop", () => e.endOrgan(), "Stop, and keep nothing") : null),
+        o.status?.fraction === undefined ? null : el("progress", { class: "sg-bar-progress", max: "1", value: String(o.status.fraction) }),
+      );
+    }
+    if (o.state === "boxes") {
+      const n = o.boxes.length;
+      return stack(
+        el("p", { class: "hint" }, `In one 2-D view, drag a tight box round the organ in about ${BOXES} sections, from one end of it to the other.`),
+        el("span", { class: "readout" }, n === 0 ? "No box yet" : `${n} box${n === 1 ? "" : "es"}`),
+        el(
+          "div",
+          { class: "row" },
+          (() => {
+            const run = button("Mask from the boxes", () => void e.runOrganBoxes(), "Run again, starting from these boxes", "btn primary small");
+            run.disabled = n < LEAST_BOXES;
+            return run;
+          })(),
+          button(e.pending ? "Back to the mask" : "Cancel", () => (e.pending ? o.dropBoxes() : e.endOrgan()), "Forget the boxes"),
+        ),
+      );
+    }
+    const edge = el("div", { class: "segmented", role: "group", "aria-label": "Edge" });
+    for (const [keep, label, title] of [["tight", "Tight", "The mask as the model left it: it can cut faint tissue"], ["tissue", "Keep tissue", "Loosened so that tissue is not cut, with a margin of about 1 mm"], ["extra", "Extra margin", "As Keep tissue, with a margin of about 3 mm"]] as [Keep, string, string][]) {
+      edge.append(el("button", { type: "button", title, "aria-pressed": String(o.keep === keep), onclick: () => void o.setKeep(keep) }, label));
+    }
+    return stack(
+      o.agreement !== undefined && o.agreement < AGREEMENT ? el("p", { class: "hint error" }, "The three directions disagreed: part of the organ may be missing. If it is, click on it, or draw boxes instead.") : null,
+      el("p", { class: "hint" }, "Look through the sections. In a 2-D view, click a piece left out to add it; Shift+click one that does not belong to take it away. For more or less than the click takes, drag a box round it."),
+      el("div", { class: "stack" }, el("span", { class: "faint" }, "Edge"), edge),
+      el(
+        "div",
+        { class: "row" },
+        button("Accept", () => e.acceptPreview(), `Paint the mask with the active segment, ${e.value} (Enter)`, "btn primary small"),
+        o.marked > 0 ? button("Undo mark", () => void o.undoMark(), "Take back the last click or box") : null,
+        button("Draw boxes…", () => o.askBoxes(), "Show it where the organ is, and run again"),
+        button("Drop…", () => e.cancelPreview(), "Drop the mask (Escape)"),
+      ),
+    );
+  }
+
+  /** On the label volume being edited. */
+  private organHere(session: Session): HTMLElement {
+    const e = this.editor;
+    const from = session.reference?.layer;
+    const run = button("Mask the organ", () => void e.maskOrgan(), "Propose a mask of the whole organ, to accept or correct", "btn outline small");
+    run.disabled = from === undefined;
+    return el("div", { class: "stack" }, el("span", { class: "readout" }, from === undefined ? "Choose an image under “Image values”." : `${from}, into segment ${e.value} of ${session.layer}`), el("div", { class: "row" }, run));
+  }
+
+  /** With no label volume yet: the image and the level the mask is made on. */
+  private organNew(): HTMLElement {
+    const e = this.editor;
+    const { images } = this.choices();
+    if (!images.includes(this.organLayer)) {
+      this.organLayer = images[0] ?? "";
+      this.organLevel = undefined;
+    }
+    const store = this.organLayer ? layerStore(this.ctx, this.organLayer) : undefined;
+    if (store !== undefined && this.organLevels?.store !== store) {
+      this.organLevels = { store, levels: [] };
+      void this.voxels.levels(store).then(
+        (levels) => {
+          if (this.organLevels?.store === store) this.organLevels = { store, levels };
+          e.changed();
+        },
+        () => {},
+      );
+    }
+    const levels = this.organLevels?.store === store ? (this.organLevels?.levels ?? []) : [];
+    const level = this.organLevel ?? suggestedLevel(levels);
+    const run = button("Mask the organ", () => {
+      if (this.creating) return;
+      this.creating = true;
+      run.disabled = true;
+      void e.maskOrgan({ layer: this.organLayer, level }).finally(() => {
+        this.creating = false;
+        e.changed();
+      });
+    }, "A new label volume with a mask of the whole organ, to accept or correct", "btn primary small");
+    run.disabled = this.creating || levels.length === 0;
+    return el(
+      "div",
+      { class: "stack" },
+      field("Image", select(images.map((n) => [n, n]), this.organLayer, (v) => {
+        this.organLayer = v;
+        this.organLevel = undefined;
+        e.changed();
+      }, "Image")),
+      field("Mask level", select(levels.flatMap((l, i): [string, string][] => (voxelsIn(l) > MASK_BUDGET ? [] : [[String(i), `${i}: ${l.size.join(" × ")}, ${physical(l.voxelSize)}`]])), String(level), (v) => {
+        this.organLevel = Number(v);
+        e.changed();
+      }, "Mask level")),
+      el("div", { class: "row" }, run),
     );
   }
 
@@ -657,7 +836,7 @@ export class Panel {
       [m.state, m.progress, m.kept, m.error, m.running, m.threads, m.encodeMs, m.decodeMs, m.provider],
       [e.medsam2.state, e.medsam2.progress, e.medsam2.kept, e.medsam2.bytes, e.medsam2.error, e.medsam2.running, e.medsam2.threads, e.medsam2.encodeMs, e.medsam2.decodeMs, e.medsam2.provider],
       [e.sammed3d.state, e.sammed3d.progress, e.sammed3d.kept, e.sammed3d.bytes, e.sammed3d.error, e.sammed3d.running, e.sammed3d.threads, e.sammed3d.encodeMs, e.sammed3d.decodeMs, e.sammed3d.provider],
-      e.tool, e.aiMethod,
+      e.tool, e.aiMethod, e.organ !== undefined,
     ];
   }
 
@@ -676,6 +855,7 @@ export class Panel {
 
   private toolOptions(): HTMLElement | null {
     const e = this.editor;
+    if (e.organ && selects(e.tool)) return el("p", { class: "hint" }, "Marks the organ's mask (above).");
     const options = el("div", { class: "grid-2 sg-options" });
     const paintOver = () =>
       field("Paint over", select([["all", "Any segment"], ["empty", "Empty voxels only"]], e.overwrite, (v) => {
@@ -858,4 +1038,12 @@ export class Panel {
       el("div", { class: "row" }, button("Range from the cursor", () => void e.rangeFromCursor(), "The value under the pointer, ± the tolerance of the range there")),
     );
   }
+}
+
+const voxelsIn = (l: ImageLevel) => l.size[0] * l.size[1] * l.size[2];
+
+/** The level an organ's mask is made on unless another is chosen: the finest that is no finer than the mask needs. */
+export function suggestedLevel(levels: ImageLevel[]): number {
+  const i = levels.findIndex((l) => voxelsIn(l) <= READ_VOXELS);
+  return i >= 0 ? i : Math.max(0, levels.length - 1);
 }

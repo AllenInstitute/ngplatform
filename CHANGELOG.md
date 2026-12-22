@@ -11,6 +11,24 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### Mask the organ
+
+- Segmentation has a new card, **Mask the organ**: a 3-D mask of the whole
+  organ in an image, with nothing drawn, from MobileSAM run in the page (no
+  runner). It masks 72 sections in three directions and puts them together;
+  its edge is set to keep tissue rather than cut it. A click adds a piece
+  left out, Shift+click takes one away, each followed in 3-D; boxes drawn in
+  a few sections start it again where it missed the organ.
+- Without WebGPU the model runs in several workers at once for this, as a
+  page on a plain web host has one thread a worker.
+- **Use as a mask**, below it, shows an image only inside a segment, as
+  Freeview does: in the sections and in this browser's renders. The image is
+  not changed, and Remove shows all of it again.
+- The range of values an image is rendered over no longer counts what fills
+  its last blocks past its edge. A scan whose coarsest level is smaller than
+  its block (HiP-CT brain: 14,200 to 14,800) was rendered from 0 up, with too
+  few steps left to tell tissue from the fluid round it.
+
 ### Streamed detail on the render computer
 
 - Anatomical rendering's **Finer detail** on a render computer is now

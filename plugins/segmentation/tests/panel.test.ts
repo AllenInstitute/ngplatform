@@ -65,6 +65,7 @@ function fakeEditor(session?: Partial<Session>) {
     saveStatus: undefined as { kind: "progress" | "error"; text: string } | undefined,
     saveFailures: 0,
     keptHere: [] as KeptInfo[],
+    masks: { list: () => [], status: undefined, remove: vi.fn() },
     storage: {},
     sam: new SamModel(),
     medsam2: new MedSam2Model(),

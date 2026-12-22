@@ -23,6 +23,7 @@ import { openZarrArray, ShardIndexCache, type ZarrArrayRead, ZarrArrayReader } f
 import { coalesceRangeReads } from "../zarr-vectors/src/zarr_array.js";
 import { httpJson, PrecomputedScale, readInfo, type Scale } from "@ngplatform/sdk/precomputed";
 import { gcsReadable } from "@ngplatform/sdk/sources";
+import { type MaskedInfo, maskedInfo } from "./masked.js";
 import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel } from "./ome.js";
 import { type ChunkPart, chunkSource, levelKey } from "./shared_chunks.js";
 import { N5, PRECOMPUTED } from "./sources.js";
@@ -674,9 +675,10 @@ export class VolumeReader {
    * `full`, all of them (lowest to highest, a few far outliers left out), for rendering, where the
    * densest tissue must not be cut off.
    */
-  async open(stores: string[], space: string | undefined, signal?: AbortSignal, full = false): Promise<{ levels: LevelInfo[]; name: string; description?: string; window: [number, number] }> {
+  async open(stores: string[], space: string | undefined, signal?: AbortSignal, full = false): Promise<{ levels: LevelInfo[]; name: string; description?: string; window: [number, number]; masked?: MaskedInfo }> {
     if (stores.length === 1 && stores[0].startsWith(PRECOMPUTED)) return this.openPrecomputed(stores[0].slice(PRECOMPUTED.length), signal, full);
     if (stores.length === 1 && stores[0].startsWith(N5)) return this.openN5(stores[0].slice(N5.length), signal, full);
+    let masked: MaskedInfo | undefined;
     const pyramids = await Promise.all(
       stores.map(async (store) => {
         const url = store.endsWith("/") ? store : `${store}/`;
@@ -685,6 +687,7 @@ export class VolumeReader {
         if (group === undefined) throw new Error(`${url}: no zarr.json or .zattrs`);
         // Colour voxels packed in a uint32 (this app's RGB TIFF and NIfTI): not intensities to window.
         if ((group.attributes ?? group)?.ngplatform?.rendering === "rgb") throw new Error(`${url}: a colour (RGB) image; the image reader reads one value per voxel`);
+        masked ??= maskedInfo(group.attributes ?? group);
         return parseOmeLevels(url, group, space);
       }),
     );
@@ -695,8 +698,9 @@ export class VolumeReader {
     this.levels = opened.map((level) => this.adopt(level));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
-    if (coarsest !== undefined && coarsest.type !== "uint8") this.window = await this.windowOf(coarsest, signal, full);
-    return { levels: this.levels.map((l) => l.info), name: pyramids[0]?.name ?? "", description: pyramids.find((p) => p.description)?.description, window: this.window };
+    // An image shown through a mask is rendered over the whole image's values, not those left in it.
+    if (coarsest !== undefined && coarsest.type !== "uint8") this.window = full && masked !== undefined ? masked.range : await this.windowOf(coarsest, signal, full);
+    return { levels: this.levels.map((l) => l.info), name: pyramids[0]?.name ?? "", description: pyramids.find((p) => p.description)?.description, window: this.window, masked };
   }
 
   /** The intensities shown 0..255: the 0.5th to 99.5th percentile of a level's values (or all of them: `open`). */
@@ -713,8 +717,20 @@ export class VolumeReader {
       const raw = await level.rawChunk?.(chunks[i], false).catch(() => undefined);
       if (raw === undefined) continue;
       const v = values(raw, level.type);
-      const stride = Math.max(1, Math.floor(v.length / 20000));
-      for (let k = 0; k < v.length; k += stride) if (Number.isFinite(v[k])) sample.push(v[k]);
+      // A chunk at the image's edge is stored whole, filled past the edge: only the image's own voxels are sampled.
+      const { shape, chunk } = level.info;
+      const within = chunk.map((c, d) => Math.min(c, shape[d] - chunks[i][d] * c));
+      const count = within.reduce((n, w) => n * w, 1);
+      const stride = Math.max(1, Math.floor(count / 20000));
+      for (let k = 0; k < count; k += stride) {
+        let at = 0;
+        for (let d = 0, rest = k, below = count; d < chunk.length; ++d) {
+          below /= within[d];
+          at = at * chunk[d] + Math.floor(rest / below);
+          rest %= below;
+        }
+        if (Number.isFinite(v[at])) sample.push(v[at]);
+      }
     }
     if (sample.length === 0) return [0, 1];
     sample.sort((x, y) => x - y);

@@ -62,9 +62,17 @@ export interface PromptPoints {
   points: { at: Vec3; positive: boolean }[];
 }
 
+/** A box drawn in one section (u, w: the axes other than `axis`, in order; `hi` exclusive). */
+export interface PromptBox {
+  axis: number;
+  index: number;
+  lo: [number, number];
+  hi: [number, number];
+}
+
 export interface PreviewSource {
-  /** The mask proposed (if any), the clicks given (if any), the grid they are on, and the colour to show the mask in; undefined for none. */
-  preview(): { mask?: Mask; points?: PromptPoints; placement: Placement; colour: string } | undefined;
+  /** The mask proposed (if any), the clicks given and boxes drawn (if any), the grid they are on, and the colour to show the mask in (`faint`: its inside hardly tinted, to see the image there); undefined for none. */
+  preview(): { mask?: Mask; points?: PromptPoints; boxes?: PromptBox[]; faint?: boolean; placement: Placement; colour: string } | undefined;
 }
 
 export class PreviewOverlay {
@@ -123,8 +131,8 @@ export class PreviewOverlay {
     }
     const position = (this.ctx.viewer.getState() as { position?: number[] }).position;
     if (position === undefined) return;
-    const { mask, placement, points } = shown;
-    const centre = mask ? (mask.lo.map((v, k) => v + (mask.size[k] - 1) / 2) as Vec3) : points?.points[0]?.at;
+    const { mask, placement, points, boxes } = shown;
+    const centre = mask ? (mask.lo.map((v, k) => v + (mask.size[k] - 1) / 2) as Vec3) : (points?.points[0]?.at ?? (boxes?.[0] && boxCorner(boxes[0], 0)));
     if (centre === undefined) return;
     for (const panel of this.ctx.viewer.panels()) {
       if (panel.kind !== "2d") continue;
@@ -140,8 +148,9 @@ export class PreviewOverlay {
       const index = voxelIndex(toVoxel(placement, position)[axis]);
       const r = panel.element.getBoundingClientRect();
       if (points !== undefined && points.axis === axis && points.index === index) this.drawPoints(g, ratio, r.left - base.left, r.top - base.top, r, points, project);
+      for (const b of boxes ?? []) if (b.axis === axis && b.index === index) this.drawBox(g, ratio, r.left - base.left, r.top - base.top, r, [0, 1, 2, 3].map((k) => project(boxCorner(b, k))));
       if (mask === undefined) continue;
-      const image = this.image(mask, axis, index, shown.colour);
+      const image = this.image(mask, axis, index, shown.colour, shown.faint ? 28 : 110);
       if (image === null) continue;
       const [u, w] = [0, 1, 2].filter((k) => k !== axis);
       // The section's corner, and a voxel's step along u and w, on the screen.
@@ -163,6 +172,25 @@ export class PreviewOverlay {
       g.drawImage(image, 0, 0);
       g.restore();
     }
+  }
+
+  /** A box's outline over a view, keylined as the clicks are. */
+  private drawBox(g: CanvasRenderingContext2D, ratio: number, x: number, y: number, r: DOMRect, corners: ({ x: number; y: number } | undefined)[]): void {
+    if (corners.some((c) => c === undefined)) return;
+    g.save();
+    g.setTransform(ratio, 0, 0, ratio, 0, 0);
+    g.beginPath();
+    g.rect(x, y, r.width, r.height);
+    g.clip();
+    g.beginPath();
+    corners.forEach((c, i) => (i === 0 ? g.moveTo(x + c!.x, y + c!.y) : g.lineTo(x + c!.x, y + c!.y)));
+    g.closePath();
+    for (const [width, colour] of [[4, token(this.canvas, "--view-ink-keyline", "#000")], [2, token(this.canvas, "--on", "#ebebeb")]] as const) {
+      g.lineWidth = width;
+      g.strokeStyle = colour;
+      g.stroke();
+    }
+    g.restore();
   }
 
   /** Clicks as dots over a view (offset `x`, `y` in the overlay): the "on" colour with + wanted, the error colour with − not, keylined, as the view's ground has them. */
@@ -201,7 +229,7 @@ export class PreviewOverlay {
   }
 
   /** A section's image, a pixel a voxel: tinted inside, solid on the outline; null where the mask has nothing. */
-  private image(mask: Mask, axis: number, index: number, colour: string): HTMLCanvasElement | null {
+  private image(mask: Mask, axis: number, index: number, colour: string, tint: number): HTMLCanvasElement | null {
     const key = `${axis}/${index}`;
     let image = this.images.get(key);
     if (image !== undefined) return image;
@@ -217,13 +245,23 @@ export class PreviewOverlay {
       for (let i = 0; i < section.data.length; ++i) {
         const v = section.data[i];
         if (v === 0) continue;
-        pixels.data.set([r, gr, b, v === 2 ? 255 : 110], 4 * i);
+        pixels.data.set([r, gr, b, v === 2 ? 255 : tint], 4 * i);
       }
       g.putImageData(pixels, 0, 0);
     }
     this.images.set(key, image);
     return image;
   }
+}
+
+/** A box's corner `k` (going round), at its edges. */
+function boxCorner(b: PromptBox, k: number): Vec3 {
+  const [u, w] = [0, 1, 2].filter((i) => i !== b.axis);
+  const at = [0, 0, 0] as Vec3;
+  at[b.axis] = b.index;
+  at[u] = (k === 1 || k === 2 ? b.hi[0] : b.lo[0]) - 0.5;
+  at[w] = (k >= 2 ? b.hi[1] : b.lo[1]) - 0.5;
+  return at;
 }
 
 /** A #rrggbb colour as numbers. */

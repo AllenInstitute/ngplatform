@@ -71,6 +71,8 @@ export class Session {
   palette: boolean | undefined;
   /** The scene its layer was shown in when it was opened: a layer gone from that scene, while it is shown, was removed. */
   scene: string | undefined;
+  /** Told of the chunks each change touched (the images it masks follow it). */
+  onEdited: ((keys: number[]) => void) | undefined;
   private readonly unserve: () => void;
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private lastRefresh = 0;
@@ -156,7 +158,9 @@ export class Session {
    * with none, its labels' names and colours).
    */
   changed(keys: Iterable<number>): void {
-    for (const k of keys) this.dirty.add(k);
+    const list = [...keys];
+    for (const k of list) this.dirty.add(k);
+    this.onEdited?.(list);
     clearTimeout(this.keepTimer);
     if (this.dirtySince === undefined) {
       this.dirtySince = Date.now();
@@ -299,6 +303,26 @@ export class Session {
   /** The reference image's levels' voxel sizes (mm), finest first; none without a reference. */
   referenceLevels(): number[] {
     return this.reference?.levels.map((l) => l.voxelSize) ?? [];
+  }
+
+  /**
+   * Each level of the reference image as a grid over the label volume's box,
+   * along its axes, with voxels about as large as the level's own; undefined
+   * without a placed reference.
+   */
+  referenceGrids(): Vec3[] | undefined {
+    const r = this.reference;
+    const own = this.placement();
+    if (r === undefined || own === undefined) return undefined;
+    const out: Vec3[] = [];
+    for (const level of r.levels) {
+      const theirs = placement(this.ctx.viewer.layerTransform(r.layer), level.voxelToRas, space(this.ctx));
+      const m = theirs && between(own, theirs);
+      if (m === undefined) return undefined;
+      // Level voxels a label voxel's step along each axis crosses.
+      out.push([0, 1, 2].map((k) => Math.max(1, Math.round(this.volume.size[k] * Math.hypot(m[k], m[4 + k], m[8 + k])))) as Vec3);
+    }
+    return out;
   }
 
   /**

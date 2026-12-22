@@ -266,6 +266,26 @@ export class SamModel {
     throw new Error("The model lost the image's embedding.");
   }
 
+  // An organ's sections (./organ_model.ts): encoded once, held until let go, prompted with an earlier mask too.
+
+  /** Encodes a model's image (1024 × 1024 × 3, 0 … 255; taken) and holds it as `key`; the time it took (ms). */
+  async hold(key: string, image: Float32Array): Promise<number> {
+    const r = await this.call({ op: "encode", key, image, size: MODEL_SIZE, hold: true }, [image.buffer]);
+    return "ms" in r ? (r.ms ?? 0) : 0;
+  }
+
+  /** The decoder's low-resolution scores (256²) for a prompt on a held section. */
+  async ask(key: string, prompt: { coords: Float32Array; labels: Float32Array; prior?: Float32Array }): Promise<Float32Array> {
+    const r = await this.call({ op: "decode", key, ...prompt, size: MODEL_SIZE });
+    if (!("has" in r) || !r.has || r.lowRes === undefined) throw new Error("The model lost the sections' encodings: run it again.");
+    return r.lowRes;
+  }
+
+  /** Lets the held sections go. */
+  letGo(): void {
+    if (this.worker !== undefined) void this.call({ op: "letGo" }).catch(() => {});
+  }
+
   /** Reads, windows and encodes a crop; the embedding's record. */
   private async embed(crop: Crop, image: string, window: [number, number] | undefined, read: NonNullable<QuickSelectRequest["read"]>, request: QuickSelectRequest, signal: AbortSignal) {
     const box = cropBox(crop);

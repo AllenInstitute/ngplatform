@@ -25,6 +25,7 @@ import { lengthText, type LevelRow, type ResolutionUse, resolutionShares, resolu
 import { MAX_POOL_LAYERS, multiscale, POOL_LAYER_BYTES, poolLayersFor } from "./adaptive_bricks.js";
 import { finerLevels } from "./adaptive.js";
 import { CompositeStore } from "./composite.js";
+import { originalSource } from "../volume-view/masked.js";
 import { servePageStore } from "@ngplatform/sdk/page_store";
 import { type MapCost, mapNifti, regionToRas, SHELL, surfaceMap, voxelLevels } from "./surface_map.js";
 import { allocateLevels, COARSEST, GEOMETRY_BUDGET, type GeometryRead, groupColours, readGeometry } from "./points.js";
@@ -248,6 +249,9 @@ export const OBJECTS_ONLY = "objects:";
 
 /** The most segments drawn as objects at once (the render computer takes up to 64). */
 const MAX_OBJECTS = 64;
+
+/** What is kept by image (a window, a tuned colourmap) is kept by its store; a masked image's is that of the image under the mask. */
+const imageKey = (src: string): string => renderSource(originalSource(src)) ?? src;
 
 /** What "Hide the jar" keeps: a cylinder of this fraction of the scan's half width (a HiP-CT jar's wall is at about 0.95). */
 const JAR_FRACTION = 0.9;
@@ -1753,7 +1757,7 @@ class AnatomicalRendering {
     if (src === undefined || (browser ? level === undefined : this.session?.status !== "ready" || edited?.name !== this.target()?.name)) return undefined;
     const name = this.presetName(edited);
     const preset = (s.customPresets.find((p) => p.name === name) as Record<string, unknown> | undefined) ?? (name || "HiP-CT brain");
-    const overrides: Record<string, unknown> = s.windows[src] && this.presetDomain() === "window" ? { window: s.windows[src] } : {};
+    const overrides: Record<string, unknown> = s.windows[imageKey(src)] && this.presetDomain() === "window" ? { window: s.windows[imageKey(src)] } : {};
     const on = browser ? ["browser", src, level!.path] : [this.session!.id];
     return { key: JSON.stringify([...on, preset, overrides]), preset, overrides };
   }
@@ -1788,7 +1792,7 @@ class AnatomicalRendering {
     const edited = this.edited();
     const src = edited ? this.sourceOf(edited) : undefined;
     if (src === undefined) return undefined;
-    return { src, tuning: this.saved.tunings[src] ?? { shift: 0, scale: 1 } };
+    return { src: imageKey(src), tuning: this.saved.tunings[imageKey(src)] ?? { shift: 0, scale: 1 } };
   }
 
   /** The stops the editor shows (on the colourmap's axis: as tuned for this image, or as resolved, then shifted and
@@ -2227,7 +2231,7 @@ class AnatomicalRendering {
       if (level === undefined) return undefined;
       const [lo, hi] = level.range;
       const g = level.window;
-      return { src, lo, hi, step: windowStep(lo, hi), guess: g ? [lo + (g[0] / 255) * (hi - lo), lo + (g[1] / 255) * (hi - lo)] : undefined };
+      return { src: imageKey(src), lo, hi, step: windowStep(lo, hi), guess: g ? [lo + (g[0] / 255) * (hi - lo), lo + (g[1] / 255) * (hi - lo)] : undefined };
     }
     const vol = this.session?.volume as { window?: [number, number] | null; lo?: number; hi?: number; dtype?: string } | undefined;
     const known = vol?.lo !== undefined && vol.hi !== undefined && vol.hi > vol.lo;
@@ -2278,6 +2282,12 @@ class AnatomicalRendering {
     if (key === this.sessionKey) return;
     this.closeSession();
     this.sessionKey = key;
+    // The mask is made in this page: a computer that reads the image itself cannot have it.
+    if (originalSource(url) !== undefined) {
+      this.problem = `${target.name} is shown through a mask, which only this browser has: render in this browser, or take the mask off in Segmentation.`;
+      this.statusUpdate?.();
+      return;
+    }
     const abort = new AbortController();
     this.abort = abort;
     try {
@@ -2525,7 +2535,7 @@ class AnatomicalRendering {
     const overrides: Record<string, number | number[]> = { exposure: s.exposure };
     if (density !== undefined) overrides.density = density;
     const src = first ? this.sourceOf(first) : undefined;
-    if (src !== undefined && s.windows[src] && this.presetDomain(first) === "window") overrides.window = s.windows[src];
+    if (src !== undefined && s.windows[imageKey(src)] && this.presetDomain(first) === "window") overrides.window = s.windows[imageKey(src)];
     const tuned = first !== undefined && first.name === this.edited()?.name ? this.tunedPreset() : undefined;
     return {
       inv_view_projection: Array.from(frame.invViewProjection),
@@ -2752,7 +2762,7 @@ class AnatomicalRendering {
     const name = this.presetName(layer) || "HiP-CT brain";
     const custom = s.customPresets.find((p) => p.name === name) as unknown as LevelPreset | undefined;
     const base = custom ?? LOCAL_PRESETS.find((p) => p.name === name) ?? LOCAL_PRESETS[0];
-    const overrides = s.windows[src] && base.domain === "window" ? { window: s.windows[src] } : {};
+    const overrides = s.windows[imageKey(src)] && base.domain === "window" ? { window: s.windows[imageKey(src)] } : {};
     const key = JSON.stringify([src, level.path, level.size, name, overrides, custom ?? null]);
     let resolved = this.placed.get(key);
     if (resolved === undefined) {
@@ -2760,7 +2770,7 @@ class AnatomicalRendering {
       resolved = levelResolved({ ...base, ...overrides } as LevelPreset, level);
       this.placed.set(key, resolved);
     }
-    const t = s.tunings[src];
+    const t = s.tunings[imageKey(src)];
     const tuned: LevelPreset = isTuned(t) ? { ...resolved, stops: tuneStops(resolved.stops as DataStop[], t, this.histogramOf(level)).data, domain: "data", window: null, histogram: null } : resolved;
     const density = this.densityOf(layer);
     return { ...tuned, exposure: s.exposure, ...(density !== undefined ? { density } : {}) } as LivePreset;

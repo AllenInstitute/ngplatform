@@ -46,11 +46,17 @@ export async function replyFor(store: VirtualStore, key: string, ask: Pick<Ask, 
   return { status: 206, body, type, range: `bytes ${start}-${Math.max(start, end - 1)}/${size}` };
 }
 
+/** A store being served: its address (ending in "/"), and what stops it. */
+export interface PageServer {
+  url: string;
+  close(): void;
+}
+
 /**
  * Serves `store` from this page until `close`; returns its address (ending in "/": a layer reads it as
  * `zarr3://<url>`). `base`: the app's address (this page's folder).
  */
-export function servePageStore(store: VirtualStore, base = new URL(".", location.href).href): { url: string; close(): void } {
+export function servePageStore(store: VirtualStore, base = new URL(".", location.href).href): PageServer {
   const id = `${PAGE}-${++next}`;
   const prefix = `/${PAGE_STORE_PATH}${id}/`;
   const off = route(prefix, (ask, port) => {

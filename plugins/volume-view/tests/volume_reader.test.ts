@@ -199,6 +199,17 @@ describe("the window values are read through", () => {
     // Lowest to highest, a tenth more room above for the finer levels' highest values.
     expect(full.window).toEqual([1000, 5070 + 407]);
   });
+
+  it("is the image's own voxels', not what fills its last chunks past its edge", async () => {
+    // 5 × 6 × 7 voxels of 1000..1209 in one 8 × 8 × 8 chunk, the rest of it zeros.
+    serve(v2Store(ZYX, [5, 6, 7], [8, 8, 8], ([z, y, x]) => 1000 + (z * 6 + y) * 7 + x));
+    expect((await new VolumeReader().open([BASE], undefined, undefined, true)).window).toEqual([1000, 1209 + 20.9]);
+    const shown = await new VolumeReader().open([BASE], undefined);
+    expect(shown.window[0]).toBeGreaterThanOrEqual(1000);
+    // Over several chunks: 0..3 whole, 4 cut short by the edge.
+    serve(v2Store(ZYX, [5, 6, 7], [4, 4, 4], ([z, y, x]) => 1000 + (z * 6 + y) * 7 + x));
+    expect((await new VolumeReader().open([BASE], undefined, undefined, true)).window).toEqual([1000, 1209 + 20.9]);
+  });
 });
 
 describe("a chunk that cannot be read", () => {

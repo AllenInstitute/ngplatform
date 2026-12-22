@@ -13,6 +13,8 @@
  *    (./quick_select.ts: by threshold, or by MobileSAM, ./sam_model.ts),
  *    spread to neighbouring sections.  Brush and fills can be limited to
  *    an intensity range of an image.
+ *  - Mask the organ (./organ_flow.ts): a 3-D mask of the whole organ from
+ *    MobileSAM, proposed as quick select's is, corrected by clicks.
  *  - Segments (./segments.ts): the active one, new ones, names, colours,
  *    shown or hidden, gone to, merged and deleted; and their groups
  *    (./segment_groups.ts), kept in the plugin's per-scene state.
@@ -33,7 +35,9 @@ import { space as spaceOf } from "../annotations/scene.js";
 import { fileName, fmt } from "../annotations/ui.js";
 import { type ImageLevel, layerStore, readableImages, type Voxels } from "../annotations/voxels.js";
 import { zipFiles } from "../registration/volume_io.js";
+import { originalSource } from "../volume-view/masked.js";
 import { storeOf } from "../volume-view/sources.js";
+import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
@@ -46,6 +50,7 @@ import { maskCount, PreviewOverlay } from "./preview.js";
 import { type Mask, type Prompt, type QuickSelectMethod, type QuickSelectRequest, QuickSelectRegistry } from "./quick_select.js";
 import { layerWindow, sectionAxes, sectionBounds, stackMasks } from "./sam.js";
 import { SamModel, samMethod } from "./sam_model.js";
+import { OrganFlow } from "./organ_flow.js";
 import { MedSam2Model, medsam2Method } from "./medsam2_model.js";
 import { SamMed3dModel, sammed3dMethod } from "./sammed3d_model.js";
 import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, pruneStore, readEdits, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
@@ -120,6 +125,8 @@ type FilePicker = {
 
 export class Editor implements LabelVolumes {
   readonly sessions: Session[] = [];
+  /** The images shown only inside a label volume (masks.ts). */
+  readonly masks: Masks;
   current: Session | undefined;
   /** The current volume is being edited: the tool bar shows and the tools' keys work. */
   editing = false;
@@ -162,6 +169,8 @@ export class Editor implements LabelVolumes {
   quickMode: "preview" | "paint" = "preview";
   /** Quick select's mask waiting to be accepted or cancelled; `axis` is the section's normal when it came from a 2-D view. */
   pending: { session: Session; mask: Mask; voxels: number; axis?: number } | undefined;
+  /** The organ's mask being made or looked at. */
+  organ: OrganFlow | undefined;
   /** A model method looks at least this many voxels across round the prompt. */
   quickContext = 256;
   /** What quick select is doing while it takes a while (a download, an embedding, spreading), and how far along. */
@@ -210,6 +219,7 @@ export class Editor implements LabelVolumes {
     private readonly ctx: PlatformContext,
     private readonly voxels: Voxels,
   ) {
+    this.masks = new Masks(ctx, () => this.sessions, () => this.changed());
     this.painter = new Painter(ctx, {
       down: (p, e) => this.down(p, e),
       drag: (p) => this.drag(p),
@@ -226,10 +236,12 @@ export class Editor implements LabelVolumes {
     this.previewOverlay = new PreviewOverlay(ctx, {
       preview: () => {
         const p = this.pending?.session === this.current ? this.pending : undefined;
-        const q = this.quickPrompts?.session === this.current ? this.quickPrompts : undefined;
+        const organ = this.organ?.session === this.current ? this.organ : undefined;
+        const q = organ ? organ.marks : this.quickPrompts?.session === this.current ? this.quickPrompts : undefined;
+        const boxes = organ?.state === "boxes" ? organ.boxes : undefined;
         const placement = this.current?.placement();
-        if ((p === undefined && q === undefined) || placement === undefined) return undefined;
-        return { mask: p?.mask, placement, colour: this.current!.colour(this.value), points: q && { axis: q.axis, index: q.index, points: q.points } };
+        if ((p === undefined && q === undefined && !boxes?.length) || placement === undefined) return undefined;
+        return { mask: boxes ? undefined : p?.mask, faint: organ !== undefined, boxes, placement, colour: this.current!.colour(this.value), points: q && { axis: q.axis, index: q.index, points: q.points } };
       },
     });
     this.offs.push(
@@ -245,6 +257,10 @@ export class Editor implements LabelVolumes {
     );
     const c = ctx.commands;
     c.register("segmentation.newLayer", () => ctx.ui.showPanel(SEGMENTATION_PANEL));
+    c.register("segmentation.maskOrgan", () => {
+      this.ctx.ui.showPanel(SEGMENTATION_PANEL);
+      if (this.current !== undefined) void this.maskOrgan();
+    });
     c.register("segmentation.openNifti", () => this.pickNifti());
     c.register("segmentation.save", () => this.save());
     c.register("segmentation.tool", ({ tool, fill3d }: { tool: Tool; fill3d?: boolean }) => {
@@ -281,6 +297,7 @@ export class Editor implements LabelVolumes {
         // A label layer removed from the scene it was opened in: its volume is let go once kept.
         const scene = this.sceneId();
         for (const s of this.sessions) if (s.scene === scene && !here.includes(s)) void this.release(s);
+        if (this.organ !== undefined && !here.includes(this.organ.session)) this.endOrgan();
         if (this.pending !== undefined && !here.includes(this.pending.session)) this.cancelPreview();
         if (this.current !== undefined && !here.includes(this.current)) {
           this.current = here[0];
@@ -290,7 +307,7 @@ export class Editor implements LabelVolumes {
           this.current = here[0];
           this.value = this.rows()[0]?.value ?? 1;
         }
-        void this.restoreLost();
+        void this.masks.restore(this.restoreLost());
         for (const s of here) this.applyHidden(s);
         this.changed();
       }),
@@ -300,7 +317,7 @@ export class Editor implements LabelVolumes {
         this.changed();
       }),
     );
-    void this.restoreLost();
+    void this.masks.restore(this.restoreLost());
     void this.refreshKept();
   }
 
@@ -372,6 +389,8 @@ export class Editor implements LabelVolumes {
     this.offs.forEach((off) => off());
     this.painter.dispose();
     this.previewOverlay.dispose();
+    this.organ?.end();
+    this.masks.dispose();
     this.sam.dispose();
     this.medsam2.dispose();
     this.sammed3d.dispose();
@@ -389,7 +408,8 @@ export class Editor implements LabelVolumes {
       this.ctx.ui.showPanel(SEGMENTATION_PANEL);
       return;
     }
-    if (tool !== this.tool) this.cancelPreview();
+    // The organ's mask stays while other tools are used: it took a while to make.
+    if (tool !== this.tool && this.organ === undefined) this.cancelPreview();
     this.tool = tool;
     if (draws(tool)) this.editing = true;
     this.apply();
@@ -401,6 +421,7 @@ export class Editor implements LabelVolumes {
     this.editing = on;
     if (!on) {
       this.tool = "move";
+      this.endOrgan();
       this.cancelPreview();
     }
     else if (this.current) this.ctx.workspace.selectLayer(this.current.layer);
@@ -413,11 +434,11 @@ export class Editor implements LabelVolumes {
   private releaseSamLater(): void {
     clearTimeout(this.samTimer);
     this.samTimer = undefined;
-    if (this.editing && selects(this.tool)) return;
+    if (this.organ !== undefined || (this.editing && selects(this.tool))) return;
     if (!this.sam.started && !this.medsam2.started && !this.sammed3d.started) return;
     this.samTimer = setTimeout(() => {
       this.samTimer = undefined;
-      if (this.editing && selects(this.tool)) return;
+      if (this.organ !== undefined || (this.editing && selects(this.tool))) return;
       this.sam.release();
       this.medsam2.release();
       this.sammed3d.release();
@@ -478,7 +499,10 @@ export class Editor implements LabelVolumes {
   }
 
   setCurrent(session: Session): void {
-    if (session !== this.current) this.cancelPreview();
+    if (session !== this.current) {
+      this.endOrgan();
+      this.cancelPreview();
+    }
     this.current = session;
     this.value = this.rows()[0]?.value ?? 1;
     if (this.editing) this.ctx.workspace.selectLayer(session.layer);
@@ -910,7 +934,7 @@ export class Editor implements LabelVolumes {
 
   /** Makes a new segmentation layer: a label volume on a layer's grid, empty or a copy of its labels. */
   async create(spec: NewLayer): Promise<boolean> {
-    const store = layerStore(this.ctx, spec.layer);
+    const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), true)) ?? layerStore(this.ctx, spec.layer);
     if (store === undefined) return false;
     try {
       if (spec.inPlace) return await this.editInPlace(spec, store);
@@ -1016,6 +1040,7 @@ export class Editor implements LabelVolumes {
 
   private adopt(session: Session, edit = true): void {
     this.sessions.push(session);
+    session.onEdited = (keys) => this.masks.edited(session, keys);
     session.scene = this.sceneId();
     this.current = session;
     // What the last save said was of another volume.
@@ -1072,9 +1097,23 @@ export class Editor implements LabelVolumes {
     }
   }
 
+  /** Shows an image only inside the active segment (0: any segment), and hides the label layer, which would cover it. */
+  async maskImage(layer: string, value: number): Promise<void> {
+    const session = this.current;
+    if (session === undefined || this.masks.status !== undefined) return;
+    try {
+      await this.masks.apply(layer, session, value);
+      this.setEditing(false);
+      this.ctx.log.info(`“${layer}” is shown only inside ${value === 0 ? "every segment" : `segment ${value}`} of “${session.layer}” (now hidden). The image is not changed.`);
+    } catch (e) {
+      this.ctx.ui.toast(`Could not mask ${layer}: ${(e as Error).message}`, "error");
+    }
+  }
+
   /** Uses an image's values to limit the tools: its level with voxels nearest in size to the label volume's. */
   async chooseReference(session: Session, image: string | undefined): Promise<void> {
-    const store = image && layerStore(this.ctx, image);
+    // Of an image shown through a mask, the image itself.
+    const store = image && (storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(image)), true)) ?? layerStore(this.ctx, image));
     if (!image || store === undefined) {
       session.setReference(undefined);
       return;
@@ -1091,6 +1130,8 @@ export class Editor implements LabelVolumes {
 
   async close(session: Session): Promise<void> {
     if (session.unsaved > 0 && !(await this.ctx.ui.confirm(`Close “${session.layer}” without saving its last ${session.unsaved} change${session.unsaved === 1 ? "" : "s"}?`))) return;
+    if (this.organ?.session === session) this.endOrgan();
+    this.masks.closed(session);
     session.dispose(true);
     this.sessions.splice(this.sessions.indexOf(session), 1);
     if (this.ctx.viewer.layers().some((l) => l.name === session.layer)) this.ctx.workspace.removeLayer(session.layer);
@@ -1615,6 +1656,11 @@ export class Editor implements LabelVolumes {
     const a = start.voxel.map(voxelIndex) as Vec3;
     const b = end.map(voxelIndex) as Vec3;
     const moved = Math.max(...a.map((v, k) => Math.abs(v - b[k]))) >= 2;
+    if (this.organ !== undefined) {
+      if (start.axis === undefined) this.ctx.ui.toast("Mark the organ's mask in a 2-D view.");
+      else await this.organ.mark(start.axis, a, b, moved, start.negative);
+      return;
+    }
     let prompt: Prompt;
     let lo: Vec3;
     let hi: Vec3;
@@ -1711,6 +1757,7 @@ export class Editor implements LabelVolumes {
 
   /** Whether the mask proposed lies in one section of a 2-D view, so it can be spread to the next. */
   canSpread(): boolean {
+    if (this.organ !== undefined) return false;
     const p = this.pending;
     return p !== undefined && p.axis !== undefined && p.mask.size[p.axis] === 1 && this.quickMethod().prompts.includes("box");
   }
@@ -1825,8 +1872,121 @@ export class Editor implements LabelVolumes {
     this.changed();
   }
 
+  // ------------------------------------------------------------ the organ
+
+  /**
+   * Masks the organ the current label volume's image shows (with `spec`, a
+   * new label volume made for it first, on a level of an image).
+   */
+  async maskOrgan(spec?: { layer: string; level: number }): Promise<void> {
+    if (this.organ !== undefined) return;
+    if (spec !== undefined && !(await this.create({ ...spec, type: "uint8", name: "Organ mask", copy: false }))) return;
+    const session = this.current;
+    if (session === undefined) return;
+    if (session.reference === undefined) {
+      this.ctx.ui.toast("Mask the organ reads an image: choose one under “Image values”.");
+      return;
+    }
+    this.cancelPreview();
+    const organ = new OrganFlow(this.ctx, session, this.sam, {
+      propose: (s, mask) => this.propose(s, mask),
+      frame: (s, mask) => this.frame(s, mask),
+      marking: () => {
+        this.tool = "ai";
+        this.editing = true;
+        this.apply();
+      },
+      changed: () => {
+        this.previewOverlay.draw();
+        this.changed();
+      },
+    });
+    this.organ = organ;
+    this.changed();
+    await this.runOrgan(organ);
+  }
+
+  /** Runs again from the boxes drawn. */
+  async runOrganBoxes(): Promise<void> {
+    if (this.organ?.state === "boxes") await this.runOrgan(this.organ, [...this.organ.boxes]);
+  }
+
+  private async runOrgan(organ: OrganFlow, boxes: OrganFlow["boxes"] = []): Promise<void> {
+    try {
+      await organ.run(boxes);
+    } catch (e) {
+      if (this.organ !== organ) return;
+      this.ctx.ui.toast(`Mask the organ: ${(e as Error).message}`, "error");
+      this.ctx.log.error(`Mask the organ: ${(e as Error).message}`);
+      // Nothing found to start from: boxes can still say where it is.
+      organ.state = "boxes";
+      organ.status = undefined;
+      organ.askBoxes();
+    }
+  }
+
+  private propose(session: Session, mask: Mask | undefined): void {
+    this.pending = mask && { session, mask, voxels: maskCount(mask) };
+    this.ctx.context.set(PREVIEWING, mask !== undefined);
+    this.previewOverlay.draw();
+    this.changed();
+  }
+
+  /** Moves the sections to a mask's middle and zooms out to show all of it, where it does not fit in a 2-D view. */
+  private frame(session: Session, mask: Mask): void {
+    const placed = session.placement();
+    const position = (this.ctx.viewer.getState() as { position?: number[] }).position;
+    if (placed === undefined || position === undefined) return;
+    let out = 0;
+    for (const panel of this.ctx.viewer.panels()) {
+      if (panel.kind !== "2d") continue;
+      const { width, height } = panel.element.getBoundingClientRect();
+      const corners = [0, 1, 2, 3, 4, 5, 6, 7].map((c) => panel.project(toGlobal(placed, mask.lo.map((v, k) => v + ((c >> k) & 1) * mask.size[k]) as Vec3, position)));
+      if (corners.some((c) => c === undefined) || !(width > 0 && height > 0)) continue;
+      const span = (of: "x" | "y") => Math.max(...corners.map((c) => c![of])) - Math.min(...corners.map((c) => c![of]));
+      out = Math.max(out, (1.1 * span("x")) / width, (1.1 * span("y")) / height);
+    }
+    if (out < 1.3) return;
+    this.ctx.viewer.patchState(
+      (ng) => {
+        ng.crossSectionScale = ((ng.crossSectionScale as number | undefined) ?? 1) * out;
+      },
+      { quiet: true },
+    );
+    this.ctx.viewer.setPosition(toGlobal(placed, mask.lo.map((v, k) => v + mask.size[k] / 2) as Vec3, position), { quiet: true });
+  }
+
+  /** Drops the organ's mask and stops working on it. */
+  endOrgan(): void {
+    const organ = this.organ;
+    if (organ === undefined) return;
+    this.organ = undefined;
+    organ.end();
+    this.clearPreview();
+    this.releaseSamLater();
+  }
+
+  private async askEndOrgan(): Promise<void> {
+    const organ = this.organ;
+    if (organ === undefined) return;
+    if (this.pending !== undefined && !(await this.ctx.ui.confirm("Drop the organ's mask? Making it again takes as long as before."))) return;
+    if (this.organ === organ) this.endOrgan();
+  }
+
+  private acceptOrgan(organ: OrganFlow): void {
+    const p = this.pending;
+    if (organ.state !== "review" || p === undefined) return;
+    const value = this.value;
+    this.endOrgan();
+    if (this.rows().find((r) => r.value === value)?.name === "") this.rename(value, "Organ");
+    this.enqueue(() => this.paintMask(p.session, p.mask));
+    this.tool = "move";
+    this.apply();
+  }
+
   /** Paints quick select's proposed mask with the active segment (as Paint over says). */
   acceptPreview(): void {
+    if (this.organ !== undefined) return this.acceptOrgan(this.organ);
     const p = this.pending;
     if (p === undefined) {
       // Still computing: painted as soon as it comes.
@@ -1839,6 +1999,7 @@ export class Editor implements LabelVolumes {
 
   /** Drops quick select's proposed mask (and stops what it is computing). */
   cancelPreview(): void {
+    if (this.organ !== undefined) return void this.askEndOrgan();
     this.quickAbort?.abort();
     if (this.pending !== undefined) this.clearPreview();
     else {

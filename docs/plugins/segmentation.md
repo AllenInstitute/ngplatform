@@ -42,6 +42,59 @@ scene has its own segmentation layers; the panel shows the scene you are in.
 With no image or segmentation in the scene, the card says so, with
 **Open data…** beside it.
 
+## Mask the organ
+
+**Mask the organ**, the panel's first card, proposes a 3-D mask of the whole
+organ in an image. Nothing is drawn, and it all runs in this page.
+
+1. Choose the **Image** and the **Mask level** (the grid the mask is made on;
+   the one suggested suits most images), then **Mask the organ**. With a label
+   volume open, it works on that one, into the active segment.
+2. Look through the sections. **Click** a piece left out to add it;
+   ++shift++ + click one that does not belong to take it away. Either is
+   followed in 3-D, and nothing else changes. If the click takes too much or
+   too little, drag a box round the piece (with ++shift++ to take it away).
+   **Undo mark** takes back the last few.
+3. **Accept** (++enter++) paints it as one stroke, which one undo takes back.
+
+- **Edge**: **Keep tissue** leaves a little background (about 1 mm) rather
+  than cut tissue; **Extra margin** leaves about 3 mm; **Tight** is the mask
+  as the model made it, which can cut faint tissue.
+- If the card says that the three directions disagreed, part of the organ is
+  probably missing. Click on that part, or **Draw boxes…**: drag a tight box
+  round the organ in about five sections of one view, from end to end.
+- It uses MobileSAM (44.7 MB, downloaded on first use; below). 72 sections of
+  a coarse level are encoded once: about 1.5 minutes on 8 processor cores and
+  3 on 4; less with WebGPU.
+- The mask is worked out at about 1/200 of the image's length. A finer Mask
+  level gives a smoother edge, not a more exact one.
+- Tissue must be brighter than what surrounds it.
+
+## Use as a mask
+
+**Use as a mask** shows an image only inside a segment, as FreeSurfer's
+Freeview does: in the sections, and in renders made in this browser.
+
+1. With the label volume open, choose the **Image** and what is **Inside**
+   (the active segment, or every segment), then **Apply**. The image need not
+   be the one the mask was drawn on, only lie in the same place.
+2. The image keeps its name, colours and render settings. The labels are
+   hidden, so that their colour does not cover it.
+3. **Remove** shows the whole image again.
+
+- The rest of the image is hidden, not deleted. It is not read either where a
+  whole block of it is outside the mask.
+- The mask follows later edits of the segment, a second or so after each.
+- At a coarse level, a voxel that touches the mask at all is kept, so that no
+  tissue is cut.
+- A render's contrast is still worked out from the whole image.
+- It takes one 3-D image (OME-Zarr, N5, Neuroglancer precomputed or NIfTI)
+  and a label volume open in this panel. A render computer cannot draw an
+  image shown through a mask: remove the mask, or render in this browser.
+- The masked image is made in this page. After a reload it comes back once
+  Segmentation has opened the label volume again; someone sent the link,
+  without your label volume, sees the whole image.
+
 ## The tool bar
 
 While a segmentation layer is edited, a tool bar shows at the top of the

@@ -559,19 +559,42 @@ export function readerUrl(url: string): string {
  */
 export async function readLevel(client: VolumeClient, url: string, budget: number, maxDim: number, progress?: (msg: string) => void): Promise<Level8> {
   // All of the image's values read as 0..255, as the host holds them: the densest tissue not cut off.
-  const { levels, window: range } = await client.open([readerUrl(url)], undefined, { full: true });
+  const { levels, window: range, masked } = await client.open([readerUrl(url)], undefined, { full: true });
   const fits = levels.filter((l) => l.size[0] * l.size[1] * l.size[2] <= budget && Math.max(...l.size) <= maxDim);
   const levelIndex = fits.length ? levels.indexOf(fits[0]) : levels.length - 1;
   const level = levels[levelIndex];
   progress?.(`reading level ${level.path} (${level.size.join(" × ")})`);
   const { data, size } = await client.volume(levelIndex, (d, t) => progress?.(`reading level ${level.path}: ${d}/${t} chunks`));
   const span = range ?? [0, 255];
-  const window = guessWindow(data, size[0], size[1], size[2]);
+  // Shown through a mask, the contrast is still the whole image's: what a render finds its tissue and its background by.
+  const whole = masked === undefined ? undefined : await contrastOf(masked.of, level.size, progress);
+  const seen = whole?.data ?? data;
+  const [sx, sy, sz] = whole?.size ?? size;
+  const window = guessWindow(seen, sx, sy, sz);
   const from8 = (v: number) => span[0] + (v / 255) * (span[1] - span[0]);
-  const quantiles = window && levelQuantiles(data, size, span, [from8(window[0]), from8(window[1])]);
-  const medium = quantiles ? mediumSide(data, size, span, [from8(window[0]), from8(window[1])]) : undefined;
+  const quantiles = window && levelQuantiles(seen, [sx, sy, sz], span, [from8(window[0]), from8(window[1])]);
+  const medium = quantiles ? mediumSide(seen, [sx, sy, sz], span, [from8(window[0]), from8(window[1])]) : undefined;
   const all = levels.map((l) => ({ path: l.path, size: [...l.size] as [number, number, number], voxelMm: l.voxelSize, voxelToRas: Array.from(l.voxelToRas) }));
-  return { data, size, voxelToRas: Array.from(level.voxelToRas), range: span, pct: tissuePercentiles(data), window, quantiles, medium, path: level.path, levels: all };
+  return { data, size, voxelToRas: Array.from(level.voxelToRas), range: span, pct: tissuePercentiles(seen), window, quantiles, medium, path: level.path, levels: all };
+}
+
+/** At most this many voxels of the image under a mask are read for its contrast. */
+const CONTRAST_VOXELS = 16e6;
+
+/** A level of the image under a mask, no finer than `size`, for its contrast; undefined when it cannot be read (the masked image's own then serves). */
+async function contrastOf(store: string, size: readonly number[], progress?: (msg: string) => void): Promise<{ data: Uint8Array; size: [number, number, number] } | undefined> {
+  const client = new VolumeClient();
+  try {
+    const { levels } = await client.open([store], undefined, { full: true });
+    const most = Math.min(CONTRAST_VOXELS, size[0] * size[1] * size[2]);
+    const at = levels.findIndex((l) => l.size[0] * l.size[1] * l.size[2] <= most);
+    progress?.("reading the whole image's contrast");
+    return await client.volume(at < 0 ? levels.length - 1 : at);
+  } catch {
+    return undefined;
+  } finally {
+    client.dispose();
+  }
 }
 
 export interface LocalFrame {

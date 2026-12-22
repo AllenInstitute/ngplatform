@@ -10,6 +10,8 @@
  * group at most; one in none is listed under "No group".
  */
 
+import type { MaskSaved } from "./masks.js";
+
 export interface SegmentGroup {
   id: string;
   name: string;
@@ -31,6 +33,8 @@ export interface SegmentationSaved {
   groups?: Record<string, VolumeGroups>;
   /** Segments hidden, by label volume id, for a volume with more segments than its layer's list may name (see segments.ts). */
   hidden?: Record<string, number[]>;
+  /** Images shown through a mask, by their masked store's address (see masks.ts). */
+  masks?: Record<string, MaskSaved>;
 }
 
 /** Colours for new groups, distinct from the segment palette's first ones. */

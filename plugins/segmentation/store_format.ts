@@ -32,7 +32,7 @@ export function serveInPage(fileName: string, store: InPageStore): () => void {
 
 /** Answers local data's requests for the stores' keys, in the page. */
 const inPageWorker = {
-  postMessage(request: VirtualRequest, transfer: Transferable[]) {
+  postMessage(request: VirtualRequest, transfer: Transferable[] = []) {
     const port = transfer[0] as MessagePort | undefined;
     if (request?.type !== "get" || port === undefined) return;
     const store = stores.get(request.file.name);

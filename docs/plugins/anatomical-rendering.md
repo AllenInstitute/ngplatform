@@ -123,6 +123,7 @@ takes images with one of each only.
   differ in how much of them is grey matter.
   A window set by hand is used as it is. **Hide the jar** renders only a cylinder about the scan's axis, which
   leaves out the jar's wall (as dense as tissue).
+  To leave out everything but the organ, mask the image: **Use as a mask** in [Segmentation](segmentation.md).
 - **Colourmap** (once the image is open; when rendering in this browser,
   from the level of the image it holds, read over all of the image's
   values as the render computer reads it): the image's histogram (grey

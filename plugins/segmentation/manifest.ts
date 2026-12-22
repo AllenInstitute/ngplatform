@@ -34,6 +34,12 @@ export const SEGMENTATION_MANIFEST: Manifest = {
 - Or on the grid of a **segmentation** layer, as a copy of its labels to edit (the original is hidden; it is not changed).
 - **Open NIfTI…** reads a label image from this computer to edit.
 
+## Mask the organ
+**Mask the organ** proposes a 3-D mask of the whole organ in an image, with nothing drawn: MobileSAM (44.7 MB, Apache-2.0, downloaded on first use and kept in the browser) masks 72 sections in three directions, all in this page. Look through it; click a piece left out to add it, \`Shift+click\` one that does not belong to take it away (or drag a box round it); **Accept** (\`Enter\`) paints it as one stroke. **Edge** is how closely it keeps to the organ: **Keep tissue** leaves a little background rather than cut tissue. If it missed much of the organ, **Draw boxes…** round it in about five sections of one view.
+
+## Use as a mask
+**Use as a mask** shows an image only inside the active segment (or every segment), as Freeview does: in the sections, and in renders made in this browser. Choose the image, then **Apply**; **Remove** shows the whole image again. The image is not changed, and keeps its colours and render settings; the mask follows later edits. A render computer cannot draw an image shown through a mask.
+
 ## The tool bar
 While a label volume is edited, a tool bar shows at the top of the views:
 - **Move** (\`M\`): the views as usual. **Brush** (\`B\`) and **Erase** (\`E\`): the left button paints the active segment, or 0; a ring shows the brush; **Alt+wheel** or \`[\` \`]\` change its size. **Lasso** (\`L\`): draw a closed outline in a 2-D view; inside it is painted (or erased) in that section. **Fill** (\`F\`): the region clicked, in its section (2-D) or in a box round it (3-D, \`Shift+F\`). **Pick segment** (\`I\`). **Quick select** (\`Q\`): drag a box round a structure, or click it; its mask shows first, \`Enter\` paints it and \`Escape\` drops it (or paint at once, in the panel). Its method is **Threshold** or **AI (MobileSAM)**, a Segment Anything model run in the page (44.7 MB, Apache-2.0, downloaded on first use and kept in the browser): click what you want, \`Shift+click\` or \`Alt+click\` what you do not, each click refining the mask; **Spread** proposes it in the next sections too, painted as one stroke.
@@ -59,6 +65,7 @@ A label volume lives in this page until saved; it is also kept in this browser w
     appState: { key: "segmentation", version: 1 },
     commands: [
       { id: "segmentation.newLayer", title: "New segmentation layer", group: "Segmentation" },
+      { id: "segmentation.maskOrgan", title: "Mask the whole organ in an image", group: "Segmentation" },
       { id: "segmentation.openNifti", title: "Open a NIfTI label image to edit", group: "Segmentation" },
       { id: "segmentation.save", title: "Save the label volume", group: "Segmentation" },
       { id: "segmentation.tool", title: "Segmentation tool", group: "Segmentation", args: { type: "object", properties: { tool: { type: "string" }, fill3d: { type: "boolean" } }, required: ["tool"] } },
