@@ -597,6 +597,30 @@ or `python -m ngplatform_runner tunnel node123 --jump me@login.cluster`. The
 node must accept ssh from the login node, as most clusters allow while you
 have a job on it.
 
+#### A job script for Grid Engine
+
+`cluster start` writes the job script for you, from a settings file you
+keep on your own computer, and prints it. It submits nothing and does not
+contact the cluster; submitting is not built yet.
+
+```
+mkdir -p ~/.config/ngplatform/clusters
+python -m ngplatform_runner cluster example > ~/.config/ngplatform/clusters/mycluster.ini
+python -m ngplatform_runner cluster start mycluster --dry-run
+```
+
+The settings name the login node, the job's resource lines (as in a job
+script of your own), the wall time, and the folders and Python on the
+cluster. The script is printed on standard output, and what it expects of
+the cluster beside it, so `> job.sh` keeps the script alone. Only `qsub`
+(Grid Engine) is written for so far.
+
+Each job has a folder of its own that only your account can open, with a
+token of its own, which is deleted when the job ends. The runner takes a
+free port, so two on one node do not collide, and `connection.json` in that
+folder names the node and the port for the `tunnel` command. The job stops
+the runner 2 minutes before the wall time. It does not stop when idle.
+
 ### What the browser sees
 
 The runner is at `http://localhost:7000`, an address of the browser's own

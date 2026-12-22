@@ -53,6 +53,9 @@ The production polish: the work of an audit of every panel and plugin
   computer answers. **Reload the scene's layers** now really asks again for
   layers that had failed; before, the first failure was remembered until
   the page was reloaded.
+- `python -m ngplatform_runner cluster start NAME --dry-run` prints a Grid
+  Engine job script that runs the runner on a cluster node, from a settings
+  file of yours. It submits nothing.
 
 ### Streamed detail on the render computer
 

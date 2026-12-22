@@ -348,6 +348,11 @@ Checked on this machine only, with a second runner on another port standing in f
   tunnel and the filtered layer come back by themselves. This found that `--start-remote` hung under bash, and that its
   log showed the token to other users. Both are fixed.
 
+**Step 5, its first part, is built (22 December):** `cluster start NAME --dry-run` (`runner/ngplatform_runner/cluster.py`)
+prints the `qsub` job script. It uses a free port of the node and a folder and token for each job, not yet the private
+socket. The script has run here under bash, with the scheduler's signals sent by hand; no scheduler has seen it.
+Submitting, following the queue, stopping when idle, and the page's *queued* and *ends at* are not built.
+
 **Not checked:** a second computer, a slow connection, a GPU render of an image opened this way, and a cluster.
 
 **A risk that remains.** On a shared computer, if your runner stops while the page is paired, another user's program

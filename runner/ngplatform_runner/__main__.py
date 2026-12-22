@@ -60,6 +60,10 @@ def main(argv: list[str] | None = None) -> int:
         from .tunnel import main as tunnel_main
 
         return tunnel_main(argv[1:])
+    if argv[:1] == ["cluster"]:
+        from .cluster import main as cluster_main
+
+        return cluster_main(argv[1:])
     p = argparse.ArgumentParser(
         prog="python -m ngplatform_runner",
         description="Runs zarr-vectors-tools jobs on this computer for ngplatform, and serves files under the roots to its viewer.",
