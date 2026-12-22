@@ -16,11 +16,13 @@
  * elsewhere runs them only once this browser has allowed that pipeline
  * (`allow`), or when the code is one of the platform's own (`OWN_PYTHON`).
  */
+import { LOCAL_HOST } from "../platform/hosts.js";
 import type { GoogleTokenTable } from "../core/sign_in_rules.js";
 import type { Engine } from "chunkmirage-web/engine";
 import { route } from "chunkmirage-web/routes";
 import { ZYX_PREFIX } from "./images/zyx.js";
 import type { Ask, PipelineView as EnginePipeline } from "chunkmirage-web/types";
+import { Cancelled, ComputeHost, Unanswered } from "./compute_host.js";
 import { ChainWarp, FieldWarp, fitTps, mmPerUnit, type Tps, type Vec3, type Warp, warpChunk } from "./warp.js";
 
 /** A buffer the engine read as numbers of its dtype. */
@@ -187,19 +189,22 @@ function allowedSet(): Set<string> {
   }
 }
 
-/** Whether this browser runs `spec`'s Python: the platform's own, or allowed here. */
-export async function mayRun(spec: PipelineView): Promise<boolean> {
+/** As kept: allowed in this tab, by the code alone; on a computer, where it can do far more, with the computer's name. */
+const allowedAs = async (code: string, on?: string) => (on === undefined ? "" : `${on}/`) + (await digest(code));
+
+/** Whether `spec`'s Python may run in this browser, or on the computer `on`: the platform's own, or allowed there. */
+export async function mayRun(spec: PipelineView, on?: string): Promise<boolean> {
   const code = pythonOf(spec).filter((c) => !OWN_PYTHON.has(anyHalo(c)));
   if (code.length === 0) return true;
   const allowed = allowedSet();
-  for (const c of code) if (!allowed.has(await digest(c))) return false;
+  for (const c of code) if (!allowed.has(await allowedAs(c, on))) return false;
   return true;
 }
 
-/** Lets this browser run `spec`'s Python (it was written or read here). */
-export async function allow(spec: PipelineView): Promise<void> {
+/** Lets `spec`'s Python run in this browser, or on the computer `on` (it was written or read here). */
+export async function allow(spec: PipelineView, on?: string): Promise<void> {
   const allowed = allowedSet();
-  for (const c of pythonOf(spec)) allowed.add(await digest(c));
+  for (const c of pythonOf(spec)) allowed.add(await allowedAs(c, on));
   try {
     localStorage.setItem(ALLOWED_KEY, JSON.stringify([...allowed]));
   } catch {
@@ -219,13 +224,30 @@ export interface ComputedStatus {
   failure: { view: string; message: string } | null;
 }
 
+/** The computers with runners this browser is paired with (platform/hosts.ts's HostList). */
+export interface ComputeHosts {
+  list(): { name: string; address: string; available: boolean; info?: { services: Record<string, { ready: boolean }> } }[];
+  fetch(name: string, path: string, init?: RequestInit): Promise<Response>;
+  onChange(listener: () => void): () => void;
+}
+
+/** The runner service that computes images (runner/ngplatform_filters), by the name it is started with. */
+export const FILTER_SERVICE = "filters";
+/** The computer images are computed on, kept in this browser; none: here. */
+const COMPUTE_ON_KEY = "ngplatform.computed.on";
+/** ms from an answer that shows a computer is back to asking again for what failed, and the least between two such times. */
+const AGAIN = 1000;
+const AGAIN_APART = 5000;
+const LOOPBACK = /^(localhost|127(\.\d+){3}|\[::1\])$/;
+
 export class ComputedImages {
   /**
    * Asks the person whether to run a pipeline's Python that came in a link
-   * (the shell gives a dialog); without it, such a pipeline is refused.
+   * (the shell gives a dialog), `on` the computer it would run on (none: this
+   * tab); without it, such a pipeline is refused.
    */
-  confirmPython: ((code: string[]) => Promise<boolean>) | undefined;
-  /** Called when a pipeline was allowed after it had been refused, so the viewer asks for it again. */
+  confirmPython: ((code: string[], on?: string) => Promise<boolean>) | undefined;
+  /** Called when what failed may work now (a pipeline allowed after it was refused, its computer back): the viewer asks for it again. */
   onAllowed: (() => void) | undefined;
   private asking = new Map<string, Promise<boolean>>();
   private engine?: Promise<Engine>;
@@ -236,6 +258,22 @@ export class ComputedImages {
   private placed = new Map<string, unknown>();
   private message = "";
   private started?: Engine;
+  private hosts?: ComputeHosts;
+  private askers = new Map<string, ComputeHost>();
+  /** What a computer's filter service says of itself, asked once while it is up. */
+  private abilities = new Map<string, Promise<{ allow_code?: boolean; own_python?: string[] } | undefined>>();
+  /** What was asked of a computer. */
+  private there = { waiting: 0, computed: 0, dropped: 0, failed: 0, failure: null as ComputedStatus["failure"] };
+  /**
+   * Whether anything failed there since it was last asked again, and whether for want of an answer.  Kept apart from
+   * `there.failure`, what is shown: that goes with the next piece that comes, while the viewer keeps what failed as failed.
+   */
+  private failed = { any: false, unanswered: false };
+  private againTimer: ReturnType<typeof setTimeout> | undefined;
+  private askedAgain = 0;
+  /** The computers offered, as last told, and whether the chosen one was up. */
+  private offered = "";
+  private up = false;
 
   /** `base`: the app's base URL. */
   constructor(readonly base = new URL(".", location.href).href) {}
@@ -280,7 +318,182 @@ export class ComputedImages {
 
   get status(): ComputedStatus {
     const e = this.started;
-    return { status: this.message, computed: e?.counts.computed ?? 0, dropped: e?.counts.dropped ?? 0, failed: e?.counts.failed ?? 0, failure: e?.failure ?? null };
+    const t = this.there;
+    return {
+      status: t.waiting > 0 ? `Computing on ${this.computeOn ?? "another computer"}: ${t.waiting} left` : this.message,
+      computed: (e?.counts.computed ?? 0) + t.computed,
+      dropped: (e?.counts.dropped ?? 0) + t.dropped,
+      failed: (e?.counts.failed ?? 0) + t.failed,
+      failure: t.failure ?? e?.failure ?? null,
+    };
+  }
+
+  /** Lets images be computed on the computers paired with, those whose runner has the filter service. */
+  useHosts(hosts: ComputeHosts): void {
+    this.hosts = hosts;
+    hosts.onChange(() => this.hostsChanged());
+    // Chosen in another tab: the same choice here.
+    globalThis.addEventListener?.("storage", (e: StorageEvent) => {
+      if (e.key === COMPUTE_ON_KEY) this.chosen();
+    });
+    this.hostsChanged();
+  }
+
+  /** The computers images can be computed on: those with the filter service, and the one chosen though it is away. */
+  computers(): { name: string; ready: boolean }[] {
+    const on = this.computeOn;
+    return (this.hosts?.list() ?? [])
+      .filter((h) => h.info?.services[FILTER_SERVICE] !== undefined || h.name === on)
+      .map((h) => ({ name: h.name, ready: h.available && h.info?.services[FILTER_SERVICE]?.ready === true }));
+  }
+
+  /** The computer images are computed on; undefined: this browser (none chosen, or it is no longer paired). */
+  get computeOn(): string | undefined {
+    let name: string | null = null;
+    try {
+      name = localStorage.getItem(COMPUTE_ON_KEY);
+    } catch {
+      // No storage: this browser.
+    }
+    return name !== null && this.hosts?.list().some((h) => h.name === name) ? name : undefined;
+  }
+
+  set computeOn(name: string | undefined) {
+    if (name === this.computeOn) return;
+    if (name === undefined) localStorage.removeItem(COMPUTE_ON_KEY);
+    else localStorage.setItem(COMPUTE_ON_KEY, name);
+    this.chosen();
+  }
+
+  /** Another place was chosen.  What is shown stays (both compute the same); what failed is asked for again. */
+  private chosen(): void {
+    const again = this.failed.any || this.status.failure !== null;
+    this.failed.unanswered = false;
+    this.there.failure = null;
+    this.offered = "";
+    this.hostsChanged();
+    if (again) this.askAgain();
+  }
+
+  /** Has the viewer ask again for what failed. */
+  private askAgain(): void {
+    clearTimeout(this.againTimer);
+    this.againTimer = undefined;
+    this.askedAgain = Date.now();
+    this.failed = { any: false, unanswered: false };
+    this.there.failure = null;
+    this.onAllowed?.();
+  }
+
+  /** The computer answers, though it had not: asked again shortly, once, and not often over a connection that comes and goes. */
+  private askAgainSoon(): void {
+    this.againTimer ??= setTimeout(() => this.askAgain(), Math.max(AGAIN, this.askedAgain + AGAIN_APART - Date.now()));
+  }
+
+  private hostsChanged(): void {
+    const on = this.computeOn;
+    const computers = this.computers();
+    const up = computers.some((c) => c.name === on && c.ready);
+    for (const c of computers) if (!c.ready) this.abilities.delete(c.name);
+    // It answers again: what failed meanwhile is asked for again.
+    const back = up && !this.up && this.failed.unanswered;
+    this.up = up;
+    if (back) this.askAgain();
+    const offered = JSON.stringify([on, computers]);
+    if (offered === this.offered) return;
+    this.offered = offered;
+    this.changed();
+  }
+
+  /** Where `spec` is computed: `on` the computer chosen, or in this browser, with `why` when one was chosen. */
+  async placeOf(spec: PipelineView): Promise<{ on?: string; why?: string }> {
+    const on = this.computeOn;
+    if (on === undefined) return {};
+    const why = this.onlyHere(spec, on) ?? (await this.refusesPython(spec, on));
+    return why === undefined ? { on } : { why };
+  }
+
+  /** Why only this browser can compute `spec`, whatever computer is chosen; undefined when `on` can. */
+  private onlyHere(spec: PipelineView, on: string): string | undefined {
+    if (spec.warp !== undefined) return "warped images are computed in the browser";
+    const source = engineSource(spec.source).replace(/^precomputed:\/\//, "");
+    if (/^(gs\+google|s3\+aws):\/\//.test(source)) return "it is read with your sign-in, which stays in this browser";
+    if (!/^(https?|gs|s3):\/\//.test(source) || [this.base + "local/", this.base + "virtual/"].some((at) => source.startsWith(at))) return "only this browser can read it";
+    if (!/^https?:/.test(source)) return undefined;
+    const at = new URL(source);
+    if (!LOOPBACK.test(at.hostname)) return undefined;
+    // localhost is this computer: the chosen one's runner when it has that port (a tunnel's end), and nothing it can reach otherwise.
+    const hosts = this.hosts?.list() ?? [];
+    const served = hosts.find((h) => new URL(h.address).port === at.port);
+    if (served !== undefined) return served.name === on ? undefined : `it is served by ${served.name}`;
+    return on === LOCAL_HOST ? undefined : "it is on this computer";
+  }
+
+  /** Why `on` would not run `spec`'s Python; its service knows the platform's own by their text, and says so. */
+  private async refusesPython(spec: PipelineView, on: string): Promise<string | undefined> {
+    const code = pythonOf(spec).filter((c) => !OWN_PYTHON.has(anyHalo(c)));
+    if (code.length === 0) return undefined;
+    let asked = this.abilities.get(on);
+    if (asked === undefined) {
+      asked = this.hosts!.fetch(on, `${FILTER_SERVICE}/info`).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined);
+      this.abilities.set(on, asked);
+      void asked.then((said) => said === undefined && this.abilities.delete(on));
+    }
+    const said = await asked;
+    if (said?.allow_code !== false) return undefined;
+    // The plugin these come with may be off here, as for someone sent a link to a filtered view.
+    const known = await Promise.all(code.map(async (c) => digest(anyHalo(c)).then((d) => said.own_python?.some((own) => own.startsWith(d)) === true)));
+    return known.every(Boolean) ? undefined : `${on} does not run Python written in a layer`;
+  }
+
+  /** Answers for one piece (or the image's description) from the computer `on`. */
+  private async replyFrom(on: string, code: string, spec: PipelineView, key: string, port: MessagePort): Promise<void> {
+    let host = this.askers.get(on);
+    if (host === undefined) this.askers.set(on, (host = new ComputeHost((path, init) => this.hosts!.fetch(on, `${FILTER_SERVICE}/${path}`, init))));
+    const { source, ops, chunk, select } = spec;
+    const { piece, cancel } = host.ask(code, { source, ...(ops ? { ops } : {}), chunk, ...(select ? { select } : {}) }, key);
+    const t = this.there;
+    t.waiting++;
+    const counted = piece.then(
+      (p) => {
+        t.computed++;
+        t.failure = null;
+        if (this.failed.unanswered) this.askAgainSoon();
+        return p;
+      },
+      (e: Error) => {
+        if (e instanceof Cancelled) t.dropped++;
+        else {
+          t.failed++;
+          t.failure = { view: code, message: e.message };
+          this.failed.any = true;
+          if (e instanceof Unanswered) this.failed.unanswered = true;
+        }
+        throw e;
+      },
+    );
+    const done = () => {
+      t.waiting--;
+      this.changed();
+    };
+    counted.then(done, done);
+    this.changed();
+    if (!/^\d+\/c\//.test(key)) {
+      const p = await counted;
+      port.postMessage({ status: p.status, body: new TextDecoder().decode(p.body), type: p.type });
+      return;
+    }
+    // The head now, the piece once computed; the viewer may stop wanting it in between.
+    port.onmessage = (m: MessageEvent<{ cancel?: boolean }>) => {
+      if (m.data?.cancel) cancel();
+    };
+    port.postMessage({ status: 200, type: "application/octet-stream", stream: true });
+    await counted
+      .then(
+        (p) => (p.status === 200 ? port.postMessage({ body: p.body }, [p.body]) : port.postMessage({ error: "no such piece" })),
+        (e: Error) => port.postMessage({ error: e.message }),
+      )
+      .finally(() => port.close());
   }
 
   onChange(listener: () => void): () => void {
@@ -320,7 +533,7 @@ export class ComputedImages {
     if (served === undefined) {
       served = (async () => {
         const spec = await decodePipeline(code);
-        if (!(await mayRun(spec)) && !(await this.ask(code, spec))) throw new Refused("This layer runs Python from its link, which was not allowed here.");
+        await this.consent(code, spec);
         const name = `p${await digest(code)}`;
         const source = /^[a-z][a-z0-9+.-]*:\/\//i.test(spec.source) ? spec.source : new URL(spec.source, this.base).href;
         const view = { [name]: { ...spec, source: readableSource(source, this.base) } };
@@ -411,20 +624,25 @@ export class ComputedImages {
     );
   }
 
-  /** Asks once per pipeline whether to run its Python; allowed, it is remembered in this browser. */
-  private ask(code: string, spec: PipelineView): Promise<boolean> {
-    let asked = this.asking.get(code);
+  private async consent(code: string, spec: PipelineView, on?: string): Promise<void> {
+    if (!(await mayRun(spec, on)) && !(await this.ask(code, spec, on))) throw new Refused("This layer runs Python from its link, which was not allowed here.");
+  }
+
+  /** Asks once per pipeline and place whether to run its Python there; allowed, it is remembered in this browser. */
+  private ask(code: string, spec: PipelineView, on?: string): Promise<boolean> {
+    const about = `${on ?? ""}/${code}`;
+    let asked = this.asking.get(about);
     if (asked === undefined) {
       asked = (async () => {
         if (this.confirmPython === undefined) return false;
-        const ok = await this.confirmPython(pythonOf(spec));
+        const ok = await this.confirmPython(pythonOf(spec), on);
         if (ok) {
-          await allow(spec);
+          await allow(spec, on);
           this.onAllowed?.();
         }
         return ok;
       })();
-      this.asking.set(code, asked);
+      this.asking.set(about, asked);
     }
     return asked;
   }
@@ -442,6 +660,14 @@ export class ComputedImages {
     const at = ask.path.indexOf(`/${COMPUTED_PATH}`);
     const [code, ...rest] = ask.path.slice(at + COMPUTED_PATH.length + 1).split("/");
     try {
+      if (this.computeOn !== undefined) {
+        const spec = await decodePipeline(code);
+        const { on } = await this.placeOf(spec);
+        if (on !== undefined) {
+          await this.consent(code, spec, on);
+          return await this.replyFrom(on, code, spec, rest.join("/"), port);
+        }
+      }
       const view = await this.view(code);
       const engine = await this.start();
       const relayed = { ...ask, path: `/virtual/${engine.page}/${view}/${rest.join("/")}` };

@@ -159,3 +159,50 @@ def test_stores_on_this_computer_are_not_copied_into_the_cache(tmp_path, monkeyp
     sharded_store(tmp_path / "s.ome.zarr", np.ones((32, 32, 32), np.uint8), chunks=8, shards=16)
     volumes.load(str(tmp_path / "s.ome.zarr"))
     assert not volumes.load(str(tmp_path / "s.ome.zarr")).from_cache and volumes.cache_entries() == []
+
+
+class Refusing(Handler):
+    """As a bucket: 403 for what may not be read, and for what is not there when its files may not be listed."""
+
+    def _file(self) -> Path | None:
+        return None if any(self.path.startswith(p) for p in self.server.private) else super()._file()
+
+    def _missing(self) -> None:
+        self.send_response(403 if self.server.unlisted else 404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+@pytest.fixture
+def bucket(tmp_path):
+    srv = Files(tmp_path)
+    srv.RequestHandlerClass = Refusing
+    srv.private, srv.unlisted = [], True
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.mark.parametrize("shards", [16, None])
+def test_an_image_the_server_refuses_is_said_to_be_refused(tmp_path, bucket, monkeypatch, shards):
+    monkeypatch.setenv("NGP_RENDER_CACHE", str(tmp_path / "cache"))
+    data = np.random.default_rng(3).integers(1, 255, (32, 32, 32), dtype=np.uint8)
+    data[:16, :16, :16] = 0  # never written: a bucket whose files may not be listed answers 403 for it too
+    g = zarr.open_group(str(tmp_path / "s.ome.zarr"), mode="w", zarr_format=3)
+    g.create_array("0", data=data, chunks=(8,) * 3 if shards else (16,) * 3, shards=(shards,) * 3 if shards else None)
+    g.attrs["ome"] = {"version": "0.5", "multiscales": [{"axes": [{"name": n, "type": "space", "unit": "micrometer"} for n in "zyx"],
+                                                         "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [20, 20, 20]}]}]}]}
+    url = f"{bucket.url}/s.ome.zarr"
+    ms = volumes.open_multiscale(url)
+    assert (volumes._read(url, ms.levels[0], ms, None) == data).all()  # a missing chunk is still an empty one
+    bucket.private = ["/s.ome.zarr/0/c/"]
+    with pytest.raises(volumes.Refused, match="refused every part"):
+        volumes._read(url, ms.levels[0], ms, None)
+    bucket.private = ["/s.ome.zarr"]
+    with pytest.raises(volumes.Refused, match="HTTP 403"):
+        volumes.open_multiscale(url)
+    # Not there, and the server says so: not called private.
+    bucket.unlisted = False
+    with pytest.raises(Exception) as e:
+        volumes.open_multiscale(f"{bucket.url}/nothing.ome.zarr")
+    assert not isinstance(e.value, volumes.Refused)

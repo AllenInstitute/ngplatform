@@ -15,9 +15,11 @@ Every ssh command goes through an ``Ssh`` object, which tests replace.
 from __future__ import annotations
 
 import argparse
+import hmac
 import http.client
 import json
 import os
+import secrets
 import shlex
 import signal
 import socket
@@ -29,6 +31,7 @@ import urllib.parse
 from typing import Any, Callable
 
 from . import DEFAULT_APP
+from .server import proof_of
 
 DEFAULT_STATE_DIR = "~/.ngplatform-runner"
 QUICK_SECONDS = 10.0
@@ -250,6 +253,22 @@ def request_info(local_port: int, token: str | None = None, timeout: float = 10.
     return response.status, value
 
 
+def proves_itself(local_port: int, remote_port: int, token: str) -> bool:
+    """Whether what answers through the tunnel is the runner that has ``token``: asked a random question, before
+    the token is sent.  On a computer others use too, somebody else's program may have the port."""
+    nonce = secrets.token_urlsafe(32)
+    connection = http.client.HTTPConnection("127.0.0.1", local_port, timeout=10)
+    try:
+        connection.request("GET", f"/proof?nonce={nonce}", headers={"Host": f"localhost:{local_port}"})
+        value = json.loads(connection.getresponse().read(1 << 16))
+        given = str(value.get("proof", "")) if isinstance(value, dict) else ""
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+    finally:
+        connection.close()
+    return hmac.compare_digest(given.encode(), proof_of(token, remote_port, nonce).encode())
+
+
 def runner_answers(local_port: int) -> bool:
     try:
         request_info(local_port, timeout=5)
@@ -328,6 +347,16 @@ def connect(args: argparse.Namespace, ssh: Ssh | None = None, say: Callable[[str
         token = (done.stdout or "").strip()
         if done.returncode != 0 or not token:
             raise TunnelError(f"could not read the runner's token on {host_name(args.host)} ({token_command(args.state_dir)}, exit code {done.returncode}); give its --state-dir with --state-dir")
+        if not proves_itself(args.local_port, args.remote_port, token):
+            # The runner's own refusal of a tunnel it was not told of comes before any proof: say what to add.
+            status, info = request_info(args.local_port)
+            if status == 403:
+                raise TunnelError(f"the runner refuses requests through the tunnel: start it with --public-url http://localhost:{args.local_port} ({(info or {}).get('error') if isinstance(info, dict) else info})")
+            raise TunnelError(
+                f"what answers on port {args.remote_port} of {host_name(args.host)} did not prove that it is your runner, so your token was not sent to it. "
+                f"Either another program has that port (perhaps someone else's: start your runner on another with --remote-port), "
+                f"or your runner there is an older version (update it), or it keeps its token elsewhere (give --state-dir)"
+            )
         status, info = request_info(args.local_port, token)
         if status == 401:
             raise TunnelError(f"the runner refused the token in {_join(args.state_dir, 'token')}: is it started with another --state-dir?")

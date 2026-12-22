@@ -269,6 +269,27 @@ class ServicesTest(unittest.TestCase):
         self.assertLess(time.time() - started, 5)
         self.assertEqual([r[2] for r in results], [{"waited": 2.0}] * 3)
 
+    def test_a_browser_that_hangs_up_ends_the_request_to_the_service(self):
+        """The service sees its connection close, though it has nothing to say meanwhile."""
+        import socket
+
+        service = self.services.get("echo")
+        listening = socket.create_server(("127.0.0.1", 0))
+        real = service.port
+        service.port = listening.getsockname()[1]
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", self.runner.port, timeout=10)
+            connection.request("GET", "/svc/echo/long", headers={"Host": f"127.0.0.1:{self.runner.port}", "Authorization": f"Bearer {TOKEN}"})
+            upstream, _ = listening.accept()
+            upstream.settimeout(5)
+            self.assertIn(b"GET /long", upstream.recv(1 << 16))
+            connection.close()
+            self.assertEqual(upstream.recv(1), b"")
+            upstream.close()
+        finally:
+            service.port = real
+            listening.close()
+
     def test_unknown_and_failing_services(self):
         status, _, body = self.svc("GET", "nope/x")
         self.assertEqual(status, 404)

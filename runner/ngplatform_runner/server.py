@@ -20,10 +20,15 @@ each request reached, so they work through the tunnel.
 Services (``--service NAME=COMMAND``, services.py) are programs of their
 own beside the runner; ``/svc/<name>/<rest>`` passes requests to them
 (behind the token like the rest of the API), streaming their answers back.
+
+``/proof?nonce=...`` needs no token: it answers with a digest only this
+runner can make, so whoever holds the token can tell, before sending it,
+that the program on this port is the runner and not somebody else's.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import http.client
@@ -32,6 +37,7 @@ import mimetypes
 import os
 import re
 import secrets
+import select
 import socket
 import threading
 import time
@@ -43,14 +49,14 @@ from typing import Any
 from . import RUNNER_API, __version__, hostinfo
 from .jobs import JobManager
 from .kinds import BadRequest, check_servable, plan_serve
-from .paths import PathRefused, Roots, find, listing
-from .services import Services
+from .paths import PathRefused, Roots, find, listing, store_source
+from .services import Services, gone
 
 DEFAULT_ORIGINS = ("https://alleninstitute.github.io",)
 LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
 MAX_BODY = 64 << 20
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
-STORE_URL = re.compile(r"^(?:[a-z+]+://)?https?://([^/]+)/stores/([0-9a-f]{32})(/.*)?$")
+STORE_URL = re.compile(r"^(?:[a-z0-9+]+://)?https?://([^/]+)/stores/([0-9a-f]{32})(/.*)?$")
 #: Seconds a service may take to answer (or between parts of a streamed answer): long polls wait a while.
 SERVICE_TIMEOUT = 300.0
 #: Request headers passed on to a service, besides X-* (the runner's own token is not).
@@ -62,6 +68,15 @@ NO_BODY = {204, 304}
 
 class TooLarge(Exception):
     pass
+
+
+def proof_of(token: str, port: int, nonce: str) -> str:
+    """What the runner holding ``token`` and listening on ``port`` answers to ``nonce``.
+
+    The port is in it, so a program on another port cannot pass the question
+    on to the real runner and its answer back.
+    """
+    return hmac.new(token.encode(), f"ngplatform-runner\n{port}\n{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
 def public_netlocs(public_url: str | None) -> set[str]:
@@ -154,6 +169,8 @@ class RunnerServer(ThreadingHTTPServer):
         with self.serves_lock:
             for serve in list(self.serves.values()):
                 if serve["mode"] != "virtual":
+                    if serve["mode"] == "store":  # what it holds may have changed, or been labelled by an older runner
+                        serve["source"] = store_source(Path(serve["path"]), serve["url"])
                     continue
                 job = self.manager.jobs.get(serve.get("job") or "")
                 if job is not None and job["state"] in ("queued", "running"):
@@ -196,6 +213,8 @@ class RunnerServer(ThreadingHTTPServer):
                         if job is None or job["state"] not in ("queued", "running"):
                             self._start_virtual(serve)
                             self._save_serves()
+                    elif mode == "store":
+                        serve["source"] = store_source(path, serve["url"])
                     return self.serve_info(serve, base)
             sid = secrets.token_hex(16)
             name = path.name
@@ -205,7 +224,7 @@ class RunnerServer(ThreadingHTTPServer):
                 source = f"nifti://{url}"
             else:
                 url = f"{self.base}/stores/{sid}/{quoted}/"
-                source = f"{url}|zarr-vectors:"
+                source = store_source(path, url) if mode == "store" else f"{url}|zarr-vectors:"
             serve = {"id": sid, "path": str(path), "name": name, "mode": mode, "url": url, "source": source, "created": time.time(), "ready": mode != "virtual"}
             self.serves[sid] = serve
             if mode == "virtual":
@@ -246,6 +265,20 @@ class RunnerServer(ThreadingHTTPServer):
             return None
         serve = self.serves.get(m.group(2))
         return None if serve is None else serve["path"]
+
+    def source_here(self, url: str) -> str | None:
+        """What a service on this computer reads for a store served here: its folder, or for a file read through a
+        process of its own the address it is served at on this side of any tunnel."""
+        m = STORE_URL.match(url.split("|")[0])
+        # Any localhost port: the one a tunnel has on the browser's computer says nothing here, the store's id does.
+        if m is None or not (m.group(1).lower() in self.hosts or LOCAL_ORIGIN.match(f"http://{m.group(1).lower()}")):
+            return None
+        serve = self.serves.get(m.group(2))
+        if serve is None:
+            return None
+        if serve["mode"] != "virtual":
+            return serve["path"]
+        return f"{self.local_base}/stores/{serve['id']}/{urllib.parse.quote(serve['name'])}"
 
     def status(self, base: str | None = None) -> dict[str, Any]:
         return {
@@ -418,11 +451,20 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/stores/") and method in ("GET", "HEAD"):
                 self._stores(path)
                 return
+            if path == "/service/source" and method == "GET":
+                self._source_for_service((query.get("url") or [""])[0])
+                return
             if self.server.app_dir is not None and method in ("GET", "HEAD") and (path == "/" or path == "/app" or path.startswith("/app/")):
                 self._app(path)
                 return
             if not self._origin_allowed(self._origin()):
                 self._error(403, f"the origin {self._origin()} is not allowed (start the runner with --allow-origin {self._origin()})")
+                return
+            if path == "/proof" and method == "GET":
+                nonce = (query.get("nonce") or [""])[0]
+                if not re.match(r"^[A-Za-z0-9_-]{16,128}$", nonce):
+                    raise BadRequest("nonce must be 16 to 128 letters, digits, - or _")
+                self._json(200, {"name": "ngplatform-runner", "proof": proof_of(self.server.token, self.server.server_port, nonce)})
                 return
             if not self._authorised():
                 self._error(401, "the pairing token is missing or wrong")
@@ -442,6 +484,14 @@ class Handler(BaseHTTPRequestHandler):
             pass
         except Exception as e:  # noqa: BLE001 - reported to the app, not a crash
             self._error(500, f"{type(e).__name__}: {e}")
+
+    def _source_for_service(self, url: str) -> None:
+        """A service asks what a store served here is on this computer (sources.py), with the token it was started with."""
+        services = self.server.services
+        if services is None or not services.knows(self.headers.get("X-NGP-Service-Token") or ""):
+            self._error(401, "only the runner's own services may ask")
+            return
+        self._json(200, {"source": self.server.source_here(url)})
 
     def _app(self, path: str) -> None:
         """The app's files (RunnerServer.app_dir) at /app/; / and /app go to /app/."""
@@ -562,16 +612,40 @@ class Handler(BaseHTTPRequestHandler):
             headers["Content-Length"] = str(len(body))
         target_path = "/" + rest + (f"?{query}" if query else "")
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=SERVICE_TIMEOUT)
+        done = threading.Event()
         try:
             try:
                 connection.request(method, target_path, body=body, headers=headers)
+                upstream = connection.sock
+                # Most answers come at once; while one is waited for, or streams, the browser may stop wanting it.
+                slow = not select.select([upstream], [], [], 0.2)[0]
+                if slow:
+                    self._watch(upstream, done)
                 response = connection.getresponse()
             except (OSError, http.client.HTTPException) as e:
                 self._error(502, f"the service {service.name} did not answer: {e}")
                 return
+            if not slow and response.getheader("Content-Length") is None:
+                self._watch(upstream, done)
             self._stream_back(response, method)
         finally:
+            done.set()
             connection.close()
+
+    def _watch(self, upstream: socket.socket, done: threading.Event) -> None:
+        """Hangs up on the service once the browser has hung up here, so that it stops working for nobody."""
+        client = self.connection
+
+        def watch() -> None:
+            while not done.wait(0.5):
+                if gone(client):
+                    try:
+                        upstream.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                    return
+
+        threading.Thread(target=watch, daemon=True).start()
 
     def _stream_back(self, response: http.client.HTTPResponse, method: str) -> None:
         passed = [(k, v) for k, v in ((h, response.getheader(h)) for h in SERVICE_ANSWER_HEADERS) if v is not None]

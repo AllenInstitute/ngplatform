@@ -35,6 +35,7 @@ import {
 } from "./neuroglancer.js";
 import { looksAnatomical, type PanelConvention, panelRotations, standardView } from "./anatomical.js";
 import { applyLookupTable, layerLookupSource } from "./lookup_tables.js";
+import { keptBy, readAgain, reopenFailed } from "./kept.js";
 import { addMomentum } from "./momentum.js";
 import { mountInspector, mountSource } from "./inspector/index.js";
 import { sizeMemoryLimits } from "./memory.js";
@@ -550,6 +551,21 @@ export class Engine {
       this.hiddenDrawing.delete(name);
       if (opacity !== undefined) this.hideDrawing(name, true);
     }
+  }
+
+  /**
+   * Asks again for what could not be read, in the layers whose source's
+   * address contains `within` (all of them by default); returns how many
+   * sources were opened again (see src/engine/kept.ts).
+   */
+  reopenFailed(within = ""): number {
+    const sources = this.viewer.layerManager.managedLayers.flatMap((managed) => managed.layer?.dataSources ?? []);
+    return reopenFailed(sources, keptBy(this.viewer.chunkManager), within);
+  }
+
+  /** Reads the pieces of the images whose address contains `url` again: those shown, and those that failed. */
+  reloadData(url: string): void {
+    readAgain(keptBy(this.viewer.chunkManager), url);
   }
 
   onStateChanged(callback: () => void): Disposer {

@@ -48,6 +48,44 @@ steps, and **Update the view** changes that layer in place (one step to
 undo) rather than adding another. **Add as a new view** keeps it and adds
 one beside it.
 
+## Computing on another computer
+
+Filters are computed in your browser. A slow one (Frangi over a large view)
+can be computed on another computer instead: a workstation, or a cluster
+node in an interactive job. It needs no GPU.
+
+1. There, start a runner with the filter service, from a copy of the
+   ngplatform source:
+   ```
+   pip install './runner[filters]'
+   cd runner
+   python -m ngplatform_runner --root ~/data --public-url http://localhost:7000 \
+     --service filters="python -m ngplatform_filters.server"
+   ```
+2. Pair the app with it, over SSH if it is another computer
+   ([how](../guide/local-jobs.md#a-gpu-on-another-computer)).
+   It can be the computer you are on, too: leave out `--public-url`.
+3. **Compute on**, under the image in the Filters panel, now lists it. The
+   choice holds for every filtered layer, in this browser.
+
+Only what is in view is computed, as before, and what you scroll away from
+is dropped. The values are those the browser computes, and the layer's
+link does not change: whoever opens it computes it where they choose.
+
+Some images are still computed in the browser whatever you choose, and the
+panel says why: a file opened from this computer's disk, an image read with
+your Google or AWS sign-in, and one served by a different computer. **Your
+own Python** also stays in the browser, unless the service was started with
+`--allow-code`. That lets a layer's code do whatever your account can on
+that computer, so code that came in a link is shown to you and asked about
+for each computer, even if you had let it run in the page.
+
+If the computer stops answering, filtered layers show the error rather
+than being computed in the browser without saying so. They come back when
+it does; to carry on without it, choose **This browser**.
+
+## Keeping and saving
+
 The panel's image and steps are kept with the workspace: a reload, undo or a
 shared link brings them back. To save a filtered view as a file, use the
 Layers panel: the row's ⋯ → **Export as…** (NIfTI, `.mgz` or OME-Zarr). Opening a link from before that, the panel

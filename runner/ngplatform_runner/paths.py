@@ -6,6 +6,7 @@ removed) and must then lie under one of the roots; anything else is refused.
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -73,6 +74,31 @@ class Roots:
 def is_store(path: Path) -> bool:
     """Whether a folder is a Zarr store (has zarr.json or .zgroup)."""
     return path.is_dir() and ((path / "zarr.json").is_file() or (path / ".zgroup").is_file())
+
+
+def _attributes(path: Path) -> tuple[dict, dict]:
+    """A Zarr folder's metadata and its attributes (either version), as far as they can be read."""
+    def read(name: str) -> dict:
+        try:
+            value = json.loads((path / name).read_text())
+        except (OSError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    meta = read("zarr.json")
+    attributes = meta.get("attributes") if meta else read(".zattrs")
+    return meta, attributes if isinstance(attributes, dict) else {}
+
+
+def store_source(path: Path, url: str) -> str:
+    """``url`` (where ``path``, a Zarr folder, is served) as a layer's source: an image as zarr3:// or zarr2://, a
+    Zarr Vectors store with its own suffix (what a folder that says neither is taken for)."""
+    meta, attributes = _attributes(path)
+    ome = attributes.get("ome")
+    image = "multiscales" in attributes or (isinstance(ome, dict) and "multiscales" in ome) or meta.get("node_type") == "array"
+    if image and "zarr_vectors" not in attributes:
+        return f"{'zarr3' if meta else 'zarr2'}://{url}"
+    return f"{url}|zarr-vectors:"
 
 
 def listing(roots: Roots, path: str | None, limit: int = 2000) -> dict:

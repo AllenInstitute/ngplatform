@@ -83,6 +83,7 @@ function fakeContext() {
   const invoked: string[] = [];
   const panels = new Map<string, (host: HTMLElement) => (() => void) | void>();
   let datasets = 0;
+  const places = { computers: [] as { name: string; ready: boolean }[], on: undefined as string | undefined, why: undefined as string | undefined, asked: [] as ComputedPipeline[] };
   const ctx = {
     subscriptions: [] as (() => void)[],
     viewer: {
@@ -118,6 +119,10 @@ function fakeContext() {
         status: () => ({ status: "", computed: 0, dropped: 0, failed: 0, failure: null }),
         onChanged: on(listeners.computed),
         ownPython: (code: string) => code,
+        computers: () => places.computers,
+        computeOn: () => places.on,
+        setComputeOn: (name: string | undefined) => ((places.on = name), fire(listeners.computed)),
+        placeOf: async (p: ComputedPipeline) => (places.asked.push(p), places.on === undefined ? {} : places.why === undefined ? { on: places.on } : { why: places.why }),
       },
     },
     state: {
@@ -134,6 +139,9 @@ function fakeContext() {
     patches,
     invoked,
     pipelines,
+    /** Where images can be computed; `tellPlaces` after a change. */
+    places,
+    tellPlaces: () => fire(listeners.computed),
     addDataset: ctx.workspace.addDataset,
     listeners: () => Object.values(listeners).reduce((n, s) => n + s.size, 0),
     /** Adds an image layer with these axes (a 3-D volume unless given; null: still loading). */
@@ -193,6 +201,35 @@ describe("the Filters panel", () => {
     expect(image.getAttribute("aria-label")).toBe("Image");
     expect(Array.from(image.children).map((o) => o.textContent)).toEqual(["brain"]);
     expect(image.value).toBe("brain");
+  });
+
+  it("offers another computer to compute on once there is one, and says when a view stays in this browser", async () => {
+    const f = fakeContext();
+    f.image("brain");
+    const { host } = await f.open(dom);
+    const on = host.querySelector<HTMLSelectElement>("select[aria-label=\"Compute on\"]")!;
+    // Nothing to choose from: not shown.
+    expect(dom.text(host)).not.toContain("Compute on");
+    f.places.computers = [{ name: "workstation", ready: true }];
+    f.tellPlaces();
+    expect(dom.text(host)).toContain("Compute on");
+    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "workstation"]);
+    expect(on.value).toBe("");
+    on.value = "workstation";
+    on.dispatchEvent({ type: "change", bubbles: true } as unknown as Event);
+    await settle();
+    expect(f.places.on).toBe("workstation");
+    expect(f.places.asked.at(-1)).toMatchObject({ source: "zarr3://https://data/brain.zarr", ops: [{ op: "gaussian", sigma: 1 }] });
+    expect(dom.text(host)).not.toContain("computed in this browser");
+    f.places.why = "only this browser can read it";
+    f.places.computers = [{ name: "workstation", ready: false }];
+    f.tellPlaces();
+    await settle();
+    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "workstation (not answering)"]);
+    expect(on.value).toBe("workstation");
+    expect(dom.text(host)).toContain("This view is computed in this browser: only this browser can read it.");
+    // Choosing writes nothing in the workspace: it is this browser's, not the link's.
+    expect(f.patches).toEqual([]);
   });
 
   it("is built from cards and the shared controls, and updates in place", async () => {

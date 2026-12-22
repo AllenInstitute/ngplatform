@@ -26,6 +26,7 @@ several do), then decoded here.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -64,12 +65,40 @@ def http_url(url: str) -> str:
     return url.rstrip("/")
 
 
+@functools.lru_cache(maxsize=1)
+def _web_store():
+    """zarr's store on a server, a 403 read as "not there": what a bucket that does not let its files be listed answers
+    for a file it does not have (every array has some: another format's metadata, chunks of nothing)."""
+    import asyncio
+
+    import zarr.storage
+
+    class WebStore(zarr.storage.FsspecStore):
+        async def get(self, key, prototype, byte_range=None):
+            url = f"{self.path}/{key}"
+            try:
+                got = await super().get(key, prototype, byte_range)
+            except Exception as e:
+                if getattr(e, "status", None) != 403:
+                    raise
+                _Tally.count(url, 403)
+                return None
+            if got is not None:
+                _Tally.count(url, 200)
+            return got
+
+        async def get_partial_values(self, prototype, key_ranges):
+            return list(await asyncio.gather(*(self.get(key, prototype, r) for key, r in key_ranges)))
+
+    return WebStore
+
+
 def _store(url: str):
     import zarr.storage
 
     u = http_url(url)
     if u.startswith(("http://", "https://")):
-        return zarr.storage.FsspecStore.from_url(u, read_only=True)
+        return _web_store().from_url(u, read_only=True)
     return zarr.storage.LocalStore(u, read_only=True)
 
 
@@ -133,6 +162,65 @@ def _axis_of(ms: "Multiscale", kind: str, names: tuple[str, ...]) -> int | None:
         if i not in ms.spatial and n.lower() in names:
             return i
     return None
+
+
+class Refused(PermissionError):
+    """A server that will not hand an image over: said so, not shown as an empty image."""
+
+
+class _Tally:
+    """How many reads under an address were answered and how many refused (403), while it is open."""
+
+    active: list["_Tally"] = []
+    lock = threading.Lock()
+
+    def __init__(self, base: str):
+        self.base, self.answered, self.refused = base, 0, 0
+
+    def __enter__(self) -> "_Tally":
+        with _Tally.lock:
+            _Tally.active.append(self)
+        return self
+
+    def __exit__(self, *_) -> None:
+        with _Tally.lock:
+            _Tally.active.remove(self)
+
+    @staticmethod
+    def count(url: str, status: int) -> None:
+        with _Tally.lock:
+            for t in _Tally.active:
+                if url.startswith(t.base):
+                    t.answered += status < 400
+                    t.refused += status in (401, 403)
+
+
+def why_refused(url: str) -> str | None:
+    """Why a store on a server that could not be opened could not, when the server refuses its metadata; None otherwise.
+    A bucket that does not let its files be listed also answers 403 for one that is not there."""
+    if not _remote(url):
+        return None
+    pre = url.strip().startswith("precomputed://")
+    base = http_url(url)
+    names = ["info"] if pre else ["attributes.json"] if is_n5(url) else ["zarr.json", ".zattrs", ".zgroup", ".zarray"]
+    seen = [status_of(f"{base}/{n}") for n in names]
+    if any(s is not None and s < 400 for s in seen) or not any(s in (401, 403) for s in seen):
+        return None
+    return f"the server refused to hand over {base} (HTTP 403): it is private, and this computer has no permission to read it, or it is not there"
+
+
+def status_of(url: str) -> int | None:
+    """A GET's status (of its first byte); None when the server does not answer."""
+    import urllib.error
+    import urllib.request
+
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ngplatform-render", "Range": "bytes=0-0"}), timeout=30) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except OSError:
+        return None
 
 
 class Cancelled(Exception):
@@ -277,6 +365,7 @@ def _http_request(url: str, headers: dict[str, str] | None = None) -> tuple[byte
             if attempt == 2:
                 raise
             continue
+        _Tally.count(url, r.status)
         if r.status in (403, 404):
             return None
         if r.status >= 400:
@@ -365,6 +454,17 @@ def _mat_scale_translate(transforms: list[dict], ndim: int) -> np.ndarray:
 
 
 def open_multiscale(url: str) -> Multiscale:
+    """The store's metadata. Refused, in words, when its server will not hand it over."""
+    try:
+        return _open_multiscale(url)
+    except Exception as e:
+        why = why_refused(url)
+        if why is None:
+            raise
+        raise Refused(why) from e
+
+
+def _open_multiscale(url: str) -> Multiscale:
     import zarr
 
     from .precomputed import is_precomputed, open_precomputed
@@ -669,7 +769,8 @@ def _read(url: str, level: Level, ms: Multiscale, progress: Callable[[float, str
             if progress:
                 progress(done[0] / len(boxes), f"read {level.path}" + (f" -> {factor}x" if factor > 1 else "") + f" {done[0]}/{len(boxes)} blocks")
 
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    base = http_url(url)
+    with _Tally(f"{base}/{level.path}/") as tally, ThreadPoolExecutor(max_workers=8) as ex:
         futures = [ex.submit(one, b) for b in boxes]
         try:
             for f in futures:
@@ -678,6 +779,10 @@ def _read(url: str, level: Level, ms: Multiscale, progress: Callable[[float, str
             for f in futures:
                 f.cancel()
             raise
+    # A bucket that does not let its files be listed answers 403 for a chunk that was never written, so some may be
+    # refused; every one refused is an image this computer may not read, not an empty one.
+    if tally.refused and not tally.answered:
+        raise Refused(f"the server refused every part of {base}/{level.path} (HTTP 403): this computer has no permission to read it")
     return out
 
 

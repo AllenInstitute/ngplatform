@@ -320,7 +320,8 @@ def objects_spec(o: Any) -> dict[str, Any]:
 def session_spec(spec: Any, check_source=None) -> dict[str, Any]:
     """A session's scene as asked for ({"volume", "labels", "objects"}), checked and put in the form the session takes:
     a Zarr Vectors store alone named as the volume, the objects as `objects_spec` gives them, the channel and time
-    point as indices; `check_source` (a store's url) refuses stores the service may not read."""
+    point as indices; `check_source` (a store's url) gives the address this computer reads it at, and refuses the
+    stores it may not."""
     if not isinstance(spec, dict) or not (spec.get("volume") or {}).get("url"):
         raise BadRequest("volume.url is needed")
     spec = {**spec, "volume": dict(spec["volume"])}
@@ -333,7 +334,9 @@ def session_spec(spec: Any, check_source=None) -> dict[str, Any]:
     if check_source is not None:
         for part in ("volume", "labels", "objects"):
             if (spec.get(part) or {}).get("url") and not (part == "volume" and objects_only(spec)):
-                check_source(spec[part]["url"])
+                spec[part] = {**spec[part], "url": check_source(spec[part]["url"]) or spec[part]["url"]}
+        if objects_only(spec):
+            spec["volume"] = {**spec["volume"], "url": OBJECTS_ONLY + str(spec["objects"]["url"])}
     if spec.get("objects"):
         spec["objects"] = objects_spec(spec["objects"])
     for k in ("channel", "time"):
@@ -2298,19 +2301,15 @@ class RenderServer(ThreadingHTTPServer):
         except Exception as e:  # noqa: BLE001
             return {"backend": "none", "error": f"{type(e).__name__}: {e}"}
 
-    def check_source(self, url: str) -> None:
-        """Stores on this computer are read only under the runner's folders; http(s), gs:// and s3:// stores as given,
-        or only from under the allowed sources when there are any."""
-        from .volumes import http_url
+    def check_source(self, url: str) -> str:
+        """The address this computer reads a store of the app's at (ngplatform_runner/sources.py has the rules): stores
+        on it only under the runner's folders, remote ones only from the allowed sources when there are any."""
+        from ngplatform_runner.sources import SourceRefused, Sources
 
-        u = http_url(url)
-        if u.startswith(("http://", "https://")):
-            if self.sources and not any(u == a or u.startswith(a + "/") for a in self.sources):
-                raise BadRequest("this render service reads remote stores only from its allowed sources")
-            return
-        p = Path(u.removeprefix("file://")).expanduser().resolve()
-        if not any(p == r or r in p.parents for r in self.roots):
-            raise BadRequest("a store on this computer must be under one of the runner's folders")
+        try:
+            return Sources.from_env(self.roots, self.sources).resolve(url)
+        except SourceRefused as e:
+            raise BadRequest(str(e)) from e
 
     def output_dir(self, requested: str | None, name: str) -> Path:
         """A job's own new folder, `name` (its kind and id), in the folder asked for or the output root: a job never

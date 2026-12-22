@@ -7,6 +7,7 @@ browser is on, reach a runner on another computer over SSH (tunnel.py).
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import secrets
 import signal
@@ -22,6 +23,7 @@ from .kinds import kinds_for
 from .paths import Roots
 from .server import RunnerServer, public_netlocs
 from .services import Services, parse_spec
+from .sources import parse_same_as
 
 
 def _token(state_dir: Path, new: bool) -> str:
@@ -71,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--app", default=DEFAULT_APP, help=f"the app's address, for the pairing link (default {DEFAULT_APP})")
     p.add_argument("--public-url", metavar="URL", help="the address the browser reaches the runner at through a tunnel, such as http://localhost:7000 (ssh -L 7000:127.0.0.1:8765)")
     p.add_argument("--service", action="append", default=[], metavar="NAME=COMMAND", help="a program to run beside the runner, reached by the app at /svc/NAME/ (repeat for more)")
+    p.add_argument("--same-as", action="append", default=[], metavar="ADDRESS=FOLDER", help="this computer has its own copy of the store (or stores) at a web, gs:// or s3:// address: services read the folder instead. It must be under a --root (repeat for more)")
     p.add_argument("--new-token", action="store_true", help="make a new pairing token (apps paired before must pair again)")
     p.add_argument("--test-kinds", action="store_true", help="also offer the 'sleep' job kind, for tests")
     p.add_argument("--version", action="version", version=f"ngplatform-runner {__version__}")
@@ -81,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
         roots = Roots(args.root)
         public_netlocs(args.public_url)
         specs = [parse_spec(text) for text in args.service]
+        same_as = [parse_same_as(text) for text in args.same_as]
+        for _, folder in same_as:
+            roots.existing(folder)
     except ValueError as e:
         p.error(str(e))
     state_dir = Path(os.path.expanduser(args.state_dir)).resolve()
@@ -99,7 +105,11 @@ def main(argv: list[str] | None = None) -> int:
         manager.stop()
         print(f"error: cannot listen on 127.0.0.1:{args.port}: {e}", file=sys.stderr)
         return 1
-    services.start()
+    services.start({
+        "NGP_RUNNER_URL": server.local_base,
+        "NGP_PUBLIC_URL": server.public_url or "",
+        "NGP_SAME_AS": json.dumps(same_as),
+    })
     address = server.base
     link = f"{args.app}#runner={urllib.parse.quote(address, safe='')}&token={token}"
     if server.public_url:

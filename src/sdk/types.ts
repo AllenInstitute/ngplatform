@@ -270,6 +270,16 @@ export interface WorkspaceApi {
     /** What the engine is doing, and its counts of chunks computed, dropped and failed. */
     status(): { status: string; computed: number; dropped: number; failed: number; failure: { view: string; message: string } | null };
     onChanged(callback: () => void): Disposer;
+    /**
+     * The computers that can compute these images in the browser's place: those paired with whose runner has the
+     * filter service (runner/ngplatform_filters).  A layer's address, and the image, are the same wherever it is computed.
+     */
+    computers(): { name: string; ready: boolean }[];
+    /** The computer chosen in this browser; undefined: the browser itself. */
+    computeOn(): string | undefined;
+    setComputeOn(name: string | undefined): void;
+    /** Where a pipeline is computed: `on` the computer chosen, else in this browser, with `why` when one was chosen but cannot. */
+    placeOf(pipeline: ComputedPipeline): Promise<{ on?: string; why?: string }>;
   };
 }
 

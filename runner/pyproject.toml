@@ -24,6 +24,9 @@ gpu = ["numpy", "zarr>=3", "fsspec", "aiohttp", "pillow", "cupy-cuda12x", "Draco
        "pyoidn>=2.5; platform_machine == 'x86_64' or platform_machine == 'AMD64'"]
 render = ["numpy", "zarr>=3", "fsspec", "aiohttp", "pillow", "cupy-cuda12x", "DracoPy", "zarr-vectors",
           "pyoidn>=2.5; platform_machine == 'x86_64' or platform_machine == 'AMD64'"]
+# The filter service (ngplatform_filters): what chunkmirage, which comes with the app's source
+# (vendor/chunkmirage), needs to compute the Filters panel's steps, median and Frangi included.
+filters = ["numpy", "pydantic>=2.6", "scipy", "scikit-image", "tensorstore>=0.1.60", "worldarray>=0.8,<1", "numcodecs>=0.12", "starlette>=0.37"]
 # Fitting splats (the render service's --splat-python, a Python of its own): torch with CUDA, and the gsplat
 # whose API splat/fit.py is written against (GSPLAT_VERSION there).
 splat = ["numpy", "pillow", "torch", "gsplat==1.4.0"]
@@ -39,9 +42,10 @@ ngplatform-runner = "ngplatform_runner.__main__:main"
 version = { attr = "ngplatform_runner.__version__" }
 
 [tool.setuptools]
-packages = ["ngplatform_runner", "ngplatform_runner.tasks", "ngplatform_render", "ngplatform_local"]
+packages = ["ngplatform_runner", "ngplatform_runner.tasks", "ngplatform_render", "ngplatform_filters", "ngplatform_local"]
 
 [tool.setuptools.package-data]
 ngplatform_render = ["params.json", "presets/*.json", "lightmaps/*.npy", "lightmaps/credits.json"]
+ngplatform_filters = ["own_python.json"]
 # The app's build, copied in by `npm run build:local` before the wheel is made (not in git).
 ngplatform_local = ["app/**/*"]

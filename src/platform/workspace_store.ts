@@ -61,6 +61,8 @@ export interface EngineLike {
   moveLayer(name: string, index: number): void;
   selectedLayer(): string | undefined;
   selectLayer(name: string | undefined): void;
+  /** Opens again the sources that failed to load, all of them or those at addresses containing `within`. */
+  reopenFailed?(within?: string): number;
   /** Fits the view to the data once a layer has loaded (the first in an empty scene). */
   fitWhenLoaded?(name: string): void;
   /** Takes an image layer's contrast from its source's channel metadata once loaded. */
@@ -156,6 +158,8 @@ export class WorkspaceStore {
   /** Opens every layer of the scene again (after local data can be read again, say). */
   reloadLayers(): void {
     const ng = structuredClone(this.ng());
+    // What failed is remembered as failed, and would fail again without being asked for.
+    this.engine.reopenFailed?.();
     this.engine.setState({ ...ng, layers: [] });
     this.engine.setState(ng);
   }

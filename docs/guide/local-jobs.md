@@ -84,8 +84,11 @@ conversion of the streamlines that pass.
 
 ## A GPU on another computer
 
-The runner can also be on another computer: a workstation with a GPU, or a
-node of a cluster in an interactive job. The browser reaches it through an
+The runner can also be on another computer: a workstation, or a node of a
+cluster in an interactive job. It can render images there
+([Anatomical rendering](../plugins/anatomical-rendering.md), which needs a
+GPU), filter them ([Filters](../plugins/filters.md), which does not), run
+jobs, and open the images on its own disk. The browser reaches it through an
 SSH tunnel, at an address of its own computer (`http://localhost:7000`).
 Settings › Compute then has a section for that computer, under its name,
 beside **This computer**, with a line saying what it has, such as
@@ -120,7 +123,9 @@ the workstation if none answers there (with `--start-remote`), reads its
 token over ssh, prints the workstation's GPUs, and prints a link. Open the
 link: the app asks whether to pair with **workstation**; choose **Pair**.
 Keep the command running while you use it; Ctrl-C closes the tunnel (the
-runner on the workstation carries on).
+runner on the workstation carries on). Before it sends the token anywhere,
+the command has the runner prove that it is yours; if another person's
+program answers at that port, it stops and says so.
 
 For a cluster, through its login node: `--jump me@login.cluster`, with the
 node's name as the computer:
@@ -152,16 +157,33 @@ Then open the link the runner printed, or in Settings › Compute choose
 token it printed. For a second computer use another local port (`-L
 7001:127.0.0.1:8765`, address `http://localhost:7001`).
 
+### Images on the other computer's disk
+
+Open one from its section of the **Activity** dock (**Open a file…**), under
+the folders given with `--root`. It is viewed through the tunnel, and
+rendered and filtered from the disk it is on, so nothing is copied to your
+computer first. An image opened from *your* computer's disk is only in your
+browser: another computer cannot read it, and the app says so.
+
+If the other computer has its own copy of a public image, start its runner
+with `--same-as https://data.example/brain.ome.zarr=/data/brain.ome.zarr`:
+the layer keeps its public address, and that computer reads its copy.
+
+If the computer stops answering, layers it serves or computes show the
+error. They open again by themselves once it answers.
+
 The section's **Remove** forgets that computer. Each computer is paired
 once per browser, like This computer, and kept in this browser.
 
 ## What it cannot do
 
 - It runs only the kinds of job listed above. It cannot run a command or
-  code you send it.
+  code you send it (the filter service can run Python written in a layer,
+  only if you start it with `--allow-code`).
 - It reads and writes only under its roots. A file elsewhere cannot be an
   input; move it, or start the runner with its folder as another `--root`.
-- It reads data on this computer only, not from a bucket or a web server.
+- Its jobs read data on this computer only, not from a bucket or a web
+  server (rendering and filters read public ones).
   For a dataset opened from a URL, Run on this computer asks for a copy of
   it under the runner's folders.
 - Track filtering groups that choose by tags (stored groups) cannot run

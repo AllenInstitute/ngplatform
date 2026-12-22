@@ -40,7 +40,10 @@ Organ Atlas serves most of its scans; on a host).
    tunnel from the computer with the browser:
    `python -m ngplatform_runner tunnel me@workstation` (it prints the pairing
    link). On a cluster, start the runner inside an interactive GPU job and
-   tunnel through the login node (`--jump`).
+   tunnel through the login node (`--jump`). An image on that computer's own
+   disk is opened from its **Activity** section (**Open a file…**) and
+   rendered from the disk. An image a server refuses to give is reported as
+   refused, not drawn empty.
 2. Pair the app with that runner: its link, or **Settings › Compute**
    (**This computer**, or **Add a computer (SSH)…**; **Pair a computer…** in
    the panel's **Remote** card opens it). Addresses and tokens are kept

@@ -8,7 +8,10 @@ without one) is started as a child process with:
   carries it as ``X-NGP-Service-Token``, and the service should refuse
   requests without it (other programs on the computer can reach its port),
 - ``NGP_ROOTS``: the runner's roots, a JSON list of paths,
-- ``NGP_STATE_DIR``: a folder of its own, ``<state-dir>/services/<name>/``.
+- ``NGP_STATE_DIR``: a folder of its own, ``<state-dir>/services/<name>/``,
+- ``NGP_RUNNER_URL``, ``NGP_PUBLIC_URL`` (when reached through a tunnel) and
+  ``NGP_SAME_AS``: what sources.py needs to say what an address in the app
+  means on this computer.
 
 It runs in the runner's working folder, with this package importable
 (``python -m ngplatform_runner.echo_service`` is a small one for trying it).
@@ -24,10 +27,12 @@ when the runner stops.
 from __future__ import annotations
 
 import collections
+import hmac
 import json
 import os
 import re
 import secrets
+import select
 import shlex
 import signal
 import socket
@@ -67,6 +72,15 @@ def parse_spec(text: str) -> tuple[str, list[str]]:
     return name, argv
 
 
+def gone(sock: socket.socket) -> bool:
+    """Whether the other end of a connection has hung up (nothing is taken from it)."""
+    try:
+        readable, _, _ = select.select([sock], [], [], 0)
+        return bool(readable) and sock.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+
+
 class Service:
     """One service: its process, started again when it ends."""
 
@@ -78,6 +92,8 @@ class Service:
         self.log_path = state_dir / "services" / f"{name}.log"
         self.backoff = backoff
         self.quick = quick
+        #: More of its environment, set before it starts (Services.start).
+        self.env: dict[str, str] = {}
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.process: subprocess.Popen | None = None
@@ -119,6 +135,7 @@ class Service:
             NGP_STATE_DIR=str(self.folder),
             NGP_SERVICE_NAME=self.name,
             PYTHONUNBUFFERED="1",
+            **self.env,
         )
         # This package can be imported (python -m ngplatform_runner.echo_service) without leaking the runner's site-packages.
         package = str(_package_path(self.folder.parent.parent))
@@ -235,9 +252,14 @@ class Services:
                 raise ValueError(f"--service {name} is given twice")
             self.services[name] = Service(name, argv, roots=roots, state_dir=state_dir, backoff=backoff, quick=quick)
 
-    def start(self) -> None:
+    def start(self, env: dict[str, str] | None = None) -> None:
         for service in self.services.values():
+            service.env = dict(env or {})
             service.start()
+
+    def knows(self, token: str) -> bool:
+        """Whether ``token`` is a running service's: that service is asking."""
+        return bool(token) and any(s.token and hmac.compare_digest(s.token.encode(), token.encode()) for s in self.services.values())
 
     def stop(self) -> None:
         threads = [threading.Thread(target=s.stop) for s in self.services.values()]

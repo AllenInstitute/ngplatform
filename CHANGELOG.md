@@ -29,6 +29,28 @@ The production polish: the work of an audit of every panel and plugin
   its block (HiP-CT brain: 14,200 to 14,800) was rendered from 0 up, with too
   few steps left to tell tissue from the fluid round it.
 
+### Filters and rendering on another computer
+
+- **Filters** can be computed on another computer: a runner started with
+  the new filter service (`--service filters=…`) appears in the panel as
+  **Compute on**. The pieces in view are computed there and are the same as
+  the browser's, so the layer and its link do not change. The browser stays
+  the default. The service runs the panel's own steps only; other Python
+  needs `--allow-code` there, and is shown to you first.
+- An image on a workstation's own disk can be viewed and rendered through
+  an SSH tunnel. Before, the render service was sent an address that worked
+  only on the browser's computer. `--same-as ADDRESS=FOLDER` has a computer
+  read its own copy of a public image.
+- An image the render service is refused (403, 401) is reported, not drawn
+  empty. OME-Zarr images the runner serves are no longer labelled as Zarr
+  Vectors.
+- `tunnel` has the runner prove that it knows its token before sending the
+  token, so another person's program at that port gets nothing.
+- A layer that failed because its computer was away opens again when the
+  computer answers. **Reload the scene's layers** now really asks again for
+  layers that had failed; before, the first failure was remembered until
+  the page was reloaded.
+
 ### Streamed detail on the render computer
 
 - Anatomical rendering's **Finer detail** on a render computer is now

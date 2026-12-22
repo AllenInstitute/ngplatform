@@ -29,6 +29,9 @@ Sigma goes up to 10 voxels (6 for a difference of Gaussians) and a radius to 15,
 
 Median and Frangi run Python (SciPy, scikit-image) in the page, loaded the first time one is viewed.
 
+## On another computer
+With a computer paired whose runner has the filter service, **Compute on** has the pieces computed there instead (the values and the link are the same). The panel says when an image can only be read in this browser. Python of your own runs there only if its service was started with \`--allow-code\`.
+
 ## Using it
 Choose an image (any 3-D image layer, with one channel and one time point: a file on this computer, or an OME-Zarr, N5 or precomputed volume at a URL), add steps, then **Add filtered view**: a new layer, whose link carries the whole pipeline. Select a filtered layer to tune it: the panel shows its steps, and **Update the view** changes that layer in place.`,
   license: "Apache-2.0",

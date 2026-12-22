@@ -23,6 +23,9 @@ the whole pipeline, so its link works wherever the image can be read.
 | `tests/plugin.test.ts` | The images offered, how a layer is shown, and the panel: empty state, controls, adding, tuning in place |
 
 The engine is the platform's (`workspace.computed`, `src/virtual/computed.ts`).
+**Compute on** (shown once a computer with the filter service is paired) has
+the pieces computed there instead, by `runner/ngplatform_filters`, through
+`src/virtual/compute_host.ts`; the layer's source stays the same.
 A file on this computer (NIfTI, MGH, NumPy, TIFF) is read through its
 store's z, y, x view (`src/virtual/images/zyx.ts`), as chunkmirage reads
 only images whose last axes are z, y, x, and the filtered layer is placed

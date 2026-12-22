@@ -424,14 +424,33 @@ export class Shell {
     // asked for as soon as it opens.
     wb.computed.listen();
     // Python a pipeline brings in a link runs only once allowed here, with its code shown.
-    wb.computed.confirmPython = (code) =>
+    wb.computed.confirmPython = (code, on) =>
       confirmDialog(
-        "A computed layer in this workspace runs the Python below in this tab. Run it? Only run code from people you trust: it can read what this tab can, files opened from this computer included.",
+        on === undefined
+          ? "A computed layer in this workspace runs the Python below in this tab. Run it? Only run code from people you trust: it can read what this tab can, files opened from this computer included."
+          : `A computed layer in this workspace runs the Python below on ${on}. Run it? Only run code from people you trust: it can read and change what your account can there.`,
         "Run it",
         true,
         code.map((c) => (c.length > 4000 ? `${c.slice(0, 4000)}\n…` : c)).join("\n# ----\n"),
       );
-    wb.computed.onAllowed = () => store.reloadLayers();
+    // Allowed, or its computer answers again: the filtered layers that failed are opened again, and their pieces read again.
+    wb.computed.onAllowed = () => {
+      engine.reopenFailed("/virtual/ngp/");
+      engine.reloadData("/virtual/ngp/");
+    };
+    // Or on another computer, whose runner has the filter service.
+    wb.computed.useHosts(wb.hosts);
+    // The images a computer serves that failed to open while it was away are opened again when it answers.
+    const answering = new Set<string>();
+    wb.hosts.onChange(() => {
+      for (const { name, address, available } of wb.hosts.list()) {
+        if (!available) answering.delete(name);
+        else if (!answering.has(name)) {
+          answering.add(name);
+          engine.reopenFailed(new URL("/", address).href);
+        }
+      }
+    });
     // The engine's reader reads gs+google:// sources with each bucket's account's token.
     if (this.google !== undefined) {
       const google = this.google;

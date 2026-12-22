@@ -84,7 +84,9 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     computed: {
       url: async (pipeline) => {
         const spec = { ...pipeline, source: engineSource(pipeline.source) };
+        // Written or read in a panel: it may run in this tab, and where filters are computed now.
         await allow(spec);
+        if (wb.computed.computeOn !== undefined) await allow(spec, wb.computed.computeOn);
         return wb.computed.url(spec);
       },
       ownPython,
@@ -94,6 +96,12 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
       },
       status: () => wb.computed.status,
       onChanged: (callback) => wb.computed.onChange(callback),
+      computers: () => wb.computed.computers(),
+      computeOn: () => wb.computed.computeOn,
+      setComputeOn: (name) => {
+        wb.computed.computeOn = name;
+      },
+      placeOf: (pipeline) => wb.computed.placeOf({ ...pipeline, source: engineSource(pipeline.source) }),
     },
   };
 
@@ -137,21 +145,7 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     },
     onRendered: (callback) => engine.onRendered(callback),
     thumbnail: (width, height, view) => engine.thumbnail(width, height, view),
-    reloadData: (url) => {
-      // Every chunk source Neuroglancer has made is in its chunk manager's
-      // memo, keyed by its options, which name the store's URL; a volume's
-      // chunk sources (all its levels) are found by that.
-      // Each is held a moment: the worker answers an invalidation with an
-      // update, and a source let go before it arrives (a level scrolled out
-      // of view) would leave Neuroglancer an update for nothing.
-      const memo = (engine.viewer.chunkManager.memoize as unknown as { map: Map<string, { invalidateCache?(): void; addRef(): void; dispose(): void }> }).map;
-      for (const [key, source] of memo) {
-        if (!key.includes(url) || source.invalidateCache === undefined) continue;
-        source.addRef();
-        source.invalidateCache();
-        setTimeout(() => source.dispose(), 2000);
-      }
-    },
+    reloadData: (url) => engine.reloadData(url),
     lookupTables: {
       catalogue: () => LOOKUP_TABLES.map((t) => ({ url: catalogueUrl(t), title: t.title, group: t.group, description: t.description, fetched: t.url !== undefined })),
       load: (url) => loadLookupTable(url),

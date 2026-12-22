@@ -60,6 +60,7 @@ Pair the app with it: open this link (it pairs this browser once)
 | `--app URL` | The app's address, for the pairing link. |
 | `--public-url URL` | The address the browser reaches the runner at through an SSH tunnel, such as `http://localhost:7000`. The runner then answers requests addressed to it too, prints it, and hands back addresses (of served files) made from it. See [below](#using-a-gpu-on-another-machine-over-ssh). |
 | `--service NAME=COMMAND` | A program to run beside the runner, which the app reaches at `/svc/NAME/`. Repeat for more. See [Services](#services). |
+| `--same-as ADDRESS=FOLDER` | This computer has its own copy of the images at a web, `gs://` or `s3://` address: services read them from the folder (under a root) instead. Repeat for more. See [What an image's address means here](#what-an-images-address-means-here). |
 | `--new-token` | A new pairing token; browsers paired before must pair again. |
 
 Ctrl-C stops the runner. Jobs still running carry on; when the runner
@@ -139,6 +140,7 @@ and `/stores/` needs the token.
 | Request | Answer |
 |---|---|
 | `GET /status`, `GET /info` | Version, PID, `address` (the one this request reached), `publicUrl`, roots, the jobs' Python and its zarr-vectors-tools version, the job kinds; the computer's `hostname` and `platform`; `gpus` (`[{index, name, memoryTotal, memoryUsed, memoryFree, busId, ok, problem?}]`, memory in MiB, from `nvidia-smi`, at most 10 s old; empty without it; a card that "requires reset" or does not answer has `ok: false`); `services` (`{name: {ready, error, pid}}`) |
+| `GET /proof?nonce=` | Proof that this runner knows its token, without giving it: an HMAC-SHA256 with the token over the port and the nonce. No token needed; the `tunnel` command asks for it before it sends any |
 | `GET /jobs` | `{jobs: [...]}`, newest first: `id, kind, title, args, pid, state` (queued, running, done, failed, cancelled), `created, started, finished` (seconds since 1970), `progress` (0–1 or null), `message, outputs` (`[{path, type}]`), `returncode` |
 | `POST /jobs` `{kind, args}` | The job, started or queued (201). An `input` that is a URL this runner serves is read as its file. |
 | `GET /jobs/<id>` | One job |
@@ -171,6 +173,9 @@ importable. It gets:
 | `NGP_SERVICE_TOKEN` | A random token. Every request the runner passes on carries it as `X-NGP-Service-Token`; refuse requests without it (other programs on the computer can reach the port) |
 | `NGP_ROOTS` | The runner's roots, a JSON list of paths |
 | `NGP_STATE_DIR` | A folder of its own, `<state-dir>/services/<name>/` |
+| `NGP_SERVICE_NAME` | The name it was given |
+| `NGP_RUNNER_URL`, `NGP_PUBLIC_URL` | The runner's address on this computer, and the one the browser uses (`--public-url`; empty without it) |
+| `NGP_SAME_AS` | The `--same-as` pairs, a JSON list |
 
 It prints a line containing `ready http://127.0.0.1:<port>` once it
 answers there; until then requests to it get 503 with `Retry-After`. Its
@@ -196,6 +201,73 @@ between parts of an answer, so long polls work.
 python -m ngplatform_runner --root ~/data --service echo="python -m ngplatform_runner.echo_service"
 curl -H "Authorization: Bearer $(cat ~/.ngplatform-runner/token)" "http://127.0.0.1:8765/svc/echo/stream?n=3"
 ```
+
+When the browser hangs up before the answer has ended, the runner hangs up
+on the service, which can stop the work.
+
+### What an image's address means here
+
+The app sends a service the address of an image, not its data, and some
+addresses mean something only on the computer the browser is on. Services
+ask `ngplatform_runner.sources` what this computer reads for one
+(`Sources.from_env().resolve(address)`):
+
+| The address | What is read |
+|---|---|
+| Served by this runner (`…/stores/<id>/…`), at the runner's own port or a tunnel's | The folder it serves |
+| Under a `--same-as` address | The folder given for it |
+| A folder or file on this computer | It, when it is under a root |
+| `https://`, `http://`, `gs://`, `s3://` | The public address, with no sign-in |
+| `localhost` at another port, through a tunnel | Refused: it is on the browser's computer |
+| Opened in the browser from its own disk, computed in the page, or read with a sign-in (`gs+google://`, `s3+aws://`) | Refused, saying so: only that browser can read it |
+| Where a cloud machine hands out its own keys (`169.254.…`, `metadata.google.internal`) | Refused |
+
+An image that a server refuses to give (401, 403) is an error that names
+the refusal, not an empty picture. Files missing from a store are still
+read as empty, as Zarr means them to be.
+
+### The filter service
+
+`ngplatform_filters` (beside the runner here) computes the Filters plugin's
+filtered images on this computer, piece by piece as they are viewed. The
+app offers it in Filters as **Compute on**. It runs on the CPU, with
+[chunkmirage](https://github.com/JaneliaSciComp/chunkmirage), which comes
+with this repository (`vendor/chunkmirage`), so it runs from a checkout:
+
+```
+cd ngplatform
+pip install './runner[filters]'
+cd runner
+python -m ngplatform_runner --root ~/data \
+  --service filters="python -m ngplatform_filters.server"
+```
+
+Give both services to have both: `--service render=… --service filters=…`.
+
+| Option (after `ngplatform_filters.server`) | What |
+|---|---|
+| `--threads N` | Pieces computed at once (default: the cores, at most 32) |
+| `--processes N` | Processes for the median and Frangi filters, which threads do not speed up (default: the cores but one, at most 16) |
+| `--memory GB` | Computed pieces kept (default 1), so going back to a place computes nothing. They are lost when it stops |
+| `--source-memory GB` | Of the images read, kept (default 2) |
+| `--allow-source ADDRESS` | Read remote images only from under this address (repeat for more) |
+| `--allow-code` | Also run Python written in a layer. It can do whatever your account can on this computer |
+
+Its pieces are named and described as the browser's engine does it
+(`runner/tests/filter_layout.json` holds both to that), so a layer can
+take some from each and its link does not change. Its API:
+
+| Request | What |
+|---|---|
+| `GET /info` | Its limits, the Python filters it knows, and counts of pieces computed |
+| `POST /chunks` `{"pipeline": {"source", "ops", "chunk", "select"}, "keys": ["zarr.json", "0/c/0/1/2"], "batch": "b1"}` | The pieces, each as soon as it is computed: four bytes (the header's length, little-endian), the header as JSON (`key`, `status`, `type`, `length`, `error`, `packed`), the piece. `packed: n` means its bytes are grouped by their place in each n-byte value, then deflated |
+| `POST /cancel` `{"batch": "b1", "keys": […]}` | These are no longer waited for (without `keys`, none of the batch). Hanging up does the same |
+
+A filtered layer can come from a link somebody sent, so it does only what
+the panel makes: the panel's steps within its limits, images as in the
+table above, and of Python only the platform's own median and Frangi
+(`own_python.json`, by their exact text) unless started with
+`--allow-code`.
 
 ### The render service
 
@@ -465,7 +537,10 @@ It
    http://localhost:7000`, `--port` and `--state-dir` when the command does
    not give them), then waits for it;
 3. reads the runner's token there (`ssh me@workstation cat
-   ~/.ngplatform-runner/token`);
+   ~/.ngplatform-runner/token`), and has what answers at the tunnel's end
+   prove that it knows this token before it is sent any (`GET
+   /proof?nonce=…`). On a computer several people use, another person's
+   program can have taken the port; the command then stops and says so;
 4. asks the runner for `/info` through the tunnel and prints the computer,
    its GPUs and services;
 5. prints a link that pairs the app with it as a computer of its own name
@@ -545,6 +620,10 @@ forwarder on this computer (`tests/forwarder.py`), since they cannot log in
 anywhere. The tests of real jobs (filtering, converting, serving a `.trk`)
 run when zarr-vectors-tools can be imported, and use the tractograms in
 `plugins/zarr-vectors/testdata/tractograms`.
+
+The filter service's tests (`test_filters_service.py`) run in a Python with
+the `filters` extra, and are skipped without it. They check its values
+against filtering the whole image at once with SciPy, piece edges included.
 
 The render service's tests that render need CuPy and a CUDA GPU, and are
 skipped without them; the movie's encoding needs `ffmpeg`. The splat fit's

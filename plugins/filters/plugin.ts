@@ -438,11 +438,22 @@ class Filters {
     let offered = "";
     const skipped = region((rows: [string, string][]) => (rows.length === 0 ? [] : [el("p", { class: "hint" }, `Not offered: ${rows.map(([n, why]) => `${n} (${why})`).join(", ")}.`)]));
     const imageField = field("Image", image);
+    // Offered once a computer with the filter service is paired with.
+    const computed = this.ctx.workspace.computed;
+    const place = select([], "", (v) => computed.setComputeOn(v === "" ? undefined : v), "Compute on");
+    let places = "";
+    const placeField = field("Compute on", place, {
+      info: "Where the pieces of filtered views are computed, for every filtered view: in this browser, or on a computer you are paired with whose runner has the filter service. The result and the link are the same.",
+    });
+    const placeWhy = el("p", { class: "hint" });
+    let placeAsked = 0;
     const imageCard = card(
       "filters.image",
       "Image",
       { open: true, info: "Sizes are in voxels of the level shown, so a zoomed-out view is a preview of the full-resolution result." },
       imageField,
+      placeField,
+      placeWhy,
       skipped,
     );
     // A card per step, added and taken away at the end: each shows the step at its place.
@@ -471,6 +482,25 @@ class Filters {
         image.replaceChildren(...this.images.map((n) => el("option", { value: n }, n)));
       }
       image.set(this.image);
+      const computers = computed.computers();
+      const on = computed.computeOn();
+      placeField.hidden = none || computers.length === 0;
+      const listed = JSON.stringify(computers);
+      if (listed !== places) {
+        places = listed;
+        place.replaceChildren(el("option", { value: "" }, "This browser"), ...computers.map((c) => el("option", { value: c.name }, c.ready ? c.name : `${c.name} (not answering)`)));
+      }
+      place.set(on ?? "");
+      // Chosen, but not for this view: said, since the browser then does the work.
+      const source = this.sourceOf(this.image);
+      const asked = ++placeAsked;
+      if (on === undefined || placeField.hidden || source === undefined) placeWhy.hidden = true;
+      else
+        void computed.placeOf({ source, ops: opsOf(this.steps), chunk: CHUNK }).then(({ why }) => {
+          if (asked !== placeAsked) return;
+          placeWhy.hidden = why === undefined;
+          placeWhy.textContent = why === undefined ? "" : `This view is computed in this browser: ${why}.`;
+        });
       skipped.update(this.skipped);
       while (steps.length < this.steps.length) {
         const added = this.stepCard(steps.length);
