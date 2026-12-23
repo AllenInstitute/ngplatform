@@ -104,8 +104,8 @@ export function vectorsViewOf(l: SegmentationUserLayer): VectorsView | undefined
   const names = [...new Set([...view.attributes.map((a) => a.name), ...view.available])];
   const choices = names
     .filter((n) => !grouped.has(n) && (shown.get(n)?.components ?? 1) === 1)
-    // Where each point is an object its values are listed once, not as the point's and the object's.
-    .filter((n) => !(objectPerPoint && n.startsWith(OBJECT) && names.includes(n.slice(OBJECT.length))))
+    // Where each point is an object its values are listed once: as the object's, which are read whole (a table's own come as no number).
+    .filter((n) => !(objectPerPoint && !n.startsWith(OBJECT) && names.includes(`${OBJECT}${n}`)))
     .map((n): ValueChoice => ({ id: shown.get(n)?.id ?? safeId(n), attribute: n, name: n.startsWith(OBJECT) ? n.slice(OBJECT.length) : n, of: n.startsWith(OBJECT) ? "object" : "point" }));
   return { ...view, groups, kind, values: (id) => drawnValues(l, id), objectPerPoint, choices, nouns: nounsOf(kind, view.storeUrl, objectPerPoint), directed: kind !== "point_cloud" && kind !== "mesh" };
 }
@@ -148,7 +148,8 @@ export function valuesOf(l: SegmentationUserLayer, choice: Pick<ValueChoice, "id
     const property = propertiesOf(l)?.numericalProperties.find((p) => p.id === choice.name || safeId(p.id) === safeId(choice.name));
     if (property !== undefined) return property.values;
   }
-  return drawnValues(l, choice.id);
+  // What is no number says nothing of the range: as if not read.
+  return drawnValues(l, choice.id).filter(Number.isFinite);
 }
 
 export function factsOf(l: SegmentationUserLayer, view: VectorsView): VectorFacts {

@@ -188,7 +188,9 @@ export function attributeRange(values: ArrayLike<number>): Required<Pick<ColourB
   const lo = outward(min, false);
   const hi = min === max ? lo + 1 : outward(max, true);
   const low = outward(at(Math.floor(0.02 * (sorted.length - 1)), min), false);
-  return { range: [lo, hi], low, high: Math.max(low, Math.min(hi, outward(at(Math.ceil(0.98 * (sorted.length - 1)), max), true))) };
+  const high = Math.min(hi, outward(at(Math.ceil(0.98 * (sorted.length - 1)), max), true));
+  // Nearly all of them one value (a neuron's compartments): the whole range, so that the others are told apart.
+  return min < max && high <= low ? { range: [lo, hi], low: lo, high: hi } : { range: [lo, hi], low, high: Math.max(low, high) };
 }
 
 /** An attribute's shader id, as the Zarr Vectors plugin makes it (`safeAttributeId`, for names without clashes); `obj:<name>` is obj_<name>. */

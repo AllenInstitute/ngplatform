@@ -77,6 +77,11 @@ export function mountInspector(host: HTMLElement, layer: UserLayer, without: rea
     if ((selected.value === undefined || selected.value === "source") && options.has("rendering") && layer.dataSources.some((s) => s.spec.url !== "")) override = "rendering";
   }
 
+  // The Segments tab asked for from the card of a layer of vectors is a choice too.
+  scope.add(selected.changed.add(() => {
+    if (selected.value === "segments") override = undefined;
+  }));
+
   let shown: { id: string; scope: Scope } | undefined;
   const show = () => {
     const list = tabs();

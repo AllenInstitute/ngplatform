@@ -63,6 +63,8 @@ describe("colour by shader", () => {
     expect(attributeRange(values)).toEqual({ range: [0, 100], low: 2, high: 98 });
     expect(attributeRange([NaN, 4, 4])).toEqual({ range: [4, 5], low: 4, high: 4 });
     expect(attributeRange([])).toEqual({ range: [0, 1], low: 0, high: 1 });
+    // Nearly all of them one value: the others are still told apart.
+    expect(attributeRange([1, ...Array.from({ length: 99 }, () => 3)])).toEqual({ range: [1, 3], low: 1, high: 3 });
     // A handful of values keeps its largest.
     expect(attributeRange([10, 20, 30, 40, 50, 60, 70])).toEqual({ range: [10, 70], low: 10, high: 70 });
   });

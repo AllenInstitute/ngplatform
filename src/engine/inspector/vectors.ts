@@ -7,7 +7,7 @@
  * of labels, and a surface with values, keep the card in render.ts.
  */
 import type { SegmentationUserLayer } from "../neuroglancer.js";
-import { button, checkRow, el, enumSelect, note, row, type Scope, section, showWhen, slider, type Watch } from "./ui.js";
+import { button, checkRow, el, enumSelect, note, row as plainRow, type Scope, section, showWhen, slider, type Watch } from "./ui.js";
 import { colourBySection, colouringChanged, ownShader, valueWindow } from "./colour_by.js";
 import { lookupTableControl } from "./lookup.js";
 import { derived, DOCS, linkedGroup, outlineToggle, renderScale, seedInput, signal } from "./render.js";
@@ -19,6 +19,12 @@ import { factsOf, objectCount, vectorState, vectorsViewOf } from "./vector_layer
 const NONE = 0xffffffffffffffffn;
 /** A frame a view draws may change the level it draws; said at most this often (ms). */
 const PACE = 300;
+
+/** A labelled row whose sliders, boxes and menus carry the label's name for a screen reader. */
+function row(label: string, control: HTMLElement, title?: string): HTMLElement {
+  for (const c of [control, ...control.querySelectorAll("input, select")]) if (c.matches("input, select") && !c.hasAttribute("aria-label")) c.setAttribute("aria-label", label);
+  return plainRow(label, control, title);
+}
 
 /** More settings open or folded, as last left. */
 let moreOpen = false;
