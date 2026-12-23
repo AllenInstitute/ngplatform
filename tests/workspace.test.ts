@@ -98,6 +98,18 @@ describe("layers and datasets", () => {
     expect(spec).toEqual({ type: "image", source: IMAGE, name: "image 2" });
   });
 
+  it("keeps one dataset for a filtered layer as it is tuned, not one for each setting tried", () => {
+    const at = (code: string) => ({ layers: [{ name: "a", source: "x" }, { name: "f", source: `zarr3://https://app/virtual/ngp/${code}/` }] });
+    let p = syncDatasets(emptyPlatform(ids), { layers: [{ name: "a", source: "x" }, { name: "b", source: "y" }] }, {}, ids);
+    for (const code of ["one", "two", "three"]) p = syncDatasets(p, at(code), {}, ids);
+    // The image no scene shows any more ("b") stays, ready to add back.
+    expect(p.datasets.map((d) => d.key)).toEqual(["x", "y", "zarr3://https://app/virtual/ngp/three"]);
+    // Another scene's filtered layer is not touched.
+    p = addScene(p, at("three"), { copy: false }, ids).platform;
+    p = syncDatasets(p, at("four"), {}, ids);
+    expect(p.datasets.map((d) => d.key.slice(-5))).toEqual(["x", "y", "three", "/four"]);
+  });
+
   it("lists datasets no scene shows", () => {
     let p = syncDatasets(emptyPlatform(ids), { layers: [{ name: "a", source: "x" }, { name: "b", source: "y" }] }, {}, ids);
     expect(unusedDatasets(p, { layers: [{ name: "a", source: "x" }] }).map((d) => d.name)).toEqual(["b"]);
