@@ -121,9 +121,10 @@ export const OFFERS: Record<string, Offer> = {
     applies: (scene) => labelVolumes(scene).length > 0 || (images(scene).length > 0 && "list"),
   },
   "org.ngplatform.atlas": {
-    pitch: "its regions as a tree: search, show, go to",
+    pitch: "its regions by name, with left and right volumes",
     toast: true,
-    applies: (scene) => labelVolumes(scene).some((l) => scene.hasLookupTable(l.name)),
+    // Without a table it may be an atlas (the plugin finds which) or any objects: listed, not pressed.
+    applies: (scene) => labelVolumes(scene).some((l) => scene.hasLookupTable(l.name)) || (labelVolumes(scene).length > 0 && "list"),
   },
   "org.ngplatform.filters": {
     pitch: "smooth, threshold or find vessels as you view",

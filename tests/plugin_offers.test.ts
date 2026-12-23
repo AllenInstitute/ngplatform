@@ -65,7 +65,8 @@ describe("when a plugin is offered", () => {
     expect(await applies(ids("segmentation"), scene([LABELS]))).toBe(true);
     expect(await applies(ids("segmentation"), scene([IMAGE]))).toBe("list");
     expect(await applies(ids("segmentation"), scene([IMAGE, LABELS]))).toBe(true);
-    expect(await applies(ids("atlas"), scene([LABELS]))).toBe(false);
+    expect(await applies(ids("atlas"), scene([LABELS]))).toBe("list");
+    expect(await applies(ids("atlas"), scene([]))).toBe(false);
     expect(await applies(ids("atlas"), scene([LABELS], { hasLookupTable: (n) => n === "aseg" }))).toBe(true);
   });
 
