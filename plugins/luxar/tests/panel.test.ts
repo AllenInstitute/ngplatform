@@ -17,6 +17,7 @@ vi.hoisted(() => {
 import type { StoreInfo } from "../client.js";
 import { LUXAR_CAN_DRAW } from "../manifest.js";
 import { Luxar } from "../plugin.js";
+import { colourTable, LUT_SIZE } from "../style.js";
 import cave from "./fixtures/cave_minnie65_public.json";
 
 const STORE = "https://data.test/tracts.zarrvectors/|zarr-vectors:";
@@ -132,8 +133,11 @@ function fakeContext(layers: LayerInfo[], saved?: unknown) {
   };
 }
 
-/** The 2-D sections card, the slab's. */
-const slabCard = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-card=luxar.slab]")!;
+/** The slab's part of More. */
+const slabCard = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-part=slab]")!;
+
+/** What is said of the layer, under its switch. */
+const note = (host: HTMLElement) => host.querySelector<HTMLElement>("[data-part=note]")!;
 
 const tracts: LayerInfo = { name: "my tracts", type: "segmentation", visible: true, ready: true, sources: [STORE] };
 
@@ -163,27 +167,88 @@ describe("the Luxar panel", () => {
     expect(f.writes()).toBe(0);
   });
 
-  it("lists each layer by its own name with a switch, made by the SDK, and draws it when switched on", () => {
+  it("opens on the layer with one switch and its looks, and a look pressed draws it", () => {
     const f = fakeContext([tracts]);
     const host = dom.host();
     const luxar = new Luxar(f.ctx);
     luxar.render(host);
-    const list = host.querySelector(".list")!;
-    expect(dom.text(list)).toBe("my tracts");
-    // Every on/off control is the SDK's (in a label.choice), and the layer's drawing is a switch.
-    const boxes = host.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
-    expect(boxes.length).toBeGreaterThan(0);
-    for (const b of boxes) expect((b as unknown as { parentNode: Element }).parentNode.className).toBe("choice");
-    const draw = list.querySelector<HTMLInputElement>("input[role=switch]")!;
+    const draw = host.querySelector<HTMLInputElement>("input[role=switch][aria-label=Draw with Luxar]") ?? host.querySelector<HTMLInputElement>("input[role=switch]")!;
+    expect(draw.checked).toBe(false);
+    const looks = host.querySelectorAll<HTMLButtonElement>("[data-look]");
+    expect([...looks].map((b) => dom.text(b))).toEqual(["Glow", "Solid tubes", "See through"]);
+    // Off: what it gives, and none of the settings.
+    expect(host.querySelector<HTMLElement>("[data-card=luxar.colour]")!.hidden).toBe(true);
+    expect(host.querySelector<HTMLElement>("[data-card=luxar.more]")!.hidden).toBe(true);
     expect(f.writes()).toBe(0);
-    dom.check(draw, true);
+    looks[1].click();
+    // One step to undo.
     expect(f.writes()).toBe(1);
-    expect(f.state()!.layers["my tracts"].on).toBe(true);
+    expect(f.state()!.layers["my tracts"]).toMatchObject({ on: true, blending: "solid", colourBy: "direction" });
     expect(workers.length).toBe(1);
-    // No private styles: no lx- classes, no headings of its own, no notes.
-    const all = host.querySelectorAll("div, span, p, label, details, summary, input, select, button");
-    expect([...all].some((e) => /\blx-/.test(e.className))).toBe(false);
-    expect(host.querySelectorAll("h3, .note").length).toBe(0);
+    expect(draw.checked).toBe(true);
+    expect([...looks].map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "true", "false"]);
+    expect(host.querySelector<HTMLElement>("[data-card=luxar.colour]")!.hidden).toBe(false);
+    dom.check(draw, false);
+    expect(f.state()!.layers["my tracts"]).toMatchObject({ on: false, blending: "solid" });
+    luxar.dispose();
+  });
+
+  it("follows the layer selected in the scene, and lists the others it draws", () => {
+    const other: LayerInfo = { ...tracts, name: "other" };
+    const f = fakeContext([tracts, other], { version: 2, layers: { "my tracts": { on: true }, other: { on: true } }, momentum: false });
+    f.select("other");
+    const host = dom.host();
+    const luxar = new Luxar(f.ctx);
+    luxar.render(host);
+    const chooser = host.querySelector<HTMLSelectElement>("select[aria-label=Layer]")!;
+    expect(chooser.value).toBe("other");
+    const others = host.querySelector(".lx-others")!;
+    expect(dom.text(others)).toBe("Also drawn with Luxar my tracts Stop");
+    f.select("my tracts");
+    expect(chooser.value).toBe("my tracts");
+    dom.find(host.querySelector(".lx-others")!, "button", "Stop").click();
+    expect(f.state()!.layers.other.on).toBe(false);
+    expect(dom.text(host.querySelector(".lx-others")!)).toBe("");
+    luxar.dispose();
+  });
+
+  it("says an old link's look is none of these, and keeps how it was drawn", () => {
+    const f = fakeContext([tracts], { version: 1, layers: { "my tracts": { on: true, blending: "glow", slab: 4 } } });
+    const host = dom.host();
+    const luxar = new Luxar(f.ctx);
+    luxar.render(host);
+    expect([...host.querySelectorAll("[data-look]")].every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
+    expect(dom.text(host.querySelector("[data-card=luxar.look]")!)).toContain("None of these: light added to the image");
+    expect(luxar.styleOf("my tracts")).toMatchObject({ blending: "glow", slab: undefined });
+    expect(f.writes()).toBe(0);
+    luxar.dispose();
+  });
+
+  it("shows a value's colour map as a bar, with the values at its ends", async () => {
+    const f = fakeContext([tracts], { version: 2, layers: { "my tracts": { on: true, colourBy: "attribute", colormap: "magma" } }, momentum: false });
+    const host = dom.host();
+    const luxar = new Luxar(f.ctx);
+    luxar.render(host);
+    open(storeInfo({ units: "m", scale: 0.001, size: [150, 180, 140], attributes: [{ id: "fa", name: "FA", components: 1 }] }));
+    const bar = await vi.waitFor(() => {
+      const e = host.querySelector<HTMLElement>("[aria-label=Colour map magma]");
+      expect(e).not.toBeNull();
+      return e!;
+    });
+    // The table the shaders draw with, from its first colour to its last.
+    const table = colourTable("magma");
+    const css = (i: number) => `rgb(${[0, 1, 2].map((k) => Math.round(255 * table[3 * i + k])).join(" ")})`;
+    const style = bar.getAttribute("style")!;
+    expect(style).toContain(`linear-gradient(to right, ${css(0)}, `);
+    expect(style.endsWith(`${css(LUT_SIZE - 1)})`)).toBe(true);
+    const lo = host.querySelector<HTMLInputElement>("input[aria-label=Value at the left end]")!;
+    const hi = host.querySelector<HTMLInputElement>("input[aria-label=Value at the right end]")!;
+    expect([lo.value, hi.value]).toEqual(["", ""]);
+    hi.value = "0.8";
+    dom.type(lo, "0.2");
+    expect(f.state()!.layers["my tracts"].range).toEqual([0.2, 0.8]);
+    dom.find(host, "button", "Whole range").click();
+    expect(f.state()!.layers["my tracts"].range).toBeUndefined();
     luxar.dispose();
   });
 
@@ -194,7 +259,7 @@ describe("the Luxar panel", () => {
     luxar.render(host);
     open(storeInfo({ units: "m", scale: 0.001, size: [150, 180, 140], attributes: [{ id: "fa", name: "FA", components: 1 }] }));
     // The attribute shown is the one drawn, chosen without an undo step.
-    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>("select[aria-label=Attribute]")?.value).toBe("fa"));
+    await vi.waitFor(() => expect(host.querySelector<HTMLSelectElement>("select[aria-label=Value]")?.value).toBe("fa"));
     expect(f.writes()).toBe(0);
     luxar.dispose();
   });
@@ -225,7 +290,7 @@ describe("the Luxar panel", () => {
 
   it("gives the slab in the data's unit: millimetres for a brain, micrometres for EM in nanometres", async () => {
     const slab = (host: HTMLElement) => {
-      const part = host.querySelector("[data-card=luxar.slab]")!;
+      const part = host.querySelector("[data-part=slab]")!;
       return [part.querySelector<HTMLInputElement>("input[type=number]")!.value, dom.text(part.querySelector(".slider-unit")!)];
     };
     // A tractogram in mm: 4 mm, as before.
@@ -251,7 +316,7 @@ describe("the Luxar panel", () => {
     dom.type(number, "5");
     expect(f.state()!.layers.cells.slab).toBeCloseTo(0.005);
     expect(slab(host)).toEqual(["5", "µm"]);
-    dom.find(host.querySelector("[data-card=luxar.slab]")!, "button", "Reset").click();
+    dom.find(host.querySelector("[data-part=slab]")!, "button", "Reset").click();
     expect(f.state()!.layers.cells.slab).toBeUndefined();
     expect(slab(host)).toEqual(["20", "µm"]);
     luxar.dispose();
@@ -283,10 +348,10 @@ describe("the Luxar panel", () => {
     const host = dom.host();
     const luxar = new Luxar(f.ctx);
     luxar.render(host);
-    await vi.waitFor(() => expect(dom.text(host.querySelector(".list")!)).toBe("Cells (v1300) Showing 2,000 of 14,203 segments"));
+    await vi.waitFor(() => expect(dom.text(note(host))).toBe("Showing 2,000 of 14,203 segments"));
     f.show(12);
     f.select(undefined);
-    expect(dom.text(host.querySelector(".list")!)).toBe("Cells (v1300)");
+    expect(note(host).hidden).toBe(true);
     luxar.dispose();
   });
 
@@ -299,9 +364,8 @@ describe("the Luxar panel", () => {
     const luxar = new Luxar(f.ctx);
     luxar.render(host);
     // Listed, so the panel can say why it is not drawn.
-    await vi.waitFor(() => expect(dom.text(host.querySelector(".list")!)).toBe("Cells (CAVE)"));
     const status = host.querySelector<HTMLElement>(".status-line")!;
-    expect(dom.text(status)).toBe("Sign in to read this layer's meshes. Sign in…");
+    await vi.waitFor(() => expect(dom.text(status)).toBe("Sign in to read this layer's meshes. Sign in…"));
     dom.find(status, "button", "Sign in…").click();
     expect(f.invoked).toEqual(["settings.signIn"]);
     // Settings › Sign-in opens on the card with the CAVE servers' sign-ins.
@@ -324,25 +388,23 @@ describe("the Luxar panel", () => {
     const host = dom.host();
     const luxar = new Luxar(f.ctx);
     luxar.render(host);
-    await vi.waitFor(() => expect(dom.text(host.querySelector(".list")!)).toBe("minnie65_public"));
-    expect(dom.text(host.querySelector<HTMLElement>(".status-line")!)).toBe("Sign in to read this layer's meshes. Sign in…");
+    await vi.waitFor(() => expect(dom.text(host.querySelector<HTMLElement>(".status-line")!)).toBe("Sign in to read this layer's meshes. Sign in…"));
     expect(workers.length).toBe(0);
     luxar.dispose();
   });
 
-  it("notes what a store says of itself under its row, once each: segments with no mesh, a fragment that failed", async () => {
+  it("notes what a store says of itself under the layer, once each: segments with no mesh, a fragment that failed", async () => {
     const f = fakeContext([tracts], { version: 2, layers: { "my tracts": { on: true } }, momentum: false });
     const host = dom.host();
     const luxar = new Luxar(f.ctx);
     luxar.render(host);
-    const list = host.querySelector(".list")!;
-    expect(dom.text(list)).toBe("my tracts");
+    expect(note(host).hidden).toBe(true);
     open({ ...storeInfo({ units: "m", scale: 0.001, size: [150, 180, 140] }), warnings: ["3 of 40 segments had no mesh"] });
-    await vi.waitFor(() => expect(dom.text(list)).toBe("my tracts 3 of 40 segments had no mesh"));
+    await vi.waitFor(() => expect(dom.text(note(host))).toBe("3 of 40 segments had no mesh"));
     // Said later by the worker, and again: shown once.
     workers[0].say({ type: "warning", message: "a mesh fragment could not be read" });
     workers[0].say({ type: "warning", message: "a mesh fragment could not be read" });
-    await vi.waitFor(() => expect(dom.text(list)).toBe("my tracts 3 of 40 segments had no mesh. a mesh fragment could not be read"));
+    await vi.waitFor(() => expect(dom.text(note(host))).toBe("3 of 40 segments had no mesh. a mesh fragment could not be read"));
     // Not in the status line, which is for progress and errors.
     expect(host.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
     expect(f.writes()).toBe(0);

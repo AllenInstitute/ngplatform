@@ -95,6 +95,8 @@ export interface StoreInfo {
   attributes: { id: string; name: string; components: number }[];
   warnings: string[];
   objectRead: ObjectRead;
+  /** The space its coordinates are in, when it says (`crs.output_space`: "RASmm"). */
+  space?: string;
 }
 
 let store: ZarrVectorsStore | undefined;
@@ -244,6 +246,8 @@ async function open(storeUrl: string, headers: AuthHeader[], attributes: string[
   pipelines.clear();
   const { shares, counts } = await objectShares(store);
   if (at !== epoch) throw new Superseded();
+  const space = (await readJson("zarr.json").catch(() => undefined))?.attributes?.zarr_vectors?.crs?.output_space;
+  if (at !== epoch) throw new Superseded();
   const kind = store.description.geometryKind;
   const primitive = kind === "point_cloud" ? "points" : kind === "mesh" ? "triangles" : "lines";
   const objectRead: ObjectRead = !store.description.hasObjects || primitive === "triangles" ? undefined : primitive === "lines" && store.description.linksConvention === "implicit_sequential" ? "curves" : "skeletons";
@@ -256,6 +260,7 @@ async function open(storeUrl: string, headers: AuthHeader[], attributes: string[
   });
   return {
     objectRead,
+    ...(typeof space === "string" ? { space } : {}),
     axisNames: store.axisNames,
     axisUnits: store.axisUnits,
     axisScales: store.axisScales,

@@ -38,7 +38,8 @@ describe("the manifest", () => {
 describe("styles", () => {
   it("fills in and clamps what is saved", () => {
     const s = readStyle({ blending: "nonsense", width: 1000, exposure: -3, colour: "red", range: [1, "x"] });
-    expect(s.blending).toBe(DEFAULT_STYLE.blending);
+    // A link that does not say how its light combines was made when light was added to the image.
+    expect(s.blending).toBe("glow");
     expect(s.width).toBe(40);
     expect(s.exposure).toBe(-3);
     expect(s.colour).toBe(DEFAULT_STYLE.colour);
