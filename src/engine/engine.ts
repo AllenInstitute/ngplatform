@@ -1493,6 +1493,7 @@ export class Engine {
     const levels = Engine.histogramLevels(h);
     let drawn: number | undefined;
     let wanted: number | undefined;
+    let waiting = 0;
     const { numBins, value } = h;
     for (const [scale, row] of h.spatialScales) {
       if (!Number.isFinite(scale)) continue;
@@ -1503,6 +1504,7 @@ export class Engine {
         present += value[base + i];
         missing += value[base + numBins + i];
       }
+      waiting += missing;
       if (present + missing > 0 && (wanted === undefined || scale < wanted)) wanted = scale;
       if (present > 0 && (drawn === undefined || scale < drawn)) drawn = scale;
     }
@@ -1515,7 +1517,7 @@ export class Engine {
     // The histogram's pixel size is the last frame's that drew: the view's own when nothing did.
     const pixelSize = (wanted !== undefined ? h.pixelSize : undefined) ?? this.viewer.crossSectionScale.value * info.canonicalVoxelPhysicalSize;
     const target = (this.managed(name)?.layer as { sliceViewRenderScaleTarget?: { value: number } } | null | undefined)?.sliceViewRenderScaleTarget?.value ?? 1;
-    return { levels, drawn: index(drawn), wanted: index(wanted), pixelSize, renderScaleTarget: target };
+    return { levels, drawn: index(drawn), wanted: index(wanted), missing: waiting, pixelSize, renderScaleTarget: target };
   }
 
   /** The view panels shown now, 2-D and 3-D. */

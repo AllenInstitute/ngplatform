@@ -556,6 +556,8 @@ export interface RenderedLevel {
   drawn?: number;
   /** The finest level Neuroglancer asked for at this zoom (it may still be loading). */
   wanted?: number;
+  /** How many of its pieces (chunks) on screen are not there yet, loading or failed: one that several sections show counts in each. */
+  missing?: number;
   /** The size of a screen pixel in the cross-sections, in the same unit. */
   pixelSize: number;
   /** The layer's Resolution (slice) target: screen pixels per voxel it aims for (1 by default). */
