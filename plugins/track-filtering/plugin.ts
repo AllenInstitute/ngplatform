@@ -1525,7 +1525,7 @@ export class TrackGroups {
 
   /** The annotations the regions layer should hold: the shown groups' regions, in their colours. */
   private desiredAnnotations(): Json[] {
-    // As Neuroglancer keeps them, or its own rounding would be a change of the scene.
+    // As Neuroglancer writes them (32-bit numbers, this order), or its writing them back would be a change of the scene.
     const single = (p: number[]) => p.map(Math.fround);
     const out: Json[] = [];
     for (const group of this.shownGroups()) {
@@ -1533,21 +1533,19 @@ export class TrackGroups {
         // A mask is its image's voxels, shown by its own layer.
         if (roi.shape === "mask") return;
         const description = `${group.name}: ${roi.op.toUpperCase()} ${roi.shape} ${i + 1}`;
+        const rest = (type: string) => ({ type, id: roi.id, description, props: [group.colour] });
         if (roi.shape === "sphere") {
-          out.push({ type: "ellipsoid", id: roi.id, center: single(roi.center), radii: single([roi.radius, roi.radius, roi.radius]), props: [group.colour], description });
+          out.push({ center: single(roi.center), radii: single([roi.radius, roi.radius, roi.radius]), ...rest("ellipsoid") });
         } else if (roi.shape === "disk") {
           // A flat ellipsoid: thin across its axis.
           const radii = [0, 1, 2].map((k) => (k === (roi.axis ?? 2) ? roi.radius * DISK_THICKNESS : roi.radius));
-          out.push({ type: "ellipsoid", id: roi.id, center: single(roi.center), radii: single(radii), props: [group.colour], description });
+          out.push({ center: single(roi.center), radii: single(radii), ...rest("ellipsoid") });
         } else {
           const half = roi.size.map((s) => s / 2);
           out.push({
-            type: "axis_aligned_bounding_box",
-            id: roi.id,
             pointA: single(roi.center.map((c, k) => c - half[k])),
             pointB: single(roi.center.map((c, k) => c + half[k])),
-            props: [group.colour],
-            description,
+            ...rest("axis_aligned_bounding_box"),
           });
         }
       });
