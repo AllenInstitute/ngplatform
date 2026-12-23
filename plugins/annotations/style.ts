@@ -6,6 +6,7 @@
  */
 export const STYLE = `
 .an { display: grid; gap: var(--sp-2); }
+.an > .stack { margin-bottom: var(--sp-2); }
 .an .stack > :is(div, p, span, section, ul, ol):empty { display: none; }
 .an-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .an-tools button { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3); min-width: 0; }
@@ -38,6 +39,8 @@ export const STYLE = `
 .an-sides label { display: flex; align-items: center; gap: var(--sp-2); color: var(--faint); white-space: nowrap; }
 .an-sides input { flex: 1; width: 0; min-width: 0; }
 body.an-drawing .neuroglancer-display-dimensions-widget { pointer-events: none; }
+/* It opens for a moment at every change of the state, over what is being drawn: the axes' names stay. */
+body.an-drawing .neuroglancer-display-dimensions-widget :is(.neuroglancer-display-dimensions-widget-scale-factor, .neuroglancer-display-dimensions-input-wrapper, .neuroglancer-display-dimensions-widget-default, .neuroglancer-display-dimensions-widget-fov, .neuroglancer-depth-range-widget-grid, .neuroglancer-depth-range-relative-checkbox-label) { display: none; }
 .an-draft { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .an-draft polyline { fill: none; stroke-linejoin: round; }
 .an-draft-edge { stroke: var(--view-ink-keyline); stroke-width: 4; opacity: 0.5; }
@@ -50,7 +53,6 @@ body.an-drawing .neuroglancer-display-dimensions-widget { pointer-events: none; 
 .an-inline { display: flex; gap: var(--sp-2); align-items: center; }
 .an-inline .num-input { width: 0; flex: 1; min-width: 44px; }
 .an-layer > .field { flex: 1 1 160px; }
-.an-table-wrap { overflow-x: auto; }
 .an-table { width: 100%; border-collapse: collapse; font-size: var(--fs-body); }
 .an-table th { text-align: left; color: var(--faint); font-weight: 500; padding: var(--sp-1) var(--sp-2); white-space: nowrap; }
 .an-table td { padding: 3px var(--sp-2); border-top: 1px solid var(--line); overflow-wrap: anywhere; }

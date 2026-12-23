@@ -16,7 +16,7 @@
 import type { Disposer, Json, PlatformContext } from "@ngplatform/sdk";
 import { el } from "@ngplatform/sdk/dom";
 import { asKept, toLayerOf } from "./draw.js";
-import { measure, powerOf, type AnnotationJson } from "./measure.js";
+import { measure, powerOf, sectionAxis, type AnnotationJson } from "./measure.js";
 import { lookupTerms, type Term } from "./ontology.js";
 import { onSceneChanged, rankOf, space, stateLayers, statePart, toGlobalOf, transformOf } from "./scene.js";
 import { buildRows, type Row, type TableLayer, TYPE_NAMES } from "./table.js";
@@ -417,7 +417,10 @@ export class Annotate {
 
   /** Where an annotation is: the middle of its points, in global coordinates. */
   centre(layer: string, a: AnnotationJson): number[] | undefined {
-    const points = a.point ? [a.point] : (a.points ?? (a.pointA && a.pointB ? [a.pointA, a.pointB] : a.center ? [a.center] : []));
+    // A box drawn in one section is in that section, not half of Neuroglancer's one coordinate of depth beside it.
+    const flat = a.type === "axis_aligned_bounding_box" ? sectionAxis(a.pointA!, a.pointB!) : -1;
+    const ends = a.pointA && a.pointB && [a.pointA, a.pointB.map((v, k) => (k === flat ? a.pointA![k] : v))];
+    const points = a.point ? [a.point] : (a.points ?? ends ?? (a.center ? [a.center] : []));
     if (points.length === 0) return undefined;
     const g = points.map(toGlobalOf(this.ctx, layer, rankOf(a)));
     // Dimensions the annotation does not have stay where the view is.

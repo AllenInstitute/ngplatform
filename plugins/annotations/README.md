@@ -32,8 +32,8 @@ until they leave it.
 
 Neuroglancer's own tools draw with Ctrl+click in the layer selected, once a
 tool of that layer is on. The panel's tools (`drawing.ts`) take a plain
-click (`ctx.views.pick`, so a drag still moves the view) or Ctrl+click, and
-need no layer. The shapes are Neuroglancer's annotations, as its tools would
+click (a press let go where it was made, so a drag still moves the view) or
+Ctrl+click, and need no layer. The shapes are Neuroglancer's annotations, as its tools would
 make them (`draw.ts`): a box clicked in one section is one coordinate deep
 along the axis its corners share. Here such a box counts as flat: its area
 is measured, and the image is read in the section shown.
@@ -42,10 +42,12 @@ is measured, and the image is read in the section shown.
   projection, on the section; in the 3-D view it is the place Neuroglancer
   reads under the pointer.
 - The shape begun is held here and drawn in an overlay, with its size;
-  nothing is written until its last place is clicked. Then the shape, its
-  layer if it needs one, and the selection are written as one undo step.
+  nothing is written until its last place is clicked. Then the shape, and its
+  layer if it needs one, are written as one undo step.
 - The tool is not part of the workspace. It is put down when the panel goes
-  out of sight; a shape begun is dropped when the scene changes.
+  out of sight; a shape begun is dropped when the scene changes. While one is
+  on, Neuroglancer's scales and depth range (which open over a view's corner)
+  stay closed and take no clicks.
 - Coordinates are the layer's, through the inverse of its transform. A layer
   with a dimension the scene lacks cannot be drawn in, and says so.
 
@@ -55,7 +57,8 @@ is measured, and the image is read in the section shown.
 after it last changed; selecting another, or changing it, stops the reading
 under way. The level is the finest with at most 8 million voxels in the box
 round a shape, or 600 samples along a line; the person can choose another
-(up to 1 GB, or 4,096 samples). A voxel is inside when its centre is. A flat
+(up to 1 GB, or 4,096 samples). A coarsest level over 8 million voxels in a
+box is read only once asked for. A voxel is inside when its centre is. A flat
 shape takes the voxels of the section it lies in; half way between two
 sections, the farther one, as Neuroglancer shows. A profile takes the
 nearest voxel, about one sample a voxel, or interpolates between voxels, two

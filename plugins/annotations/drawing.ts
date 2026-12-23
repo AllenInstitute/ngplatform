@@ -20,7 +20,7 @@ import type { ShapeTool, Tool } from "./tools.js";
 import { fmt, lengthUnit } from "./ui.js";
 
 /** A shape's size as shown beside it: a box's or ellipsoid's sides, then its area or volume. */
-export function sizeWords(ctx: PlatformContext, a: AnnotationJson, toGlobal: (p: ArrayLike<number>) => number[], rank: number): string {
+function sizeWords(ctx: PlatformContext, a: AnnotationJson, toGlobal: (p: ArrayLike<number>) => number[], rank: number): string {
   const global = space(ctx);
   const m = measure(a, "", toGlobal, global);
   const sides = sidesOf(a, mmPerCoordinate(rank, toGlobal, global))?.filter((v) => v > 0);
@@ -42,6 +42,8 @@ export class Drawing {
   /** The pointer on the page, and the view under it. */
   private pointer: { x: number; y: number; panel: ViewPanelInfo } | undefined;
   private lastClick = { x: 0, y: 0, time: 0 };
+  /** A click in the 3-D view before Neuroglancer had read what is there. */
+  private waiting: { x: number; y: number; time: number } | undefined;
   /** The coordinates of the layer drawn in, taken when a shape is begun. */
   private frame: Frame | undefined;
   private scene: string | undefined;
@@ -95,6 +97,7 @@ export class Drawing {
   set(tool: Tool | undefined): void {
     const next = tool === this.tool ? undefined : tool;
     this.places = [];
+    this.waiting = undefined;
     this.tool = next;
     // For the styles: what Neuroglancer opens over a view's corner under the pointer takes no clicks meant for a shape.
     document.body.classList.toggle("an-drawing", next !== undefined);
@@ -200,7 +203,18 @@ export class Drawing {
     // Neuroglancer has read it, too late for a quick click: the clicks are taken above.
     offs.push(this.ctx.views.pick(() => {}));
     // In the 3-D view the place under the pointer is known once Neuroglancer has read it.
-    offs.push(this.ctx.viewer.onCursorChanged(() => this.places.length > 0 && this.pointer?.panel.kind === "3d" && this.follow()));
+    offs.push(
+      this.ctx.viewer.onCursorChanged(() => {
+        if (this.pointer?.panel.kind !== "3d") return;
+        const wait = this.waiting;
+        const at = wait && this.at(this.pointer);
+        if (wait !== undefined && at !== undefined) {
+          this.waiting = undefined;
+          if (performance.now() - wait.time < 1500 && Math.hypot(this.pointer.x - wait.x, this.pointer.y - wait.y) <= SLOP) this.place(at);
+        }
+        if (this.places.length > 0) this.follow();
+      }),
+    );
     return () => {
       offs.forEach((off) => off());
       this.pointer = undefined;
@@ -227,7 +241,14 @@ export class Drawing {
       return;
     }
     const at = this.at(pointer);
-    if (at === undefined) return;
+    this.waiting = at === undefined ? this.lastClick : undefined;
+    if (at !== undefined) this.place(at);
+  }
+
+  /** The next place of the shape, at a global position. */
+  private place(at: number[]): void {
+    const tool = this.tool;
+    if (tool === undefined) return;
     if (tool === "label") {
       this.label(at);
       return;

@@ -19,7 +19,7 @@ import type { Label, Labels } from "./labels.js";
 import { SHOWN, TABLE_PANEL } from "./manifest.js";
 import { type AnnotationJson, measure, powerOf } from "./measure.js";
 import { linePlot } from "./plot.js";
-import { type Method, read, readableShapes, type Reading, saveProfile, saveStatistics } from "./readings.js";
+import { type Method, read, readableShapes, type Reading, saveProfile, saveStatistics, TooMuch } from "./readings.js";
 import { rankOf, space, toGlobalOf } from "./scene.js";
 import type { Statistics } from "./statistics_panel.js";
 import { BUILTIN_COLUMNS, matches, parseQuery, type Row, rowName, TYPE_NAMES } from "./table.js";
@@ -36,7 +36,7 @@ const FIND_FROM = 12;
 const READ_TITLE: Record<Reading["kind"], string> = { point: "Image at it", profile: "Image along it", shape: "Image inside it" };
 const kindOf = (a: AnnotationJson): Reading["kind"] => (a.type === "point" ? "point" : a.type === "line" || a.type === "polyline" ? "profile" : "shape");
 
-export interface PanelParts {
+interface PanelParts {
   model: Annotate;
   drawing: Drawing;
   labels: Labels;
@@ -58,7 +58,7 @@ export class MainPanel {
   private level: number | undefined;
   private method: Method = "nearest";
   /** The reading shown or under way: what it is of, and what came of it. */
-  private reading: { key: string; result?: Reading; error?: string; done?: number } | undefined;
+  private reading: { key: string; result?: Reading; error?: string; mend?: { label: string; run(): void }; done?: number } | undefined;
   private reader: AbortController | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Statistics of every shape being saved. */
@@ -122,6 +122,7 @@ export class MainPanel {
       any ? button("Save CSV", () => saveCsv(model.allRows(), model.layers()), "Every annotation with its coordinates, size, values and comments") : null,
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       shapes > 0 && image && !saving ? button("Save statistics", () => void this.saveStatistics(), `${image}'s mean, SD, range and median inside every box and ellipsoid (${shapes}), as CSV`) : null,
+      saving ? button("Stop", () => this.saving?.control.abort(), "Stop reading; nothing is saved") : null,
     ], { class: "row" });
     const savingLine = statusLine();
     const drawn = el("div", { class: "stack", role: "region", "aria-label": "Drawn" }, find, list, foot, savingLine, file);
@@ -197,13 +198,16 @@ export class MainPanel {
       values.update([at && [key, images, this.image, this.level, this.method], r?.key, r?.result !== undefined, r?.error !== undefined] as never);
       if (at === undefined || r === undefined || r.result) status.clear();
       else if (r.error) {
-        status.error(r.error, {
-          label: "Retry",
-          run: () => {
-            this.reading = undefined;
-            draw();
+        status.error(
+          r.error,
+          r.mend ?? {
+            label: "Retry",
+            run: () => {
+              this.reading = undefined;
+              draw();
+            },
           },
-        });
+        );
       } else if (r.done !== undefined) status.progress(`Reading ${this.image}: ${Math.round(100 * r.done)}%`);
       else status.progress(`Reading ${this.image}…`);
       setupCard.element.hidden = !some;
@@ -526,11 +530,20 @@ export class MainPanel {
       this.redraw?.();
     };
     try {
-      const ask = { image: this.image, level: this.level, method: this.method };
+      const ask = { image: this.image, level: this.level, method: this.method, unasked: true };
       const result = await read(this.ctx, this.parts.voxels, at.target.layer, at.a, ask, (done, total) => set({ done: done / Math.max(1, total) }), control.signal);
       set({ result });
     } catch (e) {
-      set({ error: `Could not read ${this.image}: ${(e as Error).message}` });
+      const at = (level: number | undefined, label: string) => ({
+        label,
+        run: () => {
+          this.level = level;
+          this.redraw?.();
+        },
+      });
+      if (e instanceof TooMuch && e.level !== undefined) set({ error: `Reading ${this.image} inside it takes ${megabytes(e.voxels)}, at its coarsest level.`, mend: at(e.level, "Read it") });
+      else if (e instanceof TooMuch && this.level !== undefined) set({ error: `Reading level ${this.level} of ${this.image} inside it takes ${megabytes(e.voxels)}, more than is read at once.`, mend: at(undefined, "Read by size") });
+      else set({ error: `Could not read ${this.image}: ${(e as Error).message}` });
     }
   }
 

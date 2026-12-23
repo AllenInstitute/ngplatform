@@ -15,8 +15,8 @@ import { fileName, fmt } from "./ui.js";
 import { type ImageLevel, layerStore, type Voxels } from "./voxels.js";
 
 /** The most voxels of an image read unasked for a box or ellipsoid (32 MB as read), and samples along a line. */
-export const AUTO_VOXELS = 8 * 2 ** 20;
-export const AUTO_SAMPLES = 600;
+const AUTO_VOXELS = 8 * 2 ** 20;
+const AUTO_SAMPLES = 600;
 /** The most read when a level is chosen: 1 GB, at the 8 bytes a voxel takes (its value, and again among those inside). */
 export const MAX_VOXELS = 2 ** 27;
 export const MAX_SAMPLES = 4096;
@@ -37,12 +37,12 @@ interface Read {
   voxelSize: number;
   choices: LevelChoice[];
 }
-export interface PointReading extends Read {
+interface PointReading extends Read {
   kind: "point";
   /** NaN outside the image. */
   value: number;
 }
-export interface ProfileReading extends Read {
+interface ProfileReading extends Read {
   kind: "profile";
   distances: number[];
   values: Float64Array;
@@ -50,7 +50,7 @@ export interface ProfileReading extends Read {
   positions: number[][];
   voxels: number[][];
 }
-export interface ShapeReading extends Read, Summary {
+interface ShapeReading extends Read, Summary {
   kind: "shape";
   /** mm³ of the voxels counted. */
   volume: number;
@@ -61,7 +61,19 @@ export interface Ask {
   image: string;
   /** Undefined: chosen by size. */
   level?: number;
+  /** Nobody pressed anything for it: a large reading is not made (`TooMuch`). */
+  unasked?: boolean;
   method: Method;
+}
+
+/** Not read: more than is read unasked (at `level`, the coarsest, it can be asked for), or than can be read at once. */
+export class TooMuch extends Error {
+  constructor(
+    readonly voxels: number,
+    readonly level?: number,
+  ) {
+    super(level === undefined ? "it takes too much of the image to read at once" : "it takes much of the image even at its coarsest level");
+  }
 }
 
 const voxelsIn = (b: { lo: number[]; hi: number[] } | undefined) => (b ? (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]) : 0);
@@ -114,7 +126,8 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
     const n = level(() => levelWithin(levels.length, (i) => counts[i], AUTO_VOXELS));
     const { region, box } = at[n];
     if (box === undefined) throw new Error(`it is outside ${image}`);
-    if (counts[n] > MAX_VOXELS) throw new Error("it takes too much of the image to read here, even at its coarsest level");
+    if (counts[n] > MAX_VOXELS) throw new TooMuch(counts[n]);
+    if (ask.unasked && ask.level === undefined && counts[n] > AUTO_VOXELS) throw new TooMuch(counts[n], n);
     const summary = await voxels.stats(store, n, box, region, progress, signal);
     const choices = levels.map((l, i) => ({ level: i, voxelSize: l.voxelSize, voxels: counts[i] })).filter((c) => c.voxels <= MAX_VOXELS);
     return { kind: "shape", ...base(n, choices), ...summary, volume: summary.count * voxelVolume(placements[n].voxelToMm) };

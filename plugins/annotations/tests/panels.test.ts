@@ -258,6 +258,39 @@ describe("Drawing", () => {
     expect(dom.text(host.querySelector("button.an-item")!)).toContain("72 mm³");
   });
 
+  it("reads the image inside a box unasked, but asks first where even its coarsest level is large", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    const f = fakeContext();
+    f.ng.layers.push({ name: "img", type: "image", source: "zarr://https://example.org/img.ome.zarr" });
+    const summary = { count: 8, mean: 2, sd: 1, min: 0, max: 4, median: 2 };
+    const level: ImageLevel = { size: [600, 600, 600], voxelToRas: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as unknown as ImageLevel["voxelToRas"], voxelSize: 1, type: "uint16" };
+    const m = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const axes = { names: ["x", "y", "z"], scales: [MM, MM, MM], units: ["m", "m", "m"] };
+    f.raw.viewer.layerTransform = ((name: string) => (name === "img" ? { rank: 3, input: axes, output: axes, matrix: m, defaultMatrix: m } : undefined)) as never;
+    const voxels = { levels: async () => [level], stats: vi.fn(async () => summary) };
+    const host = dom.host();
+    const { drawing, model } = mainPanel(f.ctx, voxels as unknown as Voxels, (panel) => panel.render(host));
+    const wait = () => vi.advanceTimersByTimeAsync(500);
+    drawing.set("box");
+    f.click([0, 0, 10]);
+    f.click([4, 6, 10]);
+    await wait();
+    expect(dom.text(host)).toContain("Mean 2");
+    expect(dom.text(host)).toContain("Middle x 2 y 3 z 10 mm");
+    expect(voxels.stats).toHaveBeenCalledTimes(1);
+    model.change(model.selected!, (b) => ({ ...b, pointA: [0, 0, 0], pointB: [400, 400, 400] }));
+    await wait();
+    expect(voxels.stats).toHaveBeenCalledTimes(1);
+    expect(dom.text(host)).toMatch(/Reading img inside it takes \d+ MB, at its coarsest level\./);
+    dom.find(host, "button", "Read it").click();
+    await wait();
+    expect(voxels.stats).toHaveBeenCalledTimes(2);
+    // The level asked for would be more than is read at once in the next shape.
+    model.change(model.selected!, (b) => ({ ...b, pointA: [0, 0, 0], pointB: [600, 600, 600] }));
+    await wait();
+    expect(dom.text(host)).toMatch(/Reading level 0 of img inside it takes 1,\d+ MB, more than is read at once\. ?Read by size/);
+  });
+
   it("with nothing open, offers Open data…, and the tools are off", () => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const f = fakeContext();

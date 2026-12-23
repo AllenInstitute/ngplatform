@@ -59,7 +59,8 @@ Below the list is everything about the one selected:
       minimum, maximum, median and number of voxels whose centre is inside.
 - **Read at** says which level of the image was read. By size takes the
   finest with at most 8 million voxels round the shape, or 600 samples along
-  the line; you can choose another. A shape over an image that cannot be read
+  the line; you can choose another. Where even the coarsest has more in the
+  shape, it says how much and waits for **Read it**. A shape over an image that cannot be read
   (a time series, say) says why.
 - Its **group** and **fields**, if the layer has them (below).
 - **Label it in the views**: its name on the views, following it when it
