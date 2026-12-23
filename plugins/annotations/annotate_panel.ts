@@ -6,9 +6,10 @@
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, checkbox, el, emptyState, field, iconButton, info, region, select } from "@ngplatform/sdk/dom";
 import type { Annotate } from "./annotate.js";
-import { addGroup, groupOf, groupPath, groupsOf, groupTree, hiddenValues, moveGroup, removeGroup, withinGroup, writeGroups } from "./groups.js";
+import { addGroup, groupOf, groupPath, groupsOf, groupTree, hiddenValues, moveGroup, NUMBER_COLOURS, removeGroup, withinGroup, writeGroups } from "./groups.js";
 import { parseTerms } from "./ontology.js";
 import { addField, type Field, fieldsOf, type FieldKind, GROUP, type Group, type LayerMeta, type OntologyRef, removeField, updateField } from "./values.js";
+import { fmt } from "./ui.js";
 
 const KINDS: [FieldKind, string][] = [
   ["list", "List of values"],
@@ -64,7 +65,7 @@ export class AnnotatePanel {
       const layers = this.model.layers();
       const l = layers.find((x) => x.spec.name === name);
       top.update([name, layers.map((x) => [x.spec.name, x.managed, x.spec.annotations.length])]);
-      groups.update(l && [name, l.spec.annotations.map((a) => groupOf(l.spec, a)), l.spec.annotationProperties, l.meta.groups, l.meta.fields, l.meta.colourBy, l.meta.activeGroup]);
+      groups.update(l && [name, l.spec.annotations.map((a) => groupOf(l.spec, a)), l.spec.annotationProperties, l.meta.groups, l.meta.fields, l.meta.colourBy, l.meta.activeGroup, this.model.range(l.spec, l.meta, fieldsOf(l.spec, l.meta))]);
       fields.update(l && [name, l.spec.annotationProperties, l.meta.fields, this.editing !== undefined]);
       form.update(l && [name, this.editing]);
     };
@@ -152,6 +153,9 @@ export class AnnotatePanel {
     const fields = fieldsOf(spec, meta);
     const colourable: [string, string][] = [["", "Layer colour"], ...(groups.length ? [[GROUP, "Group"] as [string, string]] : []), ...fields.filter((f) => f.storage === "property").map((f) => [f.id, f.title] as [string, string])];
     const colourBy = select(colourable, meta.colourBy ?? "", (v) => write((gs) => ({ groups: gs, colourBy: v || undefined })), "Colour by");
+    // A number's colours: the colour map, and the values at its ends.
+    const range = this.model.range(spec, meta, fields);
+    const bar = range && el("div", { class: "an-colours" }, el("div", { role: "img", "aria-label": `Colours from ${fmt(range[0])} to ${fmt(range[1])}`, style: `background-image: linear-gradient(to right, ${NUMBER_COLOURS.join(", ")})` }), el("span", {}, fmt(range[0])), el("span", {}, fmt(range[1])));
     const active = select([["0", "No group"], ...groupTree(groups).map(({ group: g }) => [String(g.value), groupPath(groups, g.value)] as [string, string])], String(meta.activeGroup ?? 0), (v) => write((gs) => ({ groups: gs, active: Number(v) || 0 })), "New annotations go to");
     return el(
       "div",
@@ -160,6 +164,7 @@ export class AnnotatePanel {
       groups.length ? el("div", { class: "an-groups" }, ...rows) : emptyState("No groups.", { label: "+ Group", run: addTop }),
       groups.length ? el("div", { class: "row" }, button("+ Group", addTop, "A new group; new annotations go to it if none is chosen")) : null,
       groups.length ? el("div", { class: "grid-2" }, field("New annotations go to", active), field("Colour by", colourBy)) : field("Colour by", colourBy),
+      bar ?? null,
     );
   }
 

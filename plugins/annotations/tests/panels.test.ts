@@ -121,6 +121,20 @@ describe("Layers, groups and fields", () => {
     expect(host.querySelector("div.an-form")!.querySelector("input.text-input")).toBe(name);
   });
 
+  it("shows a number's colours as their colour map, with the values at its ends", () => {
+    const f = fakeContext();
+    f.ng.layers.push({ name: "cells", type: "annotation", annotationProperties: [{ id: "size", type: "float32", default: 0 }], annotations: [2, 9.5, 4].map((v, i) => ({ type: "point", id: `p${i}`, point: [i, 0, 0], props: [v] })) });
+    const model = new Annotate(f.ctx);
+    const host = dom.host();
+    new AnnotatePanel(f.ctx, model).render(host);
+    expect(host.querySelector("div.an-colours")).toBeNull();
+    const l = model.layer("cells")!;
+    model.write("cells", l.spec, { ...l.meta, colourBy: "size" });
+    expect(dom.text(host.querySelector("div.an-colours")!)).toBe("2 9.5");
+    expect(f.ng.layers[0].shader).toContain("mix(vec3(0.231, 0.298, 0.753), vec3(0.906, 0.776, 0.149), t)");
+    model.dispose();
+  });
+
   it("applies an edit made while an annotation is drawn when drawing ends, without polling", () => {
     vi.useFakeTimers();
     try {

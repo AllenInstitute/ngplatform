@@ -107,7 +107,8 @@ groups, **New ones go to** is also under the tools.
 - Untick a group to hide its annotations in the views (and those of the
   groups within it); pick its colour, and **Colour by** *Group* to see it.
 - **Colour by** also takes a list field (a colour for each value) or a
-  number field (blue to yellow from its lowest to its highest value).
+  number field (blue to yellow from its lowest to its highest value: the
+  colour map is shown with both).
   Hiding and colours are the layer's shader: a shader you wrote yourself is
   replaced while they are on, and put back when they are off.
 

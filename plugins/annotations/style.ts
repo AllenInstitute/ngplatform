@@ -49,6 +49,8 @@ body.an-drawing .neuroglancer-display-dimensions-widget :is(.neuroglancer-displa
 .an-marked { fill: none; stroke: var(--view-ink-hover); stroke-width: 2; }
 .an-size { position: absolute; white-space: nowrap; padding: 1px 5px; background: var(--view-ink-label); color: var(--view-ink-text); font: var(--fs-caption)/1.5 var(--mono); }
 .an-size[hidden] { display: none; }
+.an-colours { display: flex; flex-wrap: wrap; justify-content: space-between; font: var(--fs-caption) var(--mono); color: var(--muted); }
+.an-colours > div { flex: 1 0 100%; height: 8px; border: 1px solid var(--line); box-sizing: border-box; background-origin: border-box; }
 .an-end { display: flex; justify-content: flex-end; }
 .an-inline { display: flex; gap: var(--sp-2); align-items: center; }
 .an-inline .num-input { width: 0; flex: 1; min-width: 44px; }

@@ -172,6 +172,9 @@ const glslColour = (hex: string) => {
   return `vec3(${c.map((v) => v.toFixed(3)).join(", ")})`;
 };
 
+/** The colours a number runs between, least to most: mixed evenly in the shader, so a plain gradient is its colour map. */
+export const NUMBER_COLOURS: [string, string] = ["#3b4cc0", "#e7c626"];
+
 /** A colour for each of a list's values, in order. */
 export const optionColours = (field: Field) => (field.options ?? []).map((_, i) => paletteColour(i));
 
@@ -202,7 +205,7 @@ export function layerShader(spec: LayerSpec, meta: LayerMeta, fields: Field[], r
     const [lo, hi] = range ?? [0, 1];
     const span = hi > lo ? hi - lo : 1;
     lines.push(`  float t = clamp((float(prop_${field.id}()) - ${lo.toPrecision(7)}) / ${span.toPrecision(7)}, 0.0, 1.0);`);
-    lines.push("  c = mix(vec3(0.231, 0.298, 0.753), vec3(0.906, 0.776, 0.149), t);");
+    lines.push(`  c = mix(${NUMBER_COLOURS.map(glslColour).join(", ")}, t);`);
   } else if (field?.kind === "colour") {
     lines.push(`  c = prop_${field.id}().rgb;`);
   }

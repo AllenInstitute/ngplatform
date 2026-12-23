@@ -291,8 +291,8 @@ export class Annotate {
     this.save({ ...saved, layers: { ...saved.layers, [name]: meta } });
   }
 
-  /** The range of the number a layer is coloured by. */
-  private range(spec: LayerSpec, meta: LayerMeta, fields: Field[]): [number, number] | undefined {
+  /** The range of the number a layer is coloured by; undefined when it is coloured by anything else. */
+  range(spec: LayerSpec, meta: LayerMeta, fields: Field[]): [number, number] | undefined {
     const field = fields.find((f) => f.id === meta.colourBy && f.kind === "number");
     if (field === undefined) return undefined;
     const values = spec.annotations.map((a) => Number(readValue(field, a, spec, meta))).filter(Number.isFinite);
