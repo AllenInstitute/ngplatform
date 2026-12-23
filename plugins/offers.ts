@@ -58,11 +58,12 @@ function vectorsStore(source: string): string | undefined {
 /** Component counts of tensors (6), spherical harmonics (even orders 2 to 12) and peaks (3 × 3). */
 const COMPONENTS = new Set([6, 9, 15, 28, 45, 66, 91]);
 
-/** Whether an OME-Zarr image has an axis of components of a tensor's, SH's or peaks' size (its metadata only). */
+/** Whether an OME-Zarr image says it holds orientations, or has an axis of components of a tensor's, SH's or peaks' size (its metadata only). */
 async function hasOrientationAxis(scene: OfferScene, url: string): Promise<boolean> {
   const v3 = (await scene.json(`${url}zarr.json`)) as { attributes?: Record<string, unknown> } | undefined;
   const v2 = v3 === undefined ? ((await scene.json(`${url}.zattrs`)) as Record<string, unknown> | undefined) : undefined;
-  const attributes = (v3?.attributes ?? v2) as { ome?: { multiscales?: unknown[] }; multiscales?: unknown[] } | undefined;
+  const attributes = (v3?.attributes ?? v2) as { ome?: { multiscales?: unknown[] }; multiscales?: unknown[]; orientations?: { type?: unknown } } | undefined;
+  if (typeof attributes?.orientations?.type === "string") return true;
   const multiscale = (attributes?.ome?.multiscales ?? attributes?.multiscales)?.[0] as
     | { axes?: { name: string; type?: string }[]; coordinateSystems?: { axes: { name: string; type?: string }[] }[]; datasets?: { path: string }[] }
     | undefined;

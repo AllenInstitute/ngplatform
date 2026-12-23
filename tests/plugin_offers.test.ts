@@ -100,6 +100,10 @@ describe("when a plugin is offered", () => {
     expect(await applies(ids("orientations"), scene([IMAGE], { files: group(6) }))).toBe(true);
     expect(await applies(ids("orientations"), scene([IMAGE], { files: group(45) }))).toBe(true);
     expect(await applies(ids("orientations"), scene([IMAGE], { files: group(3) }))).toBe(false);
+    // Three values are vectors when the file says so.
+    const said = group(3);
+    Object.assign(said[`${url}zarr.json`].attributes!, { orientations: { type: "vector" } });
+    expect(await applies(ids("orientations"), scene([IMAGE], { files: said }))).toBe(true);
     expect(await applies(ids("orientations"), scene([IMAGE]))).toBe(false);
   });
 
