@@ -12,6 +12,8 @@ export interface Probe {
   components: number;
   /** Plausibly directions: the file says so, or their number and type fit and nothing says otherwise. */
   directions: boolean;
+  /** The file itself says so. */
+  said: boolean;
 }
 
 /** Values per voxel of tensors (6), spherical harmonics (even orders 2 to 12) and three peaks (9). */
@@ -30,14 +32,14 @@ export function probeOf(group: unknown, array: { shape?: number[]; data_type?: u
   }
   const components = array?.shape?.[component] ?? 0;
   const attributes = ((group as { attributes?: unknown })?.attributes ?? group) as Record<string, any>;
-  if (typeof attributes?.orientations?.type === "string") return { components, directions: true };
+  if (typeof attributes?.orientations?.type === "string") return { components, directions: true, said: true };
   const ome = attributes?.ome ?? attributes;
   const multiscale = ome?.multiscales?.[0];
   const axes: { name: string; type?: string }[] = multiscale?.axes ?? multiscale?.coordinateSystems?.[0]?.axes ?? [];
   const axis = axes[component];
   const channels: { label?: string }[] = Array.isArray(ome?.omero?.channels) ? ome.omero.channels : [];
   const named = channels.length >= components && new Set(channels.map((c) => c?.label ?? "")).size > 1;
-  return { components, directions: (axis?.type === "channel" || axis?.name === "c") && COUNTS.has(components) && signed(array?.data_type ?? array?.dtype) && !named };
+  return { components, directions: (axis?.type === "channel" || axis?.name === "c") && COUNTS.has(components) && signed(array?.data_type ?? array?.dtype) && !named, said: false };
 }
 
 async function json(url: string): Promise<unknown> {

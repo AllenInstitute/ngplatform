@@ -288,9 +288,9 @@ describe("the Orientations panel", () => {
   });
 
   /** An image as Neuroglancer opens one with channels added by its address: a coloured layer for each. */
-  const addSplit = (f: ReturnType<typeof fakeContext>, count: number) => {
+  const addSplit = (f: ReturnType<typeof fakeContext>, count: number, store = "tensor") => {
     const shader = "#uicontrol invlerp contrast\n#uicontrol vec3 color color\nvoid main() {}\n";
-    for (let c = 0; c < count; ++c) f.add(`dti.ome c${c}`, "zarr://https://example.test/tensor.ome.zarr/", { shader, opacity: 1, blend: "additive", localPosition: [c + 0.5] });
+    for (let c = 0; c < count; ++c) f.add(`dti.ome c${c}`, `zarr://https://example.test/${store}.ome.zarr/`, { shader, opacity: 1, blend: "additive", localPosition: [c + 0.5] });
   };
 
   it("makes one image again of one opened as a layer for each value, as part of opening it", async () => {
@@ -324,6 +324,16 @@ describe("the Orientations panel", () => {
     expect(g.patches[0]).toEqual({ quiet: false });
     expect(g.layer("dti.ome").shader).toMatch(/^\/\/ How directional/);
     p.dispose();
+
+    // Six values the file says nothing of could be dyes: offered only.
+    const h = fakeContext();
+    addSplit(h, 6, "unsaid");
+    const { host: third, o: q } = open(h);
+    await settle();
+    await draw();
+    expect(h.names()).toHaveLength(6);
+    expect(dom.text(third)).toContain("Make them one image");
+    q.dispose();
   });
 
   it("opens a workspace saved before as it was: glyphs on or off as they were, and no map it did not have", async () => {

@@ -2,109 +2,135 @@
 
 ![Fibre ODFs from DIPY's Stanford HARDI sample over the 2-D views and on their sections in the 3-D view](../images/plugins/orientations.png)
 
-**Kind:** tool · **Off by default** (offered when you open a tensor, SH or peaks image; or turn it on in the Plugins panel) · an
-**Orientations** panel in the Tools section, and a **Glyphs** switch beside **Sections** in the
-3-D view ·
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · an **Orientations**
+panel in the Tools section, and a **Glyphs** switch under **View** in the 3-D view ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/orientations)
 
-Draws orientation glyphs over an image whose voxels hold directions: fibre
-ODFs from spherical harmonics (as DIPY and MRtrix write them), diffusion
-tensors as ellipsoids, and peaks or vectors as lines, one glyph per voxel,
-as FURY's slicers and MRtrix's `mrview` show them. With a multiscale image
-(each level holding coarser values), zoomed out you see the coarse glyphs;
-zoom in and the finer level's glyphs load in and take their place.
+Shows the directions an image's voxels hold: fibre ODFs from spherical
+harmonics (as DIPY and MRtrix write them), diffusion tensors, peaks or
+vectors. One glyph is drawn per voxel, as FURY's slicers and MRtrix's
+`mrview` do, over a map made from the same values, and one voxel is read out
+in words. With an image of several levels, zooming in replaces coarse glyphs
+by finer ones.
 
 ## Using it
 
-- Open an image with one axis of components per voxel: an OME-Zarr with a
-  channel axis `c` (shape c, z, y, x; or t, c, z, y, x with one time point,
-  as bioformats2raw writes it), or a 4-D NIfTI (its fourth axis holds the
-  components; read in place, with coarser levels made as means).
-  Neuroglancer shows the image itself: the first component. With no image
-  in the scene the panel offers **Open data…**.
-- Switch on **Orientation glyphs** at the top of the Orientations panel (or
-  **Glyphs** in the 3-D view). The first image with components is drawn.
-  The panel's controls are in four cards: Image, Glyphs, Views and Voxel.
-  The (i) beside a control explains it.
+Turn the plugin on and open an image that holds directions: an OME-Zarr with
+a channel axis `c` (c, z, y, x), or a 4-D NIfTI, whose fourth axis holds
+them. Glyphs show by themselves when the file says it holds directions, or
+when it has as many values per voxel as directions need (6, 9, 15, 28, 45,
+66 or 91, signed, and no channel names). For any other image with several
+values the panel offers **Draw them as directions**. **Glyphs**, at the top
+of the panel, switches them off and on.
 
-### Image
+Added by its address, an image with channels is opened by Neuroglancer as
+one coloured layer per value (45 of them for ODFs of order 8). While glyphs
+are on, the plugin makes them one image again; while they are off, or when
+the file does not say what its six or nine values are, the panel offers
+**Make them one image**.
 
-- **Image** picks another image when there are several.
-- **Voxels hold** says what the components are. Automatic reads the
-  store's own `orientations` attributes, else goes by their number: 3 a
-  vector, 6 a tensor, 15, 28, 45 … spherical harmonics, other multiples of
-  3 peaks. Six can also be order-2 harmonics: choose them here. The line
-  under the card's controls says what was taken and the image's levels.
-- **SH basis** (spherical harmonics): DIPY writes `descoteaux07` (its
-  legacy form unless told otherwise), MRtrix3 `tournier07`. A wrong basis
-  gives scrambled glyphs.
-- **Tensor order** (tensors): FSL (Dxx Dxy Dxz Dyy Dyz Dzz), DIPY (Dxx Dxy
-  Dyy Dxz Dyz Dzz) or MRtrix (Dxx Dyy Dzz Dxy Dxz Dyz). Automatic takes the
-  store's word, DIPY's for a NIfTI whose header says symmetric matrix
-  (intent 1005), else FSL's.
-- **Frame**: directions along the voxel axes (DIPY, FSL) or along the
-  world's x, y, z (MRtrix). **Flip x, y, z** when glyphs point the wrong
-  way.
+Under the switch a line says what the values were taken for, and what was
+assumed because the file does not say it.
 
-### Glyphs
+### Behind the glyphs
 
-- **ODF glyph** (spherical harmonics): the ODF's shape, or lines along its
-  peaks (up to three, each over half the largest). Shapes are drawn exactly
-  (each pixel's ray meets the ODF's surface), not as a mesh of triangles,
-  so lobes are smooth at any size and thousands draw quickly.
-- **Tensor glyph**: an ellipsoid, or a line along the principal direction.
-  Ellipsoids are drawn exactly too, so many thousands draw quickly.
-- **Scale glyphs to**: each voxel's range (as FURY), each voxel's maximum,
-  or the view's largest, so sizes compare.
-- **Size** (1 fills a voxel), **Spacing** (glyphs at least this many pixels
-  apart: the level is the finest that keeps them so).
-- **Hide below anisotropy**: leave out glyphs whose GFA (spherical
-  harmonics) or FA (tensors) is lower, outside the white matter say.
-- **Glyph limit per view**: beyond it, a coarser level; beyond the
-  coarsest, none until you zoom in (the Views card says so).
+The first of a tensor's or an ODF's numbers says little by itself, so the
+image shows something made from all of them:
 
-### Views
+- **How directional (grey)**: a tensor's FA; for an ODF the size of its
+  directional part, white for the strongest in a block from the middle of
+  the image; a vector's length.
+- **Direction (colour)**: red left–right, green front–back, blue up–down,
+  brighter where more directional. For an ODF it is the overall lean (its
+  order-2 terms): right for one fibre, but between two that cross it is
+  neither's.
+- **Nothing, or other images**: only the glyphs, over any image beneath
+  (what you get by itself when another image is open).
+- **The first value, as stored**.
 
-- **2-D views**, **3-D view**: where glyphs are drawn. In the 3-D view they
-  sit on the 2-D views' sections; with only a 3-D view, on three planes
-  through the position.
-- **Colour image by direction** sets the image layer's colours to the
-  principal direction (red left-right, green front-back, blue up-down),
-  weighted by the anisotropy, as Freeview's `-dti` display. Its Display tab
-  has a brightness slider.
+Their brightness is in the image's Display tab. A layer with colours of its
+own keeps them until you choose here. The maps need each voxel's values
+together in one chunk; the panel says when a file keeps them apart.
 
-### Voxel
+### One voxel
 
-What the voxel under the cursor holds: a tensor's FA, MD, eigenvalues and
-principal direction; an ODF's GFA and peaks; a vector's direction and
-length.
+The voxel under the pointer, or at the crosshair when the pointer is off the
+views, drawn large as seen in that view, with its main directions in words
+("front–back, 17° to the left and down at the front") and their sizes beside
+the largest. Below are a tensor's FA, mean diffusivity and eigenvalues, an
+ODF's GFA and largest value, or a vector's length, in the file's units. The
+voxel is of the level the glyphs come from: zoom in for a finer one. Sides
+are as the file names them, else x runs left to right, y back to front and z
+bottom to top.
+
+### Look
+
+- **Shape**: for an ODF its whole shape, or lines along its peaks (up to
+  three, each at least half the largest); for a tensor an ellipsoid, or a
+  line along the main direction.
+- **Size** (1 fills a voxel) and **Spacing** (glyphs at least this many
+  pixels apart). Each view shows the finest level that keeps the spacing;
+  past the coarsest level, every second, third … voxel.
+- **Hide the less directional**: leaves out glyphs whose FA (tensors) or GFA
+  (ODFs) is lower.
+- **Sizes**: every glyph fills its voxel, so shapes are easy to see, or each
+  is as large as its values beside the largest in the view.
+- **Most glyphs in a view**: beyond it a coarser level is shown.
+- **Shown in**: the sections, the 3-D view (on its sections; with only a 3-D
+  view, on three planes through the position), or both.
+
+### How the file is read
+
+Automatic goes by the file's own `orientations` attributes, else by the
+number of values, and the panel says what it assumed.
+
+- **Voxels hold**: 3 values are a vector, 6 a tensor, 15, 28, 45 …
+  harmonics, other multiples of 3 peaks. Six can also be harmonics of order
+  2: choose them here.
+- **SH basis**: DIPY writes `descoteaux07` (its legacy form unless told
+  otherwise), MRtrix3 `tournier07`.
+- **Tensor order**: FSL (Dxx Dxy Dxz Dyy Dyz Dzz), DIPY (Dxx Dxy Dyy Dxz Dyz
+  Dzz) or MRtrix (Dxx Dyy Dzz Dxy Dxz Dyz). A NIfTI whose header says
+  symmetric matrix (intent 1005) is in DIPY's; FSL's is assumed otherwise.
+- **Directions are along**: the image's own axes (DIPY, FSL) or the
+  scanner's (MRtrix). They differ only when the image lies turned or
+  mirrored in space.
+- **Mirror** reverses the directions along an axis; the image stays.
+
+**Check against the data** reads a block about the crosshair (48 voxels a
+side) and looks for two signs of a mistake: tensor axes or ODF values that
+are negative (a wrong order or basis), and directions that do not lead on to
+the next voxel's (a mirrored axis). It runs by itself when something was
+assumed, unless it would read more than 64 MB. When another way of reading
+fits better, the panel says so, with the numbers, and a button that puts it
+right. It was tried on one subject's diffusion data (DIPY's Stanford sample)
+and on made-up fields. It can miss a mistake where fibres are straight or
+few, and it cannot tell the scanner's axes from the image's own.
 
 ### When something fails
 
 An image that cannot be read is tried again twice, after a few seconds;
 then the panel shows the error with **Retry**. A read of glyphs that fails
-shows its error with **Retry** too. The 2-D glyphs draw with a WebGL
-context of their own; if the browser takes it back (it allows only so
-many, and other 3-D tools use some), the panel says so, and the glyphs
-return when the browser gives it back, or on **Retry**.
+shows its error with **Retry** too. The glyphs over the sections use a WebGL
+context of their own; if the browser takes it back (it allows only so many),
+the panel says so, and they return when the browser gives it back, or on
+**Retry**.
 
-Glyphs are drawn into screenshots taken with Neuroglancer's screenshot
-button, and follow the layer when it is moved (Registration).
+### Also
 
-A 4-D NIfTI opened from this computer works too (its coarser levels are
-means, which for spherical harmonics are mean ODFs); its fourth axis is
-made the layer's own (`t'`) so the views do not step through components.
-For tensors the coarser levels are log-Euclidean means instead (the mean
-of the matrix logarithms), which do not swell crossing tensors into fat
-discs as a plain mean does: when the header says symmetric matrix, or
-once the plugin draws the image as tensors (it tells the app, which makes
-the levels again in the chosen **Tensor order**). The Image card says which the
-coarser levels are. Voxels that are not positive definite (the background)
-are left out of a coarse voxel's mean.
-Direction colour works on it when its header does not mark the fourth axis
-as time (no time unit and step), since the app then keeps up to 128
-components together in each chunk; otherwise write it as OME-Zarr with
-whole chunks along `c` (the plugin's README says how).
+- Glyphs are drawn into screenshots taken with Neuroglancer's screenshot
+  button, and follow the layer when it is moved (Registration).
+- They lie over the views' own scale bar and corner buttons, which still
+  work.
+- The coarser levels of a 4-D NIfTI opened from this computer are made by
+  the app: means (for harmonics, mean ODFs), and for tensors log-Euclidean
+  means, which do not swell crossing tensors into fat discs as plain means
+  do. **How the file is read** says which. Voxels that are not positive
+  definite (the background) are left out of a tensor mean.
+- Such a NIfTI's fourth axis becomes the layer's own (`t'`), so the views do
+  not step through its values. The maps behind the glyphs work on it when
+  its header does not mark that axis as time; otherwise write it as OME-Zarr
+  with whole chunks along `c` (the plugin's README says how).
 
 ## Notes from users
 

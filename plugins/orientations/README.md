@@ -5,9 +5,9 @@
 A tool plugin (off by default) that draws orientation glyphs over an image:
 fibre ODFs from spherical harmonics, diffusion tensors as ellipsoids, and
 peaks or vectors as lines, one per voxel, over Neuroglancer's 2-D views and
-on their sections in the 3-D view. Neuroglancer still shows the image itself
-(its first component, or a direction-colour map, below); the plugin reads
-the same store and draws the glyphs. In a multiscale store each level holds
+on their sections in the 3-D view. Neuroglancer still shows the image itself,
+as a map of how directional it is or of its directions (a shader the plugin
+writes, below); the plugin reads the same store and draws the glyphs. In a multiscale store each level holds
 coarser glyphs: zoomed out, a view shows the coarse level's; zoom in and the
 finer level's load in and replace them.
 
@@ -19,7 +19,12 @@ User guide: [docs/plugins/orientations.md](../../docs/plugins/orientations.md)
 | File | What it does |
 |---|---|
 | `manifest.ts` | Id, panel, command, the user guide. |
-| `plugin.ts` | The panel (drawn once, updated in place) and settings; opening the image, retried; which level and voxels each view wants; the 3-D drawing. |
+| `plugin.ts` | Which image is drawn; opening it, retried; which level and voxels each view wants; the map behind; the voxel read; the 3-D drawing. |
+| `panel.ts` | The panel, drawn once and updated in place from `Orientations.model()`. |
+| `settings.ts` | The settings a workspace keeps; how an image is read (set, said by the file, or assumed) and in what words. |
+| `probe.ts` | From metadata only: whether an image plausibly holds directions. |
+| `split.ts` | An image Neuroglancer opened as a layer per value, made one again. |
+| `check.ts` | Whether a block of voxels is read the right way (below). |
 | `view.ts` | A 2-D view's section in RAS mm (from `panel.project`), the level for its zoom, the voxel box and slab to read. |
 | `overlay.ts` | The WebGL2 canvas over the 2-D views (one context, a viewport per view; a lost context reported and restored). |
 | `render.ts` | Drawing glyph sets, in that canvas and in Neuroglancer's 3-D view (`draw3d`): ODFs and tensor ellipsoids ray-cast, lines as quads. |
@@ -29,8 +34,9 @@ User guide: [docs/plugins/orientations.md](../../docs/plugins/orientations.md)
 | `sphere.ts` | Icospheres with each vertex's ring of neighbours (for an ODF's range and its peaks). |
 | `reader.ts`, `ome4.ts` | The pyramid (x, y, z and the components, other axes size 1): levels, and the voxels of a box within slabs, as float32. |
 | `worker.ts`, `client.ts` | The reader and glyph computation in a worker. |
-| `shader.ts` | The direction-colour shader for the image layer. |
-| `readout.ts` | What the voxel under the cursor holds, in words. |
+| `shader.ts` | The shaders for the image behind the glyphs. |
+| `readout.ts`, `words.ts` | What one voxel holds: its directions and measures; a direction in words. |
+| `picture.ts` | That voxel's glyph, large, drawn without WebGL. |
 | `tools/make_dipy_example.py` | A real example from DIPY's sample data (below). |
 | `tests/` | The maths against DIPY, synthetic multiscale stores read end to end, the panel against a fake context (`panel.test.ts`), and the GL code against a stand-in WebGL2 context (`render.test.ts`, `fake_gl.ts`). |
 
@@ -220,10 +226,39 @@ This plugin reads the same facts from the store's group attributes:
 "orientations": {"type": "vector" | "peaks", "frame": "world"}
 ```
 
-and otherwise guesses: the kind from the number of components (3 a vector,
+and otherwise assumes: the kind from the number of components (3 a vector,
 6 a tensor, 15/28/45/… SH, other multiples of 3 peaks), the basis as DIPY's
-default, the frame as the voxel axes (world for tournier07). Every guess can
-be overridden in the panel.
+default, the frame as the voxel axes (world for tournier07). The panel says
+what was assumed, and each can be set there.
+
+### Whether it is read the right way
+
+`check.ts` looks at a 48³ block of the finest level about the position, by
+itself when something was assumed and the block decodes to at most 64 MB,
+or when asked (512 MB). Two signs:
+
+- **What is negative.** A tensor's eigenvalues and a fibre ODF's values
+  should not be. For each order, the share of tensors with a negative
+  eigenvalue; for each basis, how much of the ODFs is below zero. Another
+  reading is offered when its share is less than 0.6 times the present one's
+  and at least 0.02 lower.
+- **Whether directions run on.** From each voxel, the next one along its
+  main direction should point much the same way; with an axis mirrored it
+  does so less. A mirrored axis is offered when it scores more than 1.04
+  times the present reading.
+
+On DIPY's Stanford HARDI sample, computed apart in Python over the finest
+level, tensors score 0.53 as they are against 0.45 to 0.48 with an axis
+mirrored, and the ODFs 0.54 against 0.48 at best; 4.5 % of the ODFs is
+negative in their own basis, against 8.5 to 14.5 % in the others. Read in
+FSL's order, 86 % of DIPY's tensors have a negative eigenvalue. The limits
+were set on that one subject and on synthetic fields, so they are a first
+setting, not a calibration. How well directions run on does not find a wrong
+tensor order (a wrong one can score higher), and `tournier07` legacy is
+never offered: it is `tournier07` with most terms smaller, so it looks less
+negative whichever the file was written in. A field of straight
+parallel fibres scores the same mirrored, and the panel then says it cannot
+tell.
 
 ### Directions and frames
 
@@ -232,7 +267,7 @@ voxel space, with FSL's x flip for neurological images); MRtrix in world
 (scanner) coordinates. The plugin places glyphs in RAS millimetres and turns
 each sphere direction into the data's frame before evaluating (the voxel
 frame is the level's voxel-to-RAS matrix with its columns normalised), so
-glyphs stay aligned on oblique or flipped images. "Flip x/y/z" negates a
+glyphs stay aligned on oblique or flipped images. **Mirror** x, y or z negates a
 data axis, as mrview and DSI Studio offer, for b-vectors with the wrong
 sign.
 
@@ -247,7 +282,7 @@ An ODF is drawn as its shape (the default) or as lines along its peaks:
 the sphere's vertices (642, about 8° apart) at least as high as all their
 neighbours, positive, at least half the highest, one of each opposite pair,
 up to three, each as long as its value over the voxel's highest (as MRtrix's
-`sh2peaks` with its defaults, roughly). "Hide below anisotropy" leaves out
+`sh2peaks` with its defaults, roughly). **Hide the less directional** leaves out
 voxels whose GFA (SH) or FA (tensors) is lower, for a quieter picture
 outside the white matter.
 
@@ -272,10 +307,11 @@ the largest (never under 0.08, so a disc still shows).
 For each 2-D view: the view's projection (four points through
 `panel.project`) gives an affine map from RAS mm to the screen; the level is
 the finest whose voxels are at least **Spacing** pixels apart (the coarsest
-when none is); the voxels read are those of a box around what the view
+when none is, then every second, third … voxel of it, each glyph drawn that
+much larger, so that they stay apart); the voxels read are those of a box around what the view
 shows (with a quarter's margin, so panning does not read again at once)
 that lie in the section's slab (the plane's voxels: one per line across
-it). Where that level would give more than **Glyph limit per view**, the
+it). Where that level would give more than **Most glyphs in a view**, the
 next coarser that does not is used, and none when even the coarsest would
 ("zoom in"); nor are glyphs drawn under 4 pixels apart. A read starts once the view has settled for 100 ms; the
 glyphs shown stay until the new ones arrive, so zooming in shows the coarse
@@ -340,29 +376,55 @@ eye by its radius, so the half behind its section is not hidden by the
 section. With no 2-D views (the 3-D layout), three planes along the level's
 axes through the position, within a box that keeps under the cap.
 
-### Direction colour
+### Behind the glyphs
 
-**Colour image by direction** writes the image layer's shader, after
-renaming its component axis to a channel dimension (`c^`) so the shader
-sees all components: |x|, |y|, |z| of the principal direction (vectors: the
-vector; tensors: the principal eigenvector by power iteration, weighted by
-FA; SH: the principal eigenvector of the order-2 terms' quadratic form,
-weighted by GFA).
+A tensor's or an ODF's first component means little by itself, so the plugin
+writes the image layer's shader (`shader.ts`), after renaming its component
+axis to a channel dimension (`c^`) so the shader sees all components:
+
+- **How directional**: tensors, FA; SH, the root of the sum of squares of
+  every coefficient but the first, over the image's strongest (the 98th
+  percentile of a 32³ block from the middle, at the finest level that is
+  cheap to read and not nearly empty there); vectors, their length. GFA is not used for SH: in a sharp (CSD) ODF it is high
+  nearly everywhere, noise included, and the map would be all white.
+- **Direction**: |x|, |y|, |z| of the principal direction (vectors: the
+  vector; tensors: the principal eigenvector by power iteration; SH: the
+  principal eigenvector of the order-2 terms' quadratic form, which between
+  crossing fibres is neither's), times the same strength.
+- **Nothing**, so that an image beneath shows.
+
+An image with no shader of its own is given one when it opens, as part of
+the same undo step: the first; the second when its strength is the same
+everywhere (unit vectors); the third when another image is in view.
+Workspaces saved before this (no `autoBackground` in their state) are left
+as they were. The map follows a change of how the image is read.
 
 Neuroglancer shows a channel dimension only when each chunk holds all of
-it, so direction colour needs stores chunked whole along `c` (as
+it, so the maps need stores chunked whole along `c` (as
 `make_dipy_example.py` and the synthetic stores are). A 4-D NIfTI read in
 place keeps its fourth axis whole in each chunk when it is short (≤ 128)
-and the header does not mark it as time, so it gets direction colour too;
-a time series stores one volume per chunk and gets glyphs only. Its fourth axis, `t`, is made a local dimension of the layer (`t'`)
-when the plugin opens it, so the views do not step through components.
+and the header does not mark it as time; a time series stores one volume per
+chunk and gets glyphs only. Its fourth axis, `t`, is made a local dimension
+of the layer (`t'`) when the plugin opens it, so the views do not step
+through components.
 
-### Under the cursor
+### One image, not one per value
 
-The panel's Voxel card names what the finest level's voxel under the cursor holds: a
-tensor's FA, MD, eigenvalues and principal direction (as Freeview and
-mrview report them), an ODF's GFA and peaks, a vector's direction and
-length, all in RAS after the frame and flips.
+Neuroglancer opens an image with channels, added by its address, as a
+coloured layer per channel (`multi_channel_setup.ts` in the fork): 45 for
+an ODF. `split.ts` knows them by the shader Neuroglancer writes; while glyphs
+are on and the file says it holds directions, or has 15 values or more, the
+plugin keeps the first and takes the rest away, as part of the step that
+opened it. Six or nine unsaid values could be dyes: the panel offers it.
+
+### One voxel
+
+The panel reads the voxel under the pointer (else at the position), of the
+finest level now drawn: its peaks refined on the sphere, or its principal
+axis; FA, MD and eigenvalues as Freeview and mrview report them; GFA; all in
+RAS after the frame and mirroring. The words name the nearest axis, the
+angle from it, and where it leans at that axis's right, front or top end.
+Sides come from the axes' OME-Zarr `orientation` when all three give one.
 
 ### Stores
 

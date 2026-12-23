@@ -166,8 +166,8 @@ describe("whether an image plausibly holds directions", () => {
   const array = (n: number, data_type: string) => ({ shape: [n, 9, 9, 9], data_type });
 
   it("goes by what the file says, else the number and type of its values", () => {
-    expect(probeOf(group("channel"), array(6, "float32"))).toEqual({ components: 6, directions: true });
-    expect(probeOf(group("channel"), { shape: [45, 9, 9, 9], dtype: "<f4" })).toEqual({ components: 45, directions: true });
+    expect(probeOf(group("channel"), array(6, "float32"))).toEqual({ components: 6, directions: true, said: false });
+    expect(probeOf(group("channel"), { shape: [45, 9, 9, 9], dtype: "<f4" })).toEqual({ components: 45, directions: true, said: false });
     // A colour picture, a film of 45 frames, dyes with names, one value a voxel.
     expect(probeOf(group("channel"), array(3, "uint8"))?.directions).toBe(false);
     expect(probeOf(group("channel"), array(6, "uint16"))?.directions).toBe(false);

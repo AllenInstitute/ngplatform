@@ -154,6 +154,11 @@ export class Orientations {
     return JSON.stringify([s.kind, s.basis, s.tensorOrder, s.frame, s.flips]);
   }
 
+  /** Whether glyphs are drawn now, kept from the last update: frames are many. */
+  private drawing = false;
+  /** The layers or settings changed: the next frame looks whether the image is several layers. */
+  private lookForSplit = false;
+
   /** Whether glyphs are drawn: as set, else where an image plausibly holds directions. */
   private isOn(): boolean {
     return this.saved.on ?? this.target() !== undefined;
@@ -308,6 +313,8 @@ export class Orientations {
   private updateNow(): void {
     const target = this.target();
     const on = target !== undefined && this.isOn();
+    this.drawing = on;
+    this.lookForSplit = on;
     // The switch beside Sections, while there is something for it to switch.
     if (target === undefined) {
       this.toggle?.dispose();
@@ -588,9 +595,9 @@ export class Orientations {
   private frame(force = false): void {
     const opened = this.opened;
     this.stats.frames++;
-    this.gatherByItself();
+    if (this.lookForSplit && this.opened !== undefined) this.gatherByItself();
     if (this.mapDue !== undefined) this.applyDueMap();
-    if (!this.isOn() || opened === undefined || this.glyphOverlay === undefined) {
+    if (!this.drawing || opened === undefined || this.glyphOverlay === undefined) {
       if (this.drawn !== "") this.glyphOverlay?.draw([], 1);
       this.drawn = "";
       return;
@@ -705,6 +712,9 @@ export class Orientations {
     slot.pending?.controller.abort();
     const controller = new AbortController();
     slot.pending = { key: want.key, box: want.box, level: want.level, controller };
+    // The panel says so while a view has none to show yet.
+    const first = slot.shown === undefined;
+    if (first) this.panelUpdate?.();
     const started = performance.now();
     client.glyphs(want.level, { lo: want.box.lo, hi: want.box.hi, slabs: want.slabs }, options, controller.signal).then(
       ({ set }) => {
@@ -717,7 +727,7 @@ export class Orientations {
         this.stats.readMs += performance.now() - started;
         this.schedule();
         this.handle?.redraw();
-        if (slot.error !== undefined) {
+        if (first || slot.error !== undefined) {
           slot.error = undefined;
           this.panelUpdate?.();
         }
@@ -819,7 +829,7 @@ export class Orientations {
   // ------------------------------------------------------------- 3-D view
 
   private draw3d(frame: Frame3d): void {
-    if (!this.isOn() || !this.saved.show3d || this.opened === undefined) return;
+    if (!this.drawing || !this.saved.show3d || this.opened === undefined) return;
     const toDisplay = displayOfRasMatrix(frame.dimensions);
     if (toDisplay === undefined) return;
     const { gl } = frame;
@@ -881,7 +891,7 @@ export class Orientations {
   // ------------------------------------------------------------- screenshots
 
   private paintScreenshot(context: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
-    if (!this.isOn() || !this.saved.show2d || this.glyphOverlay === undefined || this.overlay === undefined) return;
+    if (!this.drawing || !this.saved.show2d || this.glyphOverlay === undefined || this.overlay === undefined) return;
     // Drawn again now, so the canvas holds this frame when it is copied.
     this.frame(true);
     const glyphs = this.glyphOverlay.canvas;
@@ -918,9 +928,13 @@ export class Orientations {
 
   /** While glyphs are on: also when an undo passes through the layers on its way back, so that it can go on. */
   private gatherByItself(): void {
+    this.lookForSplit = false;
     const { opened, store } = this;
-    if (opened === undefined || store === undefined || !this.isOn() || !this.saved.autoBackground) return;
-    if (this.probed.get(store)?.directions && this.split().length === opened.levels[0].components) this.gather(true);
+    if (opened === undefined || store === undefined || !this.saved.autoBackground) return;
+    const probe = this.probed.get(store);
+    // Six or nine values could also be dyes, when the file does not say: the panel offers it instead.
+    if (!probe?.directions || !(probe.said || probe.components >= 15)) return;
+    if (this.split().length === opened.levels[0].components) this.gather(true);
   }
 
   // ------------------------------------------------------------- behind the glyphs
@@ -1207,6 +1221,7 @@ export class Orientations {
     else if (this.openError !== undefined) status = { error: this.openError };
     else if (slotError !== undefined) status = { error: `Could not read glyphs: ${slotError.message}`, retry: () => this.retryGlyphs() };
     else if (open === "reading") status = { progress: "Reading the image…" };
+    else if ([...this.slots.values()].some((slot) => slot.pending !== undefined && slot.shown === undefined)) status = { progress: "Reading the directions…" };
     return {
       saved,
       on: target !== undefined && this.isOn(),
