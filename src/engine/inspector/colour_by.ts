@@ -18,7 +18,7 @@ import type { SegmentationUserLayer } from "../neuroglancer.js";
 import { checkbox, icon, roving, svgEl } from "../../sdk/dom.js";
 import { button, colour, el, note, row, type Scope, section, showWhen, toHex, type Watch } from "./ui.js";
 import { binCounts, figure } from "./vector_facts.js";
-import { colourByViewOf, type Group, objectCount, type ValueChoice, valuesOf, vectorsViewOf, type VectorsView } from "./vector_layer.js";
+import { colourByViewOf, type Group, objectCount, redrawVectors, type ValueChoice, valuesOf, vectorsViewOf, type VectorsView } from "./vector_layer.js";
 
 /** As many attributes as the layer can show at once (the plugin's MAX_ATTRIBUTES). */
 const MAX_SHOWN = 12;
@@ -77,6 +77,7 @@ export function colourBySection(scope: Scope, l: SegmentationUserLayer, title: s
   const host = el("div", { class: "ins-deferred" });
   let inner: Scope | undefined;
   let shownFor = "";
+  scope.add(shaderOf(l).changed[1].changed.add(() => redrawVectors(l)));
   scope.watchSoon([{ value: undefined, changed: (l as any).layersChanged }, (l.displayState as any).segmentPropertyMap], () => {
     const view = vectorsViewOf(l);
     // While the layer reloads (a value asked for), the section stays as it is.

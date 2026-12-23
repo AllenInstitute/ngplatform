@@ -27,7 +27,6 @@ export interface ColourByView {
   groups: Group[];
   surface: boolean;
   storeUrl: string;
-  values(id: string): number[];
 }
 
 /** What a Zarr Vectors layer can be coloured by, if it is one (see the plugin's layer.ts). */
@@ -36,8 +35,17 @@ export function colourByViewOf(layer: unknown): ColourByView | undefined {
 }
 
 /** The parts of the plugin's render layer (dense_frontend.ts) the card reads. */
+interface DenseChunk {
+  source: { spec: { levelIndex: number } };
+  objectPerVertex: boolean;
+  numOwnVertices: number;
+  /** The value of attribute `i` (as the helper lists them) at vertex `v`. */
+  valueOf(i: number, v: number): number | undefined;
+}
 interface DenseLayer {
-  drawnChunks: { source: { spec: { levelIndex: number } }; objectPerVertex: boolean }[];
+  drawnChunks: DenseChunk[];
+  helper?: { attributes: { id: string }[] };
+  redrawNeeded: { dispatch(): void };
   options: {
     source: {
       description: { geometryKind: string; attributes: { id: string; enumLabels?: string[]; objectValue?: { column?: string } }[] };
@@ -49,6 +57,11 @@ interface DenseLayer {
 
 function denseLayers(l: SegmentationUserLayer): DenseLayer[] {
   return (l.renderLayers as unknown as DenseLayer[]).filter((r) => Array.isArray(r.drawnChunks) && r.options?.source?.description !== undefined);
+}
+
+/** Draws the vectors again: the reader does not by itself when only a shader control (the low, the high) changes. */
+export function redrawVectors(l: SegmentationUserLayer): void {
+  for (const layer of denseLayers(l)) layer.redrawNeeded.dispatch();
 }
 
 /** A value the vertices can be coloured by: its shader id, its name, and the name the source asks for it by (`obj:` before an object's). */
@@ -66,6 +79,8 @@ export interface VectorsView extends ColourByView {
   /** Lines have a direction. */
   directed: boolean;
   choices: ValueChoice[];
+  /** An attribute's values at the vertices drawn now. */
+  values(id: string): number[];
 }
 
 /** An object's value, by the name its attribute has in the layer. */
@@ -92,7 +107,7 @@ export function vectorsViewOf(l: SegmentationUserLayer): VectorsView | undefined
     // Where each point is an object its values are listed once, not as the point's and the object's.
     .filter((n) => !(objectPerPoint && n.startsWith(OBJECT) && names.includes(n.slice(OBJECT.length))))
     .map((n): ValueChoice => ({ id: shown.get(n)?.id ?? safeId(n), attribute: n, name: n.startsWith(OBJECT) ? n.slice(OBJECT.length) : n, of: n.startsWith(OBJECT) ? "object" : "point" }));
-  return { ...view, groups, kind, objectPerPoint, choices, nouns: nounsOf(kind, view.storeUrl, objectPerPoint), directed: kind !== "point_cloud" && kind !== "mesh" };
+  return { ...view, groups, kind, values: (id) => drawnValues(l, id), objectPerPoint, choices, nouns: nounsOf(kind, view.storeUrl, objectPerPoint), directed: kind !== "point_cloud" && kind !== "mesh" };
 }
 
 /** The layer's object properties (the Segments tab's), once read. */
@@ -104,13 +119,36 @@ export function objectCount(l: SegmentationUserLayer): number | undefined {
   return propertiesOf(l)?.segmentPropertyMap.inlineProperties?.ids.length;
 }
 
+/** As many vertices as a range or a histogram is made from. */
+const ENOUGH = 500_000;
+
+/** An attribute's values at the vertices drawn now, in the 3-D view or in a section (the plugin's own list has the 3-D view's alone). */
+function drawnValues(l: SegmentationUserLayer, id: string): number[] {
+  const out: number[] = [];
+  const read = new Set<DenseChunk>();
+  for (const layer of denseLayers(l)) {
+    const i = layer.helper?.attributes.findIndex((a) => a.id === id) ?? -1;
+    if (i === -1) continue;
+    for (const chunk of layer.drawnChunks) {
+      if (read.has(chunk) || out.length > ENOUGH) continue;
+      read.add(chunk);
+      for (let v = 0; v < chunk.numOwnVertices; ++v) {
+        const value = chunk.valueOf(i, v);
+        if (value === undefined) break;
+        out.push(value);
+      }
+    }
+  }
+  return out;
+}
+
 /** A value's numbers: every object's for an object's value, else those of the vertices drawn now; empty while there are none. */
 export function valuesOf(l: SegmentationUserLayer, choice: Pick<ValueChoice, "id" | "name" | "of">): ArrayLike<number> {
   if (choice.of === "object") {
     const property = propertiesOf(l)?.numericalProperties.find((p) => p.id === choice.name || safeId(p.id) === safeId(choice.name));
     if (property !== undefined) return property.values;
   }
-  return colourByViewOf(l)?.values(choice.id) ?? [];
+  return drawnValues(l, choice.id);
 }
 
 export function factsOf(l: SegmentationUserLayer, view: VectorsView): VectorFacts {

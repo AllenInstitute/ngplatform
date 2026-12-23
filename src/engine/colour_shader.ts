@@ -183,11 +183,12 @@ export function attributeRange(values: ArrayLike<number>): Required<Pick<ColourB
   }
   if (min > max) return { range: [0, 1], low: 0, high: 1 };
   const sorted = Float64Array.from(some).sort();
-  const at = (q: number, or: number) => (sorted.length === 0 ? or : sorted[Math.floor(q * (sorted.length - 1))]);
+  // Each end to the value further out, so that a few values (one for each of seven streamlines) keep their ends.
+  const at = (index: number, or: number) => sorted[index] ?? or;
   const lo = outward(min, false);
   const hi = min === max ? lo + 1 : outward(max, true);
-  const low = outward(at(0.02, min), false);
-  return { range: [lo, hi], low, high: Math.max(low, Math.min(hi, outward(at(0.98, max), true))) };
+  const low = outward(at(Math.floor(0.02 * (sorted.length - 1)), min), false);
+  return { range: [lo, hi], low, high: Math.max(low, Math.min(hi, outward(at(Math.ceil(0.98 * (sorted.length - 1)), max), true))) };
 }
 
 /** An attribute's shader id, as the Zarr Vectors plugin makes it (`safeAttributeId`, for names without clashes); `obj:<name>` is obj_<name>. */

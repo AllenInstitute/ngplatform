@@ -74,7 +74,7 @@ export function valuesHeld(f: VectorFacts): string | undefined {
 function levelWords(drawn: readonly number[], levels: readonly LevelFact[]): string {
   const [lo, hi] = [Math.min(...drawn), Math.max(...drawn)];
   if (lo !== hi) return `levels ${lo} to ${hi}`;
-  if (lo === levels[0].index) return `level ${lo}, the finest`;
+  if (lo === levels[0].index) return `level ${lo} (the finest)`;
   const [all, own] = [levels[0].points, levels.find((l) => l.index === lo)?.points];
   if (!all || own === undefined) return `level ${lo}`;
   const share = (100 * own) / all;
