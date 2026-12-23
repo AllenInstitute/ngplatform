@@ -100,7 +100,7 @@ export type Rest = "shown" | "faint" | "hidden";
 /** Up to this many streamlines the rest is drawn faintly once there is a bundle; past it, hidden (the panel says which, and changes it). */
 const FAINT_OBJECTS = 200_000;
 /** How strongly the rest is drawn when faint: in a section, and (by how many there are) in the 3-D view. */
-const FAINT_SECTION = 0.12;
+const FAINT_SECTION = 0.05;
 export const faintAlpha = (objects: number): number => Number(Math.min(0.1, Math.max(0.01, 100 / Math.max(1, objects))).toPrecision(2));
 
 /** What makes the readers region tests run in: the worker's for a store, the labels worker's for a segmentation (a test gives its own). */
@@ -350,8 +350,9 @@ const STYLE = `
 .tf-groups .tf-count { grid-column: 3 / -1; color: var(--muted); }
 .tf-groups .selected .tf-count { color: var(--text); }
 .tf-plain { appearance: none; background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; min-height: var(--ctl-h); min-width: 0; }
-.tf-only[aria-pressed="true"], .tf-add .btn[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.tf-only[aria-pressed="true"], .tf-add .btn[aria-pressed="true"], .tf-add .btn[aria-pressed="true"]:hover { background: var(--accent); color: var(--accent-ink); }
 .tf-label { min-width: 52px; }
+.tf-compare :is(th, td) { padding: var(--sp-2) var(--sp-2); white-space: normal; }
 .tf-rule { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .tf-rois { display: grid; gap: var(--sp-2); }
 .tf-roi { border: 1px solid var(--line); padding: var(--sp-2) var(--sp-3); display: grid; gap: var(--sp-3); }
@@ -465,6 +466,8 @@ export class TrackGroups {
   private propsOff: Disposer | undefined;
   private watching: string | undefined;
   private commitTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A handle or a slider is held: its region's own layer is written, and read, again once it is let go. */
+  private held = false;
   /** Groups whose last exact answer came at once (read already): counted as a region is dragged, one count after another. */
   private readonly quick = new Set<string>();
   /** Groups being counted exactly now, and those moved again meanwhile. */
@@ -630,6 +633,7 @@ export class TrackGroups {
     this.notify();
     if (this.commitTimer !== undefined) clearTimeout(this.commitTimer);
     this.commitTimer = undefined;
+    this.held = false;
     this.write();
   }
 
@@ -647,15 +651,19 @@ export class TrackGroups {
     if (this.commitTimer !== undefined) clearTimeout(this.commitTimer);
     this.commitTimer = setTimeout(() => {
       this.commitTimer = undefined;
+      this.held = false;
       this.write();
+      this.writeAnnotations();
     }, after);
   }
 
   private updateGroup(id: string, edit: (g: Group) => Group, soon = false): void {
     this.saved = { ...this.saved, groups: this.saved.groups.map((g) => (g.id === id ? edit(g) : g)) };
     // Letting go saves it, however long it was held still on the way.
-    if (soon) this.saveSoon(HELD_MS);
-    else this.save();
+    if (soon) {
+      this.held = true;
+      this.saveSoon(HELD_MS);
+    } else this.save();
   }
 
   // ----------------------------------------------------------- dataset
@@ -1313,7 +1321,9 @@ export class TrackGroups {
 
   private updateRoi(group: Group, roiId: string, patch: Partial<Roi>, soon = false): void {
     this.updateGroup(group.id, (g) => ({ ...g, rois: g.rois.map((r) => (r.id === roiId ? { ...r, ...patch } : r)) }), soon);
-    this.writeAnnotations();
+    // The shape follows the mouse; the layer, a change of the whole scene, is written once it is let go.
+    if (soon) this.syncShapes();
+    else this.writeAnnotations();
     this.evaluateGroup(this.saved.groups.find((g) => g.id === group.id)!, false, soon);
   }
 
@@ -1588,7 +1598,7 @@ export class TrackGroups {
   private readAnnotations(): void {
     // On every view change: the dataset as of the last refresh, and only the regions layer's own state.
     const dataset = this.currentDataset;
-    if (dataset === undefined) return;
+    if (dataset === undefined || this.held) return;
     const spec = this.ctx.viewer.layerSpec(this.roiLayerName(dataset));
     if (spec === undefined) return;
     const annotations = (spec.annotations as Json[] | undefined) ?? [];
@@ -2904,7 +2914,7 @@ export class TrackGroups {
     on(() => {
       const group = this.editing();
       const r = group && this.results.get(group.id);
-      rule.textContent = group === undefined ? "" : ruleText(group.rois, group.filter, this.nouns()) || `Nothing chosen yet: add a region${this.props?.numeric.length ? ", or a range under Measures" : ""}.`;
+      rule.textContent = group === undefined ? "" : ruleText(group.rois, group.filter, this.nouns()) || `Nothing chosen yet: add a region${this.props !== undefined && this.measures(this.props, group).length > 0 ? ", or a range under Measures" : ""}.`;
       // Progress and errors only: the count is in the list.
       if (r === undefined || r.state === "exact" || r.state === "empty") answer.clear();
       else if (r.state === "error") answer.error(r.detail, { label: "Retry", run: () => this.retry(group!.id) });
@@ -2923,7 +2933,7 @@ export class TrackGroups {
         const group = this.editing();
         const props = this.kind() === "zarr-vectors" ? this.props : undefined;
         if (group === undefined || props === undefined) return null;
-        return props.numeric.map((column) => this.rangeControl(group, props, column, () => attributesCard.open, on));
+        return this.measures(props, group).map((column) => this.rangeControl(group, props, column, () => attributesCard.open, on));
       },
       { class: "stack" },
     );
@@ -3014,8 +3024,9 @@ export class TrackGroups {
         this.ctx.views.selected(),
       ]);
       save.update([editing?.id, lines, nouns]);
-      attributesCard.hidden = editing === undefined || !props?.numeric.length;
-      attributes.update([editing?.id, props?.ids.length, props?.numeric.map((c) => [c.id, c.min, c.max])]);
+      const measures = editing === undefined || props === undefined ? [] : this.measures(props, editing);
+      attributesCard.hidden = measures.length === 0;
+      attributes.update([editing?.id, props?.ids.length, measures.map((c) => [c.id, c.min, c.max])]);
       tagsCard.hidden = editing === undefined || !props?.tags?.names.length;
       tags.update([editing?.id, props?.ids.length, props?.tags?.names]);
       const local = this.localStore();
@@ -3094,10 +3105,17 @@ export class TrackGroups {
       const r = group && this.results.get(group.id);
       row.hidden = !(r?.state === "exact" && r.count === 0 && group!.rois.length > 0);
       const asked = group?.rois.filter((x) => x.op !== "not") ?? [];
-      larger.hidden = !asked.some((x) => x.shape !== "mask");
+      const sized = asked.filter((x) => x.shape !== "mask").length;
+      larger.hidden = sized === 0;
+      larger.textContent = sized > 1 ? "Make them larger" : "Make it larger";
       text.textContent = asked.length > 1 ? `No ${nouns.object} meets all of this.` : `No ${nouns.object} here: drag it onto some.`;
     });
     return row;
+  }
+
+  /** The measures there is something to choose by: not those with the same value for every object, unless a range is set. */
+  private measures(props: SegmentProperties, group: Group): SegmentProperties["numeric"] {
+    return props.numeric.filter((c) => c.min !== c.max || group.filter.ranges[c.id] !== undefined);
   }
 
   /** Saving the edited group: its lines as a file, its list as a table. */
@@ -3355,13 +3373,13 @@ export class TrackGroups {
       },
       "Measure",
     );
-    const table = el("table", { class: "stats-table" });
+    const table = el("table", { class: "stats-table tf-compare" });
     const format = (v: number) => (Number.isFinite(v) ? Number(v.toPrecision(4)).toLocaleString() : "–");
     on(() => {
       if (!shown()) return;
       const column = columns.find((c) => c.id === this.statsColumn);
       table.replaceChildren(
-        el("tr", {}, el("th", {}, capital(this.nouns().group)), el("th", {}, capital(this.nouns().objects)), ...(column ? [el("th", {}, "Mean ± SD"), el("th", {}, "Median")] : [])),
+        el("tr", {}, el("th", {}, capital(this.nouns().group)), el("th", {}, "Count"), ...(column ? [el("th", {}, "Mean ± SD"), el("th", {}, "Median")] : [])),
         ...groups.map((g) => {
           const r = this.results.get(g.id);
           const exact = r?.state === "exact";
@@ -3377,8 +3395,9 @@ export class TrackGroups {
       );
     });
     return [
-      el("div", { class: "row" }, columns.length > 0 ? field("Measure", attribute) : null, button("Save table", () => this.exportStatistics(), "Every one's statistics, as a .csv table")),
+      columns.length > 0 ? field("Measure", attribute) : null,
       table,
+      el("div", { class: "row" }, button("Save table", () => this.exportStatistics(), "Every one's statistics, as a .csv table")),
     ];
   }
 

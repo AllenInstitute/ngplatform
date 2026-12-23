@@ -167,7 +167,10 @@ describe("picking a bundle", () => {
     // Held still for a while on the way: still one step, made when it is let go.
     await vi.advanceTimersByTimeAsync(3000);
     expect(w.writes.length).toBe(steps);
+    const layer = () => ((w.ng.layers as Json[]).find((l) => l.name === "tracts regions")!.annotations as Json[])[0].center;
+    expect(layer()).toEqual([0, 0, 0]);
     move(4, true);
+    expect(layer()).toEqual([4, 0, 0]);
     expect(w.writes.length).toBe(steps + 1);
     await settle();
     tests.at(-1)!.answer([3n]);
