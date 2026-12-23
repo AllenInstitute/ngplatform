@@ -22,10 +22,11 @@ import { selectChunks, type Selection } from "./chunks.js";
 import type { StoreInfo } from "./luxar_worker.js";
 import { Bloom } from "./bloom.js";
 import { LightTarget, Renderer } from "./render_gl.js";
+import { blendFuncOf } from "./view3d.js";
 import { type GpuSplats, SplatRenderer } from "./splat_gl.js";
 import { SplatView2d } from "./splat_view2d.js";
 import { BLOCK, CELL, type SplatImageInfo } from "./splat_worker.js";
-import { COLORMAP_INDEX, type LayerStyle, rgbOf, TONE_INDEX } from "./style.js";
+import { colourTable, type LayerStyle, rgbOf, TONE_INDEX } from "./style.js";
 import { apply, boxInFrustum, columnMajor, identity, invertAffine, type Mat4, multiply, placementMm } from "./view_math.js";
 import { withSharedChunks } from "../volume-view/chunk_host.js";
 
@@ -259,6 +260,7 @@ export class SplatView {
       viewport: gl.getParameter(gl.VIEWPORT) as Int32Array,
       drawBuffers: [0, 1, 2, 3].map((i) => gl.getParameter(gl.DRAW_BUFFER0 + i) as number),
       blend: gl.isEnabled(gl.BLEND),
+      blendFunc: blendFuncOf(gl),
       depthTest: gl.isEnabled(gl.DEPTH_TEST),
       depthMask: gl.getParameter(gl.DEPTH_WRITEMASK) as boolean,
       depthFunc: gl.getParameter(gl.DEPTH_FUNC) as number,
@@ -292,7 +294,7 @@ export class SplatView {
           // pile up the composite's (1 - e^-τ) shows the colour, not a blow-out; glow adds light alone.
           gain: 2 ** style.exposure * SPLAT_DEPTH * (info.levels[level].voxelSize / info.levels[0].voxelSize) * (emission ? Math.max(style.absorption, 0.05) : GLOW),
           absorption: emission ? style.absorption * SPLAT_DEPTH * (info.levels[level].voxelSize / info.levels[0].voxelSize) : 0,
-          colormap: COLORMAP_INDEX[style.colormap],
+          lut: colourTable(style.colormap),
           colour: style.colourBy === "solid" ? rgbOf(style.colour) : undefined,
         });
       }
@@ -319,7 +321,7 @@ export class SplatView {
       gl.depthFunc(saved.depthFunc);
       if (saved.stencil) gl.enable(gl.STENCIL_TEST);
       if (saved.scissor) gl.enable(gl.SCISSOR_TEST);
-      gl.blendFunc(gl.ONE, gl.ZERO);
+      gl.blendFuncSeparate(...saved.blendFunc);
     }
   }
 

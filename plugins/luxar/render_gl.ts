@@ -27,6 +27,7 @@
 import { type BuiltChunk, PIECE_STRIDE, SAMPLES, TEXTURE_WIDTH } from "./chunk_build.js";
 import { cutVertexShader, meshFragmentShader, meshVertexShader } from "./mesh_gl.js";
 import { needsTable, type ObjectShading, objectTable } from "./segments.js";
+import { LUT_SIZE } from "./style.js";
 
 /** Where a program's outputs go: Neuroglancer's three (colour, depth, pick) or one. */
 export interface Outputs {
@@ -48,15 +49,16 @@ export interface DrawUniforms {
   sharpness: number;
   colourBy: number;
   colour: [number, number, number];
-  colormap: number;
   range: [number, number];
-  /** Colour map LUT_COLORMAP's colours (LUT_SIZE RGB triples). */
-  lut?: Float32Array;
+  /** The colour map (style.colourTable). */
+  lut: Float32Array;
   /** Values outside `range` are not drawn. */
   hideOutside?: boolean;
   /** Light per line before tone mapping, and how much it absorbs (emission). */
   gain: number;
   absorption: number;
+  /** Its light covers what is behind it: `absorption` is the light itself (a mesh's, however its surface is lit). */
+  cover: boolean;
   /** 2-D: signed distance from the section (mm) = dot(plane.xyz, p) + plane.w; slab is half the thickness shown. Slab 0: no section. */
   plane: [number, number, number, number];
   slab: number;
@@ -114,69 +116,13 @@ export interface GpuChunk {
   cutVao: WebGLVertexArrayObject | undefined;
 }
 
-/** Colour map 6: the table `uLut` holds (a layer's own map, LUT_SIZE colours evenly over 0..1). */
-export const LUT_COLORMAP = 6;
-export const LUT_SIZE = 32;
-
-/** The colormaps as GLSL: `vec3 colormap(int which, float t)` (shared with the splats' shader). */
+/** The colour map as GLSL: `vec3 colormap(float t)`, a table (style.colourTable; shared with the splats' shader). */
 export const COLORMAP_GLSL = `uniform vec3 uLut[${LUT_SIZE}];
 
-// Colormaps as polynomial fits (viridis, magma, inferno and plasma after
-// Matt Zucker's fits of matplotlib's, CC0; turbo after Google's); 6, a table.
-vec3 colormap(int which, float t) {
-  t = clamp(t, 0.0, 1.0);
-  if (which == ${LUT_COLORMAP}) {
-    float s = t * ${LUT_SIZE - 1}.0;
-    int i = int(min(floor(s), ${LUT_SIZE - 2}.0));
-    return mix(uLut[i], uLut[i + 1], s - float(i));
-  }
-  if (which == 5) return vec3(t);
-  if (which == 4) {
-    const vec4 kr = vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234);
-    const vec4 kg = vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333);
-    const vec4 kb = vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771);
-    const vec2 kr2 = vec2(-152.94239396, 59.28637943);
-    const vec2 kg2 = vec2(4.27729857, 2.82956604);
-    const vec2 kb2 = vec2(-89.90310912, 27.34824973);
-    vec4 v4 = vec4(1.0, t, t * t, t * t * t);
-    vec2 v2 = v4.zw * v4.z;
-    return clamp(vec3(dot(v4, kr) + dot(v2, kr2), dot(v4, kg) + dot(v2, kg2), dot(v4, kb) + dot(v2, kb2)), 0.0, 1.0);
-  }
-  vec3 c0, c1, c2, c3, c4, c5, c6;
-  if (which == 0) {
-    c0 = vec3(0.2777273272234177, 0.005407344544966578, 0.3340998053353061);
-    c1 = vec3(0.1050930431085774, 1.404613529898575, 1.384590162594685);
-    c2 = vec3(-0.3308618287255563, 0.214847559468213, 0.09509516302823659);
-    c3 = vec3(-4.634230498983486, -5.799100973351585, -19.33244095627987);
-    c4 = vec3(6.228269936347081, 14.17993336680509, 56.69055260068105);
-    c5 = vec3(4.776384997670288, -13.74514537774601, -65.35303263337234);
-    c6 = vec3(-5.435455855934631, 4.645852612178535, 26.3124352495832);
-  } else if (which == 1) {
-    c0 = vec3(-0.002136485053939582, -0.000749655052795221, -0.005386127855323933);
-    c1 = vec3(0.2516605407371642, 0.6775232436837668, 2.494026599312351);
-    c2 = vec3(8.353717279216625, -3.577719514958484, 0.3144679030132573);
-    c3 = vec3(-27.66873308576866, 14.26473078096533, -13.64921318813922);
-    c4 = vec3(52.17613981234068, -27.94360607168351, 12.94416944238394);
-    c5 = vec3(-50.76852536473588, 29.04658282127291, 4.23415299384598);
-    c6 = vec3(18.65570506591883, -11.48977351997711, -5.601961508734096);
-  } else if (which == 2) {
-    c0 = vec3(0.0002189403691192265, 0.001651004631001012, -0.01948089843709184);
-    c1 = vec3(0.1065134194856116, 0.5639564367884091, 3.932712388889277);
-    c2 = vec3(11.60249308247187, -3.972853965665698, -15.9423941062914);
-    c3 = vec3(-41.70399613139459, 17.43639888205313, 44.35414519872813);
-    c4 = vec3(77.162935699427, -33.40235894210092, -81.80730925738993);
-    c5 = vec3(-71.31942824499214, 32.62606426397723, 73.20951985803202);
-    c6 = vec3(25.13112622477341, -12.24266895238567, -23.07032500287172);
-  } else {
-    c0 = vec3(0.05873234392399702, 0.02333670892565664, 0.5433401826748754);
-    c1 = vec3(2.176514634195958, 0.2383834171260182, 0.7539604599784036);
-    c2 = vec3(-2.689460476458034, -7.455851135738909, 3.110799939717086);
-    c3 = vec3(6.130348345893603, 42.3461881477227, -28.51885465332158);
-    c4 = vec3(-11.10743619062271, -82.66631109428045, 60.13984767418263);
-    c5 = vec3(10.02306557647065, 71.41361770095349, -54.07218655560067);
-    c6 = vec3(-3.658713842777788, -22.93153465461149, 18.19190778539828);
-  }
-  return clamp(c0 + t * (c1 + t * (c2 + t * (c3 + t * (c4 + t * (c5 + t * c6))))), 0.0, 1.0);
+vec3 colormap(float t) {
+  float s = clamp(t, 0.0, 1.0) * ${LUT_SIZE - 1}.0;
+  int i = int(min(floor(s), ${LUT_SIZE - 2}.0));
+  return mix(uLut[i], uLut[i + 1], s - float(i));
 }`;
 
 const COMMON = `
@@ -187,7 +133,6 @@ uniform vec2 uViewport;
 uniform float uHalfWidth;
 uniform int uColourBy;
 uniform vec3 uColour;
-uniform int uColormap;
 uniform vec2 uRange;
 uniform vec4 uPlane;
 uniform float uSlab;
@@ -237,7 +182,7 @@ vec3 colourAt(vec4 v, vec3 tangent, vec3 segment) {
     return l > 0.0 ? abs(d) / l : vec3(0.5);
   }
   if (uColourBy == 1) return hue(v.w);
-  if (uColourBy == 2) return colormap(uColormap, (v.w - uRange.x) / max(uRange.y - uRange.x, 1e-12));
+  if (uColourBy == 2) return colormap((v.w - uRange.x) / max(uRange.y - uRange.x, 1e-12));
   if (uColourBy == 4) return segment;
   return uColour;
 }
@@ -482,6 +427,7 @@ uniform highp sampler2D uDepth;
 uniform ivec2 uOrigin;
 uniform int uToneMap;
 uniform bool uEmission;
+uniform bool uCover;
 uniform float uCut;
 uniform bool uNear;
 ${depth ? "" : "uniform highp sampler2D uBloom0;\nuniform highp sampler2D uBloom1;\nuniform highp sampler2D uBloom2;\nuniform float uBloom;"}
@@ -518,7 +464,15 @@ void main() {
   }`
   }
   vec4 shown;
-  if (uEmission) {
+  if (uCover) {
+    // Laid over what is behind: light.a is the light whatever its colour, so
+    // the lines' mean colour shows, and covers, as much as there is light.
+    // Where many lines add up it is that colour, never whiter; a dark colour
+    // of a map stays dark, over bright tissue and on white too.
+    float a = aces(vec3(light.a)).r;
+    vec3 c = light.a > 0.0 ? light.rgb / light.a * a : vec3(0.0);
+    shown = vec4(c + bloom, a);
+  } else if (uEmission) {
     // Emission and absorption, order-independent: the light emitted, each
     // part dimmed by the absorption of the rest (Luxar's self-screening
     // (1 - e^-tau) / tau), over what is behind, which shows through e^-tau.
@@ -734,15 +688,15 @@ export class Renderer {
       // Points have no direction: each object its own colour instead.
       gl.uniform1i(this.uniform(p, "uColourBy"), points && u.colourBy === 0 ? 1 : u.colourBy);
       gl.uniform3fv(this.uniform(p, "uColour"), u.colour);
-      gl.uniform1i(this.uniform(p, "uColormap"), u.colormap);
       gl.uniform2f(this.uniform(p, "uRange"), u.range[0], u.range[1]);
-      if (u.lut !== undefined) gl.uniform3fv(this.uniform(p, "uLut"), u.lut);
+      gl.uniform3fv(this.uniform(p, "uLut"), u.lut);
       gl.uniform1i(this.uniform(p, "uHideOutside"), u.hideOutside ? 1 : 0);
       gl.uniform4fv(this.uniform(p, "uPlane"), u.plane);
       gl.uniform1f(this.uniform(p, "uSlab"), u.slab);
       gl.uniform1f(this.uniform(p, "uSharpness"), u.sharpness);
       gl.uniform1f(this.uniform(p, "uGain"), u.gain);
       gl.uniform1f(this.uniform(p, "uAbsorption"), u.absorption);
+      gl.uniform1i(this.uniform(p, "uCover"), u.cover ? 1 : 0);
       gl.uniform1f(this.uniform(p, "uDepthCut"), u.depthCut);
       gl.uniform1i(this.uniform(p, "uDepthNear"), u.depthNear ? 1 : 0);
       gl.uniform1i(this.uniform(p, "uVertices"), 0);
@@ -817,6 +771,8 @@ export class Renderer {
     options: {
       toneMap: number;
       emission: boolean;
+      /** The light covers what is behind it (DrawUniforms.cover); blended as emission is, over. */
+      cover?: boolean;
       origin: [number, number];
       depth?: { texture: WebGLTexture; cut: number; near: boolean };
       /** Bloom's blurred light (bloom.ts), finest first, and how much of it to add. */
@@ -851,6 +807,7 @@ export class Renderer {
     gl.uniform2i(this.uniform(p, "uOrigin"), options.origin[0], options.origin[1]);
     gl.uniform1i(this.uniform(p, "uToneMap"), options.toneMap);
     gl.uniform1i(this.uniform(p, "uEmission"), options.emission ? 1 : 0);
+    gl.uniform1i(this.uniform(p, "uCover"), options.cover ? 1 : 0);
     this.emptyVao ??= gl.createVertexArray()!;
     gl.bindVertexArray(this.emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);

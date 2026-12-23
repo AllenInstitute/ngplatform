@@ -85,7 +85,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: LUXAR_MANIFEST,
     load: async () => (await import("./luxar/plugin.js")).plugin,
-    summary: "Draws lines glowing, tone mapped, as the Luxar viewer does.",
+    summary: "Draws tractograms, points and meshes as smooth light: glowing, solid, or see-through.",
     group: "vectors",
     offer: offer(LUXAR_MANIFEST.id),
   },

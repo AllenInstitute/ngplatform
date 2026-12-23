@@ -11,7 +11,7 @@
  *
  * Light adds up in a float target over the whole canvas, is tone mapped
  * onto the canvas, and the canvas is blended over the views as light added
- * (CSS `plus-lighter`) for glow, or laid over them for emission and solid.
+ * (CSS `plus-lighter`) for glow, or laid over them for the others.
  *
  * Every layer draws with the 2-D views' one shared WebGL context
  * (./shared2d.ts), and its drawing is copied onto its own canvas, a plain
@@ -25,7 +25,7 @@ import { samplesFor } from "./objects.js";
 import type { LayerView } from "./layer_view.js";
 import type { GpuChunk } from "./render_gl.js";
 import { type Context2d, copyTo, Shared2d } from "./shared2d.js";
-import { extentMm, slabOf } from "./style.js";
+import { covers, extentMm, slabOf } from "./style.js";
 import { apply, boxInFrustum, coverage, invertAffine, measurePanel, modelToPanel, multiply, pixelsPerUnit, screenArea, shownShare } from "./view_math.js";
 
 const GPU_BYTES = 512 * 1024 * 1024;
@@ -336,14 +336,15 @@ export class View2d {
     }
     if (!solid) {
       const emission = style.blending === "emission";
+      const cover = covers(style.blending);
       // Bloom over the whole canvas (a panel's glow may reach a little into the next).
-      const bloom = style.bloom > 0 ? bloomPass.run(target.texture!, width, height, emission) : undefined;
+      const bloom = style.bloom > 0 ? bloomPass.run(target.texture!, width, height, emission || cover) : undefined;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, width, height);
       gl.enable(gl.BLEND);
-      if (emission) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (emission || cover) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFunc(gl.ONE, gl.ONE);
-      renderer.composite(target.texture!, { color: 0 }, { toneMap: view.toneIndex, emission, origin: [0, 0], bloom: bloom && { textures: bloom, amount: style.bloom } });
+      renderer.composite(target.texture!, { color: 0 }, { toneMap: view.toneIndex, emission, cover, origin: [0, 0], bloom: bloom && { textures: bloom, amount: style.bloom } });
       gl.disable(gl.BLEND);
     }
     this.more = more;

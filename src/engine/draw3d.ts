@@ -22,7 +22,7 @@ import {
 } from "./neuroglancer.js";
 
 /** The frame as a plugin sees it, without the context. */
-function frameOf(renderContext: PerspectiveViewRenderContext): Omit<Frame3d, "gl"> {
+function frameOf(renderContext: PerspectiveViewRenderContext, sectionsDrawn: boolean): Omit<Frame3d, "gl"> {
   const p = renderContext.projectionParameters;
   const info = p.displayDimensionRenderInfo;
   const names: string[] = [];
@@ -47,8 +47,7 @@ function frameOf(renderContext: PerspectiveViewRenderContext): Omit<Frame3d, "gl
     height: p.height,
     outputs: { color: OffscreenTextures.COLOR, z: OffscreenTextures.Z, pick: OffscreenTextures.PICK },
     moving: renderContext.isContinuousCameraMotionInProgress,
-    // Set by a Neuroglancer that draws `drawsAfterSections` layers after its sections.
-    sectionsDrawn: (renderContext as { sectionsDrawn?: boolean }).sectionsDrawn === true,
+    sectionsDrawn,
   };
 }
 
@@ -80,8 +79,13 @@ class PluginRenderLayer extends PerspectiveViewRenderLayer {
     private readonly picker?: (renderContext: PerspectiveViewRenderContext, layer: string, segments: readonly bigint[]) => number,
   ) {
     super();
-    // Read by a Neuroglancer that can draw a layer after its sections; others ignore it.
-    (this as { drawsAfterSections?: boolean }).drawsAfterSections = drawer.afterSections === true;
+    // Neuroglancer's 3-D panel draws its opaque layers, its sections, then its annotation layers, all into
+    // one framebuffer: a drawer that wants the sections drawn first is drawn with the annotations.  The
+    // panel asks such a layer whether its picking is off (it is not: the drawer writes its own pick ids).
+    if (drawer.afterSections === true) {
+      this.isAnnotation = true;
+      (this as { base?: unknown }).base = { state: { displayState: { disablePicking: { value: false } } } };
+    }
   }
 
   isReady(): boolean {
@@ -93,7 +97,7 @@ class PluginRenderLayer extends PerspectiveViewRenderLayer {
     if (!renderContext.emitColor) return;
     const { gl } = this;
     const picker = this.picker;
-    const frame: Frame3d = { gl, ...frameOf(renderContext), ...(picker ? { registerPicks: (layer: string, segments: readonly bigint[]) => picker(renderContext, layer, segments) } : {}) };
+    const frame: Frame3d = { gl, ...frameOf(renderContext, this.drawer.afterSections === true), ...(picker ? { registerPicks: (layer: string, segments: readonly bigint[]) => picker(renderContext, layer, segments) } : {}) };
     drewIn.set(this, { frame: renderContext.frameNumber, projection: renderContext.projectionParameters });
     try {
       this.drawer.draw(frame);
@@ -104,7 +108,7 @@ class PluginRenderLayer extends PerspectiveViewRenderLayer {
   }
 
   sectionClip(renderContext: PerspectiveViewRenderContext) {
-    return this.drawer.sectionClip?.(frameOf(renderContext));
+    return this.drawer.sectionClip?.(frameOf(renderContext, false));
   }
 
   disposed(): void {

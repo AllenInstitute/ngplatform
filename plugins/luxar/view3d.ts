@@ -4,11 +4,11 @@
  *
  * Light is added up in a float target that shares Neuroglancer's depth
  * buffer, so lines behind what was drawn before them (a solid, a mesh) are
- * hidden, then tone mapped onto the view.  The lines' cores then write
- * depth (and Neuroglancer's depth output, which the pointer's 3-D position
- * reads), so the sections Neuroglancer draws afterwards do not paint over
- * lines in front of them, and do hide lines behind them.  "Solid" draws
- * straight into the view, depth-tested like any opaque layer.
+ * hidden, then tone mapped onto the view.  The sections are drawn before
+ * (`afterSections`), so lines in front of one are laid over it and lines
+ * behind it are hidden.  The lines' cores then write depth (and
+ * Neuroglancer's depth output, which the pointer's 3-D position reads).
+ * "Solid" draws straight into the view, depth-tested like any opaque layer.
  *
  * Every layer's chunk copies share one budget in Neuroglancer's context
  * (./gpu_pool.ts' POOL_3D): a layer not drawn for a while gives its copies
@@ -22,6 +22,7 @@ import { samplesFor } from "./objects.js";
 import type { LayerView } from "./layer_view.js";
 import { Bloom } from "./bloom.js";
 import { POOL_3D } from "./gpu_pool.js";
+import { covers, through as drawnThrough } from "./style.js";
 import { DepthTarget, type DrawUniforms, type GpuChunk, LightTarget, type Outputs, type Pass, Renderer } from "./render_gl.js";
 import { apply, boxInFrustum, coverage, eyeOf, glowFalloff, invert4, invertAffine, modelTo, multiply, pixelsPerUnit, screenArea, shownShare } from "./view_math.js";
 
@@ -38,9 +39,16 @@ interface SavedState {
   depthTest: boolean;
   depthMask: boolean;
   depthFunc: number;
+  /** Source and destination factors, colour then alpha. */
+  blendFunc: [number, number, number, number];
   stencil: boolean;
   scissor: boolean;
   drawBuffers: number[];
+}
+
+/** The blending set now, as `blendFuncSeparate` takes it: what Neuroglancer draws next (annotations) blends as it left it. */
+export function blendFuncOf(gl: WebGL2RenderingContext): [number, number, number, number] {
+  return [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((p) => gl.getParameter(p) as number) as [number, number, number, number];
 }
 
 export class View3d implements Drawer3d {
@@ -74,6 +82,7 @@ export class View3d implements Drawer3d {
       depthTest: gl.isEnabled(gl.DEPTH_TEST),
       depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
       depthFunc: gl.getParameter(gl.DEPTH_FUNC),
+      blendFunc: blendFuncOf(gl),
       stencil: gl.isEnabled(gl.STENCIL_TEST),
       scissor: gl.isEnabled(gl.SCISSOR_TEST),
       drawBuffers,
@@ -94,7 +103,7 @@ export class View3d implements Drawer3d {
     else gl.disable(gl.STENCIL_TEST);
     if (s.scissor) gl.enable(gl.SCISSOR_TEST);
     else gl.disable(gl.SCISSOR_TEST);
-    gl.blendFunc(gl.ONE, gl.ZERO);
+    gl.blendFuncSeparate(...s.blendFunc);
     gl.activeTexture(gl.TEXTURE0);
   }
 
@@ -182,7 +191,9 @@ export class View3d implements Drawer3d {
     view.reportSamples("3d", sets.length > 0 ? samples : SAMPLES);
     // A mesh's glow fades behind its nearest surface (below), so each pixel holds about one
     // surface's light however deep the folds: its area then does not dim it.
-    const glow = style.blending === "glow" || style.blending === "glow-through";
+    const cover = covers(style.blending);
+    const through = drawnThrough(style.blending);
+    const glow = cover || through || style.blending === "glow";
     const meshes = [...drawn, ...sets].some((c) => c.triangleCount > 0);
     const fades = glow && meshes && style.glowDepth > 0;
     const setCover = coverage(sets, ppu, 2 * view.halfWidth, area, samples / SAMPLES, !fades);
@@ -238,7 +249,6 @@ export class View3d implements Drawer3d {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
       gl.depthMask(false);
-      const through = style.blending === "glow-through";
       if (through) gl.disable(gl.DEPTH_TEST);
       else {
         gl.enable(gl.DEPTH_TEST);
@@ -257,7 +267,7 @@ export class View3d implements Drawer3d {
 
       // Bloom: the bright light blurred, added by the composite.
       const emission = style.blending === "emission";
-      const bloom = style.bloom > 0 ? this.bloom!.run(this.target!.texture!, width, height, emission) : undefined;
+      const bloom = style.bloom > 0 ? this.bloom!.run(this.target!.texture!, width, height, emission || cover) : undefined;
 
       // Tone map it onto the view: colour only.
       gl.enable(gl.BLEND);
@@ -266,20 +276,21 @@ export class View3d implements Drawer3d {
       const only = (location: number | undefined) => saved.drawBuffers.map((b, i) => (i === location ? b : gl.NONE));
       gl.drawBuffers(only(frame.outputs.color));
       gl.disable(gl.DEPTH_TEST);
-      if (emission) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (emission || cover) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       renderer.composite(this.target!.texture!, frame.outputs, {
         toneMap: view.toneIndex,
         emission,
+        cover,
         origin: [saved.viewport[0], saved.viewport[1]],
         bloom: bloom && { textures: bloom, amount: style.bloom },
       });
 
       // Where the lines show, the nearest one's depth goes into
       // Neuroglancer's depth buffer and depth output (with an empty pick
-      // id): the sections it draws next then neither paint over lines in
-      // front of them nor show through lines behind them.  Faint glow
-      // writes none, so a section behind it is not blacked out.
+      // id): the pointer's 3-D position is on them, and what is drawn next
+      // (annotations, another layer's lines) is hidden behind them.  Faint
+      // glow writes none.
       if (nearest.texture !== undefined) {
         gl.drawBuffers(saved.drawBuffers.map((b, i) => (i === frame.outputs.color ? gl.NONE : b)));
         gl.disable(gl.BLEND);
@@ -290,8 +301,9 @@ export class View3d implements Drawer3d {
         renderer.composite(this.target!.texture!, frame.outputs, {
           toneMap: view.toneIndex,
           emission,
+          cover,
           origin: [saved.viewport[0], saved.viewport[1]],
-          depth: { texture: nearest.texture, cut: 0.15, near: through },
+          depth: { texture: nearest.texture, cut: 0.15, near: through && frame.sectionsDrawn !== true },
         });
       }
     } finally {
