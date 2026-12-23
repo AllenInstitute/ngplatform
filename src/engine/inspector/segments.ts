@@ -21,6 +21,7 @@ import {
 } from "../neuroglancer.js";
 import { signal } from "./render.js";
 import { icon } from "../../sdk/dom.js";
+import { vectorState, vectorsViewOf } from "./vector_layer.js";
 import { button, el, fromHex, removeButton, type Scope, section, toHex, type Watch } from "./ui.js";
 
 const ROW = 24;
@@ -48,6 +49,8 @@ export function segmentsTab(scope: Scope, layer: SegmentationUserLayer): HTMLEle
 }
 
 function segmentsView(scope: Scope, layer: SegmentationUserLayer): HTMLElement[] {
+  // A layer of vectors has streamlines, neurons, points…, not segments.
+  const { one, many } = (vectorState(layer) === "vectors" ? vectorsViewOf(layer)?.nouns : undefined) ?? { one: "segment", many: "segments" };
   const ds = layer.displayState as any;
   const group = ds.segmentationGroupState.value;
   const colours = () => ds.segmentationColorGroupState.value;
@@ -62,7 +65,7 @@ function segmentsView(scope: Scope, layer: SegmentationUserLayer): HTMLElement[]
     class: "text-input mono ins-query",
     placeholder: "Search ids, labels, #tags…",
     title: "Ids, a label prefix, /regex/, #tag, prop>1 (a range), <prop (sort by it), |prop (show it as a column). Enter shows the matches.",
-    "aria-label": "Segment query",
+    "aria-label": one === "segment" ? "Segment query" : `Search the ${many}`,
     spellcheck: "false",
   }) as HTMLInputElement;
   let typing: ReturnType<typeof setTimeout> | undefined;
@@ -166,7 +169,7 @@ function segmentsView(scope: Scope, layer: SegmentationUserLayer): HTMLElement[]
         total !== undefined ? button(`List all ${total.toLocaleString()}`, () => {
           input.value = "<id";
           query.value = "<id";
-        }, "List every segment, by id") : "",
+        }, `List every ${one}, by id`) : "",
       );
     } else {
       const r = listing.result;
@@ -366,12 +369,12 @@ function segmentsView(scope: Scope, layer: SegmentationUserLayer): HTMLElement[]
   const actions = el(
     "div",
     { class: "ins-actions" },
-    button("Show all", () => visible.set(listed(), true), "Show every segment listed"),
-    button("Hide all", () => visible.set(listed(), false), "Hide every segment listed"),
-    button("Star all", () => starred.set(listed(), true), "Star every segment listed"),
-    button("Unstar all", () => starred.set(listed(), false), "Unstar every segment listed"),
+    button("Show all", () => visible.set(listed(), true), `Show every ${one} listed`),
+    button("Hide all", () => visible.set(listed(), false), `Hide every ${one} listed`),
+    button("Star all", () => starred.set(listed(), true), `Star every ${one} listed`),
+    button("Unstar all", () => starred.set(listed(), false), `Unstar every ${one} listed`),
     button("Copy ids", (e) => copy(listed().join(", "), e.currentTarget as HTMLElement), "Copy the listed ids, comma separated"),
-    button("Copy shown ids", (e) => copy(listed().filter((id) => visible.has(id)).join(", "), e.currentTarget as HTMLElement), "Copy the ids of the listed segments that are shown"),
+    button("Copy shown ids", (e) => copy(listed().filter((id) => visible.has(id)).join(", "), e.currentTarget as HTMLElement), `Copy the ids of the listed ${many} that are shown`),
   );
 
   scope.watchSoon(

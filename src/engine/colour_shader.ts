@@ -1,21 +1,23 @@
 /**
  * The shader a Zarr Vectors layer is coloured by (points, lines, meshes):
- * by its segments (the layer's own colours), by a group the vertex belongs
+ * by the direction a line runs in, by its segments (the layer's own colours,
+ * one each or one for all), by a group the vertex belongs
  * to (a tier of a taxonomy: each group in its stored colour or a palette's,
  * groups not chosen hidden), or by an attribute through a colour map
  * between a low and a high value, values outside that window hidden or
- * drawn at its ends.  The Display tab's Colour by controls write it
+ * drawn at its ends.  The Colour section of the layer's card writes it
  * (inspector/colour_by.ts); the low and high are shader controls, so
  * dragging them recompiles nothing.
  *
  * The choices are kept in the first line (`// Colour by: {…}`), so the
- * controls show them again; a shader edited by hand still reads back as
- * long as that line is there.  Pure text, no Neuroglancer: tested in Node.
+ * controls show them again.  A shader edited by hand below that line is the
+ * person's own (`writtenLook` tells): the controls then leave it alone.
+ * Pure text, no Neuroglancer: tested in Node.
  */
 import { COLORMAPS } from "./colormaps.js";
 
 export interface ColourByLook {
-  by: "segment" | "group" | "attribute";
+  by: "segment" | "direction" | "group" | "attribute";
   /** By group: the tier's index attribute (its shader id) and colour attribute (0xRRGGBB), and which groups show. */
   group?: {
     tier: string;
@@ -113,6 +115,8 @@ export function colourShader(look: ColourByLook): string {
     body.push(`  float value = prop_${look.attribute}();`);
     if (look.hideOutside) body.push("  if (!(value >= low && value <= high)) discard;");
     body.push("  emitRGB(colormap(clamp((value - low) / max(high - low, 1e-12), 0.0, 1.0)));");
+  } else if (look.by === "direction") {
+    body.push("  emitRGB(abs(prop_tangent()));");
   } else {
     body.push("  emitDefault();");
   }
@@ -131,19 +135,59 @@ export function colourLookOf(shader: string): ColourByLook | undefined {
   }
 }
 
+const squash = (shader: string) => shader.replace(/\s+/g, " ").trim();
+/** What a layer starts with, before anything is chosen: its own colours, or (curves) their direction. */
+const STARTS: [string, ColourByLook][] = [
+  ["void main() { emitDefault(); }", { by: "segment" }],
+  ["void main() { emitRGB(abs(prop_tangent())); }", { by: "direction" }],
+];
+
 /**
- * Where an attribute's controls start, from the values drawn: the sliders span them (finite ones), the
+ * The look of a shader that is exactly what the controls (or a layer's
+ * start) write; undefined for one written or edited by hand, even below a
+ * `// Colour by:` line, which the controls must not write over unasked.
+ */
+export function writtenLook(shader: string): ColourByLook | undefined {
+  const text = squash(shader);
+  const look = colourLookOf(shader);
+  if (look !== undefined) return squash(colourShader(look)) === text ? look : undefined;
+  return STARTS.find(([start]) => start === text)?.[1];
+}
+
+/** `v` to six figures, as the shader's text has it, never past it (`up`: never below it) as a 32-bit number, so no value drawn falls outside. */
+function outward(v: number, up: boolean): number {
+  const r = Number(v.toPrecision(6));
+  const [f, g] = [Math.fround(r), Math.fround(v)];
+  if (up ? f >= g : f <= g) return r;
+  const step = 10 ** (Math.floor(Math.log10(Math.abs(v))) - 5);
+  return Number((r + (up ? step : -step)).toPrecision(6));
+}
+
+/** The most values sorted for the percentiles; of more, evenly spaced ones. */
+const SORTED = 200_000;
+
+/**
+ * Where an attribute's controls start, from its values: the sliders span all of them (finite ones), the
  * window from the 2nd to the 98th percentile.
  */
-export function attributeRange(values: ArrayLike<number>): Pick<ColourByLook, "range" | "low" | "high"> {
-  const finite: number[] = [];
-  for (let i = 0; i < values.length; ++i) if (Number.isFinite(values[i])) finite.push(values[i]);
-  if (finite.length === 0) return { range: [0, 1], low: 0, high: 1 };
-  finite.sort((a, b) => a - b);
-  const at = (q: number) => finite[Math.min(finite.length - 1, Math.floor(q * (finite.length - 1)))];
-  const lo = finite[0];
-  const hi = finite[finite.length - 1] === lo ? lo + 1 : finite[finite.length - 1];
-  return { range: [lo, hi], low: at(0.02), high: Math.max(at(0.98), at(0.02)) };
+export function attributeRange(values: ArrayLike<number>): Required<Pick<ColourByLook, "range" | "low" | "high">> {
+  let [min, max] = [Infinity, -Infinity];
+  const some: number[] = [];
+  const stride = Math.max(1, Math.ceil(values.length / SORTED));
+  for (let i = 0; i < values.length; ++i) {
+    const v = values[i];
+    if (!Number.isFinite(v)) continue;
+    if (v < min) min = v;
+    if (v > max) max = v;
+    if (i % stride === 0) some.push(v);
+  }
+  if (min > max) return { range: [0, 1], low: 0, high: 1 };
+  const sorted = Float64Array.from(some).sort();
+  const at = (q: number, or: number) => (sorted.length === 0 ? or : sorted[Math.floor(q * (sorted.length - 1))]);
+  const lo = outward(min, false);
+  const hi = min === max ? lo + 1 : outward(max, true);
+  const low = outward(at(0.02, min), false);
+  return { range: [lo, hi], low, high: Math.max(low, Math.min(hi, outward(at(0.98, max), true))) };
 }
 
 /** An attribute's shader id, as the Zarr Vectors plugin makes it (`safeAttributeId`, for names without clashes); `obj:<name>` is obj_<name>. */
@@ -164,7 +208,7 @@ export function attributeShaderId(name: string): string {
 export function layerColourLook(spec: unknown): ColourByLook | undefined {
   const rendering = (spec as { skeletonRendering?: { shader?: unknown; shaderControls?: Record<string, unknown> } } | undefined)?.skeletonRendering;
   const look = typeof rendering?.shader === "string" ? colourLookOf(rendering.shader) : undefined;
-  if (look === undefined || look.by === "segment") return undefined;
+  if (look === undefined || look.by === "segment" || look.by === "direction") return undefined;
   if (look.by === "group") return look.group === undefined ? undefined : look;
   if (look.attribute === undefined) return undefined;
   const control = (k: "low" | "high") => {
