@@ -247,6 +247,9 @@ describe("choosing where images are computed", () => {
     expect(await images.placeOf(python(FRANGI.replace("#halo 9", "#halo 13")))).toEqual({ on: "workstation" });
     expect((await images.placeOf(python(`${FRANGI}# changed\n`))).why).toMatch(/does not run Python/);
     expect((await images.placeOf(python("def apply(b):\n    return b\n"))).why).toMatch(/does not run Python/);
+    // One of the platform's own that the service there does not have: said, and computed here, not refused there.
+    ownPython("# a newer filter\ndef apply(b):\n    return b\n");
+    expect((await images.placeOf(python("# a newer filter\ndef apply(b):\n    return b\n"))).why).toBe("the filter service on workstation does not have this filter");
     const free = computers();
     free.state.allowCode = true;
     const others = new ComputedImages(BASE);
