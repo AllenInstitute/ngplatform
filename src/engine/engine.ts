@@ -568,7 +568,13 @@ export class Engine {
         if (key === "layers") child.restoreState([]);
         else child.reset();
       }
-      state.restoreState(ng);
+      // Restoring the dimensions or the layout makes every panel anew, whatever they say (the dimensions are
+      // unsettled for a moment): only when they differ, or a camera move, written frame by frame, would rebuild
+      // the views at each frame.  The layout last, once the layers it may name are there.
+      const { dimensions, layout, ...rest } = ng;
+      const differs = (key: string, value: unknown) => value !== undefined && JSON.stringify(state.children.get(key)?.toJSON()) !== JSON.stringify(value);
+      state.restoreState(differs("dimensions", dimensions) ? { dimensions, ...rest } : rest);
+      if (differs("layout", layout)) state.restoreState({ layout });
     });
     // Layers whose drawing a plugin hides stay hidden (their layer objects may be new).
     for (const [name, hidden] of [...this.hiddenDrawing]) {
