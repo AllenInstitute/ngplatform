@@ -83,6 +83,12 @@ describe("looks, cuts and lights chosen by their pictures", () => {
     expect(await sent(() => tile("General: glass").click())).toMatchObject(recorded.withDensity);
   });
 
+  it("Look's own beside Density goes back to the look's density", async () => {
+    const { f, host } = await started({ looks: { brain: { density: 77, preset: "General: glass" } } });
+    dom.find(host, "button", "Look's own").click();
+    expect(readSaved(f.state()).looks.brain).toEqual({ preset: "General: glass" });
+  });
+
   it("a press is one step to undo, and what was there before comes back", async () => {
     const { f, tile } = await started({ looks: { brain: { on: true, preset: "General: glass" } } });
     const set = vi.spyOn(f.ctx.state, "set");

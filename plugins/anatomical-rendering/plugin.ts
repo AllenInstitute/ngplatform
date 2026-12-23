@@ -4006,10 +4006,10 @@ class AnatomicalRendering {
     };
     const lookAbout = el("p", { class: "hint" });
     const picturesNote = el("p", { class: "hint" });
+    /** The image the pictures are drawn from. */
+    let picturesOf: string | undefined;
     const picturesRetry = button("Try again", () => {
-      const l = this.edited();
-      const src = l && this.sourceOf(l);
-      if (src) this.copies.retry(src);
+      if (picturesOf !== undefined) this.copies.retry(picturesOf);
       if (this.pictures) this.pictures.problem = "";
       this.picturesUpdate?.();
     });
@@ -4074,11 +4074,10 @@ class AnatomicalRendering {
     const ownDensity = button("Look's own", () => {
       const l = this.edited();
       this.save((x) => {
-        x.density = undefined;
-        if (l !== undefined && x.looks[l.name]) {
-          const { density: _d, ...rest } = x.looks[l.name];
-          x.looks = { ...x.looks, [l.name]: rest };
-        }
+        // Its own; else the one a scene of before set for every image.
+        if (l === undefined || x.looks[l.name]?.density === undefined) return void (x.density = undefined);
+        const { density: _d, ...rest } = x.looks[l.name];
+        x.looks = { ...x.looks, [l.name]: rest };
       });
     }, "Go back to the density the look comes with");
     const densityField = field("Density", el("div", { class: "row ar-density" }, density, ownDensity), { info: "How opaque the tissue is: higher gives crisper surfaces, lower more translucent ones." });
@@ -4954,7 +4953,7 @@ class AnatomicalRendering {
       const drawable = (l: LayerInfo | undefined) => l !== undefined && !this.isVectors(l) && this.axesOf(l).problem === undefined && this.sourceOf(l) !== undefined;
       const edited = this.edited();
       const layer = drawable(edited) ? edited : edited && this.isVectors(edited) ? this.switchable().find(drawable) : undefined;
-      const src = layer && this.sourceOf(layer);
+      const src = (picturesOf = layer && this.sourceOf(layer));
       for (const t of [lookTiles, cutTiles, lightTiles]) t.pictured(src !== undefined && this.copies.failure(src) === undefined);
       picturesNote.textContent = "";
       picturesRetry.hidden = true;
