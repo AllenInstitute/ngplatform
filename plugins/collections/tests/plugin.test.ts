@@ -62,6 +62,9 @@ function fakeContext(datasets: { name: string; source: string }[] = []) {
   const layers: FakeLayer[] = [];
   const scenes = [{ id: "s1", name: "Scene 1", active: true, kind: undefined as string | undefined }];
   let state: unknown;
+  /** The other scenes' states and layers. */
+  const others = new Map<string, { state: unknown; layers: FakeLayer[] }>();
+  const leave = () => void others.set(scenes.find((s) => s.active)!.id, { state, layers: layers.splice(0) });
   const writes: Saved[] = [];
   const listeners = { state: new Set<() => void>(), workspace: new Set<() => void>() };
   const fire = (set: Set<() => void>) => [...set].forEach((f) => f());
@@ -89,9 +92,10 @@ function fakeContext(datasets: { name: string; source: string }[] = []) {
       sceneDatasets: () => layers.map((l) => ({ id: `ds-${l.name}`, name: l.name, source: l.source, layers: [{ name: l.name, type: l.type, sources: [l.source] }] })),
       onChanged: (f: () => void) => (listeners.workspace.add(f), () => listeners.workspace.delete(f)),
       newScene: vi.fn((o: { name: string; kind: string }) => {
+        leave();
+        state = undefined;
         for (const s of scenes) s.active = false;
         scenes.push({ id: `s${scenes.length + 1}`, name: o.name, active: true, kind: o.kind });
-        layers.length = 0;
         return scenes.at(-1)!.id;
       }),
       addDataset: vi.fn((spec: { source: string; name: string; kind?: string }) => {
@@ -174,6 +178,10 @@ function fakeContext(datasets: { name: string; source: string }[] = []) {
       fire(listeners.state);
     },
     switchTo(id: string) {
+      leave();
+      const to = others.get(id);
+      state = to?.state;
+      layers.push(...(to?.layers ?? []));
       for (const s of scenes) s.active = s.id === id;
       fire(listeners.workspace);
     },
@@ -510,6 +518,31 @@ describe("generations", () => {
     meta.resolve({});
     await opening;
     expect(w.added).toEqual([]);
+    // Back in the tab, it is placed after all.
+    w.switchTo("s2");
+    await settle();
+    expect(w.added.map((a) => a.name)).toEqual(["A"]);
+  });
+
+  it("puts nothing of one collection's in another's tab, and goes on with it when the person is back", async () => {
+    const h = host();
+    const meta = deferred<unknown>();
+    table.set(`${h}/slow.zarr/zarr.json`, meta.promise);
+    const w = fakeContext();
+    const c = new Collections(w.ctx);
+    await c.openDocument(collection("one", [{ id: "a", path: `${h}/a.zarr`, at: 0 }]));
+    const opening = c.openDocument(collection("two", [{ id: "b", path: `${h}/slow.zarr`, at: 7000 }]));
+    await settle();
+    w.switchTo("s2");
+    meta.resolve({});
+    await opening;
+    await settle();
+    expect(w.layers.map((l) => l.name)).toEqual(["A"]);
+    expect(c.root!.name).toBe("one");
+    w.switchTo("s3");
+    await settle();
+    expect(w.layers.map((l) => l.name)).toEqual(["B"]);
+    expect(w.layer("B").matrix[12]).toBeCloseTo(7, 9);
   });
 });
 
@@ -652,6 +685,19 @@ describe("changing it in the panel", () => {
     expect(w.layers.map((l) => [l.name, l.visible])).toEqual([["A", false], ["new", true]]);
     expect(transformsOf(w).at(-1)).toEqual({ type: "scale", scale: [1000, 1000, 1000], input: { id: "new-own" }, output: { id: "world" } });
     expect(w.layer("new").matrix[0]).toBeCloseTo(1, 9);
+  });
+
+  it("adds two images asked for one after the other, however slow the first", async () => {
+    const h = host();
+    const meta = deferred<unknown>();
+    table.set(`${h}/one.zarr/zarr.json`, meta.promise);
+    const { w, c } = await opened(collection("c", [{ id: "a", path: `${h}/a.zarr`, at: 0 }]));
+    const first = c.addImage("one", `${h}/one.zarr`);
+    await c.addImage("two", `${h}/two.zarr`);
+    meta.resolve({});
+    await first;
+    await settle();
+    expect(w.layers.map((l) => l.name)).toEqual(["A", "two", "one"]);
   });
 
   it("makes every change of the layers part of the person's one undo step", async () => {

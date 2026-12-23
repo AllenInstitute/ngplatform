@@ -63,7 +63,7 @@ export const GRAPH = {
   /** An image's box. */
   member: 108,
   row: 30,
-  gap: 4,
+  gap: 7,
   groupGap: 12,
   line: 13,
   /** A caption character's width, near enough, for cutting text to its box. */
@@ -273,7 +273,7 @@ export function layoutGraph(input: GraphInput, open: ReadonlySet<string> = new S
     y += groupGap - gap;
   }
   if (elsewhere.length) {
-    y += line + 2;
+    y += line + 5;
     rows("loose", elsewhere, undefined);
     y += groupGap - gap;
   }

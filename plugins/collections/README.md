@@ -1,44 +1,53 @@
 # OME Collections
 
 OME-Zarr collections as RFC-8 of OME-NGFF drafts them ("Collections and
-Extensibility", under review): a tree of nodes (collections, multiscale
-images, other kinds) with coordinate systems and the transforms between
-them. The plugin adds an **Add collection +** tab to the scene bar (a scene
-kind with `add`, `contributes.sceneKinds`), which runs `collections.add`: a
-sheet (`ctx.ui.sheet`) that makes a collection of the active scene's
-OME-Zarr images (placed as the scene shows them), or opens one found above
-the workspace's images (a parent Zarr group whose `zarr.json` is an OME
-collection), by address, from a file, or the example. Each collection is a
-scene of the plugin's kind, as many as wanted, whose viewer shows only its
-images, each placed by the chain of transforms to the coordinate system
-chosen in the panel's graph; a label image (OME's `image-label` in its
-metadata, or an image in a `labels` group) is added as a segmentation. The panel builds the collection: members,
-systems and transforms added and removed (`editCollection`, on the top
-collection), a member's placement taken from its layer, the JSON
-downloaded. A tab keeps its document whole in its state once made or
-edited here.
+Extensibility"): images and labels, the coordinate systems (called *spaces*
+in the panel) they share, and the transforms (*links*) between them. Version 1
+of the RFC (October 2026) is read and written; version 3 (18 December 2026)
+lays documents out differently, and is recognised and refused by name.
+
+Each collection is a scene of the plugin's kind (`contributes.sceneKinds`)
+whose viewer shows its images, each placed by the chain of transforms to the
+space chosen. In any other scene the panel lists the scene's OME-Zarr images
+as a collection would hold them, with one button to make it. The tab keeps the
+document whole in its state once it is made or edited here; read from an
+address and unchanged, only the address.
 
 | File | What |
 |---|---|
-| `manifest.ts` | The Collection panel, the collection scene kind with its Add collection tab, the `collections.add` command and the state slice (per scene: the collection's URL, its document once made or edited here, and the system it is viewed in) |
-| `plugin.ts` | The Add collection sheet, the panel (drawn once and updated in place: the systems graph, members, systems and transforms with their editing and the affine's 3 × 4 grid, which members are warped or hidden and why) and a collection tab's layers and placements; every read of metadata has a deadline (`READ_TIMEOUT`, 15 s) |
-| `graph_view.ts` | The graph's layout (`layoutGraph`): a group per coordinate system, its members in rows of two below it, each member's box naming its transform, members joined to no system last; a group of more than `SHOWN` (12) folded behind "+N more"; transforms between systems as arcs in a gutter. `nextBox` moves the keyboard's focus between boxes (pure, unit-tested) |
-| `collection.ts` | The model: reading the tree, building one (from a scene's images, edits, a 4 × 4 written as the simplest transform), resolving paths, members, transforms as 4 × 4 on x, y, z, a member placed in any system by the chain of transforms (inverted where walked backwards), chains through a displacement field and the warp that shows them, the groups above an image to look in (pure, unit-tested) |
-| `examples/srb_gallery.json` | A small collection: the SRB 2026a template as is, moved and mirrored |
-| `tests/` | The model (`collection.test.ts`, each transform kind among it), the graph's layout with a hundred members and its keyboard moves (`graph_view.test.ts`), and the class and panel against a fake context and fetch (`plugin.test.ts`, the graph by keyboard among it); `npm test` runs them |
+| `manifest.ts` | The Collection panel, the scene kind with its Add collection tab, the `collections.add` command and the state slice (per scene: the collection's address, its document once made or edited here, and the space shown) |
+| `plugin.ts` | The class `Collections`: opening, making, editing and saving; a tab's layers and their placing; what is wrong with a member and what mends it. Every read of metadata has a deadline (`READ_TIMEOUT`, 15 s) |
+| `panel.ts` | The panel: the images' rows, the drawing, and the editors of a link's and a space's numbers |
+| `sheet.ts` | The scene's images with the button that makes a collection of them (in the panel and the sheet), and the Add collection sheet |
+| `collection.ts` | The model: reading the tree, building and editing one, transforms as 4 × 4 on x, y, z, chains of them in either direction, chains through a displacement field (pure) |
+| `placing.ts` | A placement in mm to and from a layer's Neuroglancer matrix, axes matched by name, axes other than x, y, z left alone (pure) |
+| `words.ts` | A transform, a box's size and how one box lies in another, in words (pure) |
+| `graph_view.ts` | The drawing's layout, and `nextBox` for the arrow keys (pure) |
+| `pictures.ts` | An image's small picture: a middle section, from the coarsest level that still fills it, read once in a worker |
+| `examples/srb_gallery.json` | The SRB 2026a template as is, moved and mirrored |
+| `tests/` | Each of the above; the class and panel against a fake context and fetch |
 
-The RFC is a draft and has no implementations yet; this follows its text of
-October 2026 and reads what it can: identity, scale, translation,
-rotation, `mapAxis` (0.6's indices, or the draft's names), affine,
-sequences of them, a `bijection` (its forward side, or its stated inverse
-walked backwards), displacement fields and coordinate maps (below; a map
-is applied when written from the system to the image). A member whose
-chain needs any other kind (`byDimension`, or a transform on axes other
-than x, y and z) is hidden, and the panel names the kinds. A system's unit
-is read in millimetres from every unit OME-NGFF names; another unit is
-read as a millimetre, and the panel says so beside the system. Placements use the Registration
-plugin's conversion between millimetre matrices and Neuroglancer's layer
-transforms.
+Things worth knowing before changing it:
+
+- **Moves in the views.** A layer whose matrix differs from what the document
+  asks is reported, not corrected; an edit re-places only the members whose
+  wanted placement changed (`place`).
+- **One undo step.** Opening adds a scene, then layers, placements and
+  contrasts as they are read; `beQuiet` makes these part of the step that
+  opened it.
+- **Reading again.** Neuroglancer keeps for the visit that a file was not
+  there, so *Try again* asks with a `./` more in the address (`askedAnew`);
+  `zarrGroupUrl` drops it.
+- **Units.** Each system's lengths are read in its own unit, so a link between
+  systems of different units is scaled. A unit OME-NGFF does not name is read
+  as a millimetre, and the panel says so.
+
+Read: identity, scale, translation, rotation, `mapAxis` (0.6's indices, or
+the draft's names), affine, sequences of them, a `bijection` (its forward
+side, or its stated inverse walked backwards), displacement fields and
+coordinate maps (below). A member whose chain needs any other kind
+(`byDimension`, or a transform on axes other than x, y and z) is hidden, and
+the panel names the kind.
 
 ## Displacement fields
 
@@ -76,8 +85,8 @@ placed by the chain's affines (the field left out), each voxel taken back
 through the chain to the member (the affines undone, then the field) and
 the member sampled there. A field walked as written (fixed to member, the
 usual case) is applied directly; one walked against its direction (member
-to fixed) is inverted by iteration (x ← q − D(x)). The panel marks such
-members **warped**. The warped layer is float32; it takes the image's
+to fixed) is inverted by iteration (x ← q − D(x)). The panel draws such
+members with a dashed box. The warped layer is float32; it takes the image's
 contrast (its omero window, or its integer type's range).
 
 Limits: the field is looked up trilinearly whatever `interpolation` says;

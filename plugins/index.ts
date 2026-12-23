@@ -127,7 +127,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: COLLECTIONS_MANIFEST,
     load: async () => (await import("./collections/plugin.js")).plugin,
-    summary: "Shows an OME collection's images, placed by its transforms.",
+    summary: "Keeps images together with where each lies, in one file.",
     group: "images",
     offer: offer(COLLECTIONS_MANIFEST.id),
   },

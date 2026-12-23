@@ -34,7 +34,7 @@ export const STYLE = `
 .cl-head > .btn.icon { margin-top: calc(-1 * var(--sp-2)); }
 .cl-heading { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--ctl-h); padding: var(--sp-3) 0; color: var(--muted); }
 .cl-problem { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-body); }
-.cl-problem > span { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
+.cl-problem > span { flex: 0 0 100%; min-width: 0; overflow-wrap: anywhere; }
 .cl-problem.failed > span { color: var(--err); }
 .cl-url { color: var(--faint); font: var(--fs-caption) var(--mono); overflow-wrap: anywhere; }
 .cl-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; }
@@ -76,8 +76,12 @@ export function twelveNumbers(text: string): number[] | undefined {
   return numbers.length === 12 && numbers.every(Number.isFinite) ? numbers : undefined;
 }
 
-/** A number as a box shows it: seven figures, and no rounding noise. */
-const shownNumber = (v: number) => (Math.abs(v) < 1e-9 ? 0 : Number(v.toPrecision(7)));
+/** Puts a number in its box, to the five figures there is room for; pointed at, the box says it in full.  Only a typed number is kept, so nothing is rounded by looking. */
+function showNumber(input: Settable<HTMLInputElement, number>, v: number): void {
+  const plain = Math.abs(v) < 1e-9 ? 0 : v;
+  input.set(Number(plain.toPrecision(5)));
+  input.title = String(Number(plain.toPrecision(12)));
+}
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, ...children: (SVGElement | string)[]): SVGElementTagNameMap[K] {
   const e = svgEl(tag, attrs);
@@ -120,7 +124,7 @@ function linkEditor(c: Collections, first: LinkInfo): Editor<LinkInfo> {
           next[key][k] = v / scale;
           void c.setLink(link, matrixOf(next, link.centre));
         }, { step: "any", "aria-label": `${label}, ${"xyz"[k]}` });
-        boxes.push({ set: (n) => input.set(shownNumber(n[key][k] * scale)) });
+        boxes.push({ set: (n) => showNumber(input, n[key][k] * scale) });
         cells.push(input);
       }
     };
@@ -162,7 +166,7 @@ function linkEditor(c: Collections, first: LinkInfo): Editor<LinkInfo> {
       grid.hidden = numbers === undefined;
       sheared.hidden = numbers !== undefined;
       if (numbers) for (const b of boxes) b.set(numbers);
-      entries.forEach((e, i) => e.set(shownNumber(matrix[i])));
+      entries.forEach((e, i) => showNumber(e, matrix[i]));
       about.textContent = l.member
         ? `About ${l.centre ? "the image's middle" : "the zero of its own space, until its middle is known"}, turned about x, then y, then z. A negative size mirrors it. Moved in the views instead (with Registration, say), it can be kept from its row above.`
         : `About the zero of ${l.from}, turned about x, then y, then z. A negative size mirrors.`;
@@ -267,7 +271,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
       () => ctx.ui.toast("Copied the collection, as its file would hold it."),
       () => ctx.ui.toast("Could not copy.", "error"),
     );
-  const kept = el("p", { class: "hint" });
+  const kept = el("p", { class: "hint cl-grow" });
   const local = el("p", { class: "hint" });
 
   // The space the images are shown in.
@@ -539,7 +543,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
     if (root === undefined) return;
     if (document.activeElement !== name && name.value !== root.name) name.value = root.name;
     const url = c.documentUrl;
-    kept.textContent = `${url === "" ? "Made here, and kept in this page's link." : c.changedHere() ? `Changed here since it was read from ${url}, where the file is as it was.` : `Read from ${url}.`} The file holds the images' names and addresses, the spaces and the links; the images stay where they are.`;
+    kept.textContent = `${url === "" ? "Kept in this page's link until you save it as a file." : c.changedHere() ? `Changed here since it was read from ${url}, where the file is as it was.` : `Read from ${url}.`} The file holds the images' names and addresses, the spaces and the links; the images stay where they are.`;
     const members = c.members();
     const here = members.filter((m) => ctx.workspace.local.locate(m.url) !== undefined);
     local.hidden = here.length === 0;
@@ -549,7 +553,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
     const shown = c.shownIn();
     spaceShown.update({ spaces: spaces.map((s) => ({ id: s.id, name: s.name ?? s.id })), shown: shown?.id });
     const joined = shown ? c.joinedTo(shown.id) : 0;
-    const all = joined === members.length ? "" : ` ${joined} of ${count(members.length, "image")} ${joined === 1 ? "is" : "are"} joined to it.`;
+    const all = joined === members.length ? "" : joined === 0 ? " No image is joined to it." : ` ${joined} of ${count(members.length, "image")} ${joined === 1 ? "is" : "are"} joined to it.`;
     spaceSaid.textContent =
       shown === undefined
         ? "It names no space its images share, so each is shown where its own file puts it. Add a space below to place them in."

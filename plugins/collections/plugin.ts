@@ -308,6 +308,8 @@ export class Collections {
   private readonly tries = new Map<string, number>();
   /** Members being placed now, by layer: a later placing of one takes over from the one before. */
   private placing = new Map<string, object>();
+  /** Images a tab was left with, by its scene, before they were placed: placed when the person is back. */
+  private readonly unfinished = new Map<string, Set<string>>();
   /** The views are to be fitted to what is shown once it is placed: for which open, and until when (ms), after which the person may have moved them. */
   private fit: { generation: number; until: number; always: boolean } | undefined;
   /** Members' layers, where two of a tree have one name. */
@@ -416,8 +418,10 @@ export class Collections {
     if (!this.inCollectionScene() || this.busy) return;
     const saved = this.saved();
     const key = this.keyOf(saved);
-    if (key === this.loadedKey) return;
+    if (key === this.loadedKey) return this.finish();
     this.loadedKey = key;
+    // What was being placed is another tab's, or from before an undo.
+    ++this.generation;
     this.error = "";
     if (saved.doc !== undefined) this.setRoot(this.readOrSay(saved.doc, saved.url), saved.doc, saved.url);
     else if (saved.url !== undefined) {
@@ -431,6 +435,16 @@ export class Collections {
     } else this.setRoot(undefined);
     this.mark(saved.system);
     this.changed();
+    this.finish();
+  }
+
+  /** Places the images this tab was left with before they were. */
+  private finish(): void {
+    const id = this.activeScene()?.id ?? "";
+    const left = this.unfinished.get(id);
+    if (left === undefined || this.root === undefined) return;
+    this.unfinished.delete(id);
+    void this.place(this.saved().system, ++this.generation, left);
   }
 
   /** Reads the tab's collection again, after it could not be. */
@@ -534,7 +548,10 @@ export class Collections {
       return false;
     }
     const doc = await this.fetchDocument(url);
-    return doc !== undefined && (await this.openDocument(doc, url, wait));
+    if (doc !== undefined) return this.openDocument(doc, url, wait);
+    // The tab may have been switched while it was read.
+    void this.follow();
+    return false;
   }
 
   /** Opens a collection's .json file from this computer. */
@@ -560,11 +577,11 @@ export class Collections {
       this.changed();
       return false;
     }
-    const generation = ++this.generation;
     this.error = "";
     // Images of the collections opened before are let go of.
     for (const old of [...groups.keys()]) letGo(old);
     this.ctx.workspace.newScene({ name: root.name, kind: COLLECTION_KIND });
+    const generation = ++this.generation;
     this.beQuiet();
     const system = sceneSystems(root)[0]?.id;
     const saved: Saved = url === undefined ? { doc, system } : { url, system };
@@ -687,6 +704,8 @@ export class Collections {
       .filter((n) => n.location !== undefined && (only === undefined || only.has(this.layerOf(n))));
     // Layers this plugin hid show again once they can be placed; those the person hid stay hidden.
     const unseen = new Set(this.hidden.keys());
+    const scene = this.activeScene()?.id;
+    const left = new Set(placed.map((n) => this.layerOf(n)));
     const tokens = placed.map(() => ({}));
     placed.forEach((n, i) => {
       this.warped.delete(this.layerOf(n));
@@ -710,6 +729,7 @@ export class Collections {
         const still = () => this.current(generation) && this.placing.get(layer) === tokens[i];
         try {
           await this.placeMember(root, node, system, generation, still, unseen, turn, added[i].done);
+          if (still()) left.delete(layer);
         } catch (e) {
           if (!still()) return;
           this.hidden.set(layer, { why: `Not shown: ${(e as Error).message}`, failed: true });
@@ -724,6 +744,7 @@ export class Collections {
       clearTimeout(timer);
     }
     if (this.current(generation)) this.changed();
+    else if (left.size > 0 && scene !== undefined && this.activeScene()?.id !== scene) this.unfinished.set(scene, new Set([...(this.unfinished.get(scene) ?? []), ...left]));
   }
 
   /**
@@ -1142,9 +1163,9 @@ export class Collections {
 
   /** Adds an image, where its own file puts it in the space shown. */
   async addImage(name: string, url: string): Promise<void> {
-    const generation = this.generation;
+    const id = this.activeScene()?.id;
     const group = await groupOf(url);
-    if (generation !== this.generation) return;
+    if (id !== this.activeScene()?.id) return;
     await this.edit({ op: "addMember", name, url, unit: imageUnit(group), labels: isLabelImage(group, url), into: this.shownIn()?.id });
   }
 
@@ -1231,6 +1252,7 @@ export class Collections {
         }
         const t = viewer.layerTransform(l.name);
         const box = boxOf(t);
+        const failed = viewer.layers().find((x) => x.name === l.name)?.error !== undefined;
         const placement = t && placementIn(t);
         const home = t && boxOf(t, homeOf(t));
         const moved =
@@ -1241,7 +1263,7 @@ export class Collections {
                 ? ""
                 : `moved, which cannot be kept: ${placement}`
               : moveWords(placement, home && middleOf(home)).join(", ");
-        images.push({ name: l.name, url, labels: l.type === "segmentation" || isLabelImage(undefined, url), size: Collections.sizeOf(box), lies: moved || AT_HOME, local: workspace.local.locate(url) !== undefined, box });
+        images.push({ name: l.name, url, labels: l.type === "segmentation" || isLabelImage(undefined, url), size: failed ? "could not be read" : Collections.sizeOf(box), lies: t === undefined ? "" : moved || AT_HOME, local: workspace.local.locate(url) !== undefined, box });
       }
     }
     const lie = this.relationsOf(images);
@@ -1257,6 +1279,12 @@ export class Collections {
     const images = this.sceneImages().images.filter((i) => chosen.has(i.name));
     if (images.length === 0) {
       this.error = "Choose at least one image.";
+      return false;
+    }
+    const waiting = images.filter((i) => i.size === "");
+    if (waiting.length > 0) {
+      this.error = `Still reading ${waiting.map((i) => i.name).join(", ")}, so where ${waiting.length === 1 ? "it lies is" : "they lie is"} not known yet. Try again in a moment, or untick ${waiting.length === 1 ? "it" : "them"}.`;
+      this.changed();
       return false;
     }
     const scene = structuredClone(this.ctx.viewer.getState()) as Record<string, unknown>;
