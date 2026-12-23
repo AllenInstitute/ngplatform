@@ -67,6 +67,12 @@ const PATHS = {
   first: "M5 6v12M12 6l-6 6 6 6M19 6l-6 6 6 6",
   last: "M19 6v12M12 6l6 6-6 6M5 6l6 6-6 6",
   stop: "M6 6h12v12H6z",
+  // What is drawn in the views: a line between two ends, a path, a box, an ellipse, words.
+  line: "M6.6 17.4 17.4 6.6M5.5 20a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM18.5 7a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z",
+  polyline: "M4 18l5-10 5 7 6-9",
+  box: "M4.5 6h15v12h-15z",
+  ellipse: "M3 12a9 6 0 1 0 18 0 9 6 0 1 0-18 0z",
+  text: "M6 8V5h12v3M12 5v14M9.5 19h5",
 };
 
 /** An icon's name. */
