@@ -105,7 +105,8 @@ the image, which cannot show on white; press a look to change them.
   loaded, so the group does not blink out in between. The group's answer
   can change (move a region) and Luxar follows it, reading only the
   streamlines it has not read yet.
-- Hiding the layer hides its Luxar drawing too. A link opened where the
+- Hiding the layer hides its Luxar drawing too, and the layer's own opacity
+  (its Rendering tab, or **Faint** in Track filtering) makes it fainter. A link opened where the
   plugin is off shows the layer drawn by Neuroglancer as usual.
 - **Meshes** (surfaces): lit in the 3-D view, as a glowing shell or, with
   Solid, opaque. In Glow the light of

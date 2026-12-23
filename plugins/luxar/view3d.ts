@@ -149,7 +149,7 @@ export class View3d implements Drawer3d {
     const modelToClip = multiply(frame.viewProjection, toDisplay);
     const toModel = invertAffine(toDisplay);
     const centre = toModel ? apply(toModel, frame.position) : [0, 0, 0];
-    const style = view.style;
+    const style = view.style3d;
     const drawing = view.drawing();
     let drawn: GpuChunk[] = [];
     let more = false;
@@ -200,8 +200,8 @@ export class View3d implements Drawer3d {
     const chunkCover = coverage(drawn, ppu, 2 * view.halfWidth, area, 1, !fades);
     const matrix = Float32Array.from(modelToClip);
     // The chosen objects read whole are dimmed only by their own cover; the chunks (with any faint others) by all.
-    const chunkUniforms = view.uniforms(matrix, size, chunkCover + setCover);
-    const setUniforms = view.uniforms(matrix, size, setCover);
+    const chunkUniforms = view.uniforms(matrix, size, chunkCover + setCover, style, view.strength.views3d);
+    const setUniforms = view.uniforms(matrix, size, setCover, style, view.strength.views3d);
     // A mesh is lit from the eye.
     chunkUniforms.eye = setUniforms.eye = eyeOf(modelToClip);
     const renderer = this.renderer;

@@ -49,6 +49,7 @@ import {
   readSaved,
   readStyle,
   type Saved,
+  strengthOf,
 } from "./style.js";
 
 /** At most this long a layer's view of its previous store keeps drawing while the new one reads. */
@@ -157,7 +158,7 @@ export class Luxar {
         const generation = ctx.viewer.layersGeneration?.();
         if (generation !== undefined && generation === this.lookGeneration) return;
         this.lookGeneration = generation;
-        for (const [name, view] of this.views) if (view instanceof LayerView) view.setLook(this.lookOf(name));
+        for (const [name, view] of this.views) if (view instanceof LayerView) this.follow(view, name);
         this.panelUpdate?.();
       }),
     );
@@ -165,6 +166,12 @@ export class Luxar {
   }
 
   private lookGeneration: number | undefined;
+
+  /** Has a view draw as its layer is set now: its Colour by, and how strongly. */
+  private follow(view: LayerView, name: string): void {
+    view.setLook(this.lookOf(name));
+    view.setStrength(strengthOf(this.ctx.viewer.layerSpec(name)));
+  }
 
   /** A layer's Colour by look (its Display tab's Vertex colour), as its state has it now. */
   private lookOf(name: string): ColourByLook | undefined {
@@ -435,7 +442,7 @@ export class Luxar {
         this.views.set(name, view);
       } else if (view.style !== style) view.setStyle(style);
       view.setVisible(layer.visible);
-      if (view instanceof LayerView) view.setLook(this.lookOf(name));
+      if (view instanceof LayerView) this.follow(view, name);
       const out = this.outgoing.get(name);
       if (out !== undefined) {
         if (out.view.style !== style) out.view.setStyle(style);

@@ -4,7 +4,7 @@ import type { LayerTransform } from "@ngplatform/sdk";
 import type { StoreInfo } from "../client.js";
 import { axisWords, looksFor, lookOfStyle, RAS_AXES } from "../looks.js";
 import { withAttributes } from "../chunk_build.js";
-import { barOf, colourTable, covers, DEFAULT_STYLE, LUT_SIZE, readStyle, through } from "../style.js";
+import { barOf, builtUp, colourTable, covers, DEFAULT_STYLE, LUT_SIZE, readStyle, strengthOf, through } from "../style.js";
 
 const RAS = { space: "RASmm" } as StoreInfo;
 const placed = (matrix: number[]): LayerTransform => {
@@ -12,6 +12,23 @@ const placed = (matrix: number[]): LayerTransform => {
   return { rank: 3, input: space, output: space, matrix: Float64Array.from(matrix), defaultMatrix: Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) };
 };
 const AS_STORED = placed([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+describe("a layer's own opacity", () => {
+  it("scales its light: in full at Neuroglancer's defaults or above, less below them", () => {
+    expect(strengthOf(undefined)).toEqual({ views3d: 1, sections: 1 });
+    expect(strengthOf({ objectAlpha: 1, selectedAlpha: 0.5 })).toEqual({ views3d: 1, sections: 1 });
+    expect(strengthOf({ objectAlpha: 0.1, selectedAlpha: 0.05 })).toEqual({ views3d: 0.1, sections: 0.1 });
+    expect(strengthOf({ objectAlpha: "x", selectedAlpha: 0.9 })).toEqual({ views3d: 1, sections: 1 });
+  });
+
+  it("builds up where lines overlap, as Neuroglancer's does", () => {
+    // Ten lines of 0.1 laid over one another.
+    let left = 1;
+    for (let i = 0; i < 10; ++i) left *= 0.9;
+    expect(builtUp(0.1, 10)).toBeCloseTo(1 - left, 12);
+    expect([builtUp(1, 40), builtUp(0, 40), builtUp(0.3, 0.2)]).toEqual([1, 0, expect.closeTo(0.3, 12)]);
+  });
+});
 
 describe("looks", () => {
   it("are each told apart, saved and read back whole, for every kind of layer", () => {

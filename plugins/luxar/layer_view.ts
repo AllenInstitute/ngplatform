@@ -16,7 +16,7 @@ import { type ObjectPlan, objectPlan } from "./objects.js";
 import type { DrawUniforms } from "./render_gl.js";
 import type { AuthHeader } from "./precomputed_meshes.js";
 import { needsTable, type ObjectShading } from "./segments.js";
-import { COLOUR_INDEX, colourTable, covers, type LayerStyle, rgbOf, scalarOf, TONE_INDEX } from "./style.js";
+import { builtUp, COLOUR_INDEX, colourTable, covers, type LayerStyle, rgbOf, scalarOf, type Strength, TONE_INDEX } from "./style.js";
 import { View2d } from "./view2d.js";
 import { View3d } from "./view3d.js";
 import { autoGain, directionMatrix, vertexBudget } from "./view_math.js";
@@ -132,6 +132,20 @@ export class LayerView {
     this.current = undefined;
     this.redraw();
     this.onStatus?.();
+  }
+
+  /** How strongly the layer is drawn, by its own opacities (its Rendering tab; Track filtering's Faint): 1 is in full. */
+  strength: Strength = { views3d: 1, sections: 1 };
+
+  setStrength(strength: Strength): void {
+    if (strength.views3d === this.strength.views3d && strength.sections === this.strength.sections) return;
+    this.strength = strength;
+    this.redraw();
+  }
+
+  /** The style in the 3-D view: solid tubes cannot be seen through, so a layer made faint is drawn as light there. */
+  get style3d(): LayerStyle {
+    return this.style.blending === "solid" && this.strength.views3d < 1 ? { ...this.style, blending: "cover" } : this.style;
   }
 
   /** The look drawn: the layer's, when the style colours as the layer does. */
@@ -276,13 +290,13 @@ export class LayerView {
 
   /**
    * The shared uniforms for a draw, given the view's matrix and size and how
-   * many times over its lines cover it (see view_math.coverage).
+   * many times over its lines cover it (see view_math.coverage), and the layer's `opacity`.
    */
-  uniforms(modelToClip: Float32Array, viewport: [number, number], times: number): DrawUniforms {
-    const { style } = this;
+  uniforms(modelToClip: Float32Array, viewport: [number, number], times: number, style = this.style, opacity = 1): DrawUniforms {
     const transform = this.transform();
     const density = style.autoBrightness ? autoGain(times) : 1;
-    const gain = 2 ** style.exposure * density;
+    const strength = style.autoBrightness ? builtUp(opacity, times) : opacity;
+    const gain = 2 ** style.exposure * density * strength;
     const cover = covers(style.blending);
     let range = style.range ?? this.client.valueRange ?? [0, 1];
     let colourBy = COLOUR_INDEX[style.colourBy];
@@ -309,7 +323,7 @@ export class LayerView {
       lut,
       hideOutside,
       gain,
-      absorption: cover ? gain : style.blending === "emission" ? style.absorption * density : 0,
+      absorption: cover ? gain : style.blending === "emission" ? style.absorption * density * strength : 0,
       cover,
       plane: [0, 0, 0, 0],
       slab: 0,

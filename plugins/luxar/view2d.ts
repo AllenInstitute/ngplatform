@@ -166,6 +166,7 @@ export class View2d {
     const height = Math.max(1, Math.round(base.height * dpr));
     const style = view.style;
     this.canvas.style.mixBlendMode = style.blending === "glow" || style.blending === "glow-through" ? "plus-lighter" : "normal";
+    this.canvas.style.opacity = String(view.strength.sections);
     const state = view.ctx.viewer.getState() as { dimensions?: Record<string, [number, string]>; position?: number[] };
     const dims = state.dimensions ?? {};
     const names = Object.keys(dims);
@@ -364,6 +365,7 @@ export class View2d {
     const base = this.overlay.element.getBoundingClientRect();
     context.save();
     context.globalCompositeOperation = this.canvas.style.mixBlendMode === "plus-lighter" ? "lighter" : "source-over";
+    context.globalAlpha = this.view.strength.sections;
     context.drawImage(this.canvas, (base.left - canvasRect.left) * scale, (base.top - canvasRect.top) * scale, base.width * scale, base.height * scale);
     context.restore();
   }

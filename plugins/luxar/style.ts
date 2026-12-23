@@ -32,6 +32,27 @@ export type Colormap = "viridis" | "magma" | "inferno" | "plasma" | "turbo" | "g
 
 export type ToneMap = "aces-hue" | "aces" | "reinhard" | "clamp";
 
+/** How strongly a layer is drawn, 0 to 1. */
+export interface Strength {
+  views3d: number;
+  sections: number;
+}
+
+/** Neuroglancer's opacity of a layer's lines in a section unless set. */
+const SECTION_ALPHA = 0.5;
+
+/** A layer's strength by its opacities in the scene: in full at Neuroglancer's defaults (or above). */
+export function strengthOf(spec: { objectAlpha?: unknown; selectedAlpha?: unknown } | undefined): Strength {
+  const share = (alpha: unknown, full: number) => (typeof alpha === "number" && Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha / full)) : 1);
+  return { views3d: share(spec?.objectAlpha, 1), sections: share(spec?.selectedAlpha, SECTION_ALPHA) };
+}
+
+/**
+ * The opacity lines of `opacity` come to where they overlap `times` over, as Neuroglancer lays them over one another: what
+ * a layer's light is scaled by once its brightness has been evened out for that overlap.
+ */
+export const builtUp = (opacity: number, times: number): number => 1 - (1 - opacity) ** Math.max(1, times);
+
 export interface LayerStyle {
   on: boolean;
   blending: Blending;

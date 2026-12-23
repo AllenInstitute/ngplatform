@@ -23,7 +23,7 @@ export const LUXAR_MANIFEST: Manifest = {
    - **See through**: thin and faint, over everything, so deep bundles show.
 3. Set its **Width** and **Brightness**.
 
-Switch **Draw with Luxar** off and Neuroglancer's drawing comes back as it was. Hiding the layer hides both. Without this plugin, the same link shows the layer as Neuroglancer draws it.
+Switch **Draw with Luxar** off and Neuroglancer's drawing comes back as it was. Hiding the layer hides both, and the layer's own opacity (its Rendering tab, or **Faint** in Track filtering) makes both fainter. Without this plugin, the same link shows the layer as Neuroglancer draws it.
 
 ## Colour
 **Direction** shows x, y and z in red, green and blue (left–right, front–back and up–down, when the file says so). **A value stored with the lines** goes through a colour map, shown as a bar with the values at its ends; type other values there. Or one colour, a colour each, the layer's segment colours, or the layer's own Vertex colour.
