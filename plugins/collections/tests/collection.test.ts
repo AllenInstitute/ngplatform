@@ -262,8 +262,8 @@ describe("building a collection", () => {
     expect(root.name).toBe("renamed");
     expect(root.nodes.map((n) => n.id)).toEqual(["a", "a-2"]);
     expect(sceneSystems(root).map((s) => `${s.id} ${s.units[0]}`)).toEqual(["scene micrometer", "atlas millimeter"]);
-    // A placed in the atlas through the scene: × 1/1000.
-    expect(placeInto(root, root.nodes[0], "atlas")?.[0]).toBeCloseTo(0.001);
+    // A placed in the atlas through the scene: × 1/1000 takes micrometres to millimetres, so the image keeps its size.
+    expect(placeInto(root, root.nodes[0], "atlas")?.[0]).toBeCloseTo(1);
     expect(readCollection(doc, "https://example.org/").nodes).toHaveLength(1);
     next = editCollection(next, { op: "removeMember", id: "a" });
     root = readCollection(next, "https://example.org/");
