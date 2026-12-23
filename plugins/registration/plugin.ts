@@ -1528,6 +1528,7 @@ export class Registration {
           ...(JSON.stringify(levels.moving) === JSON.stringify(levels.fixed) ? row("Voxels read", level(levels.fixed)) : [...row("Voxels, moves", level(levels.moving)), ...row("Voxels, stays", level(levels.fixed))]),
         ),
         el("p", { class: "hint" }, "A better match is not proof of the right place, and gives no error in mm. Check it in the views."),
+        Math.abs(result.scale - 1) > 0.02 ? el("p", { class: "hint" }, "The size changed too. If the images show different parts, align again with position and angle only.") : null,
       );
     });
 

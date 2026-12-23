@@ -6,9 +6,10 @@
 **Registration** panel in the Tools section ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/registration)
 
-Places a moving layer onto the others: by hand, as Freeview's Transform
-Volume tool; from landmark pairs; or from a transform file. Then saves the
-transform, or the moved image.
+Places one layer onto another: automatically, by their brightness; by hand,
+as Freeview's Transform Volume tool; from landmark pairs; or from a
+transform file. Compares the two in the views, then saves the transform, or
+the moved image.
 
 Only 3-D layers can be moved. A 2-D section, an image with channels or a
 time series is not offered; the panel names the layers it leaves out and
@@ -16,24 +17,44 @@ why ("“movie” is 4-D").
 
 ## Using it
 
-- **Moving layer:** until you choose one, the image added last (with two
-  images or more: a scan opened onto a template opened first, say). The
-  first change you make keeps it chosen. The file formats you pick for
+- **Moves** and **Stays:** until you choose, the layer that moves is the
+  image added last (with two images or more: a scan opened onto a template
+  opened first, say), and the one that stays the first other image shown.
+  The first change you make keeps the choice. The file formats you pick for
   saving are remembered in this browser.
-- **The panel** starts with the moving layer, the landmarks (the number
-  of pairs, **Place pairs**, **Save LTA**) and **Edit in views**; the
-  sections below (Transform, Straighten, Pairs, Transform file, Image) open
-  for the rest.
+- **Align:** press **Align** and the layer is moved to where the brightness
+  of one image best predicts the other's (mutual information), so the two
+  may differ in contrast. It starts from where the layer is now, reads a
+  level of each image of at most 256 × 256 × 256 voxels and says which, and
+  runs in your browser; **Cancel** stops it, and the result is one undo
+  step.
+    - *May change* sets whether size, or size and shear, may change as well
+      as position and angle. When the two images show different parts,
+      size and shear can stretch one wrongly.
+    - *Search* looks every way round, or only near where the layer is.
+    - **Before** and **Aligned** switch between the two placements. *Match*
+      runs from 0 to 1 and gives no error in mm: a better match is not
+      proof of the right place, so check it in the views. *Two searches*
+      is how far apart a second search from another start ended.
+    - When no place can be trusted (little overlap, unrelated images, or
+      another place that matches about as well), the layer stays where it
+      was and the panel says why. Place it roughly by hand or from a few
+      pairs, then align again near where it is.
+- **Check:** **Blend** shows both images at once, **Squares** alternates
+  them as a checkerboard, and **Wipe** puts the image that moves left of a
+  line you drag in the views (or move with the arrow keys) and the one that
+  stays right of it. Edges both show should run on across the line. **Off**
+  draws them as before.
 - **In the views:** the moving layer's box is drawn in each 2-D view. Drag
   inside it or on its edge to move the layer in the section's plane; drag
   the ring about the *Rotate around* point to turn it about the section's
   normal; drag a corner to scale it along its own axes (hold Shift for all
   three alike). The layer follows the mouse, and each drag is one undo
-  step. Click its edge (or **Edit in views**) to select it: a card over
+  step. Click its edge (or press **Edit in views**) to select it: a card over
   the view gives the rotation (°), translation (mm) and scale as readouts,
   **Flip** along each axis and **Restore**. While placing pairs the box is
   not drawn, so a click inside it is a landmark.
-- **By hand, exactly:** the Transform section (closed at first) has the
+- **By hand, exactly:** *Exact values* (closed at first) has the
   Rotate, Translate, Scale and Flip tabs, along X (L-R), Y (P-A) and Z
   (I-S), each a slider and a typed value: the same transform the box sets.
   The layer moves as you drag. Rotate about the volume's centre or the cursor (the views' centre); **Move centre to
@@ -69,9 +90,9 @@ why ("“movie” is 4-D").
   import MNI `.xfm` (FreeSurfer's `talairach.xfm`), ANTs' binary `.mat`
   (`0GenericAffine.mat`), FreeSurfer `register.dat` (tkregister,
   bbregister) and FSL FLIRT `.mat` too. The last two are relative to both
-  images' voxel grids: choose the fixed image under *Onto the grid of*
-  before importing.
-- **Save image:** NIfTI, FreeSurfer `.mgz`/`.mgh` or OME-Zarr, resampled
+  images' voxel grids: they are read against the image that stays, or the
+  one chosen under *Onto the grid of*.
+- **Moved image:** NIfTI, FreeSurfer `.mgz`/`.mgh` or OME-Zarr, resampled
   (nearest, trilinear or cubic; onto its own grid, its own grid enlarged to
   hold all of the moved image, or another image's) or with the voxels
   unchanged and the new placement in the header. Saved into a file or
@@ -83,6 +104,11 @@ why ("“movie” is 4-D").
   one that would need more than 2 GB is refused, saying what to do
   instead. **Cancel** stops a save and removes the OME-Zarr folder it had
   started.
+
+Aligning was measured on one brain and a copy of it with inverted contrast,
+turned 12°, shifted and shrunk to 0.95: about 0.05 mm from the known
+placement, from starts up to 145 mm and any turn away. Two different scans
+have no such known answer: look at them.
 
 Checked against FreeSurfer 7: `lta_convert` reads the transforms, and
 `mri_vol2vol` resamples to the same image.

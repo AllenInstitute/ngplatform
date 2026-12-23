@@ -2,8 +2,9 @@
 
 ![Rotating a template by hand, live](../../docs/images/plugins/registration.png)
 
-Places a moving layer onto the global (fixed) space by hand (as Freeview's
-Transform Volume tool), from landmark pairs, or from a transform file;
+Places one layer onto another: automatically by their brightness, by hand
+(as Freeview's Transform Volume tool), from landmark pairs, or from a
+transform file; compares the two in the views;
 straightens it with four landmarks; warps it through the pairs; and saves
 the transform, or the moved image as NIfTI, FreeSurfer (`.mgz`, `.mgh`) or
 OME-Zarr. After
@@ -16,18 +17,52 @@ Balbastre (transform files, moving-to-fixed RAS mm).
 |---|---|
 | `manifest.ts` | The Registration panel, Alt+F / Alt+M, the state slice, the user guide |
 | `plugin.ts` | The panel (cards drawn once, then updated in place): moving by hand, straightening, pairs, fitting and applying, the landmark layers (and points dragged in them read back), warping, import, saving |
+| `align.ts` | Aligning by brightness: normalised mutual information, coarse to fine, and when to refuse a result. No DOM, no Neuroglancer |
+| `compare.ts` | The lines put round an image's shader to compare it with another (checkerboard, wipe), and taken off again |
+| `wipe_line.ts` | The line dragged over the 2-D views for the wipe |
 | `straighten.ts` | Freeview's landmark straightening: the line #1 → #2 onto one axis, #3 → #4 as near another as it can |
 | `manual.ts` | Freeview's translate, rotate, scale and flip, composed as `LayerMRI::DoTransform` does; its slider ranges |
 | `fit.ts` | Translation, rigid and similarity (Horn's quaternion method), affine (least squares); residuals |
 | `formats.ts` | Plain 4 × 4, ITK / ANTs `.txt`, FreeSurfer `.lta` (RAS to RAS with both volumes' geometry; VOX to VOX read); read only: MNI `.xfm`, ANTs binary `.mat`, `register.dat` and FSL `.mat` (with both volumes' geometry) |
 | `volume_io.ts` | Resampling (nearest, trilinear, cubic B-spline with its prefilter) and the enlarged grid; the memory a save needs (`saveBytes`); the writers (NIfTI, MGH, OME-Zarr, zip) are the platform's (`src/virtual/out/volume.ts`) |
 | `blocks.ts` | Saving at full resolution however large: OME-Zarr in 256³ blocks (levels 0–2 per block, the coarser ones from level 3 in memory), NIfTI and MGH in slabs of z planes made of 256-wide tiles; each part resampled from only the source box it needs |
-| `save_worker.ts` | Reads a layer's store (with the volume view's reader) and writes it moved, off the main thread |
+| `save_worker.ts` | Off the main thread: reads two layers' stores and aligns them (`align`), or reads one and writes it moved |
 | `tests/` | `npm test` runs them: the maths and formats, and the Registration class and its panel against a fake context and worker (`panel.test.ts`) |
 
 Only 3-D layers (rank 3) can be moved: `candidates()` leaves out 2-D
 sections, images with channels and time series, and the panel names them
 with their rank (`notOffered`).
+
+**Aligning.** The worker reads, of each image, the finest level of at most
+256 × 256 × 256 voxels; an image whose coarsest level is larger is averaged
+down, and refused over 512 MB. The score is `2 (H(A) + H(B) − H(A, B)) /
+(H(A) + H(B))` over a jittered grid of points of the smaller image, 0 to 1.
+Turned every way round, the image is searched from 24 right-angle turns and
+smaller ones about them, position and angle first; the best places are
+refined finer and finer, sizes and shear freed after. Nothing moves when
+less than 30 % of the points overlap, the score is below 0.02, a second
+search from elsewhere ends more than two voxels and half a per cent of the
+image's size away, or a placement elsewhere scores over 80 % of the best
+one's. The move found is in RAS mm, applied after the layer's present
+placement (`multiply4(move, physical(t))`), its axes put in the layer's own
+order (`permute`).
+
+Measured on the 1 mm MNI T1 and a copy with its contrast inverted, turned
+12°, shifted and shrunk to 0.95, over 2,000 points in the brain, against
+the known placement: 0.05 mm root mean square from the start as given
+(16.5 mm off), and 0.04 to 0.06 mm from 48 random starts up to 180° and
+145 mm off. Searching only near, 0.04 to 0.06 mm from 30 starts turned up
+to 60° and shifted 20 mm. That pair is one brain with itself, so these
+say the search works, not how well two different scans are aligned. A T1
+brain and the FMRIB58 FA template, both in MNI space but covering different
+parts, ended about 1 mm from where their files put them with position and
+angle, and 8 to 9 mm from it when size or shear could change.
+
+**Comparing** changes only the upper of the two layers: its opacity
+(blend), or its shader, which `compared()` wraps and `uncompared()` gives
+back. What it was is in the state (`compare`), so a link opens as it was
+and Off still restores it. Switching the plugin off takes the comparison
+off.
 
 **Memory.** Saved into a file or folder chosen in the page, the full
 resolution is written in parts (`blocks.ts`). A save made in memory (a
