@@ -122,6 +122,19 @@ export function countingLevel(sizes: [number, number, number][], budget = 2 ** 2
   return i < 0 ? sizes.length - 1 : i;
 }
 
+/** A quick look at which values an image has: at most this many voxels, if a level is that small. */
+export const LOOK_VOXELS = 2 ** 21;
+/** Past this many voxels a look reads a box in the middle, not the whole level. */
+export const LOOK_WHOLE = 2 ** 26;
+/** Past this many voxels (at an image's coarsest level) a count waits to be asked for. */
+export const COUNT_UNASKED = 2 ** 28;
+
+/** The middle of a level, at most `side` voxels each way. */
+export function middleBox(size: [number, number, number], side = 256): { lo: [number, number, number]; hi: [number, number, number] } {
+  const lo = size.map((n) => Math.max(0, Math.floor((n - side) / 2))) as [number, number, number];
+  return { lo, hi: size.map((n, k) => Math.min(n, lo[k] + side)) as [number, number, number] };
+}
+
 /** How long a finer count may take, about, before it is left for the user to ask for. */
 export const REFINE_SECONDS = 60;
 

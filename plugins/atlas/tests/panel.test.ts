@@ -10,10 +10,10 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, LookupTableInfo, PlatformContext } from "@ngplatform/sdk";
 import { parseLookupTable } from "@ngplatform/sdk/lookup";
-import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
-import type { Counted } from "../label_client.js";
+import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
+import { type Counted, LargeImage } from "../label_client.js";
 import { countingLevel, LabelCounter } from "../labels.js";
-import { AtlasPanel, type Counter, labelOf, physicalText } from "../plugin.js";
+import { AtlasPanel, type Counter, differenceText, labelOf, physicalText, volumeText, volumeUnit } from "../plugin.js";
 
 const ALLEN = "lut://AllenCCF2017";
 const allen = parseLookupTable(readFileSync(new URL("./fixtures/allen_structure_graph.json", import.meta.url), "utf8"));
@@ -52,18 +52,25 @@ function countedOf(store: string): Counted {
 
 /** The label counter: each request waits until the test answers it, and is rejected when its signal aborts. */
 class FakeCounter implements Counter {
-  counts: { store: string; progress?: (done: number, total: number) => void; answer: ReturnType<typeof deferred<Counted>> }[] = [];
+  counts: { store: string; level?: number; progress?: (done: number, total: number) => void; answer: ReturnType<typeof deferred<Counted>> }[] = [];
   centres: { values: bigint[]; signal?: AbortSignal; progress?: (done: number, total: number) => void; answer: ReturnType<typeof deferred<[number, number, number] | undefined>> }[] = [];
-  count(store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {
+  count(store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal, level?: number): Promise<Counted> {
     const answer = deferred<Counted>();
     signal?.addEventListener("abort", () => answer.reject(abortError()));
-    this.counts.push({ store, progress, answer });
+    this.counts.push({ store, level, progress, answer });
     return answer.promise;
   }
   centre(_counted: Counted, values: bigint[], signal?: AbortSignal, progress?: (done: number, total: number) => void): Promise<[number, number, number] | undefined> {
     const answer = deferred<[number, number, number] | undefined>();
     signal?.addEventListener("abort", () => answer.reject(abortError()));
     this.centres.push({ values, signal, progress, answer });
+    return answer.promise;
+  }
+  looks: { store: string; signal?: AbortSignal; answer: ReturnType<typeof deferred<Counted>> }[] = [];
+  look(store: string, _progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {
+    const answer = deferred<Counted>();
+    signal?.addEventListener("abort", () => answer.reject(abortError()));
+    this.looks.push({ store, signal, answer });
     return answer.promise;
   }
   dispose = vi.fn();
@@ -113,6 +120,9 @@ class PyramidCounter implements Counter {
       this.requests.push({ level, signal, progress, go });
     });
   }
+  look(store: string): Promise<Counted> {
+    return this.count(store);
+  }
   centre(): Promise<[number, number, number] | undefined> {
     return Promise.resolve(undefined);
   }
@@ -127,6 +137,9 @@ function fakeContext() {
   const fire = (set: Set<() => void>) => [...set].forEach((f) => f());
   let cursorValue: unknown;
   const jobs: { title: string; cancelled: boolean }[] = [];
+  const views = fakeViewTools();
+  /** A view the tests click in. */
+  const view = { element: undefined as unknown as HTMLElement };
   const subscriptions: (() => void)[] = [];
   const names = ["x", "y", "z"];
   const transform = {
@@ -142,7 +155,7 @@ function fakeContext() {
       layers: () => layers.map((l) => ({ name: l.name, type: l.type, visible: true })),
       layerSpec: (name: string) => {
         const l = layers.find((x) => x.name === name);
-        return l && { type: l.type, source: l.source };
+        return l && { type: l.type, source: l.source, ...(ng.layers.find((x) => x.name === name) as object | undefined) };
       },
       layerTransform: (name: string) => (layers.some((l) => l.name === name) ? transform : undefined),
       getState: () => ng,
@@ -155,6 +168,9 @@ function fakeContext() {
       onCursorChanged: (f: () => void) => (listeners.cursor.add(f), () => listeners.cursor.delete(f)),
       cursor: () => ({ active: true, position: [], names, units: ["m", "m", "m"], values: cursorValue === undefined ? {} : { seg: cursorValue } }),
       setPosition: vi.fn((p: number[]) => void (ng.position = [...p])),
+      panels: () => (view.element ? [{ kind: "2d" as const, element: view.element, project: () => undefined }] : []),
+      annotationInProgress: () => false,
+      segmentColour: () => [1, 0, 0] as [number, number, number],
       lookupTables: {
         catalogue: () => catalogue,
         title: (url: string) => (url === ALLEN ? "Allen Mouse CCFv3" : "my table"),
@@ -178,6 +194,7 @@ function fakeContext() {
         return work({ progress: () => undefined, get cancelled() { return job.cancelled; } });
       },
     },
+    views,
     commands: { invoke: vi.fn(async () => undefined) },
     ui: { toast: vi.fn() },
     subscriptions,
@@ -185,6 +202,9 @@ function fakeContext() {
   return {
     ctx: ctx as unknown as PlatformContext,
     raw: ctx,
+    views,
+    view,
+    catalogue,
     ng,
     jobs,
     add(name: string, o: { type?: string; source?: string; table?: string } = {}) {
@@ -219,6 +239,16 @@ describe("physical text", () => {
     expect(physicalText(0, 3)).toBe("0 mm³");
   });
 
+  it("writes a list's volumes in one unit, and the difference of two sides in per cent of their mean", () => {
+    expect(volumeUnit(5e5).name).toBe("cm³");
+    expect(volumeUnit(500).name).toBe("mm³");
+    expect(volumeUnit(1e-3).name).toBe("µm³");
+    expect([0, 5, 1234, 12345, 123456].map((v) => volumeText(v, { size: 1e3 }))).toEqual(["0", "<0.01", "1.23", "12.3", "123"]);
+    expect(differenceText({ left: 90, right: 110 })).toBe("+20%");
+    expect(differenceText({ left: 101, right: 99 })).toBe("−2.0%");
+    expect(differenceText({ left: 100_000, right: 100_001 })).toBe("0%");
+  });
+
   it("reads the segment id from Neuroglancer's selected value", () => {
     expect(labelOf({ value: "320" })).toBe(320n);
     expect(labelOf({ value: { value: 5 } })).toBe(5n);
@@ -243,8 +273,9 @@ describe("the Atlas panel", () => {
     dom.restore();
   });
 
+  let close: () => void;
   const open = async () => {
-    new AtlasPanel(world.ctx, counter).render(host);
+    close = new AtlasPanel(world.ctx, counter).render(host);
     await settle();
   };
   const card = (id: string) => host.querySelector(`[data-card=${id}]`) as HTMLDetailsElement;
@@ -257,10 +288,10 @@ describe("the Atlas panel", () => {
     dom.find(host, "button", "Open data…").click();
     expect(world.raw.commands.invoke).toHaveBeenCalledWith("dataset.add");
     world.add("seg");
-    expect(card("atlas.atlas").hidden).toBe(false);
-    expect(dom.text(card("atlas.regions"))).toContain("This layer has no lookup table. Choose an atlas");
-    // No narration: no status shows.
-    for (const s of host.querySelectorAll<HTMLElement>(".status-line")) expect(s.hidden).toBe(true);
+    // It looks at once at which values the image has.
+    expect(counter.looks).toHaveLength(1);
+    expect(counter.counts).toHaveLength(0);
+    expect(dom.text(card("atlas.match"))).toContain("Reading which values the image has…");
     expect(world.raw.state.set).not.toHaveBeenCalled();
   });
 
@@ -276,16 +307,17 @@ describe("the Atlas panel", () => {
     // The single root is opened.
     expect(rows().map((r) => dom.text(r.querySelector(".at-name")!))).toEqual(["root", "Basic cell groups and regions", "fiber tracts", "ventricular systems"]);
     expect(counter.counts).toHaveLength(1);
-    expect(dom.text(card("atlas.volumes"))).toContain("Counting the voxels…");
+    expect(dom.text(card("atlas.regions"))).toContain("Counting the voxels…");
     counter.counts[0].progress!(1, 4);
-    expect(dom.text(card("atlas.volumes"))).toContain("Counting the voxels… 25%");
+    expect(dom.text(card("atlas.regions"))).toContain("Counting the voxels… 25%");
     counter.counts[0].answer.resolve(countedOf(counter.counts[0].store));
     await settle();
-    expect(card("atlas.volumes").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
-    expect(dom.text(card("atlas.volumes"))).toContain("10 × 10 × 10 voxels of 1 mm");
+    expect(card("atlas.regions").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
+    expect(dom.text(card("atlas.regions"))).toContain("Measured at level 0, the finest: 10 × 10 × 10 voxels of 1 mm.");
     // Only regions with voxels: grey matter's 22 voxels, not the ventricles.
     expect(rows().map((r) => dom.text(r.querySelector(".at-name")!))).toEqual(["root", "Basic cell groups and regions"]);
-    expect(dom.text(row("root"))).toContain("22 mm³");
+    expect(dom.text(row("root"))).toContain("22.0");
+    expect(row("root").getAttribute("aria-label")).toBe("root, 22.0 mm³");
     // Moving the view counts nothing again.
     world.raw.viewer.patchState(() => undefined);
     await settle();
@@ -301,8 +333,8 @@ describe("the Atlas panel", () => {
     expect(rows().every((r, i) => r === before[i])).toBe(true);
     expect(row("fiber tracts").getAttribute("aria-selected")).toBe("true");
     expect(row("root").getAttribute("aria-selected")).toBe("false");
-    expect(dom.text(card("atlas.region"))).toContain("fiber tracts");
-    expect(dom.text(card("atlas.region"))).not.toContain("No region chosen.");
+    expect(dom.text(card("atlas.regions"))).toContain("fiber tracts");
+    expect(dom.text(card("atlas.regions"))).not.toContain("Click a region here");
     // Opening a region lists its children.
     dom.fire(row("Basic cell groups and regions").querySelector(".at-caret")!, "click");
     expect(rows().length).toBeGreaterThan(before.length);
@@ -379,7 +411,7 @@ describe("the Atlas panel", () => {
     // Enter chooses, as a click does.
     key("Enter");
     expect(row("ventricular systems").getAttribute("aria-selected")).toBe("true");
-    expect(dom.text(card("atlas.region"))).toContain("ventricular systems");
+    expect(dom.text(card("atlas.regions"))).toContain("ventricular systems");
     // Drawn again (the counts arrive, the tree listing only regions in the image), the focus stays on the same region.
     key("Home");
     const old = row("root");
@@ -419,50 +451,50 @@ describe("the Atlas panel", () => {
     expect(styled(host).every((e) => e.className.startsWith("at-node") || e.className.startsWith("at-swatch"))).toBe(true);
   });
 
-  it("starts a cancelled count again when asked, or when Go to needs it", async () => {
+  it("starts a cancelled count again when asked, or when a region is clicked", async () => {
     world.add("seg", { table: ALLEN });
     await open();
     expect(counter.counts).toHaveLength(1);
     world.jobs[0].cancelled = true;
     counter.counts[0].progress!(1, 4);
     await settle();
-    expect(dom.text(card("atlas.volumes"))).toContain("Counting cancelled.");
+    expect(dom.text(card("atlas.regions"))).toContain("Counting cancelled.");
     // Nothing starts it by itself.
     world.raw.viewer.patchState(() => undefined);
     await settle();
     expect(counter.counts).toHaveLength(1);
-    dom.find(card("atlas.volumes"), "button", "Count again").click();
+    dom.find(card("atlas.regions"), "button", "Count again").click();
     await settle();
     expect(counter.counts).toHaveLength(2);
     counter.counts[1].answer.reject(new Error("no array"));
     await settle();
-    expect(dom.text(card("atlas.volumes"))).toContain("Could not count the voxels: no array Retry");
-    // Go to needs the counts: it counts again.
+    expect(dom.text(card("atlas.regions"))).toContain("Could not count the voxels: no array Retry");
+    // Going to a region needs the counts: it counts again.
     row("root").querySelector<HTMLElement>(".at-node")!.click();
-    dom.find(card("atlas.region"), "button", "Go to").click();
     await settle();
     expect(counter.counts).toHaveLength(3);
-    expect(dom.text(card("atlas.region"))).toContain("Going to root…");
+    expect(dom.text(card("atlas.regions"))).toContain("Going to root…");
   });
 
-  it("goes to a region with progress; Cancel, or a new Go to, stops the one under way", async () => {
+  it("goes to the region clicked with progress; Cancel, or another click, stops the move under way", async () => {
     world.add("seg", { table: ALLEN });
     await open();
     counter.counts[0].answer.resolve(countedOf(counter.counts[0].store));
     await settle();
-    row("root").querySelector<HTMLElement>(".at-node")!.click();
-    const region = card("atlas.region");
-    // Hidden until a Go to is under way.
-    const cancel = [...region.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+    const region = card("atlas.regions");
+    const go = () => row("root").querySelector<HTMLElement>(".at-node")!.click();
+    const chosen = region.querySelector(".at-chosen")!;
+    // Hidden until a move is under way.
+    const cancel = [...chosen.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
     expect(cancel.hidden).toBe(true);
-    dom.find(region, "button", "Go to").click();
+    go();
     await settle();
     expect(counter.centres).toHaveLength(1);
     expect(cancel.hidden).toBe(false);
     counter.centres[0].progress!(1, 2);
     expect(dom.text(region)).toContain("Going to root… 50%");
     // A second click stops the first.
-    dom.find(region, "button", "Go to").click();
+    go();
     await settle();
     expect(counter.centres[0].signal!.aborted).toBe(true);
     expect(counter.centres).toHaveLength(2);
@@ -471,17 +503,17 @@ describe("the Atlas panel", () => {
     await settle();
     expect(counter.centres[1].signal!.aborted).toBe(true);
     expect(cancel.hidden).toBe(true);
-    expect(region.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
+    expect(chosen.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
     expect(world.raw.viewer.setPosition).not.toHaveBeenCalled();
     // One that finishes moves the views to the voxel (1 mm voxels at the origin: voxel 3, 4, 5 is at 3, 4, 5).
-    dom.find(region, "button", "Go to").click();
+    go();
     await settle();
     counter.centres[2].answer.resolve([3, 4, 5]);
     await settle();
     expect(world.raw.viewer.setPosition).toHaveBeenCalledWith([3, 4, 5]);
-    expect(region.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
+    expect(chosen.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
     // A region with no voxels says so in the panel.
-    dom.find(region, "button", "Go to").click();
+    go();
     await settle();
     counter.centres[3].answer.resolve(undefined);
     await settle();
@@ -523,6 +555,162 @@ describe("the Atlas panel", () => {
     expect(dom.text(host.querySelector(".at-cursor")!)).toBe("123456 (not in the table)");
   });
 
+  describe("a layer without a table", () => {
+    const FS = "lut://FreeSurfer_DesikanKilliany";
+    const SEVEN = "lut://Schaefer2018_100Parcels_7Networks";
+    const SEVENTEEN = "lut://Schaefer2018_100Parcels_17Networks";
+    const YEO = "lut://Yeo2011_7Networks";
+    const bundled = (url: string) => parseLookupTable(readFileSync(new URL(`../../../data/lookup-tables/${url.slice(6)}.txt`, import.meta.url), "utf8"));
+    const match = () => dom.text(card("atlas.match"));
+    beforeEach(() => {
+      for (const url of [FS, SEVEN, SEVENTEEN, YEO]) world.catalogue.push({ url, title: url.slice(6), group: "Human", fetched: false });
+      world.raw.viewer.lookupTables.load.mockImplementation((async (url: string) => (url === ALLEN ? allen : bundled(url))) as never);
+      world.ng.layers.push({ name: "seg", type: "segmentation" });
+    });
+    /** An image of 1 mm voxels with these values, ten voxels each (twenty the first), at x = `x(value)`. */
+    const imageOf = (values: number[], x: (v: number) => number): Counted => {
+      const stats = (v: number, i: number) => ({ count: i ? 10 : 20, sum: [x(v) * (i ? 10 : 20), 0, 0] as [number, number, number], lo: [x(v), 0, 0] as [number, number, number], hi: [x(v) + 1, 4, 1] as [number, number, number] });
+      return { store: "s", level: 0, size: [100, 5, 5], sizes: [[100, 5, 5]], voxelToRas: identity(), voxelVolume: 1000, labels: new Map(values.map((v, i) => [BigInt(v), stats(v, i)])) };
+    };
+    const ASEG = [2, 4, 5, 7, 8, 10, 11, 12, 13, 17, 18, 26, 16, 41, 43, 44, 46, 47, 49, 50, 51, 52, 53, 54, 58];
+    const aseg = () => imageOf(ASEG, (v) => (v === 16 ? 50 : v < 40 ? 20 : 80));
+    const looked = async (c: Counted) => {
+      counter.looks[0].answer.resolve(c);
+      await settle();
+    };
+
+    it("lists the values by number, offers the table that fits without applying it, and names them in one click", async () => {
+      world.add("seg");
+      await open();
+      await looked(aseg());
+      expect(match()).toContain("The values in this image fit one table: FreeSurfer_DesikanKilliany Use these names Has all 25 values in the image; 24 of 24 left and right names are on their own side.");
+      expect(match()).toContain("The largest region, 2: Left-Cerebral-White-Matter");
+      expect(match()).not.toContain("Download");
+      expect(rows()).toHaveLength(25);
+      expect(dom.text(rows()[0])).toContain("Value 2");
+      expect(world.raw.viewer.lookupTables.apply).not.toHaveBeenCalled();
+      // The region pointed at, instead of the largest.
+      world.hover({ value: "53" });
+      expect(match()).toContain("Under the pointer, 53: Right-Hippocampus");
+      dom.find(card("atlas.match"), "button", "Use these names").click();
+      await settle();
+      expect(world.raw.viewer.lookupTables.apply).toHaveBeenCalledWith("seg", FS);
+      expect(card("atlas.match").hidden).toBe(true);
+      // The look read the level a count would: nothing is read again.
+      expect(counter.counts).toHaveLength(0);
+      expect(row("Subcortical grey matter").getAttribute("aria-label")).toContain("left 70.0, right 70.0 cm³");
+      // Taking the table off offers it again, from what was read.
+      await world.raw.viewer.lookupTables.apply("seg", undefined);
+      await settle();
+      expect(match()).toContain("fit one table");
+      expect(counter.looks).toHaveLength(1);
+    });
+
+    it("shows tables that fit equally as a choice, with what each calls the region pointed at", async () => {
+      world.add("seg");
+      await open();
+      await looked(imageOf(Array.from({ length: 100 }, (_, i) => i + 1), (v) => (v <= 50 ? 20 : 80)));
+      expect(match()).toContain("2 tables fit, and the image can’t tell which it was made with.");
+      world.hover({ value: "60" });
+      expect(match()).toMatch(/60: 7Networks_RH_\w+.*60: 17Networks_RH_\w+/);
+      // Neither is the main button.
+      expect(card("atlas.match").querySelectorAll(".primary")).toHaveLength(0);
+    });
+
+    it("says when none fits, and downloads a table to compare only when asked", async () => {
+      world.add("seg");
+      await open();
+      await looked(imageOf([320, 943, 382, 985, 1009, 997, 73], () => 50));
+      expect(match()).toContain("None of the tables that come with the app fits the 7 values in this image");
+      expect(world.raw.viewer.lookupTables.load).not.toHaveBeenCalledWith(ALLEN);
+      expect(rows()).toHaveLength(7);
+      dom.find(card("atlas.match"), "button", "Download and compare").click();
+      await settle();
+      expect(world.raw.viewer.lookupTables.load).toHaveBeenCalledWith(ALLEN);
+      expect(match()).toContain("Has all 7 values in the image");
+      expect(world.raw.viewer.lookupTables.apply).not.toHaveBeenCalled();
+    });
+
+    it("says how much of the image a table chosen names, lists the rest, and finds the table that fits", async () => {
+      world.add("seg", { table: YEO });
+      await open();
+      counter.counts[0].answer.resolve(aseg());
+      await settle();
+      expect(dom.text(host)).toContain("This table names 4 of the 25 values in the image.");
+      expect(dom.text(row("Values not in the table"))).not.toBe("");
+      dom.find(host, "button", "Which table fits?").click();
+      await settle();
+      await looked(aseg());
+      expect(match()).toContain("FreeSurfer_DesikanKilliany");
+    });
+
+    it("finds a region clicked in a view in the tree, not one dragged over", async () => {
+      world.add("seg");
+      await open();
+      await looked(aseg());
+      dom.find(card("atlas.match"), "button", "Use these names").click();
+      await settle();
+      world.view.element = dom.host();
+      const target = world.view.element;
+      const press = (type: string, x: number) => (document as unknown as { dispatchEvent(e: unknown): void }).dispatchEvent({ type, button: 0, clientX: x, clientY: 5, target, stopPropagation() {}, preventDefault() {} });
+      world.hover({ value: "53" });
+      // The closest row open is marked while it is only pointed at.
+      expect(row("Subcortical grey matter").className).toContain("at-under");
+      press("mousedown", 5);
+      press("click", 60);
+      expect(rows().some((r) => r.getAttribute("aria-selected") === "true")).toBe(false);
+      press("mousedown", 5);
+      press("click", 6);
+      expect(row("Right-Hippocampus").getAttribute("aria-selected")).toBe("true");
+      expect(row("Right-Hippocampus").className).toContain("at-under");
+      expect(row("Hippocampus").getAttribute("aria-expanded")).toBe("true");
+      // It is where the person is already: the views stay.
+      expect(counter.centres).toHaveLength(0);
+    });
+
+    it("boxes the region chosen, a box a side, and acts on one side when asked", async () => {
+      world.add("seg");
+      await open();
+      await looked(aseg());
+      dom.find(card("atlas.match"), "button", "Use these names").click();
+      await settle();
+      dom.fire(row("Subcortical grey matter").querySelector(".at-caret")!, "click");
+      row("Hippocampus").querySelector<HTMLElement>(".at-node")!.click();
+      expect([...world.views.shapes.keys()]).toEqual(["region-left", "region-right"]);
+      expect(world.views.shapes.get("region-right")).toMatchObject({ kind: "box", lower: [79.5, -0.5, -0.5], upper: [81.5, 4.5, 1.5], caption: { text: "Right", value: "10.0 cm³" } });
+      expect(dom.text(card("atlas.regions"))).toContain("Left 10 cm³, right 10 cm³. The same to 0.1%. Together 20 cm³ (20 voxels).");
+      dom.find(host, "button", "Right").click();
+      expect([...world.views.shapes.keys()]).toEqual(["region-right"]);
+      await settle();
+      expect(counter.centres[counter.centres.length - 1].values).toEqual([53n]);
+      dom.find(host, "button", "Show only").click();
+      expect((world.ng.layers[0] as { segments: string[] }).segments).toEqual(["53"]);
+      expect(dom.text(host)).toContain("The views show 1 of 25 regions.");
+      // The panel closed, nothing of it stays over the views.
+      close();
+      expect(world.views.shapes.size).toBe(0);
+    });
+
+    it("does not count an image with no small level until asked", async () => {
+      world.add("seg", { table: FS });
+      await open();
+      counter.counts[0].answer.reject(new LargeImage(0, [1024, 1024, 1024]));
+      await settle();
+      expect(dom.text(host)).toContain("No volumes yet: the smallest level of this image has 1.1 thousand million voxels. Count them all");
+      dom.find(host, "button", "Count them all").click();
+      await settle();
+      expect(counter.counts[1].level).toBe(0);
+    });
+
+    it("reads nothing while the panel is not shown", async () => {
+      world.add("seg", { table: FS });
+      new AtlasPanel(world.ctx, counter);
+      world.raw.viewer.patchState(() => undefined);
+      await settle();
+      expect([counter.counts.length, counter.looks.length]).toEqual([0, 0]);
+    });
+  });
+
   describe("a region of a few voxels at full resolution", () => {
     let pyramidCounter: PyramidCounter;
     const openPyramid = async () => {
@@ -552,22 +740,22 @@ describe("the Atlas panel", () => {
       pyramidCounter.requests[0].go();
       await settle();
       // The first count is at 8³ (level 2): CA1 is not in it.
-      expect(dom.text(card("atlas.volumes"))).toContain("8 × 8 × 8 voxels of 4 mm (level 2)");
+      expect(dom.text(card("atlas.regions"))).toContain("Measured at level 2, not the finest: 8 × 8 × 8 voxels of 4 mm.");
       await openAll();
       expect(names()).not.toContain("Field CA1");
       expect(dom.text(card("atlas.regions"))).toMatch(/\d+ more not seen at level 2; they may be smaller than a voxel there\./);
       expect(dom.text(card("atlas.regions"))).not.toContain("No regions in the image.");
       // A finer count follows by itself: level 0 fits the time budget at the first count's rate.
       expect(pyramidCounter.requests.map((r) => r.level)).toEqual([undefined, 0]);
-      expect(dom.text(card("atlas.volumes"))).toContain("Counting at level 0 (full resolution)…");
-      expect(dom.find(card("atlas.volumes"), "button", "Cancel").hidden).toBe(false);
+      expect(dom.text(card("atlas.regions"))).toContain("Counting at level 0 (the finest)…");
+      expect(dom.find(card("atlas.regions"), "button", "Cancel").hidden).toBe(false);
       pyramidCounter.requests[1].go();
       await settle();
-      expect(dom.text(card("atlas.volumes"))).toContain("32 × 32 × 32 voxels of 1 mm");
-      expect(dom.text(card("atlas.volumes"))).not.toContain("not seen");
+      expect(dom.text(card("atlas.regions"))).toContain("Measured at level 0, the finest: 32 × 32 × 32 voxels of 1 mm.");
+      expect(dom.text(card("atlas.regions"))).not.toContain("not seen");
       await openAll();
       expect(names()).toContain("Field CA1");
-      expect(dom.text(row("Field CA1"))).toContain("3 mm³");
+      expect(dom.text(row("Field CA1"))).toContain("3.00");
       expect(dom.text(card("atlas.regions"))).not.toContain("not seen");
     });
 
@@ -576,16 +764,16 @@ describe("the Atlas panel", () => {
       await openPyramid();
       pyramidCounter.requests[0].go();
       await settle();
-      dom.find(card("atlas.volumes"), "button", "Cancel").click();
+      dom.find(card("atlas.regions"), "button", "Cancel").click();
       await settle();
       expect(pyramidCounter.requests[1].signal!.aborted).toBe(true);
       // The coarse counts stay, no error, and what they may miss is said, with the count that would not.
-      expect(card("atlas.volumes").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
-      expect(dom.text(card("atlas.volumes"))).toContain("(level 2)");
-      expect(dom.text(card("atlas.volumes"))).toMatch(/regions of the table not seen at level 2/);
+      expect(card("atlas.regions").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
+      expect(dom.text(card("atlas.regions"))).toContain("Measured at level 2, not the finest");
+      expect(dom.text(card("atlas.regions"))).toMatch(/more not seen at level 2/);
       row("root").querySelector<HTMLElement>(".at-node")!.click();
-      expect(dom.text(card("atlas.region"))).toContain("voxels, with its descendants");
-      dom.find(card("atlas.volumes"), "button", "Count at full resolution").click();
+      expect(dom.text(card("atlas.regions"))).toMatch(/mm³ \([\d,]+ voxels\)/);
+      dom.find(card("atlas.regions"), "button", "Measure at the finest level").click();
       await settle();
       expect(pyramidCounter.requests.map((r) => r.level)).toEqual([undefined, 0, 0]);
       pyramidCounter.requests[2].go();

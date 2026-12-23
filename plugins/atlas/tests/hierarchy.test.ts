@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseLookupTable } from "@ngplatform/sdk/lookup";
 import { describe, expect, it } from "vitest";
-import { Atlas, freeSurferClass, type Region } from "../hierarchy.js";
+import { Atlas, freeSurferClass, isPair, nameSide, type Region } from "../hierarchy.js";
 
 const allenText = readFileSync(new URL("./fixtures/allen_structure_graph.json", import.meta.url), "utf8");
 const allen = () => Atlas.fromTable(parseLookupTable(allenText));
@@ -75,25 +75,65 @@ describe("an atlas's hierarchy", () => {
     const atlas = Atlas.fromTable(parseLookupTable(table("FreeSurfer_DesikanKilliany.txt")));
     expect(atlas.kind).toBe("freesurfer");
     expect(names(atlas.roots)).toEqual(["Cerebral cortex", "Cerebral white matter", "Subcortical grey matter", "Cerebellum", "Brain stem", "Ventricles and CSF", "Other"]);
-    expect(atlas.pathText(atlas.regionOf(1024n)!)).toBe("Cerebral cortex › Left hemisphere › ctx-lh-precentral");
-    expect(atlas.pathText(atlas.regionOf(2024n)!)).toBe("Cerebral cortex › Right hemisphere › ctx-rh-precentral");
-    expect(atlas.pathText(atlas.regionOf(17n)!)).toBe("Subcortical grey matter › Left hemisphere › Left-Hippocampus");
-    expect(atlas.pathText(atlas.regionOf(41n)!)).toBe("Cerebral white matter › Right hemisphere › Right-Cerebral-White-Matter");
-    expect(atlas.pathText(atlas.regionOf(8n)!)).toBe("Cerebellum › Left hemisphere › Left-Cerebellum-Cortex");
-    expect(atlas.pathText(atlas.regionOf(16n)!)).toBe("Brain stem › Brain-Stem");
-    expect(atlas.pathText(atlas.regionOf(4n)!)).toBe("Ventricles and CSF › Left hemisphere › Left-Lateral-Ventricle");
-    expect(atlas.pathText(atlas.regionOf(14n)!)).toBe("Ventricles and CSF › 3rd-Ventricle");
-    expect(atlas.pathText(atlas.regionOf(251n)!)).toBe("Cerebral white matter › CC_Posterior");
-    // Left and right come first in a group, then the labels on neither side.
-    const wm = atlas.roots[1];
-    expect(names(wm.children.slice(0, 2))).toEqual(["Left hemisphere", "Right hemisphere"]);
+    const path = (v: bigint) => atlas.pathText(atlas.regionOf(v)!);
+    // A left label and its right counterpart are under one region, named in words; their own names stay.
+    expect(path(1024n)).toBe("Cerebral cortex › Precentral › ctx-lh-precentral");
+    expect(path(2024n)).toBe("Cerebral cortex › Precentral › ctx-rh-precentral");
+    expect(path(17n)).toBe("Subcortical grey matter › Hippocampus › Left-Hippocampus");
+    expect(path(41n)).toBe("Cerebral white matter › Cerebral white matter › Right-Cerebral-White-Matter");
+    expect(path(8n)).toBe("Cerebellum › Cerebellum cortex › Left-Cerebellum-Cortex");
+    expect(path(4n)).toBe("Ventricles and CSF › Lateral ventricle › Left-Lateral-Ventricle");
+    expect(path(1026n)).toBe("Cerebral cortex › Rostral anterior cingulate › ctx-lh-rostralanteriorcingulate");
+    expect(path(28n)).toBe("Subcortical grey matter › Ventral diencephalon › Left-VentralDC");
+    // On neither side: straight under the tissue.
+    expect(path(16n)).toBe("Brain stem › Brain-Stem");
+    expect(path(14n)).toBe("Ventricles and CSF › 3rd-Ventricle");
+    expect(path(251n)).toBe("Cerebral white matter › CC_Posterior");
     // The left cortex is aseg's (3) and aparc's 1000s; a group the table does not number has no value.
-    const leftCortex = atlas.region("group:Cerebral cortex/Left hemisphere")!;
-    expect(leftCortex.value).toBeUndefined();
-    const values = atlas.values(leftCortex);
-    expect(values).toContain(3n);
-    expect(values.filter((v) => v >= 1000n)).toHaveLength(36);
-    expect(values.every((v) => v < 2000n)).toBe(true);
+    const cortex = atlas.region("group:Cerebral cortex")!;
+    expect(cortex.value).toBeUndefined();
+    const left = atlas.values(cortex, "left");
+    expect(left).toContain(3n);
+    expect(left.filter((v) => v >= 1000n)).toHaveLength(36);
+    expect(left.every((v) => v < 2000n)).toBe(true);
+    expect(atlas.values(cortex, "right").filter((v) => v >= 2000n)).toHaveLength(36);
+  });
+
+  it("puts every label of every table in the tree once, whatever is paired", () => {
+    for (const file of ["FreeSurferColorLUT.txt", "FreeSurfer_Destrieux.txt", "HarvardOxford_Subcortical.txt", "Schaefer2018_400Parcels_17Networks.txt"]) {
+      const entries = parseLookupTable(table(file)).entries;
+      const regions = Atlas.fromTable({ entries }).all();
+      expect(regions.filter((r) => r.value !== undefined).map((r) => r.value).sort()).toEqual(entries.map((e) => e.value).sort());
+      expect(new Set(regions.map((r) => r.key)).size).toBe(regions.length);
+      // A pair is one left and one right, of one name.
+      for (const p of regions.filter(isPair)) expect(p.children.map((c) => c.side)).toEqual(["left", "right"]);
+    }
+  });
+
+  it("tells the side from a name, and sums each region by side", () => {
+    const of = (name: string) => nameSide(name) && [nameSide(name)!.side, nameSide(name)!.stem];
+    expect(of("Left-Hippocampus")).toEqual(["left", "-Hippocampus"]);
+    expect(of("ctx_rh_G_precentral")).toEqual(["right", "ctx__G_precentral"]);
+    expect(of("Precentral_L")).toEqual(["left", "Precentral_"]);
+    expect(of("R_V1_ROI")).toEqual(["right", "_V1_ROI"]);
+    for (const none of ["Brain-Stem", "Limbic", "Lingual gyrus", "Bright", "Cleft", "Layer 1"]) expect(of(none), none).toBeUndefined();
+    const atlas = Atlas.fromTable(parseLookupTable(table("HarvardOxford_Subcortical.txt")));
+    const sums = atlas.sides(new Map([[4n, 10], [15n, 12], [8n, 5]]));
+    const thalamus = atlas.regionOf(4n)!.parent!;
+    expect([thalamus.name, sums.get(thalamus)]).toEqual(["Thalamus", { left: 10, right: 12 }]);
+    expect(sums.has(atlas.regionOf(8n)!)).toBe(false);
+  });
+
+  it("lists the image's values without a table, and those a table does not name apart", () => {
+    const plain = Atlas.fromValues([41n, 2n]);
+    expect([plain.kind, ...names(plain.roots)]).toEqual(["values", "Value 41", "Value 2"]);
+    const atlas = Atlas.fromTable(parseLookupTable(table("Yeo2011_7Networks.txt")));
+    expect(atlas.addUnnamed([1n, 2n])).toBe(false);
+    expect(atlas.addUnnamed([2n, 41n])).toBe(true);
+    expect(atlas.addUnnamed([41n, 53n])).toBe(true);
+    expect(atlas.pathText(atlas.regionOf(53n)!)).toBe("Values not in the table › Value 53");
+    expect(atlas.roots[atlas.roots.length - 1].children).toHaveLength(2);
+    expect([atlas.names(2n), atlas.names(41n), atlas.names(99n)]).toEqual([true, false, false]);
   });
 
   it("classifies FreeSurfer's codes beyond aseg", () => {
@@ -105,12 +145,14 @@ describe("an atlas's hierarchy", () => {
     expect(Atlas.fromTable(parseLookupTable(table("FreeSurferColorLUT.txt"))).kind).toBe("freesurfer");
   });
 
-  it("groups Schaefer's parcels by hemisphere and network", () => {
+  it("groups Schaefer's parcels by network and hemisphere", () => {
     const atlas = Atlas.fromTable(parseLookupTable(table("Schaefer2018_100Parcels_7Networks.txt")));
     expect(atlas.kind).toBe("schaefer");
-    expect(names(atlas.roots)).toEqual(["Background", "Left hemisphere", "Right hemisphere"]);
-    expect(names(atlas.roots[1].children)).toEqual(["Vis", "SomMot", "DorsAttn", "SalVentAttn", "Limbic", "Cont", "Default"]);
-    expect(atlas.pathText(atlas.regionOf(1n)!)).toBe("Left hemisphere › Vis › 7Networks_LH_Vis_1");
+    expect(atlas.roots.map((r) => r.name)).toEqual(["Background", "Visual", "Somatomotor", "Dorsal attention", "Salience and ventral attention", "Limbic", "Control", "Default"]);
+    expect(atlas.pathText(atlas.regionOf(1n)!)).toBe("Visual › Left hemisphere › 7Networks_LH_Vis_1");
+    // The networks are compared by side; parcels of one number are not counterparts.
+    expect(atlas.all().some(isPair)).toBe(false);
+    expect(atlas.values(atlas.roots[1], "right").every((v) => v > 50n)).toBe(true);
   });
 
   it("lists other tables flat", () => {
