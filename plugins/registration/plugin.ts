@@ -248,14 +248,13 @@ function whyNot(failure: AlignFailure | undefined, { result }: AlignAnswer): str
 
 /** Two placements that differ: how far apart they are, why the one applied was, and what the images cannot say. */
 function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: string): string {
-  const [first, second] = resized ? [sized, "Position, angle"] : ["Position, angle", sized];
-  const numbers = within && `(match ${within.applied.toFixed(2)} against ${within.other.toFixed(2)})`;
-  const why = resized
-    ? `it matches better inside the images, away from their outlines ${numbers}`
-    : within === undefined
-      ? "too little of the images overlaps inside their outlines to say that the size changed"
-      : `changing the size does not match better inside the images, away from their outlines ${numbers}`;
-  return `“${first}” and “${second}” put the image ${fmt(apart!)} mm apart (root mean square over the box it fills). “${first}” was applied: ${why}. When the images show different parts, they cannot say which is right: look at both.`;
+  const first = resized ? sized : "Position, angle";
+  const [without, with_] = within === undefined ? [] : (resized ? [within.other, within.applied] : [within.applied, within.other]).map((v) => v.toFixed(2));
+  const why =
+    within === undefined
+      ? "too little overlaps away from the outlines to say that the size changed"
+      : `away from the outlines, the new size ${resized ? "improves" : "does not improve"} the match (${without} without, ${with_} with)`;
+  return `“Position, angle” and “${sized}” put the image ${fmt(apart!)} mm apart (root mean square over the box it fills). “${first}” was applied first: ${why}. When the images show different parts, they cannot say which is right: look at both.`;
 }
 
 /** What Registration asks of its worker (a fake one in the tests). */

@@ -21,14 +21,15 @@ Only 3-D layers can be moved: a 2-D section, an image with channels or a time se
 
 ## Align
 - Choose what **Moves** and what **Stays**, then **Align**. It looks for the placement where the brightness of one image best predicts the other's (mutual information), so a dark tissue in one may be bright in the other. It starts from where the layer is now, reads a level of each image of at most 256 × 256 × 256 voxels (the numbers say which), and runs in this browser. **Cancel** stops it. The result is one undo step.
-- **May change**: position and angle; size too; or shear as well. Two scans of one head differ in position and angle only. When the images show different parts of the body, allowing size and shear can stretch one wrongly.
+- **May change**: position and angle; size too; or shear as well. Two scans of one head differ in position and angle only. When the images show different parts of the body, allowing size and shear can stretch one wrongly, so the image is then also placed by position and angle only.
 - **Search**: every way round, for an image lying in any direction; or only near where it is, for one already roughly placed.
-- **Before** and **Aligned** switch the layer between the two placements. **Match** says how well one image's brightness predicts the other's, from 0 (not at all) to 1 (fully). It gives no error in mm, and a better match is not proof of the right place: compare the images in the views. **Two searches** says how far apart a second search, from another start, ended.
+- **Before** and **Aligned** switch the layer between the two placements, each switch one undo step. When the size changed and that puts the image clearly elsewhere, there are three: **Before**, **Position, angle** and **With size**, and the panel says how many mm the last two are apart. The size is applied first only if the images match better with it away from their outlines; when they show different parts, they cannot say which is right, so look at both.
+- **Match** says how well one image's brightness predicts the other's, from 0 (not at all) to 1 (fully). It gives no error in mm, and a better match is not proof of the right place: compare the images in the views. **Two searches** says how far apart a second search, from another start, ended.
 - When the images overlap too little, have nothing to do with one another, or match about as well in another place, the layer stays where it was and the panel says why. Place it roughly by hand or from a few pairs, then align again near where it is.
 - Images only: labels are placed by hand, from pairs, or by following their image (**Apply to all visible volumes**).
 
 ## Check
-- **Blend** shows both at once, **Squares** alternates them as a checkerboard, and **Wipe** has the image that moves left of a line and the one that stays right of it: drag the line in a view, or move it with the arrow keys. Edges both images show should run on across the squares or the line. **Off** draws them as before.
+- **Blend** shows both at once, **Squares** alternates them as a checkerboard, and **Wipe** has the image that moves left of a line and the one that stays right of it: drag the line in a view, or move it with the arrow keys. Edges both images show should run on across the squares or the line. **Off**, or turning the plugin off, draws them as before.
 
 ## By hand (as Freeview's Transform Volume)
 - **Edit in views** drags the layer's box in the 2-D views; **Exact values** has the same in numbers. **Rotate**, **Translate**, **Scale** or **Flip** it along X (L-R), Y (P-A) and Z (I-S): drag a slider and the layer moves with it, or type a value (any value; the sliders cover Freeview's ranges: ±180° in half degrees, the volume's size either way, scale 0.5 to 2).

@@ -30,10 +30,17 @@ why ("“movie” is 4-D").
   step.
     - *May change* sets whether size, or size and shear, may change as well
       as position and angle. When the two images show different parts,
-      size and shear can stretch one wrongly.
+      size and shear can stretch one wrongly, so the image is then also
+      placed by position and angle only.
     - *Search* looks every way round, or only near where the layer is.
-    - **Before** and **Aligned** switch between the two placements. *Match*
-      runs from 0 to 1 and gives no error in mm: a better match is not
+    - **Before** and **Aligned** switch between the two placements, each
+      switch one undo step. When the size changed and that puts the image
+      clearly elsewhere, there are three: **Before**, **Position, angle**
+      and **With size**, and the panel says how many mm the last two are
+      apart. The size is applied first only if the images match better
+      with it away from their outlines. When the images show different
+      parts, they cannot say which is right: look at both.
+    - *Match* runs from 0 to 1 and gives no error in mm: a better match is not
       proof of the right place, so check it in the views. *Two searches*
       is how far apart a second search from another start ended.
     - When no place can be trusted (little overlap, unrelated images, or
@@ -43,8 +50,8 @@ why ("“movie” is 4-D").
 - **Check:** **Blend** shows both images at once, **Squares** alternates
   them as a checkerboard, and **Wipe** puts the image that moves left of a
   line you drag in the views (or move with the arrow keys) and the one that
-  stays right of it. Edges both show should run on across the line. **Off**
-  draws them as before; press it before you turn the plugin off.
+  stays right of it. Edges both show should run on across the line. **Off**,
+  or turning the plugin off, draws them as before.
 - **In the views:** the moving layer's box is drawn in each 2-D view. Drag
   inside it or on its edge to move the layer in the section's plane; drag
   the ring about the *Rotate around* point to turn it about the section's

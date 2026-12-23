@@ -658,7 +658,7 @@ describe("the Registration panel", () => {
     expect(f.matrix("brain")[12]).toBe(7);
     expect(pressed(host, "Position, angle")).toBe(true);
     expect(dom.text(host)).toContain("“Position, angle” and “With size” put the image 6.61 mm apart");
-    expect(dom.text(host)).toContain("(match 0.15 against 0.09)");
+    expect(dom.text(host)).toContain("(0.15 without, 0.09 with)");
     expect(dom.text(host)).toContain("they cannot say which is right");
     button(host, "With size").click();
     expect([f.matrix("brain")[0], f.matrix("brain")[12]]).toEqual([1.05, 9]);

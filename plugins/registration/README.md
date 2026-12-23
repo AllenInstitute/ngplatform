@@ -47,6 +47,23 @@ one's. The move found is in RAS mm, applied after the layer's present
 placement (`multiply4(move, physical(t))`), its axes put in the layer's own
 order (`permute`).
 
+When size or shear may change, the search also ends with position and angle
+only, refined from the same place. If the two placements are clearly apart
+(more than two voxels and half a per cent of the image's size, over the box
+the image fills), both are given and the panel offers both. The size makes
+the outlines meet whether it truly changed or the images show different
+parts, so neither the score nor the overlap says which is right. What tells
+them apart is the match of the points well inside both images at both
+placements (`inside`): the size is applied first only when that is over 1.1
+times better with it (`INSIDE_GAIN`); otherwise, or with too few such
+points, position and angle are. In 25 searches on a few pairs of brains whose
+placement was known (sizes changed by up to 10 %, or the outer 8 to 14 mm
+taken off one), the one chosen was the nearer to it; the 1.1 was set on
+these same pairs. It is not proof: when the size
+truly changed and the images also show different parts, both were wrong (T1
+against FA, shrunk to 0.95: 5 and 8 mm), and two that agree on a wrong place
+show nothing more (the same pair, enlarged to 1.077: 8 mm).
+
 Measured on the 1 mm MNI T1 and a copy with its contrast inverted, turned
 12°, shifted and shrunk to 0.95, over 2,000 points in the brain, against
 the known placement: 0.05 mm root mean square from the start as given
@@ -56,14 +73,15 @@ to 60° and shifted 20 mm. That pair is one brain with itself, so these
 say the search works, not how well two different scans are aligned. A T1
 brain and the FMRIB58 FA template, both in MNI space but covering different
 parts, ended about 1 mm from where their files put them with position and
-angle, and 8 to 9 mm from it when size or shear could change.
+angle (applied first), and 8 to 9 mm from it with size or shear.
 
 **Comparing** changes only the upper of the two layers: its opacity
 (blend), or its shader, which `compared()` wraps and `uncompared()` gives
 back. What it was is in the state (`compare`), so a link opens as it was
-and Off still restores it. Switching the plugin off in the Plugins panel
-reloads the page with the same link, so a comparison left on stays in the
-layer's shader, whose first line says how to take it off.
+and Off still restores it. Turning the plugin off restores it too, before the
+page reloads (`turnedOff`). The matrix last given by aligning, a switch or a
+file is in the state as well (`at`): the undo history leaves a layer's
+transform out, so without it a switch would not be a step of its own.
 
 **Memory.** Saved into a file or folder chosen in the page, the full
 resolution is written in parts (`blocks.ts`). A save made in memory (a
