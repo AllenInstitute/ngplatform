@@ -92,7 +92,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: FILTERS_MANIFEST,
     load: async () => (await import("./filters/plugin.js")).plugin,
-    summary: "Filters an image as it is viewed: smoothing, thresholds, vesselness, morphology.",
+    summary: "Smooths, sharpens, finds edges or vessels in an image as it is viewed, with a picture of each and a before and after.",
     group: "images",
     offer: offer(FILTERS_MANIFEST.id),
   },
