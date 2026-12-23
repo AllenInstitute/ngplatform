@@ -368,6 +368,9 @@ function valueRows(scope: Scope, l: SegmentationUserLayer, view: VectorsView, wh
   // Where the values lie, each bar in the colour its values are drawn in.
   const histogram = svgEl("svg", { class: "ins-value-histogram", viewBox: `0 0 ${BINS} 20`, preserveAspectRatio: "none", "aria-hidden": "true" });
   let binned: { key: string; counts: number[] } | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let tries = 60;
+  scope.add(() => clearTimeout(retry));
   const drawHistogram = (k: ColourByLook, [low, high]: readonly number[]) => {
     const [lo, hi] = k.range ?? [0, 1];
     const key = JSON.stringify([k.attribute, lo, hi]);
@@ -376,7 +379,13 @@ function valueRows(scope: Scope, l: SegmentationUserLayer, view: VectorsView, wh
       const counts = binCounts(v, lo, hi, BINS);
       // Not read yet: looked at again the next time.
       binned = v.length > 0 ? { key, counts } : undefined;
-      if (binned === undefined) return histogram.replaceChildren();
+      histogram.toggleAttribute("hidden", binned === undefined);
+      if (binned === undefined) {
+        // Asked again as the points come (a scene just opened).
+        clearTimeout(retry);
+        if (tries-- > 0) retry = setTimeout(update, 1000);
+        return;
+      }
     }
     const { counts } = binned!;
     const most = Math.max(1, ...counts);
