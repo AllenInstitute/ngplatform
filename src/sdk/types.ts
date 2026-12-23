@@ -764,7 +764,7 @@ export interface Frame3d {
   registerPicks?(layer: string, segments: readonly bigint[]): number;
   /**
    * The cross-sections are already drawn (in colour and depth): the drawer
-   * asked for `afterSections` and this Neuroglancer honours it.
+   * asked for `afterSections`.
    */
   sectionsDrawn?: boolean;
 }
@@ -781,10 +781,8 @@ export interface Drawer3d {
   isReady?(): boolean;
   /**
    * Draw after Neuroglancer's cross-sections rather than before them, so
-   * light can be added over a section, depth-tested against it.  Needs a
-   * Neuroglancer whose 3-D panel draws such layers then; elsewhere the
-   * drawer draws with the other opaque layers, and `frame.sectionsDrawn`
-   * says which happened.
+   * light can be added over a section, depth-tested against it.  It draws
+   * among Neuroglancer's annotations, and leaves the GL state as it was.
    */
   afterSections?: boolean;
   dispose?(): void;
