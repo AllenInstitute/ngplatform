@@ -15,17 +15,21 @@ export function fmt(v: number, digits = 4): string {
   return String(Number(v.toPrecision(digits)));
 }
 
+const units: [string, number][] = [
+  ["m", 1e3],
+  ["mm", 1],
+  ["µm", 1e-3],
+  ["nm", 1e-6],
+];
+
+/** The unit a length in millimetres reads best in, and its millimetres. */
+export const lengthUnit = (mm: number): [string, number] => units.find(([, size]) => Math.abs(mm) >= 0.1 * size) ?? units[mm === 0 ? 1 : 3];
+
 /**
  * A physical quantity in millimetres to the power `power` (1 a length, 2
  * an area, 3 a volume), in the unit that suits its size: nm, µm, mm or m.
  */
 export function physical(mm: number, power: 1 | 2 | 3 = 1): string {
-  const units: [string, number][] = [
-    ["m", 1e3],
-    ["mm", 1],
-    ["µm", 1e-3],
-    ["nm", 1e-6],
-  ];
   const sup = power === 1 ? "" : power === 2 ? "²" : "³";
   const a = Math.abs(mm);
   // The largest unit the value is not too small in: 0.1 of a length, 0.001 of a volume.

@@ -54,12 +54,17 @@ export type Region =
   /** A label of a segmentation the worker reads itself (`store`, at `level`): voxel → its voxel by `affine`.  The worker turns it into a "label" region. */
   | { kind: "segmentation"; affine: number[]; store: string; level: number; value: number };
 
+/** Whether a voxel's centre is not of the section(s) `lo` to `hi` lie in (a hair's slack: positions are read back through matrices). */
+const beside = (v: number, lo: number, hi: number, half: number) => v <= lo - half * (1 - 1e-6) || v > hi + half * (1 + 1e-6);
+
 /** A test of image voxel indices for a region. */
 export function regionTest(region: Region): (x: number, y: number, z: number) => boolean {
   const a = region.affine;
   const at = (x: number, y: number, z: number, r: number) => a[4 * r] * x + a[4 * r + 1] * y + a[4 * r + 2] * z + a[4 * r + 3];
   // A flat box or ellipse takes the image's section it lies in: voxels whose
   // centres are within half an image voxel of it, along that axis.
+  // A centre just half a voxel away belongs to the section on its far side, as
+  // Neuroglancer shows a position on the edge between two voxels.
   const half = [0, 1, 2].map((r) => 0.5 * Math.max(Math.abs(a[4 * r]), Math.abs(a[4 * r + 1]), Math.abs(a[4 * r + 2])));
   if (region.kind === "box") {
     const lo = region.lo.map((v, k) => Math.min(v, region.hi[k]));
@@ -68,7 +73,7 @@ export function regionTest(region: Region): (x: number, y: number, z: number) =>
       for (let r = 0; r < 3; ++r) {
         const v = at(x, y, z, r);
         // Centres in [lo, hi), so voxels tile the box and count to its volume.
-        if (hi[r] - lo[r] < 2 * half[r] ? v < lo[r] - half[r] || v >= hi[r] + half[r] : v < lo[r] || v >= hi[r]) return false;
+        if (hi[r] - lo[r] < 2 * half[r] ? beside(v, lo[r], hi[r], half[r]) : v < lo[r] || v >= hi[r]) return false;
       }
       return true;
     };
@@ -80,7 +85,7 @@ export function regionTest(region: Region): (x: number, y: number, z: number) =>
       for (let r = 0; r < 3; ++r) {
         const d = at(x, y, z, r) - centre[r];
         if (radii[r] === 0) {
-          if (d < -half[r] || d >= half[r]) return false;
+          if (beside(d, 0, 0, half[r])) return false;
           continue;
         }
         s += (d / radii[r]) ** 2;

@@ -5,38 +5,98 @@
 **Kind:** tool · **Off by default** (offered when you open an annotation layer, and listed under *Tools for this data* for an image; or turn it on in the Plugins panel) · the **Annotations** panel in the Tools section and the **Annotation table** (Activity dock) ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/annotations)
 
-Everything you add to annotate a dataset, in one panel with four cards:
-**Annotate** (annotations with groups, values and comments, listed in the
-**Annotation table** in the Activity dock), **Labels** for figures,
-**Measure** and **Statistics**. Each card folds; the panel remembers which
-are open. The (i) beside a heading or a control explains it. Label volumes
-drawn by hand have a panel of their own: see [Segmentation](segmentation.md).
+Draw in the views, and read what you drew: its size, and the image's values
+at it. Name it, group it, comment on it, label it for a figure. Label volumes
+painted by hand have a panel of their own: see [Segmentation](segmentation.md).
 
-## Annotate and the annotation table
+## Draw
 
-![The annotation table below the views; groups and fields in the Annotate card](../images/plugins/annotations-table.png)
+Press a tool, or its key while the panel is in sight, then **click** in a
+view. Dragging still moves the views, and ++ctrl++ + click works too. The size
+shows beside the pointer as you draw. The first shape makes an annotation
+layer by itself, kept in the link.
+
+| Tool | Key | In the views |
+|---|---|---|
+| **Point** | ++p++ | Each click is one |
+| **Line** | ++l++ | Its two ends |
+| **Polyline** | ++y++ | Along it; a double-click or ++enter++ ends it, ++backspace++ takes back a click |
+| **Box** | ++b++ | Two opposite corners |
+| **Ellipsoid** | ++o++ | Its middle, then a corner of the box round it |
+| **Label** | ++t++ | What to name; then type the name |
+
+- The tool stays on for the next one. ++esc++ drops a shape you have begun,
+  and again puts the tool down. ++ctrl+z++ after a shape removes it; before
+  its last click, it takes back the click before.
+- A box or ellipsoid clicked in one section is flat and has an **area**. Type
+  a depth for it under **Sides**, or click its second place in another
+  section, and it has a **volume**.
+- In the 3-D view a click takes the place Neuroglancer reads there (on a
+  section or a surface).
+- While Segmentation is painting, the keys the two share (++l++ and ++b++)
+  are Segmentation's.
+
+## The list, and the one selected
+
+What is drawn is listed newest first, with its size. Press one to go to it
+and select it; ++delete++ deletes it. With more than a dozen there is a box to
+find one. With several layers, each has a heading. Labels are at the end.
+
+Below the list is everything about the one selected:
+
+- **Name**: type it. ++enter++ keeps it, ++esc++ leaves it as it was.
+- **Length, area or volume**, in physical units through the layer's
+  transform, the place of its middle, and a box's or ellipsoid's **sides**,
+  which can be typed: the shape changes about its middle.
+- **The image at it**, read at once from the image named beside the heading
+  (choose, when there are several):
+    - at a point, the value of its voxel;
+    - along a line or polyline, a plot. Point at it to read a value and see
+      the place in the views. **Values from** takes the nearest voxel, or
+      interpolates between voxels. **Save profile** writes distance, position,
+      voxel and value as CSV;
+    - inside a box or ellipsoid, the mean, standard deviation (n − 1),
+      minimum, maximum, median and number of voxels whose centre is inside.
+- **Read at** says which level of the image was read. By size takes the
+  finest with at most 8 million voxels round the shape, or 600 samples along
+  the line; you can choose another. Where even the coarsest has more in the
+  shape, it says how much and waits for **Read it**. A shape over an image that cannot be read
+  (a time series, say) says why.
+- Its **group** and **fields**, if the layer has them (below).
+- **Label it in the views**: its name on the views, following it when it
+  changes; its size while it has no name.
+- **Comments** (++ctrl+enter++ adds one).
+
+Under the list, **Table** opens the annotation table, **Save CSV** writes
+every annotation, **Open CSV…** reads them back, and **Save statistics** writes
+the image's statistics inside every box and ellipsoid, each at the level
+chosen by its size.
+
+## Labels
+
+Labels on the views for figures, as an anatomy atlas draws them: a pin on
+what is named, a thin leader line, and the name beside it or lined up at the
+view's side.
+
+- With the **Label** tool, click what to name and type. Buttons under the
+  tools label every named annotation, or every group of
+  [Track filtering](track-filtering.md).
+- Select a label to change its text, colour, placement (beside the pin or at
+  the side), whether it shows in 2-D, 3-D or both, whether in 2-D it shows
+  only near its section, and its size.
+- Drag labels in the views to move them, by the corner to resize them;
+  double-click puts one back.
+- Labels are kept in the link and painted into screenshots (camera icon).
+
+## Layers, groups and fields
+
+![The annotation table below the views, groups and fields](../images/plugins/annotations-table.png)
 
 A basic, single-user version of how [WebKnossos](https://home.webknossos.org/)
 organises its trees and [Neuroglass](https://www.neuroglass.com/) its
-annotations: points, lines, boxes, ellipsoids and polylines in a local
-annotation layer, each in a group, with values from your own lists or an
-ontology, and comments, all in a table you search.
-
-### Drawing
-
-- Choose the **Layer** new annotations go to, or **+ New layer** (a local
-  annotation layer, kept in the link). With no annotation layer yet, the
-  card says so, with **+ New layer** beside it.
-- **Draw…** opens the layer's own Annotations tab in the Layers panel, with
-  Neuroglancer's tools (point, line, box, ellipsoid, polyline). Pick one,
-  then ++ctrl++ + click in a view: once for a point, the two ends of a
-  line, two corners of a box, the centre then the extent of an ellipsoid,
-  the points of a polyline (++ctrl++ + double-click ends it).
-- Each new annotation is selected in the **Annotation table** (**Open
-  table**), ready for its values, in the group chosen under **New
-  annotations go to**.
-- A change made here while an annotation is being drawn (a polyline, say)
-  waits until it is finished or dropped, so the drawing is not lost.
+annotations. In the card of this name: the **Layer** new shapes go to (**+ New
+layer** makes another), its groups and its fields. With several layers, or
+groups, **New ones go to** is also under the tools.
 
 ### Groups
 
@@ -47,7 +107,8 @@ ontology, and comments, all in a table you search.
 - Untick a group to hide its annotations in the views (and those of the
   groups within it); pick its colour, and **Colour by** *Group* to see it.
 - **Colour by** also takes a list field (a colour for each value) or a
-  number field (blue to yellow from its lowest to its highest value).
+  number field (blue to yellow from its lowest to its highest value: the
+  colour map is shown with both).
   Hiding and colours are the layer's shader: a shader you wrote yourself is
   replaced while they are on, and put back when they are off.
 
@@ -73,7 +134,7 @@ says which. **Edit** renames a field or changes a list's values (each
 annotation keeps its value by name; a field's kind cannot be changed);
 **×** removes the field and its values, after asking.
 
-### The annotation table
+## The annotation table
 
 - Every annotation of the scene's local annotation layers: type, name,
   group, the fields' values, size (length, area or volume) and the number
@@ -85,84 +146,37 @@ annotation keeps its value by name; a field's kind cannot be changed);
   finds every term under it.
 - Click a heading to sort by it (again for the other way). Click a row to
   go to the annotation and select it.
-- Beside the table, edit the selected annotation: its **description**
-  (its name in the table and in Labels), its **group**, its values, and its
+- Beside the table, edit the selected annotation: its **name**, its **group**, its values, and its
   **comments** (++ctrl+enter++ adds one); **Go to**, **Delete**.
 - ++ctrl++ + right-click an annotation in a view selects it in the table
   too. Pointing at one shows its group, values and latest comments beside
   the pointer.
 - **Save CSV** writes the rows found, with coordinates and comments.
   **Open CSV…** reads one back: rows naming an annotation of the scene update
-  it, others are added (to the layer chosen, if theirs is not in the scene);
+  it, others are added (to the layer chosen, if theirs is not in the scene, or a
+  new one if there is none);
   missing groups and fields are made. **Delete found…** deletes the
   annotations found (not track filtering's regions).
 - Track filtering's regions show in the table too; set them in the
   Track filtering panel (here they can be gone to, commented and deleted).
-- With no annotation yet, the table says so, with **Annotate…**, which
-  opens the Annotations panel.
+- With no annotation yet, the table says so, with **Draw…**, which opens the
+  Annotations panel.
 
 Undo (++ctrl+z++) undoes each change. Groups, fields, values and comments
 are the scene's: each scene has its own.
 
-## Labels
+## An image inside a label
 
-Labels on the views for figures, as an anatomy atlas draws them: a pin on
-what is named, a thin leader line, and the name beside it or lined up at the
-view's side.
-
-- **+ At the position** pins a label at the current position (with no
-  labels yet, the card offers it beside *No labels yet.*); **+ Track
-  groups** labels every group of [Track filtering](track-filtering.md)
-  (off, and saying so, while there are none); **+ Annotations** labels the
-  annotations of an annotation layer that have a description.
-- Each label: shown or not, text, colour, placement (beside the pin or at
-  the side), whether it shows in 2-D, 3-D or both, whether in 2-D it shows
-  only near its section, and its size. Drag labels in the views to move
-  them; drag a corner or use the **Size** slider to resize them;
-  double-click puts one back.
-- Labels are kept in the link and painted into screenshots (camera icon).
-
-## Measure
-
-![Measuring a line, a box and an ellipse; a line profile and statistics](../images/plugins/annotations-measure.png)
-
-- **Line**, **Polyline**, **Box**, **Ellipsoid** pick Neuroglancer's own
-  annotation tool in a *measurements* layer (made the first time). Then
-  ++ctrl++ + click in a view: twice for a line or a box, the centre then the
-  extent for an ellipsoid, points ending with a double-click for a
-  polyline. Pick the tool again to stop. With nothing measured yet, the
-  card offers **Draw a line**.
-- Every line and polyline in the scene's annotation layers is listed with
-  its **length**, every box and ellipsoid with its **volume**, or its
-  **area** when it is flat (drawn in one section), in physical units through
-  the layer's transform. Click a
-  row to go to it; **Save as CSV** writes them all. The table shows 500 rows
-  at a time ("Showing 500 of 12,345"); **Show 500 more** adds rows, and the
-  CSV always has every measurement.
-- **Line profile**: choose a line (or polyline) and an image, then
-  **Profile**: the image's values along it, about one sample a voxel
-  (nearest voxel or trilinear, under **Sampling**), as a plot that reads
-  out the value under the pointer, with how many samples fell outside the
-  image. **Cancel** stops it while it reads; the status line shows its
-  progress, or why it failed (with **Retry**). **Save profile as CSV**
-  writes distance, position, voxel and value.
-
-## Statistics
-
-As Freeview's label statistics: choose an **image** and a **region** (a box
-or ellipsoid annotation, a segment of a layer drawn in the
-[Segmentation](segmentation.md) panel, or a label
-of any segmentation layer whose voxels can be read, such as an atlas in
-NIfTI or OME-Zarr, by its number), then
-**Compute**: the voxel count, volume (mm³), mean, standard deviation
-(n − 1), minimum, maximum and median of the image inside. The finest level
-of the image whose box round the region fits the **memory** chosen is read
-(the result says which). The status line shows how far it has read, or
-why it failed (with **Retry**). **Cancel** stops it; **Compute** again,
-while one runs, starts afresh with the choices made (the one under way
-stops). Results gather as cards; **Save as CSV** writes them, **Clear**
-empties the list. With no image, the card offers **Open data…**; with no
-region, **Draw a box**.
+With a segmentation in the scene (an atlas in NIfTI or OME-Zarr, or a volume
+painted in the [Segmentation](segmentation.md) panel), this card gives an
+image's statistics inside one of its labels, as Freeview's label statistics.
+Choose the **image**, the segmentation under **Label of**, and the label's
+number, or press the target beside it to take the label at the views' position.
+**Compute** gives the voxel count, volume (mm³), mean, standard deviation
+(n − 1), minimum, maximum and median. The finest level of the image whose box
+round the label fits the **memory** chosen is read (the result says which).
+**Cancel** stops it. Results gather as cards; **Save as CSV** writes them,
+**Clear** empties the list.
 
 ## Notes from users
 

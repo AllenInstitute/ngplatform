@@ -2,42 +2,27 @@
  * Annotations organised as Neuroglass and WebKnossos organise them, for one
  * user: the scene's local annotation layers, each with fields (values from
  * a list, a number, text, or an ontology's terms), groups, and comments,
- * listed in the annotation table (./table_panel.ts) and set up in the
- * Annotate card (./annotate_panel.ts).
+ * listed in the panel (./panel.ts) and the annotation table
+ * (./table_panel.ts); layers, groups and fields are set up in a card of
+ * the panel (./annotate_panel.ts).
  *
  * Annotations stay in Neuroglancer's state; what Neuroglancer can hold is
  * kept there (see ./values.ts and ./groups.ts), the rest in this plugin's
  * state under `annotate`, by layer name.  Both are the active scene's, so
- * switching scenes switches them.  A new annotation drawn in a view is
- * selected in the table, ready for its values; one selected in a view is
- * selected in the table; one under the pointer shows its values and
- * comments beside it.
+ * switching scenes switches them.  A new annotation is selected, ready for
+ * its values; so is one selected in a view; one under the pointer shows its
+ * values and comments beside it.
  */
 import type { Disposer, Json, PlatformContext } from "@ngplatform/sdk";
 import { el } from "@ngplatform/sdk/dom";
-import { TABLE_PANEL } from "./manifest.js";
-import { measure, type AnnotationJson } from "./measure.js";
+import { asKept, toLayerOf } from "./draw.js";
+import { measure, powerOf, sectionAxis, type AnnotationJson } from "./measure.js";
 import { lookupTerms, type Term } from "./ontology.js";
-import { onSceneChanged, rankOf, space, stateLayers, statePart, toGlobalOf } from "./scene.js";
-import { buildRows, rowName, type Row, type TableLayer } from "./table.js";
+import { onSceneChanged, rankOf, space, stateLayers, statePart, toGlobalOf, transformOf } from "./scene.js";
+import { buildRows, type Row, type TableLayer, TYPE_NAMES } from "./table.js";
 import { withShaderKept } from "./groups.js";
 import { physical } from "./ui.js";
-import { type Comment, type Field, fieldsOf, type LayerMeta, type LayerSpec, metaOf, prune, readValue } from "./values.js";
-
-/** Neuroglancer's annotation tools, by the names the Annotate card gives them. */
-export const TOOLS: [string, string, string][] = [
-  ["annotatePoint", "Point", "Ctrl+click a point"],
-  ["annotateLine", "Line", "Ctrl+click its two ends"],
-  ["annotateBoundingBox", "Box", "Ctrl+click two corners"],
-  ["annotateSphere", "Ellipsoid", "Ctrl+click the centre, then the extent"],
-  ["annotatePolyline", "Polyline", "Ctrl+click its points; Ctrl+double-click ends it"],
-];
-
-/** The line under the tools: which is on and what to do with it (a new layer starts with Point on). */
-export function toolHint(tool: string | undefined): string {
-  const t = TOOLS.find(([id]) => id === tool);
-  return t === undefined ? "Pick a tool, then Ctrl+click in a view." : `${t[1]} is on: ${t[2]} in a view. Pick it again to stop.`;
-}
+import { type Comment, type Field, fieldsOf, type LayerMeta, type LayerSpec, metaOf, propsOf, prune, readValue } from "./values.js";
 
 /** The plugin's record, in its state slice under `annotate`. */
 interface Saved {
@@ -50,6 +35,18 @@ export interface Selected {
   layer: string;
   id: string;
 }
+
+/** The coordinates a shape is drawn in (see `Annotate.frame`). */
+export interface Frame {
+  /** The layer it goes to; undefined when drawing makes one. */
+  layer?: string;
+  rank: number;
+  /** Its coordinates to global ones (NaN along dimensions it has not), and back. */
+  toGlobal(p: ArrayLike<number>): number[];
+  toLayer(global: ArrayLike<number>): number[];
+}
+
+const LAYER_COLOUR = "#ffd166";
 
 /** Track filtering's regions layer: written by it from its groups, so here only read, gone to, deleted and commented. */
 export function isManaged(spec: LayerSpec): boolean {
@@ -81,7 +78,10 @@ export class Annotate {
     this.offs.push(
       () => document.removeEventListener("mousemove", move),
       onSceneChanged(ctx, () => this.stateChanged()),
-      ctx.state.onChanged(() => this.notify()),
+      ctx.state.onChanged(() => {
+        this.recordVersion++;
+        this.notify();
+      }),
       ctx.viewer.onCursorChanged(() => this.hover()),
     );
     this.stateChanged();
@@ -153,6 +153,7 @@ export class Annotate {
       (table) => {
         const terms = lookupTerms(table);
         this.tables.set(o.url!, { terms, byId: new Map(terms.map((t) => [t.id, t])) });
+        this.recordVersion++;
         this.notify();
       },
       (e: Error) => {
@@ -185,6 +186,19 @@ export class Annotate {
     return buildRows(layers, measureOf, (f) => this.terms(f));
   }
 
+  /** Counts changes to what rows are made of beside the layers: the record, and terms read. */
+  private recordVersion = 0;
+  private everyRow: { key: string; rows: Row[] } | undefined;
+
+  /** The scene's every row, worked out again only when a layer, the record or the global space changed. */
+  allRows(): Row[] {
+    const generation = this.ctx.viewer.layersGeneration?.();
+    if (generation === undefined) return this.rows();
+    const key = JSON.stringify([generation, this.recordVersion, this.sceneId(), space(this.ctx)]);
+    if (this.everyRow?.key !== key) this.everyRow = { key, rows: this.rows() };
+    return this.everyRow.rows;
+  }
+
   // ------------------------------------------------------------- writing
 
   /**
@@ -207,10 +221,11 @@ export class Annotate {
     // A shader of the user's own is kept while one made here stands in for it, and put back after.
     const [next, kept] = current.managed ? [spec, meta] : withShaderKept(spec, meta, fields, this.range(spec, meta, fields));
     meta = kept;
+    const unchanged = new Set(current.spec.annotations);
     this.ctx.viewer.patchState((ng) => {
       const l = ((ng.layers as Json[] | undefined) ?? []).find((x) => x.name === name);
       if (l === undefined) return;
-      l.annotations = next.annotations;
+      l.annotations = next.annotations.map((a) => (unchanged.has(a) ? a : asKept(a)));
       for (const key of ["annotationProperties", "shader"] as const) {
         if (next[key] === undefined) delete l[key];
         else l[key] = next[key];
@@ -276,8 +291,8 @@ export class Annotate {
     this.save({ ...saved, layers: { ...saved.layers, [name]: meta } });
   }
 
-  /** The range of the number a layer is coloured by. */
-  private range(spec: LayerSpec, meta: LayerMeta, fields: Field[]): [number, number] | undefined {
+  /** The range of the number a layer is coloured by; undefined when it is coloured by anything else. */
+  range(spec: LayerSpec, meta: LayerMeta, fields: Field[]): [number, number] | undefined {
     const field = fields.find((f) => f.id === meta.colourBy && f.kind === "number");
     if (field === undefined) return undefined;
     const values = spec.annotations.map((a) => Number(readValue(field, a, spec, meta))).filter(Number.isFinite);
@@ -292,58 +307,120 @@ export class Annotate {
     return [lo, hi];
   }
 
-  /** Makes a local annotation layer in the global space and chooses it. */
-  newLayer(name = "annotations"): string {
+  /** A local annotation layer's specification, its coordinates the global ones along the spatial dimensions (a shape on a time series shows at every time). */
+  private layerJson(name: string): Json & { annotations: AnnotationJson[] } {
     const taken = new Set(this.ctx.viewer.layers().map((l) => l.name));
     let unique = name;
     for (let n = 2; taken.has(unique); ++n) unique = `${name} ${n}`;
+    const all = Object.entries(statePart<Record<string, [number, string]>>(this.ctx, "dimensions") ?? {});
+    const spatial = all.filter(([, [, unit]]) => unit === "m");
+    const dimensions = Object.fromEntries(spatial.length >= 2 ? spatial : all);
+    return {
+      type: "annotation",
+      source: all.length ? { url: "local://annotations", transform: { outputDimensions: dimensions } } : "local://annotations",
+      name: unique,
+      annotationColor: LAYER_COLOUR,
+      annotations: [],
+    };
+  }
+
+  /** Makes a local annotation layer in the global space and chooses it. */
+  newLayer(name = "annotations"): string {
+    const layer = this.layerJson(name);
     this.ctx.viewer.patchState((ng) => {
-      const layers = ((ng.layers as Json[] | undefined) ?? []).slice();
-      const dimensions = ng.dimensions as Json | undefined;
-      layers.push({
-        type: "annotation",
-        source: dimensions ? { url: "local://annotations", transform: { outputDimensions: dimensions } } : "local://annotations",
-        name: unique,
-        annotationColor: "#ffd166",
-        annotations: [],
-      });
-      ng.layers = layers;
+      ng.layers = [...((ng.layers as Json[] | undefined) ?? []), layer];
     });
-    this.choose(unique);
-    return unique;
+    this.choose(layer.name as string);
+    return layer.name as string;
   }
 
   /**
-   * Picks a drawing tool on the chosen layer (made when there is none) and
-   * selects the layer, since Ctrl+click draws with the selected layer's
-   * tool.  The tool already on, on the selected layer, is turned off.
+   * The coordinates shapes are drawn in: the chosen layer's (its rank, and
+   * its map to the global space and back), or those of the layer the first
+   * shape makes.  Undefined where they cannot be reached from the views (a
+   * layer with dimensions of its own).
    */
-  useTool(tool: string): void {
-    const name = this.chosen() ?? this.newLayer();
-    const on = this.currentTool() === tool;
+  frame(): Frame | undefined {
+    const global = space(this.ctx);
+    if (global.names.length === 0) return undefined;
+    const layer = this.chosen();
+    if (layer !== undefined) {
+      const first = this.layer(layer)?.spec.annotations[0];
+      const rank = transformOf(this.ctx, layer)?.rank ?? (first ? rankOf(first) : global.names.length);
+      const toGlobal = toGlobalOf(this.ctx, layer, rank);
+      const toLayer = toLayerOf(toGlobal, rank);
+      return toLayer && { layer, rank, toGlobal, toLayer };
+    }
+    const spatial = global.units.flatMap((u, i) => (u === "m" ? [i] : []));
+    const dims = spatial.length >= 2 ? spatial : global.names.map((_, i) => i);
+    const toGlobal = (p: ArrayLike<number>) => global.names.map((_, i) => (dims.includes(i) ? p[dims.indexOf(i)] : NaN));
+    return { rank: dims.length, toGlobal, toLayer: (g) => dims.map((i) => g[i]) };
+  }
+
+  /** The colour shapes drawn now will have. */
+  colour(): string {
+    const name = this.chosen();
+    return (name !== undefined && this.layer(name)?.spec.annotationColor) || LAYER_COLOUR;
+  }
+
+  /**
+   * Adds a shape drawn (in the chosen layer's coordinates) to that layer, or
+   * to a layer it makes when there is none, and selects it (here only:
+   * Neuroglancer's own selection follows the pointer while a new layer
+   * loads, which would be undo steps of its own): one undo step.
+   */
+  add(shape: AnnotationJson): Selected {
+    const chosen = this.chosen();
+    const made = chosen === undefined ? this.layerJson("annotations") : undefined;
+    const name = chosen ?? (made!.name as string);
     this.ctx.viewer.patchState((ng) => {
-      for (const l of (ng.layers as Json[] | undefined) ?? []) {
-        // One drawing tool at a time among the layers drawn in here.
-        if (l.name !== name && Array.isArray(l.annotations) && typeof l.tool === "string" && l.tool.startsWith("annotate")) delete l.tool;
-        if (l.name !== name) continue;
-        if (on) delete l.tool;
-        else l.tool = tool;
-      }
-      ng.selectedLayer = { ...((ng.selectedLayer as Json | undefined) ?? {}), layer: name };
+      const layers = ((ng.layers as Json[] | undefined) ?? []).slice();
+      if (made !== undefined) layers.push(made);
+      ng.layers = layers;
+      const layer = layers.find((l) => l.name === name);
+      if (layer === undefined) return;
+      const specs = (layer.annotationProperties as LayerSpec["annotationProperties"]) ?? [];
+      layer.annotations = [...((layer.annotations as AnnotationJson[] | undefined) ?? []), asKept(specs.length ? { ...shape, props: propsOf(shape, specs) } : shape)];
+    });
+    this.remember();
+    if (made !== undefined) this.choose(name);
+    this.selected = { layer: name, id: shape.id };
+    this.lastSelection = `${name}|${shape.id}`;
+    this.notify();
+    return this.selected;
+  }
+
+  /** Changes one annotation (its name, its shape), as one undo step. */
+  change(target: Selected, edit: (a: AnnotationJson) => AnnotationJson): void {
+    const l = this.layer(target.layer);
+    if (l === undefined || l.managed) return;
+    this.write(target.layer, { ...l.spec, annotations: l.spec.annotations.map((a) => (a.id === target.id ? edit(a) : a)) }, l.meta);
+  }
+
+  /** Names an annotation (its description; empty: none). */
+  rename(target: Selected, name: string): void {
+    this.change(target, (a) => {
+      const { description: _old, ...rest } = a;
+      return name.trim() ? { ...rest, description: name.trim() } : rest;
     });
   }
 
-  /** The drawing tool Ctrl+click uses in the chosen layer: its tool, while it is the selected layer. */
-  currentTool(): string | undefined {
-    const name = this.chosen();
-    if (name === undefined || statePart<{ layer?: string }>(this.ctx, "selectedLayer")?.layer !== name) return undefined;
-    const t = stateLayers(this.ctx).find((l) => l.name === name)?.tool;
-    return typeof t === "string" ? t : undefined;
+  /** An annotation's name, or its size while it has none. */
+  nameOrSize(target: Selected): string {
+    const l = this.layer(target.layer);
+    const a = l?.spec.annotations.find((x) => x.id === target.id);
+    if (l === undefined || a === undefined) return "";
+    if (a.description) return a.description;
+    const m = measure(a, target.layer, toGlobalOf(this.ctx, target.layer, rankOf(a)), space(this.ctx));
+    return m ? physical(m.value, powerOf(m.quantity)) : "Point";
   }
 
   /** Where an annotation is: the middle of its points, in global coordinates. */
   centre(layer: string, a: AnnotationJson): number[] | undefined {
-    const points = a.point ? [a.point] : (a.points ?? (a.pointA && a.pointB ? [a.pointA, a.pointB] : a.center ? [a.center] : []));
+    // A box drawn in one section is in that section, not half of Neuroglancer's one coordinate of depth beside it.
+    const flat = a.type === "axis_aligned_bounding_box" ? sectionAxis(a.pointA!, a.pointB!) : -1;
+    const ends = a.pointA && a.pointB && [a.pointA, a.pointB.map((v, k) => (k === flat ? a.pointA![k] : v))];
+    const points = a.point ? [a.point] : (a.points ?? ends ?? (a.center ? [a.center] : []));
     if (points.length === 0) return undefined;
     const g = points.map(toGlobalOf(this.ctx, layer, rankOf(a)));
     // Dimensions the annotation does not have stay where the view is.
@@ -417,11 +494,6 @@ export class Annotate {
   }
 
   /**
-   * After each change to the state: an annotation new to a layer (drawn in
-   * a view) is selected, and the table shown when the layer is the one
-   * chosen; an annotation Neuroglancer selected is selected here.
-   */
-  /**
    * A layer renamed (in Neuroglancer or the platform) keeps its record:
    * a name gone and a new one holding the same annotations (by id) are the
    * same layer, so its fields, groups, text values and comments move to it.
@@ -447,6 +519,11 @@ export class Annotate {
     if (moved) this.save({ ...saved, layers: records, ...(chosen !== undefined ? { layer: chosen } : {}) });
   }
 
+  /**
+   * After each change to the state: an annotation new to a layer (drawn with
+   * Neuroglancer's own tools) is selected; an annotation Neuroglancer
+   * selected is selected here.
+   */
   private stateChanged(): void {
     const layers = this.layers();
     const scene = this.sceneId();
@@ -462,8 +539,6 @@ export class Annotate {
         if (drawn.length === 1) {
           this.selected = { layer: l.spec.name, id: drawn[0].id };
           this.lastSelection = `${l.spec.name}|${drawn[0].id}`;
-          // The table opens for the layer drawn in from the Annotate card (not Measure's, say).
-          if (l.spec.name === this.chosen()) this.ctx.ui.showPanel(TABLE_PANEL);
         }
       }
     }
@@ -507,9 +582,9 @@ export class Annotate {
     const { row, fields } = shown;
     const facts = fields.map((f) => [f.title, row.values[f.title]] as const).filter(([, v]) => v);
     this.tip.replaceChildren(
-      el("strong", {}, rowName(row)),
+      el("strong", {}, row.description || (TYPE_NAMES[row.type] ?? row.type)),
       row.groupPath ? el("div", { class: "faint" }, row.groupPath) : "",
-      row.size ? el("div", { class: "faint" }, physical(row.size.value, row.size.quantity === "length" ? 1 : row.size.quantity === "area" ? 2 : 3)) : "",
+      row.size ? el("div", { class: "faint" }, physical(row.size.value, powerOf(row.size.quantity))) : "",
       ...facts.map(([k, v]) => el("div", {}, el("span", { class: "faint" }, `${k}: `), v)),
       ...row.comments.slice(-3).map((c) => el("div", { class: "an-tip-comment" }, `“${c.text}”`, el("span", { class: "faint" }, ` ${c.time.slice(0, 16).replace("T", " ")}`))),
       row.comments.length > 3 ? el("div", { class: "faint" }, `and ${row.comments.length - 3} more`) : "",
