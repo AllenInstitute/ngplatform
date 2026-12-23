@@ -15,8 +15,8 @@ from its OME-Zarr store; nothing is converted.
 ## A picture in three steps
 
 1. Open an image, and the **Anatomical** panel in the Tools section.
-   **Look** shows your own image in every look, as small pictures: press
-   one. **Cut** and **Light** are chosen the same way.
+   **Look** lists the looks, each with its colours: press one. **Cut** and
+   **Light** are small pictures of your own image: press one of each.
 2. Turn and zoom the 3-D view as the picture should be (with **Render**
    on, it shows the look at once).
 3. **Take a picture**, at the top of the panel. It is path-traced at the
@@ -24,6 +24,9 @@ from its OME-Zarr store; nothing is converted.
    long is left and **Cancel**; then it is saved as a PNG (clear where
    there is no tissue) and shown in the panel, to save again or copy.
    With Render off, it is switched on first.
+
+A look's bar is its colourmap, from the lowest value it shows to
+where the colours stop changing. The look in use shows its colours as you have tuned them.
 
 The small pictures are quick drawings, not path-traced: made in the page
 from a small copy of the image (at most 2 million voxels; the panel says
@@ -83,7 +86,7 @@ Organ Atlas serves most of its scans; on a host).
 With more than one image or surface in the scene, a list at the top of the
 panel says which are rendered; press a name for its own look and cuts.
 
-The panel's cards: **Look** (the looks as pictures, density, exposure;
+The panel's cards: **Look** (the looks with their colours, density, exposure;
 **Colours and values** has the window, the colourmap and looks from
 files), **Cut** (the usual cuts as pictures; **More planes and boxes**),
 **Light** (styles as pictures, a ball to drag the light over; **Exact

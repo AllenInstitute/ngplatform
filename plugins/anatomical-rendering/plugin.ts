@@ -42,8 +42,8 @@ import { meshSourceOf } from "@ngplatform/sdk/sources";
 import { meshStoreUrl, parseMeshStoreUrl } from "../luxar/mesh_layers.js";
 import { frameBox, type QuickSpec, tissueBox } from "./quick/picture.js";
 import { QuickPictures, type SmallCopy, SmallCopies, type Wanted } from "./quick/pictures.js";
-import { type LookGroup, lookGroups } from "./looks.js";
-import { type Tile, tiles } from "./tiles.js";
+import { lookBar, type LookGroup, lookGroups } from "./looks.js";
+import { bars, type Tile, tiles } from "./tiles.js";
 import { lightBall } from "./light_ball.js";
 import { duration, QUALITIES, qualityOf, SIZES, sizeOf, stillSamples, timeLeft } from "./shot.js";
 import { axesCheck, type CameraPlane, clipPlanes, type Cut, displayFromPhysical, LIGHTING, lightDirection, omeZarrSource, sceneDirection, sceneAngles, renderSource, planeClip, planeFromView, safeHref, unitMm, viewForward, viewKey } from "./view.js";
@@ -502,6 +502,13 @@ const STYLE = `
 .ar-tiles.plain > .ar-tile { padding: var(--sp-2); border: 1px solid var(--line); }
 .ar-tiles.plain > .ar-tile[aria-pressed="true"] { border-color: var(--text); }
 .ar-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-bars { display: grid; gap: 1px; }
+.ar-bar-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); align-items: center; gap: var(--sp-3); height: 24px; padding: 0 var(--sp-2); border: 1px solid transparent; background: none; color: var(--muted); font: var(--fs-body)/1 var(--ui); text-align: left; cursor: pointer; }
+.ar-bar-row:hover { color: var(--text); background: var(--hover); }
+.ar-bar-row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.ar-bar-row[aria-pressed="true"] { color: var(--text-strong); font-weight: 600; border-color: var(--text); }
+.ar-bar-name { line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-bar { height: 14px; outline: 1px solid var(--line); outline-offset: -1px; }
 .ar-more > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); padding: var(--sp-3) 0; }
 .ar-more > summary:hover { color: var(--text); }
 .ar-more > .stack { padding: var(--sp-2) 0 var(--sp-4); }
@@ -2944,12 +2951,12 @@ class AnatomicalRendering {
   /**
    * An image's look in this browser, whole: its preset (its own, else the default) placed on its level's values,
    * with its window, tuned as its colourmap was, at its density and the exposure. Undefined until its level is read.
-   * For the small pictures: placed on `level` (a small copy), as `look` (another preset) would draw it.
+   * For the small pictures: placed on `level` (a small copy).
    */
-  private layerPreset(layer: LayerInfo, src: string, level = this.live.levelOf(src), look?: string): LivePreset | undefined {
+  private layerPreset(layer: LayerInfo, src: string, level = this.live.levelOf(src)): LivePreset | undefined {
     if (level === undefined) return undefined;
     const s = this.saved;
-    const name = (look ?? this.presetName(layer)) || "HiP-CT brain";
+    const name = this.presetName(layer) || "HiP-CT brain";
     const custom = s.customPresets.find((p) => p.name === name) as unknown as LevelPreset | undefined;
     const given = s.where === "host" ? (this.presets.find((p) => p.name === name && Array.isArray(p.stops)) as unknown as LevelPreset | undefined) : undefined;
     const base = custom ?? given ?? LOCAL_PRESETS.find((p) => p.name === name) ?? LOCAL_PRESETS[0];
@@ -2961,8 +2968,7 @@ class AnatomicalRendering {
       resolved = levelResolved({ ...base, ...overrides } as LevelPreset, level);
       this.placed.set(key, resolved);
     }
-    // (Another look, to choose by: its own colourmap, not the one tuned from the look now.)
-    const t = look === undefined || look === this.presetName(layer) ? s.tunings[imageKey(src)] : undefined;
+    const t = s.tunings[imageKey(src)];
     const tuned: LevelPreset = isTuned(t) ? { ...resolved, stops: tuneStops(resolved.stops as DataStop[], t, this.histogramOf(level)).data, domain: "data", window: null, histogram: null } : resolved;
     const density = this.densityOf(layer);
     return { ...tuned, exposure: s.exposure, ...(density !== undefined ? { density } : {}) } as LivePreset;
@@ -3015,14 +3021,14 @@ class AnatomicalRendering {
 
   /**
    * What a small picture of an image is drawn with: as the live view draws it, from its small copy, turned as the 3-D
-   * view is and framed on the tissue; `as` a look, a lighting style or cuts other than those set.
+   * view is and framed on the tissue; `as` a lighting style or cuts other than those set.
    */
-  private quickSpec(layer: LayerInfo, copy: SmallCopy, as: { look?: string; light?: string; cuts?: CropSet }, width: number, height: number): QuickSpec | undefined {
+  private quickSpec(layer: LayerInfo, copy: SmallCopy, as: { light?: string; cuts?: CropSet }, width: number, height: number): QuickSpec | undefined {
     const view = this.viewNow();
     const src = this.sourceOf(layer);
     if (view === undefined || src === undefined) return undefined;
     // Placed on the level the live view holds when there is one, so both have the same colours.
-    const preset = this.layerPreset(layer, src, this.live.levelOf(src) ?? copy.level, as.look);
+    const preset = this.layerPreset(layer, src, this.live.levelOf(src) ?? copy.level);
     if (preset === undefined) return undefined;
     const s = this.saved, level = copy.level;
     // The world here: millimetres along the view's axes.
@@ -3982,15 +3988,14 @@ class AnatomicalRendering {
         timeChoice && field("Time point", timeChoice, { info: `This image has ${n.times} time points, numbered from 0: one is rendered at a time.` }),
       ];
     }, { class: "stack" });
-    // The looks as pictures of this image: a press applies one. In groups, one shown at a time.
+    // The looks by name, each beside its colourmap: a press applies one. In groups, one shown at a time.
     let groups: LookGroup[] = [];
     let groupShown: string | undefined;
-    const lookTiles = tiles("Looks", 3, (name) => this.chooseLook(name));
+    const lookBars = bars("Looks", (name) => this.chooseLook(name));
     const groupBar = region((list: [string, string][]) =>
       list.length < 2 ? null : el("div", { class: "segmented", role: "group", "aria-label": "Which looks" }, ...list.map(([id, title]) => el("button", { type: "button", "data-group": id, onclick: () => {
         groupShown = id;
         showLooks();
-        this.picturesUpdate?.();
       } }, title))),
     );
     const showLooks = () => {
@@ -3999,12 +4004,16 @@ class AnatomicalRendering {
       groupBar.update(groups.map((g): [string, string] => [g.id, g.title]));
       for (const b of groupBar.querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-pressed", String(b.getAttribute("data-group") === groupShown));
       const looks = groups.find((g) => g.id === groupShown)?.looks ?? [];
-      lookTiles.set(looks.map((l): Tile => ({ id: l.preset, name: l.name, about: l.about })), [chosen]);
+      // (The look now with its colours as tuned for this image, once its values are read.)
+      const edited = this.edited(), src = edited && this.sourceOf(edited);
+      const tuned = src !== undefined && isTuned(this.saved.tunings[imageKey(src)]) ? (this.layerPreset(edited!, src)?.stops as DataStop[] | undefined) : undefined;
+      lookBars.set(looks.map((l): Tile => ({ id: l.preset, name: l.name, about: l.about, bar: lookBar((l.preset === chosen ? tuned : undefined) ?? l.stops) })), [chosen]);
       const now = groups.flatMap((g) => g.looks).find((l) => l.preset === chosen);
       lookAbout.textContent = now === undefined ? "" : `${now.name}${now.about ? `: ${now.about}` : ""}`;
       lookAbout.hidden = lookAbout.textContent === "";
     };
     const lookAbout = el("p", { class: "hint" });
+    // (Under the cuts' pictures, or the lights' while Cut is folded.)
     const picturesNote = el("p", { class: "hint" });
     /** The image the pictures are drawn from. */
     let picturesOf: string | undefined;
@@ -4013,6 +4022,9 @@ class AnatomicalRendering {
       if (this.pictures) this.pictures.problem = "";
       this.picturesUpdate?.();
     });
+    const picturesRow = el("div", { class: "row" }, picturesNote, picturesRetry);
+    const cutNote = el("div"), lightNote = el("div");
+    let noteIn: HTMLElement | undefined;
     const references = region((refs: ReturnType<AnatomicalRendering["references"]>) =>
       refs.length === 0
         ? null
@@ -4174,13 +4186,12 @@ class AnatomicalRendering {
       surfaceMapText,
       el("div", { class: "row" }, compositeButton, compositeClose, info("The image as Multiscale sees this view, as an OME-Zarr any viewer reads (served by this tab): its levels from the finest down to the one drawn, each part the store's own detail where the camera's rays saw it, elsewhere the coarser level scaled up (nothing read). Made from what the rays saw when you press it: Composite again after moving the camera. Two layers: the composite, and which level each brick of the finest truly holds (red the finest to blue the level drawn; hidden at first).", "About the composite")),
       compositeText);
-    const lookGallery = el("div", { class: "stack" }, groupBar, lookTiles.element, lookAbout);
+    const lookGallery = el("div", { class: "stack" }, groupBar, lookBars.element, lookAbout);
     const coloursPart = more("anatomical.colours", "Colours and values", references, windowPart, editorPart, loadLook);
     const look = card("anatomical.look", "Look", { open: true },
       imageNote,
       volumePart,
       lookGallery,
-      el("div", { class: "row" }, picturesNote, picturesRetry),
       densityField,
       geometrySizeField,
       surfacePart,
@@ -4334,6 +4345,7 @@ class AnatomicalRendering {
     const ballRow = el("div", { class: "ar-ball-row" }, ball.element, el("div", { class: "stack" }, ballWords, behind, el("div", { class: "row" }, fix, withCamera)));
     const lighting = card("anatomical.lighting", "Light", { open: true },
       lightTiles.element,
+      lightNote,
       styleInfo,
       ballRow,
       more("anatomical.light", "Exact light",
@@ -4469,6 +4481,7 @@ class AnatomicalRendering {
     const maskNote = el("p", { class: "hint" });
     const crops = card("anatomical.crops", "Cut", { open: true, info: `The image selected in Layers: its own camera planes, axis planes and boxes, and those for all layers (All layers pressed), which cut every image rendered. Each image is cut by its own and all layers': where one is cut away, the others are still there. A camera plane is a cut across the view as it is when the plane is added, through the point the cursor was last over in the 3-D view, keeping what lies beyond; it stays fixed as the camera moves, and the camera button sets it again from the view then. An axis plane turned on starts through the point the cursor was last over; Move to the cursor moves the planes that are on there. Boxes (up to ${LIMITS.maxBoxes}) are fractions of the volume along x, y and z; what shows is inside any box that keeps and in none that cuts out.` },
       cutTiles.element,
+      cutNote,
       cutHow,
       sectionsNote,
       ...cutControls.map((c) => c.row),
@@ -4731,7 +4744,7 @@ class AnatomicalRendering {
       }
       imageNote.hidden = imageNote.textContent === "";
       imageNote.className = imageNote.textContent ? "hint error" : "hint";
-      groups = lookGroups(s.where === "browser" || this.presets.length === 0 ? LOCAL_PRESETS : this.presets, s.customPresets.map((p) => ({ name: String(p.name), description: p.description })));
+      groups = lookGroups(s.where === "browser" || this.presets.length === 0 ? LOCAL_PRESETS : this.presets, s.customPresets.map((p) => ({ name: String(p.name), description: p.description, stops: p.stops })));
       showLooks();
       references.update(this.references());
       const w = alone ? undefined : this.windowRange();
@@ -4954,10 +4967,12 @@ class AnatomicalRendering {
       const edited = this.edited();
       const layer = drawable(edited) ? edited : edited && this.isVectors(edited) ? this.switchable().find(drawable) : undefined;
       const src = (picturesOf = layer && this.sourceOf(layer));
-      for (const t of [lookTiles, cutTiles, lightTiles]) t.pictured(src !== undefined && this.copies.failure(src) === undefined);
+      for (const t of [cutTiles, lightTiles]) t.pictured(src !== undefined && this.copies.failure(src) === undefined);
       picturesNote.textContent = "";
       picturesRetry.hidden = true;
-      const all = [...lookTiles.shown(), ...cutTiles.shown(), ...lightTiles.shown()];
+      const all = [...cutTiles.shown(), ...lightTiles.shown()];
+      const slot = cutTiles.shown().length > 0 ? cutNote : lightNote;
+      if (slot !== noteIn) (noteIn = slot).append(picturesRow);
       if (layer === undefined || src === undefined || all.length === 0) return void (picturesNote.hidden = true);
       picturesNote.hidden = false;
       // (While the live view reads its own level, that one is waited for rather than read twice.)
@@ -4966,7 +4981,7 @@ class AnatomicalRendering {
       const failed = this.copies.failure(src);
       const view = this.viewNow();
       if (copy === undefined) {
-        picturesNote.textContent = failed !== undefined ? `No pictures yet: a small copy of ${layer.name} could not be read (${failed}). The looks work without them.` : `Reading a small copy of ${layer.name} for these pictures…`;
+        picturesNote.textContent = failed !== undefined ? `No pictures yet: a small copy of ${layer.name} could not be read (${failed}). Cuts and lights work without them.` : `Reading a small copy of ${layer.name} for these pictures…`;
         picturesRetry.hidden = failed === undefined;
         return;
       }
@@ -4986,8 +5001,6 @@ class AnatomicalRendering {
       const add = (canvas: HTMLCanvasElement, key: unknown[], as: Parameters<AnatomicalRendering["quickSpec"]>[2]) => {
         wanted.push({ canvas, copy, key: JSON.stringify([base, key]), spec: () => this.quickSpec(layer, copy, as, W, H) });
       };
-      // The look now first, then the rest as they are shown.
-      for (const { id: name, canvas } of [...lookTiles.shown()].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen))) add(canvas, name === chosen ? [now, strength, cuts] : [name, custom(name), strength, cuts], { look: name, cuts: own });
       const whole = { cuts: DEFAULT_CUTS, planes: [], boxes: [] };
       for (const { id: name, canvas } of cutTiles.shown()) {
         const cut: CropSet = name === "whole" ? whole : name === "box" ? { ...whole, boxes: [{ name: "", on: true, keep: true, ...(own.boxes[0] && !own.boxes[0].mm ? { lo: own.boxes[0].lo, hi: own.boxes[0].hi } : this.tileBox(layer)) }] } : { ...whole, ...this.tileCut(name, layer) };
@@ -4997,7 +5010,7 @@ class AnatomicalRendering {
       pictures.want(wanted);
       const voxel = copy.level.levels?.find((l) => l.path === copy.level.path)?.voxelMm;
       const by = Math.cbrt(copy.level.size.reduce((a, b) => a / b, (copy.level.levels?.find((l) => l.path === copy.level.path)?.size ?? copy.level.size).reduce((a, b) => a * b, 1)));
-      picturesNote.textContent = pictures.problem ? `${pictures.problem}. The looks work without them.` : `${layer === edited ? "Quick drawings of" : "Cuts and light are shown on"} ${layer.name}${voxel ? ` at ${lengthText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
+      picturesNote.textContent = pictures.problem ? `${pictures.problem}. Cuts and lights work without them.` : `Cuts and light are shown on ${layer.name}${voxel ? ` at ${lengthText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
       picturesRetry.hidden = pictures.problem === "";
     };
     let picturesTimer: ReturnType<typeof setTimeout> | undefined;
@@ -5039,7 +5052,7 @@ class AnatomicalRendering {
       pictures.dispose();
       this.pictures = undefined;
       this.copies.stop();
-      for (const t of [lookTiles, cutTiles, lightTiles]) t.dispose();
+      for (const t of [lookBars, cutTiles, lightTiles]) t.dispose();
     };
   }
 

@@ -99,7 +99,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: ANATOMICAL_RENDERING_MANIFEST,
     load: async () => (await import("./anatomical-rendering/plugin.js")).plugin,
-    summary: "Path-traced pictures of an image: choose its look from small pictures of it, cut and light it, then take the picture.",
+    summary: "Path-traced pictures of an image: choose its look by its colours, cut and light it, then take the picture.",
     group: "images",
     offer: offer(ANATOMICAL_RENDERING_MANIFEST.id),
   },

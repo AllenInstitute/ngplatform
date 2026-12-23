@@ -1,5 +1,5 @@
 /**
- * Choosing by picture: a tile pressed sends the render service exactly what the Preset and Style boxes did before the
+ * Choosing by colours and by picture: a row or tile pressed sends the render service exactly what the Preset and Style boxes did before the
  * tiles (look_requests.json, recorded from them), as one undo step; cuts and lights by tile; the light ball.
  */
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ import { fakeContext, frame3d, IMAGE, XYZ } from "./fake_context.js";
 type Json = Record<string, unknown>;
 const recorded = JSON.parse(readFileSync(new URL("./look_requests.json", import.meta.url), "utf8")) as { base: Json; looks: Record<string, Json>; lights: Record<string, Json>; withDensity: Json };
 
-describe("looks, cuts and lights chosen by their pictures", () => {
+describe("looks chosen by their colours, cuts and lights by their pictures", () => {
   let dom: FakeDom;
   const active: ReturnType<typeof fakeContext>[] = [];
   beforeEach(() => {

@@ -11,15 +11,15 @@ export const ANATOMICAL_RENDERING_MANIFEST: Manifest = {
   kind: "tool",
   enabledByDefault: false,
   description:
-    "Photorealistic views of an OME-Zarr image in the 3-D view, path-traced on this computer's graphics card or on another computer's: choose a look from small pictures of your own image, then take a picture.",
+    "Photorealistic views of an OME-Zarr image in the 3-D view, path-traced on this computer's graphics card or on another computer's: choose a look by its colours, cut and light it, then take a picture.",
   guide: `Path-traced ("cinematic") pictures of an OME-Zarr, N5 or Neuroglancer precomputed image, read straight from its store: light is followed through the tissue as it scatters, so surfaces get soft shadows and depth, and translucent tissue glows.
 
 ## A picture in three steps
-1. In the **Anatomical** panel, **Look** shows your own image in every look as small pictures: press one. **Cut** and **Light** are chosen the same way.
+1. In the **Anatomical** panel, **Look** lists the looks, each with its colours: press one. **Cut** and **Light** are small pictures of your own image: press one of each.
 2. Turn and zoom the 3-D view as the picture should be. **Render** (at the top, also beside **Sections** in the 3-D view) shows the look there at once.
 3. **Take a picture**: path-traced at the size and quality set under **Picture**, with about how long is left and Cancel, then saved as a PNG and shown in the panel.
 
-The small pictures are quick drawings from a small copy of the image; the 3-D view shows the look itself.
+A look's bar is its colourmap, from the lowest value it shows to where the colours stop changing. The small pictures are quick drawings from a small copy of the image, in the look chosen.
 
 ## More control
 - **Look**: density and exposure; under **Colours and values** the window, the colourmap over the image's histogram, and looks from files.
