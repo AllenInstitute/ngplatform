@@ -716,6 +716,11 @@ void main() {
   float v0;
   FINEST(r, r.t0, v0)
   float t = r.t0 + uStep * (v0 < 1e29 ? v0 : 0.0) * noise();
+  // Small steps on the way into tissue (as the panel's small pictures take): a dense surface's colour is that of its
+  // first fraction of a voxel, which whole steps would take at a different depth in every pixel (speckle).
+  const int FINE = 12;
+  int fine = 0;
+  bool blank = true;
   for (int seg = 0; seg < 3; ++seg) {
   for (int i = 0; i < 4096; ++i) {
     if (t >= t1 || T < 0.02) break;
@@ -725,14 +730,17 @@ void main() {
       float n_;
       NEXT_IN(r, t, n_)
       t = n_;
+      blank = true;
       continue;
     }
-    float dt = uStep * vox;
+    float whole = uStep * vox;
+    float dt = fine > 0 ? whole / float(FINE) : whole;
     // Bricks every volume here leaves clear: on to where the ray leaves them, at the same phase of the steps.
     float run;
     CLEAR_RUN(r, t, run)
     if (run > 0.0) {
       t += max(ceil(run / dt), 1.0) * dt;
+      blank = true;
       continue;
     }
     vec3 w = r.o + r.d * t;
@@ -760,6 +768,15 @@ void main() {
         km = k;
       }
     }
+    if (s > 0.0 && blank && fine == 0 && s * dt > 0.1) {
+      // Tissue after nothing: back to the last sample, and on from there in small steps.
+      fine = 2 * FINE;
+      blank = false;
+      t = max(r.t0, t - dt);
+      continue;
+    }
+    if (fine > 0) --fine;
+    if (fine == 0) blank = s <= 0.0;
     t += dt;
     if (s <= 0.0) continue;
     vec3 col = shade(km, w, albedo / s, gw / s, edge / s, dw, around);
