@@ -219,7 +219,7 @@ function build(scope: Scope, l: SegmentationUserLayer, view: VectorsView, title:
     if (known) other.remove();
     else {
       other.value = now;
-      other.textContent = now === "own" ? "A shader written by hand" : now.replace(/^(value|group):(obj:)?/, "");
+      other.textContent = now === "own" ? "Custom shader" : now.replace(/^(value|group):(obj:)?/, "");
       by.prepend(other);
     }
     by.value = now;
