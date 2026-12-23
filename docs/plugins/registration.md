@@ -44,7 +44,7 @@ why ("“movie” is 4-D").
   them as a checkerboard, and **Wipe** puts the image that moves left of a
   line you drag in the views (or move with the arrow keys) and the one that
   stays right of it. Edges both show should run on across the line. **Off**
-  draws them as before.
+  draws them as before; press it before you turn the plugin off.
 - **In the views:** the moving layer's box is drawn in each 2-D view. Drag
   inside it or on its edge to move the layer in the section's plane; drag
   the ring about the *Rotate around* point to turn it about the section's

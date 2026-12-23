@@ -676,7 +676,31 @@ describe("the Registration panel", () => {
     letGo(answered());
     await settle();
     expect(f.matrix("brain")[12]).toBeCloseTo(5, 9);
-    expect(dom.text(host)).toContain("Not applied: one of the images was moved meanwhile.");
+    expect(dom.text(host)).toContain("Not applied: the images, or where they are, changed meanwhile.");
+  });
+
+  it("drops an answer that comes as another image is chosen, or as the plugin is switched off", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("other");
+    f.add("brain");
+    let letGo!: (v: unknown) => void;
+    const { worker } = fakeWorker(() => new Promise((resolve) => (letGo = resolve)));
+    const { host } = await open(f, worker);
+    button(host, "Align").click();
+    const stays = dom.find<HTMLSelectElement>(host, 'select[aria-label="Image that stays"]');
+    stays.value = "other";
+    dom.fire(stays, "change");
+    letGo(answered());
+    await settle();
+    expect(f.matrix("brain")).toEqual(identity());
+    expect(f.saved().stays).toBe("other");
+    expect(button(host, "Align").disabled).toBe(false);
+    button(host, "Align").click();
+    f.dispose();
+    letGo(answered());
+    await settle();
+    expect(f.matrix("brain")).toEqual(identity());
   });
 
   it("says why it cannot align, and lets labels be placed by hand", async () => {

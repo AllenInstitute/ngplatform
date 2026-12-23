@@ -547,9 +547,10 @@ export class Registration {
   private cannotAlign(): string | undefined {
     const name = this.layer();
     const stays = this.stays();
-    if (name === undefined) return "Choose the layer that moves.";
+    const alone = "To align it automatically, open the image it should match.";
+    if (name === undefined) return this.candidates().length < 2 ? alone : "Choose the layer that moves.";
     if (this.ctx.viewer.layers().find((l) => l.name === name)?.type !== "image") return "Only images can be aligned by their brightness. Place labels by hand or from landmarks, or align their image with them following it (Exact values).";
-    if (stays === undefined) return "To align it automatically, open the image it should match.";
+    if (stays === undefined) return alone;
     if (this.saved.all && this.followers().includes(stays)) return `“${stays}” moves with it: clear “Apply to all visible volumes” (Exact values) to align to it.`;
     const unread = [name, stays].find((n) => this.storeOf(n) === undefined);
     return unread === undefined ? undefined : `“${unread}” cannot be read here for aligning: OME-Zarr, NIfTI, N5 and precomputed images can.`;
@@ -584,15 +585,17 @@ export class Registration {
         (what, done, total) => this.progress("align", `${what}: ${Math.round((100 * done) / total)} %`),
         controller.signal,
       );
+      // Stopped (or another two images chosen) as the answer came.
+      if (controller.signal.aborted) return this.settle("align");
       const { result } = answer;
       const left = `Not aligned: “${name}” is where it was`;
       const now = this.ctx.viewer.layerTransform(name);
       const place = this.ctx.viewer.layerTransform(stays);
       if (!result.ok) {
-        const next = result.failure === "blank" ? "" : " Put it roughly in place by hand or from a few landmarks, then align again, searching only near it.";
+        const next = result.failure === "blank" ? "" : ` Put it roughly in place by hand or from a few pairs, then align again${request.near ? ", or search every way round" : ", searching near where it is"}.`;
         this.problem("align", `${left}, because ${whyNot(result.failure, answer)}.${next}`);
-      } else if (now === undefined || place === undefined || !samePlace(now.matrix, moving.t.matrix) || !samePlace(place.matrix, fixed.t.matrix)) {
-        this.problem("align", "Not applied: one of the images was moved meanwhile. Align again from where they are.");
+      } else if (name !== this.layer() || stays !== this.stays() || now === undefined || place === undefined || !samePlace(now.matrix, moving.t.matrix) || !samePlace(place.matrix, fixed.t.matrix)) {
+        this.problem("align", "Not applied: the images, or where they are, changed meanwhile. Align again from where they are.");
       } else {
         const before = { matrix: Float64Array.from(now.matrix), manual: this.saved.manual, start: this.saved.start };
         const after = neuroglancer(now, multiply4(permute(Float64Array.from(result.move), axisOrder(now.output.names)), physical(now)!));

@@ -25,7 +25,7 @@ export const DEFAULT_SQUARE = 48;
 /** The shader of an image whose link gives none (Neuroglancer's own). */
 const DEFAULT_SHADER = "#uicontrol invlerp normalized\nvoid main() {\n  emitGrayscale(normalized());\n}\n";
 
-const HEAD = "// Compared with another image by Registration; Compare › Off takes these lines away: ";
+const HEAD = "// Compared with another image: Registration › Check › Off takes these lines away. ";
 const TAIL = "// Registration, Compare:";
 
 const MAIN = /(\bvoid\s+)main(\s*\()/;

@@ -61,8 +61,9 @@ angle, and 8 to 9 mm from it when size or shear could change.
 **Comparing** changes only the upper of the two layers: its opacity
 (blend), or its shader, which `compared()` wraps and `uncompared()` gives
 back. What it was is in the state (`compare`), so a link opens as it was
-and Off still restores it. Switching the plugin off takes the comparison
-off.
+and Off still restores it. Switching the plugin off in the Plugins panel
+reloads the page with the same link, so a comparison left on stays in the
+layer's shader, whose first line says how to take it off.
 
 **Memory.** Saved into a file or folder chosen in the page, the full
 resolution is written in parts (`blocks.ts`). A save made in memory (a
