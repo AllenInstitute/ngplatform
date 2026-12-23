@@ -246,7 +246,7 @@ function imageTransform(rows?: number[][]): LayerTransform {
     defaultMatrix: matrix,
   };
 }
-const INFO: SeriesInfo = { url: "http://nifti.test/", path: "0", name: "tiny", axes: ["t", "x", "y", "z"], shape: [12, 6, 5, 4], timeAxis: 0, timeUnit: "second", type: "int16", levels: [{ path: "0", shape: [12, 6, 5, 4], chunk: [1, 6, 5, 4], factor: [1, 1, 1, 1], offset: [0, 0, 0, 0] }] };
+const INFO: SeriesInfo = { url: "http://nifti.test/", path: "0", name: "tiny", axes: ["t", "x", "y", "z"], shape: [12, 6, 5, 4], timeAxis: 0, spatial: [1, 2, 3], timeUnit: "second", type: "int16", levels: [{ path: "0", shape: [12, 6, 5, 4], chunk: [1, 6, 5, 4], factor: [1, 1, 1, 1], offset: [0, 0, 0, 0] }] };
 
 describe("positions, voxels and time points", () => {
   const map = new LayerMap(imageTransform(), SPACE);

@@ -113,7 +113,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: TIME_SERIES_MANIFEST,
     load: async () => (await import("./time-series/plugin.js")).plugin,
-    summary: "Plots a voxel's values over time, and plays through time.",
+    summary: "Plots a voxel's values over time, plays through time, and maps the voxels that change alike.",
     group: "images",
     offer: offer(TIME_SERIES_MANIFEST.id),
   },

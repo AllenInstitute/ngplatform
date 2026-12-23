@@ -3,11 +3,13 @@
 ![The time course of the voxel under the mouse, two pinned voxels and a region's mean in a synthetic 4-D brain](../../docs/images/plugins/time-series.png)
 
 A tool plugin (off by default) for images with a time axis: the **Time
-series** panel in the Activity dock (at the bottom) plots the values of the voxel under the
-mouse at every time point, keeps pinned voxels and the mean over a region
+series** panel in the Activity dock (at the bottom) plots the values of the voxel at the
+crosshair at every time point (and the one under the mouse, thinner), keeps
+pinned voxels and the mean over a region
 (a box or ellipsoid in an annotation layer) beside it, marks the time the
-views show, plays and steps through time, and saves the plotted series as
-CSV; for a CIFTI time series beside a surface, the same for the vertex
+views show, plays and steps through time, saves the plotted series as
+CSV, and maps how closely every voxel's curve follows one of them or
+stimulus blocks; for a CIFTI time series beside a surface, the same for the vertex
 under the mouse and pinned vertices, and the mean (with its SD) over a
 parcel of the surface's parcellation. After FSLeyes' time series panel,
 Freeview's time course and napari's time slider.
@@ -20,15 +22,17 @@ User guide: [docs/plugins/time-series.md](../../docs/plugins/time-series.md)
 | File | What it does |
 |---|---|
 | `manifest.ts` | Id, the panel (in the bottom slot: the Activity dock), commands (pin, play, save CSV) and keys, the user guide. |
-| `plugin.ts` | The panel, drawn once from the SDK's parts and updated in place (only the readout, the time slider and the marker change while playing): the image (and the image layers it cannot read, with why), transport, pins and regions, the legend, a status line with Retry; the voxel under the mouse; playing; CSV. |
+| `plugin.ts` | The panel, drawn once from the SDK's parts and updated in place (only the readout, the time slider and the marker change while playing): the image (and the image layers it cannot read, with why), transport, pins and regions, the legend, a status line with Retry; the voxels at the crosshair and under the mouse; playing; CSV; the blocks' sheet and the map's side. |
 | `space.ts` | Positions (global, and a layer's local dimensions after them: `Place`) to a layer's source coordinates and back, in any number of dimensions (`LayerMap`). |
 | `series.ts` | The time axis as the views show it (its global dimension, start, step and unit), the voxel at a position, stepping, colours, percent change, CSV. |
 | `surface.ts` | Time series on surfaces: a Zarr Vectors layer's store, the series its surface header lists (`time_series`), their time axis; the mouse in the store's coordinates, how near a vertex it must be (three median edge lengths), the nearest-vertex answer; parcellations and a parcel's course as the store answers them. |
 | `region.ts` | Boxes and ellipsoids from annotation layers; the image voxels whose centres are inside one. |
 | `reader.ts` | `SeriesReader`: an OME-Zarr image's levels read along time at some voxels, averaged (the finest, or a coarse read while the mouse moves: `movingPlan`); a byte-bounded chunk cache. |
-| `worker.ts`, `client.ts` | The reader in a worker. |
-| `plot.ts` | The SVG plot: ticks, lines broken at missing values (a coarse series dashed and joined across them), a band of ± SD around a parcel's mean, the current time, a crosshair readout, click to pick a time. |
-| `tests/` | `time_series.test.ts`; `fixtures/tiny.nii.gz` (6 × 5 × 4 voxels × 12 time points, from `fixtures/generate.py` with nibabel). |
+| `correlate.ts` | The numbers of the map: curves prepared (mean and drift taken off, unit length), r with one of them, stimulus blocks read from text and the curve expected from them. |
+| `map.ts` | The map as a layer: its grid over the image's (`mapGrid`), the store this page serves it from (`MapStore`), its shader and colours, and `CurveMap`, which makes the one asked for last. |
+| `worker.ts`, `client.ts` | The reader and the map's curves in a worker. |
+| `plot.ts` | The SVG plot: ticks, lines broken at missing values (a coarse series dashed and joined across them), a band of ± SD around a parcel's mean, the stimulus blocks shaded, the current time, a readout under the pointer, click or drag to pick a time. |
+| `tests/` | `time_series.test.ts`, `correlate.test.ts`, `panel.test.ts`; `fixtures/tiny.nii.gz` (6 × 5 × 4 voxels × 12 time points, from `fixtures/generate.py` with nibabel). |
 
 ## How it works
 
@@ -64,8 +68,9 @@ User guide: [docs/plugins/time-series.md](../../docs/plugins/time-series.md)
   view does), decoded to float32 and kept in a 256 MB cache shared by every
   image, so neighbouring voxels and pins in the same chunks read nothing
   again. A region's voxels are grouped by chunk and averaged per time point
-  (missing values left out). The pointer is read 80 ms after it stops; a
-  newer voxel cancels the older read.
+  (missing values left out). The crosshair's voxel is read at most every
+  60 ms as it moves, the pointer's 80 ms after it stops; a newer voxel
+  cancels the older read.
 - **Coarse reads while the mouse moves.** When one voxel's full read of
   the finest level would decode more than 32 MB (a long series in large
   chunks: 1200 time points of 64³ float32 chunks is 1.26 GB), the voxel
@@ -91,7 +96,28 @@ User guide: [docs/plugins/time-series.md](../../docs/plugins/time-series.md)
   than adding one, so playing makes no undo steps, at any rate; the user's
   next key, click or scroll settles it first. The first, previous, next and
   last buttons and clicks on the plot are ordinary moves, an undo step
-  each.
+  each; a drag along the plot or a slider is one, once it rests.
+- **The map.** r is Pearson's, between each voxel's curve and the reference
+  after the mean (and with **Take off drift** a straight line) is taken off
+  both. The worker reads every voxel at every time point of one level,
+  chunk by chunk, and holds each curve so prepared, at unit length: a new
+  reference is then one product per voxel and time point, which is why the
+  map follows the crosshair (about 0.2 s for 271 633 voxels × 120 time
+  points). At a coarser level a voxel is compared with the level's own
+  voxel, not the finest one inside it.
+- **Voxels left out of the map.** A curve is flat when what is left of it
+  is at most 1e-13 of its sum of squares; one with a value missing at any
+  time point is not used either. Both are stored as 0, which the
+  shader's cut-off (never 0) hides, and the panel counts them.
+- **How large a map.** `mapLevels` offers the levels whose float32 curves
+  fit in `MAP_BYTES` (600 MB), the finest first; nothing is read until the
+  button is pressed. A map in a link is made again when it is opened,
+  unless it would read more than 100 MB: then a button asks.
+- **The map's layer** reads an OME-Zarr of one level that this page serves
+  (`servePageStore`), on the level's own grid with the image layer's
+  transform less its time, so it stays on an image that was moved. The page's
+  store ends with the page: `isMapSource` finds such a layer by its address
+  and points it at the map made again.
 - **CIFTI time series on surfaces.** A GIFTI surface opened from this
   computer with a `.dtseries.nii` beside it has a map `<stem>_t` (as well
   as `<stem>_mean` and `<stem>_sd`) holding the values at one time point,
@@ -156,11 +182,12 @@ User guide: [docs/plugins/time-series.md](../../docs/plugins/time-series.md)
   "… SD" column after it. A parcel pin keeps the store, series,
   parcellation and label code (and name), in the link.
 - **State.** Pins (voxel indices, or an annotation layer and annotation id
-  for a region) and the chosen image are in the plugin's state, in the
-  link; their values are read again when it is opened. A region pin is
+  for a region), the chosen image, the stimulus blocks as typed (`blocks`)
+  and how the map is made (`map`) are in the plugin's state, in the
+  link (its cut-off is in its layer); their values are read again when it is opened. A region pin is
   read again when its annotation or its layer's transform changes. The
   rate, loop and percent-change choices are per-user settings.
-- **Colours.** The series under the mouse is drawn in the text colour
+- **Colours.** The series at the crosshair and under the mouse are drawn in the text colour
   (`--text`, through `currentColor` on the plot and the swatches); pins take eight categorical colours (stepped for a dark ground)
   in a fixed order, the first free one, and keep it; there are no more pins
   than colours.
@@ -179,7 +206,8 @@ User guide: [docs/plugins/time-series.md](../../docs/plugins/time-series.md)
   selects and legend kept (not drawn again) while the mouse's voxel is
   read and while playing; playing quietly, stepping and the slider as
   undo steps; pinning and removing a pin; Retry after the image could not
-  be opened.
+  be opened; the crosshair's voxel plotted with nothing done; a map made,
+  followed and removed, and one of a visit before made again.
 - In the browser (headless Chrome, a 64 × 64 × 30 × 100 synthetic NIfTI,
   TR 2 s): the values plotted and saved equal nibabel's at the voxel
   under the mouse, and Neuroglancer's own value at the mouse at that time
@@ -234,8 +262,30 @@ User guide: [docs/plugins/time-series.md](../../docs/plugins/time-series.md)
   bands; the CSV's mean and SD columns equal numpy's over the sector's
   vertices with values (worst differences 5e-5 and 6e-7).
 
+- `tests/correlate.test.ts`: r against sums written out, drift, flat and
+  missing curves, the blocks' text (repeats, FSL and BIDS tables, lines
+  that cannot be read) and the expected curve; a level's curves read from a
+  store with partial chunks, and where a coarser level's map is placed.
+- The map in the browser against numpy, on a synthetic 4-D brain
+  (61 × 73 × 61 × 120, three regions with their own time courses): the
+  largest difference in r is 4e-8 over the 67 663 voxels that change; r is 1
+  at the crosshair; from the middle of one region, 95 % of the voxels
+  above 0.5 are within 8.6 voxels of it. Also with blocks (7e-4), a
+  region's mean (2e-7), a 2-D movie with channels, an image with drift,
+  flat voxels and gaps, a turned and moved layer (Neuroglancer's own value
+  at the crosshair is 1), a 2048³ × 500 image (mapped at its 64³ level, with
+  only that level's chunks read after the button), a store that fails and
+  comes back, Stop, undo and redo, and a link opened again.
+
 ## Not done
 
+- **Statistics.** No significance, no correction for many voxels or for
+  time points that resemble their neighbours, no filtering but the straight
+  line, no motion or other nuisance curves, no lag. Event types in a BIDS
+  table are not told apart.
+- **A finer map than fits.** The curves are held in memory, so a large
+  image is mapped only at a coarser level.
+- **Surfaces.** The map is for images, not for a CIFTI series.
 - **Vertices' coarse reads.** A vertex's column is read whole (a few
   kilobytes even for 1200 time points), so there is no coarse read. A
   large parcel read from the file (before the series is stepped through)

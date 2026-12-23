@@ -1,7 +1,9 @@
 /**
  * The time course plot: series against time, 2 px lines, recessive axes
  * with a few round ticks, the current time marked, and a crosshair reading
- * out every series at the time under the pointer.  A click picks that time.
+ * out every series at the time under the pointer.  A click picks that time,
+ * and dragging goes through the times.  Blocks of time (a stimulus on) are
+ * shaded behind the lines.
  * Plain SVG, sized to its container.
  */
 import { svgEl } from "@ngplatform/sdk/dom";
@@ -90,6 +92,8 @@ export interface PlotSeries {
    * right until the finest values replace it.
    */
   coarse?: string;
+  /** Drawn as a thin, quieter line: the voxel under the mouse, there for a moment. */
+  passing?: boolean;
   /** A spread around the values (a parcel's SD across its vertices), drawn as a band. */
   sd?: ArrayLike<number>;
 }
@@ -99,6 +103,10 @@ export interface PlotData {
   times: ArrayLike<number>;
   unit: string;
   series: PlotSeries[];
+  /** Times something was on (start and end, in the unit shown): shaded. */
+  blocks?: [number, number][];
+  /** Said in the middle of the plot when there is no series: why. */
+  empty?: string;
   /** After each value on the y axis and in the readout ("%"), if anything. */
   valueUnit?: string;
 }
@@ -113,6 +121,15 @@ export function swatch(colour: string): SVGSVGElement {
   return s;
 }
 
+/** What the pointer needs of the plot as last drawn. */
+interface Drawn {
+  cross: SVGLineElement;
+  dots: SVGCircleElement[];
+  sy: (y: number) => number;
+  left: number;
+  width: number;
+}
+
 export class Plot {
   readonly element = document.createElement("div");
   private readonly root = svgEl("svg", { class: "ts-plot", role: "img" });
@@ -120,18 +137,39 @@ export class Plot {
   private data: PlotData = { times: [], unit: "", series: [] };
   private current = -1;
   private marker: SVGLineElement | undefined;
+  private drawn: Drawn | undefined;
+  /** The time point under the pointer. */
+  private hovered: number | undefined;
+  private dragging = false;
   private width = 0;
   private height = 0;
   private sx: (x: number) => number = () => 0;
   private readonly resize = new ResizeObserver(() => this.layout());
 
-  /** `pick`: a time point clicked in the plot. */
+  /** `pick`: a time point clicked in the plot, or dragged to. */
   constructor(private readonly pick: (index: number) => void) {
     this.element.className = "ts-plot-wrap";
     this.readout.className = "ts-readout";
-    this.readout.textContent = " ";
+    this.readout.textContent = "\u00a0";
     this.element.append(this.root, this.readout);
     this.resize.observe(this.element);
+    const root = this.root;
+    root.addEventListener("pointermove", (e) => {
+      const i = this.indexAt(e);
+      if (this.dragging && i !== undefined && i !== this.current) this.pick(i);
+      this.hover(i);
+    });
+    root.addEventListener("pointerleave", () => this.dragging || this.hover(undefined));
+    root.addEventListener("pointerdown", (e) => {
+      const i = this.indexAt(e);
+      if (e.button !== 0 || i === undefined) return;
+      this.dragging = true;
+      root.setPointerCapture(e.pointerId);
+      this.pick(i);
+    });
+    const letGo = () => void (this.dragging = false);
+    root.addEventListener("pointerup", letGo);
+    root.addEventListener("pointercancel", letGo);
   }
 
   dispose(): void {
@@ -174,14 +212,64 @@ export class Plot {
     m.setAttribute("visibility", "visible");
   }
 
+  /** The time point nearest the pointer; while dragging, the nearest end when it is beside the plot. */
+  private indexAt(e: MouseEvent): number | undefined {
+    const { times } = this.data;
+    const d = this.drawn;
+    if (d === undefined || times.length === 0) return undefined;
+    const x = e.clientX - this.root.getBoundingClientRect().left;
+    if (!this.dragging && (x < d.left - 6 || x > d.left + d.width + 6)) return undefined;
+    const x0 = times[0];
+    const x1 = times[times.length - 1];
+    const t = x0 + ((x - d.left) / d.width) * (x1 - x0);
+    let best = 0;
+    for (let i = 1; i < times.length; ++i) if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i;
+    return best;
+  }
+
+  /** Reads every series out at a time point, or nothing. */
+  private hover(i: number | undefined): void {
+    this.hovered = i;
+    const d = this.drawn;
+    if (d === undefined) return;
+    const { times, unit, series, valueUnit = "" } = this.data;
+    if (i === undefined || i >= times.length) {
+      d.cross.setAttribute("visibility", "hidden");
+      for (const dot of d.dots) dot.setAttribute("visibility", "hidden");
+      this.readout.textContent = "\u00a0";
+      return;
+    }
+    const x = this.sx(times[i]);
+    d.cross.setAttribute("x1", String(x));
+    d.cross.setAttribute("x2", String(x));
+    d.cross.setAttribute("visibility", "visible");
+    series.forEach((s, k) => {
+      const v = s.values[i];
+      d.dots[k].setAttribute("visibility", Number.isFinite(v) ? "visible" : "hidden");
+      if (Number.isFinite(v)) {
+        d.dots[k].setAttribute("cx", String(x));
+        d.dots[k].setAttribute("cy", String(d.sy(v)));
+      }
+    });
+    const time = `${fmt(times[i])}${unit ? ` ${unit}` : ""} (${i})`;
+    this.readout.replaceChildren(
+      time,
+      ...series.flatMap((s) => {
+        const spread = s.sd !== undefined && Number.isFinite(s.sd[i]) ? ` ± ${fmt(s.sd[i])}` : "";
+        return ["  ", swatch(s.colour), ` ${s.label} ${fmt(s.values[i])}${spread}${valueUnit}`];
+      }),
+    );
+  }
+
   private draw(): void {
     const { width, height } = this;
     const root = this.root;
     root.replaceChildren();
     this.marker = undefined;
+    this.drawn = undefined;
     if (width < 40 || height < 40) return;
     root.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    const { times, unit, series, valueUnit = "" } = this.data;
+    const { times, unit, series, blocks = [], empty, valueUnit = "" } = this.data;
     const pad = { left: 52, right: 10, top: 8, bottom: 22 };
     const w = width - pad.left - pad.right;
     const h = height - pad.top - pad.bottom;
@@ -192,7 +280,13 @@ export class Plot {
     const sy = (y: number) => pad.top + (1 - (y - lo) / (hi - lo)) * h;
     this.sx = sx;
     root.setAttribute("aria-label", `${series.map((s) => s.label).join(", ") || "Nothing"} against time`);
-    for (const t of ticks(lo, hi, Math.max(3, Math.floor(h / 30)))) {
+    for (const [from, to] of blocks) {
+      const a = Math.max(pad.left, sx(from));
+      const b = Math.min(pad.left + w, sx(to));
+      if (b > a) root.append(svgEl("rect", { x: a, y: pad.top, width: b - a, height: h, class: "ts-block" }));
+    }
+    // With nothing plotted there are no values to mark.
+    for (const t of series.length > 0 ? ticks(lo, hi, Math.max(3, Math.floor(h / 30))) : []) {
       root.append(svgEl("line", { x1: pad.left, x2: pad.left + w, y1: sy(t), y2: sy(t), class: "ts-grid" }));
       const label = svgEl("text", { x: pad.left - 5, y: sy(t) + 3, class: "ts-tick", "text-anchor": "end" });
       label.textContent = `${fmt(t)}${valueUnit}`;
@@ -215,7 +309,7 @@ export class Plot {
     // Bands under every line.
     for (const s of series) if (s.sd !== undefined) root.append(svgEl("path", { d: bandPath(times, s.values, s.sd, sx, sy), class: "ts-band", fill: s.colour }));
     for (const s of series) {
-      root.append(svgEl("path", { d: linePath(times, s.values, sx, sy, s.coarse !== undefined), class: `ts-line${s.coarse !== undefined ? " ts-coarse" : ""}`, stroke: s.colour }));
+      root.append(svgEl("path", { d: linePath(times, s.values, sx, sy, s.coarse !== undefined), class: `ts-line${s.coarse !== undefined ? " ts-coarse" : ""}${s.passing ? " ts-passing" : ""}`, stroke: s.colour }));
     }
     const coarse = series.find((s) => s.coarse !== undefined);
     if (coarse !== undefined) {
@@ -226,49 +320,14 @@ export class Plot {
     const cross = svgEl("line", { y1: pad.top, y2: pad.top + h, class: "ts-cross", visibility: "hidden" });
     const dots = series.map((s) => svgEl("circle", { r: 3.5, class: "ts-dot", fill: s.colour, visibility: "hidden" }));
     root.append(cross, ...dots);
-    // The hover target is the whole plot area, wider than the lines.
-    const hit = svgEl("rect", { x: pad.left, y: pad.top, width: w, height: h, fill: "transparent", class: "ts-hit" });
-    root.append(hit);
-    const indexAt = (e: MouseEvent) => {
-      const box = root.getBoundingClientRect();
-      const x = ((e.clientX - box.left) / box.width) * width;
-      const t = x0 + ((x - pad.left) / w) * (x1 - x0);
-      let best = 0;
-      for (let i = 1; i < times.length; ++i) if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i;
-      return best;
-    };
-    hit.addEventListener("pointermove", (e) => {
-      if (times.length === 0) return;
-      const i = indexAt(e);
-      const x = sx(times[i]);
-      cross.setAttribute("x1", String(x));
-      cross.setAttribute("x2", String(x));
-      cross.setAttribute("visibility", "visible");
-      series.forEach((s, k) => {
-        const v = s.values[i];
-        dots[k].setAttribute("visibility", Number.isFinite(v) ? "visible" : "hidden");
-        if (Number.isFinite(v)) {
-          dots[k].setAttribute("cx", String(x));
-          dots[k].setAttribute("cy", String(sy(v)));
-        }
-      });
-      const time = `${fmt(times[i])}${unit ? ` ${unit}` : ""} (${i})`;
-      this.readout.replaceChildren(
-        time,
-        ...series.flatMap((s) => {
-          const spread = s.sd !== undefined && Number.isFinite(s.sd[i]) ? ` ± ${fmt(s.sd[i])}` : "";
-          return ["  ", swatch(s.colour), ` ${s.label} ${fmt(s.values[i])}${spread}${valueUnit}`];
-        }),
-      );
-    });
-    hit.addEventListener("pointerleave", () => {
-      cross.setAttribute("visibility", "hidden");
-      for (const d of dots) d.setAttribute("visibility", "hidden");
-      this.readout.textContent = " ";
-    });
-    hit.addEventListener("click", (e) => {
-      if (times.length > 0) this.pick(indexAt(e));
-    });
+    if (series.length === 0 && empty) {
+      const note = svgEl("text", { x: pad.left + w / 2, y: pad.top + h / 2 + 4, class: "ts-note", "text-anchor": "middle" });
+      note.textContent = empty;
+      root.append(note);
+    }
+    this.drawn = { cross, dots, sy, left: pad.left, width: w };
     this.placeMarker();
+    // The pointer is where it was: what it reads is of the series now drawn.
+    if (this.hovered !== undefined) this.hover(this.hovered);
   }
 }
