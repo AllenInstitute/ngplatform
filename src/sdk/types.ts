@@ -412,6 +412,14 @@ export interface ViewerApi {
    * temporary set made meanwhile included, and its notSelectedAlpha).
    */
   hideLayerDrawing(layer: string, hidden: boolean): void;
+  /**
+   * Draws a layer only from `at` (0 to 1 across each section) to the right,
+   * so what is beneath it shows on the left of that line (a before and
+   * after), or whole again with undefined.  Not saved in the link; the
+   * plugin draws the line.  By the layer's name: a renamed layer is wiped
+   * again by its new one.
+   */
+  wipeLayer?(layer: string, at: number | undefined): void;
   /** Shows a surface map (an attribute of a surface layer's store) as its overlay, as Display → Surface's Overlay does; false when the layer is not a surface. */
   setSurfaceOverlay(layer: string, map: string): boolean;
   /** Whether an annotation is being drawn in steps (a polyline, a line, a box): a plugin's edits to annotation layers wait for it. */

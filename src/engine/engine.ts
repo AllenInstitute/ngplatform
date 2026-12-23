@@ -45,6 +45,7 @@ import { type ChunkSourceStatistics, chunkStatistics, mountViewSettings } from "
 import { guardSelectedValues, type SelectedValues } from "./selected_values.js";
 import { watchOutlines } from "./outlines.js";
 import { watchSwitchGroups } from "./switch_fold.js";
+import { Wipes, type WipeTarget } from "./wipe.js";
 import { type CaptureOptions, type CapturePanel, captureDimensions, capturePanels, CaptureSession } from "./capture.js";
 
 export type Json = Record<string, unknown>;
@@ -503,6 +504,26 @@ export class Engine {
     };
     entry.off = opacity.changed.add(rezero);
     opacity.value = 0;
+  }
+
+  /** Layers drawn only right of a line in the sections (./wipe.ts). */
+  private readonly wipes = new Wipes((name) => (this.managed(name)?.layer?.renderLayers ?? []) as unknown as WipeTarget[]);
+  private wipesFollowed = false;
+
+  /**
+   * Draws a layer only from `at` (0 to 1 across each section) to the right,
+   * for a while (a plugin's before and after), or whole again with
+   * undefined.  Not saved in the link; by name, so it holds while the layer
+   * is made afresh (its source changed).
+   */
+  wipeLayer(name: string, at: number | undefined): void {
+    if (!this.wipesFollowed) {
+      this.wipesFollowed = true;
+      this.viewer.display.updateStarted.add(() => {
+        if (this.wipes.any) this.wipes.apply();
+      });
+    }
+    this.wipes.set(name, at);
   }
 
   private opacityOf(name: string): { value: number; changed: { add(f: () => void): () => void } } | undefined {
