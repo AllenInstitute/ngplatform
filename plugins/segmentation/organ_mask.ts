@@ -23,7 +23,9 @@
  *    by the other two directions and prompted correctly in the next pass.
  * 5. **Keep tissue**: cutting tissue is worse than keeping some background,
  *    so the last mask is loosened: a lower score cut, bright tissue joined to
- *    it or close by added, and a margin.
+ *    it or close by added, and a margin.  Where the image is exactly 0 all
+ *    round the organ (its background was taken away before, as in a
+ *    skull-stripped brain), every value close by is tissue, however dim.
  *
  * A **mark** corrects it: the object the user points at in one section is
  * outlined there, followed in 3-D by the same means in sections of its own,
@@ -790,6 +792,11 @@ export class OrganMask {
 
   // --------------------------------------------------------------- marks
 
+  /** A mark stopped part way: the sections it added are forgotten (they may never have been encoded); the mask is as it was. */
+  stopMark(sections: number): void {
+    this.sections.length = Math.min(this.sections.length, sections);
+  }
+
   /** The states before the last marks, to go back to. */
   private readonly history: { mask: Uint8Array; scores: Float32Array; banned: Uint8Array }[] = [];
 
@@ -996,8 +1003,20 @@ export class OrganMask {
 
   // ---------------------------------------------------------- keep tissue
 
-  /** What Keep tissue takes for tissue (from medium 0 to tissue 1); worked out once after the passes, so a mark changes nothing elsewhere. */
+  /** What Keep tissue takes for tissue (from medium 0 to tissue 1; -Infinity: any value but 0); worked out once after the passes, so a mark changes nothing elsewhere. */
   private tissue: number | undefined;
+
+  /** Whether the image is exactly 0 all round the mask: its background was taken away before, so there is no medium to be brighter than. */
+  private stripped(away: Float64Array, beyond: number): boolean {
+    let far = 0;
+    let none = 0;
+    for (let i = 0; i < away.length; i += 3) {
+      if (away[i] <= beyond || !this.within(i, 0.88)) continue;
+      ++far;
+      if (this.data[i] === 0) ++none;
+    }
+    return far >= 100 && none > 0.995 * far;
+  }
 
   /** Brighter than the medium: 4 times its own spread above its median, away from the mask. */
   private brighter(s: Float32Array, away: Float64Array, beyond: number): number {
@@ -1022,12 +1041,13 @@ export class OrganMask {
     for (let i = 0; i < s.length; ++i) if (this.data[i] === 0) s[i] = -1;
     const away = distance2(G, n, this.spacing);
     const within = (mm: number) => (mm * small) ** 2;
-    this.tissue ??= this.brighter(s, away, within(6));
+    this.tissue ??= this.stripped(away, within(6)) ? -Infinity : this.brighter(s, away, within(6));
     const t = this.tissue;
+    const any = t === -Infinity;
     const bright = new Uint8Array(this.total);
     const near = new Uint8Array(this.total);
     for (let i = 0; i < bright.length; ++i) {
-      if (s[i] > t && !this.banned[i] && (!this.edge || this.within(i, 0.92))) bright[i] = 1;
+      if ((any ? this.data[i] !== 0 : s[i] > t) && !this.banned[i] && (!this.edge || this.within(i, 0.92))) bright[i] = 1;
       if (G[i] || (bright[i] && away[i] <= within(5))) near[i] = 1;
     }
     // Attached: reached from the mask through bright voxels close to it.
