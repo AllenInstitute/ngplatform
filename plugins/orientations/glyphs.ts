@@ -159,25 +159,24 @@ export function computeGlyphs(indices: ArrayLike<number>, values: Float32Array, 
     const sphere = icosphere(3);
     const matrix = basisAtSphere(options.basis, lmax, 3, toData);
     const row = new Float32Array(sphere.count);
-    const lines: { voxel: number; v: number; length: number }[] = [];
+    const lines: { voxel: number; d: [number, number, number]; length: number }[] = [];
     let globalMax = 0;
     for (const i of kept) {
       evaluate(matrix, components, values, i * components, row);
-      const peaks = odfPeaks(row, sphere);
+      const peaks = finePeaks(row, sphere, values, i * components, lmax, options);
       if (peaks.length === 0) continue;
       const top = peaks[0].value;
       globalMax = Math.max(globalMax, top);
-      for (const p of peaks) lines.push({ voxel: i, v: p.vertex, length: options.normalise === "none" ? p.value : p.value / top });
+      for (const p of peaks) lines.push({ voxel: i, d: p.d, length: options.normalise === "none" ? p.value : p.value / top });
     }
     const centres = centresOf(lines.map((l) => l.voxel));
     const dirs = new Float32Array(3 * lines.length);
     const colours = new Float32Array(3 * lines.length);
-    lines.forEach(({ v, length }, k) => {
+    lines.forEach(({ d, length }, k) => {
       const scale = options.normalise === "none" ? (globalMax > 0 ? length / globalMax : 0) : length;
       for (let r = 0; r < 3; ++r) {
-        const d = sphere.vertices[3 * v + r];
-        dirs[3 * k + r] = d * scale;
-        colours[3 * k + r] = Math.abs(d);
+        dirs[3 * k + r] = d[r] * scale;
+        colours[3 * k + r] = Math.abs(d[r]);
       }
     });
     return { shape: "lines", count: lines.length, centres, dirs, colours };
@@ -230,7 +229,7 @@ export function computeGlyphs(indices: ArrayLike<number>, values: Float32Array, 
       for (let v = 0; v < nv; ++v) {
         const value = row[v];
         if (value < hi - 0.3 * (hi - lo) || !upper(v) || sphere.rings[v].some((n) => row[n] > value)) continue;
-        top = Math.max(top, climb(poly, lmax, dataDirs[3 * v], dataDirs[3 * v + 1], dataDirs[3 * v + 2], value, spacing));
+        top = Math.max(top, climb(poly, lmax, dataDirs[3 * v], dataDirs[3 * v + 1], dataDirs[3 * v + 2], value, spacing).value);
       }
       // Radius = max(0, a f + b).
       let a = 1;
@@ -377,14 +376,38 @@ export function odfPeaks(values: ArrayLike<number>, sphere: Sphere, relative = 0
 }
 
 /**
+ * An ODF's peaks (as `odfPeaks` finds them on a fine sphere, `row` its
+ * values there), each climbed from its vertex to the function's own peak
+ * near it: directions in RAS, highest first.
+ */
+export function finePeaks(row: ArrayLike<number>, sphere: Sphere, values: ArrayLike<number>, offset: number, lmax: number, options: Pick<GlyphOptions, "basis" | "toData">): { d: [number, number, number]; value: number }[] {
+  const found = odfPeaks(row, sphere);
+  if (found.length === 0) return [];
+  const n = ((lmax + 1) * (lmax + 2)) / 2;
+  const canonical = new Float64Array(n);
+  const poly = new Float64Array(n);
+  toCanonical(canonicalTerms(options.basis, lmax), values, offset, 1, canonical, 0);
+  toMonomials(lmax, canonical, 0, poly, 0);
+  // The fine sphere's vertices are about 8 degrees apart: a peak is within half that of its vertex.
+  return found
+    .map(({ vertex, value }) => {
+      const v = sphere.vertices;
+      const [x, y, z] = times(options.toData, v[3 * vertex], v[3 * vertex + 1], v[3 * vertex + 2]);
+      const top = climb(poly, lmax, x, y, z, value, 0.07);
+      return { d: timesT(options.toData, top.d[0], top.d[1], top.d[2]), value: top.value };
+    })
+    .sort((a, b) => b.value - a.value);
+}
+
+/**
  * From a direction (the data's frame, unit) where a polynomial (monomials)
  * has `value`, Newton steps on the sphere towards the peak nearby: the
  * gradient and curvature from five more values `h` away (first half the
  * vertices' spacing, then finer), a step to where the quadratic peaks (or
  * along the gradient where it does not, at most `reach`); the highest value
- * met.  About a dozen evaluations, where stepping about took fifty.
+ * met, and where.  About a dozen evaluations, where stepping about took fifty.
  */
-function climb(c: ArrayLike<number>, lmax: number, x: number, y: number, z: number, value: number, reach: number): number {
+function climb(c: ArrayLike<number>, lmax: number, x: number, y: number, z: number, value: number, reach: number): { value: number; d: [number, number, number] } {
   let best = value;
   const at = (px: number, py: number, pz: number) => {
     const n = Math.hypot(px, py, pz);
@@ -446,7 +469,7 @@ function climb(c: ArrayLike<number>, lmax: number, x: number, y: number, z: numb
       [x, y, z] = [nx / n, ny / n, nz / n];
     }
   }
-  return best;
+  return { value: best, d: [x, y, z] };
 }
 
 /** An ODF glyph's radius towards a unit RAS direction: what the shader finds (for tests and checks). */

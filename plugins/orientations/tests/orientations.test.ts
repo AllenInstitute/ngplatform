@@ -13,9 +13,9 @@ import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { computeGlyphs, type GlyphOptions, odfRadius, voxelFrame, withFlips } from "../glyphs.js";
 import { spatialGroup } from "../ome4.js";
-import { readSaved, resolveBasis, resolveFrame, resolveKind, resolveTensorOrder } from "../plugin.js";
+import { describeReading, readSaved, resolveBasis, resolveFrame, resolveKind, resolveTensorOrder } from "../settings.js";
 import { componentDimOf, OrientationReader } from "../reader.js";
-import { directionShader } from "../shader.js";
+import { backgroundOf, backgroundShader, strengthOf } from "../shader.js";
 import { fitSh } from "../sh.js";
 import { icosphere } from "../sphere.js";
 import { boxAround, chooseLevel, layerMove, planesAround, planSection, sectionOf, slabOf, slabVoxels, unproject, type Vec3 } from "../view.js";
@@ -111,6 +111,21 @@ describe("reading orientation pyramids", () => {
     expect(d[0]).toBeCloseTo(1.7e-3, 6);
     expect(d[3]).toBeCloseTo(0.3e-3, 6);
     expect(d[5]).toBeCloseTo(0.3e-3, 6);
+  });
+
+  it("reads every so many voxels of a section, and a block for measuring", async () => {
+    vi.stubGlobal("fetch", storeFetch(stores));
+    const reader = new OrientationReader();
+    await reader.open("http://synthetic.test/tensor.ome.zarr/");
+    const all = await reader.voxels(0, { lo: [0, 0, 0], hi: SIZE, slabs: [{ n: [0, 0, 1], d: 3, h: 0.5 }] }, new AbortController().signal);
+    const some = await reader.voxels(0, { lo: [0, 0, 0], hi: SIZE, slabs: [{ n: [0, 0, 1], d: 3, h: 0.5, every: [4, 4, 1] }] }, new AbortController().signal);
+    expect([all.count, some.count]).toEqual([32 * 32, 8 * 8]);
+    const at = (v: typeof all, i: number) => [...v.indices.subarray(3 * i, 3 * i + 3), ...v.values.subarray(6 * i, 6 * i + 6)];
+    for (let i = 0; i < some.count; ++i) expect(at(some, i)).toEqual(at(all, some.indices[3 * i] + 32 * some.indices[3 * i + 1]));
+    // A block within the image, on chunks' edges, its decoded size known (6 values of 4 bytes, one 16 × 16 × 8 chunk).
+    expect(reader.block(0, 16, [20, 3, 4])).toEqual({ lo: [16, 0, 0], hi: [32, 16, 8], bytes: expect.any(Number) });
+    const s = await reader.strength(options({ kind: "tensor" }), new AbortController().signal);
+    expect(s.high).toBeCloseTo(0.799, 2);
   });
 
   it("reads OME-Zarr 0.4 in Zarr v2, C or Fortran order, as it reads v3", async () => {
@@ -473,11 +488,21 @@ describe("views", () => {
     };
     // 3 px/mm: 8 mm voxels are 24 px apart; 6: 4 mm; 12: 2 mm; 24 and more: 1 mm.
     expect([3, 6, 12, 24, 48].map((z) => levelAt(z))).toEqual([3, 2, 1, 0, 0]);
-    // Zoomed out past the coarsest: glyphs too small.
-    expect(levelAt(0.4)).toMatch(/under 4 pixels/);
+    // Zoomed out past the coarsest: every so many of its voxels, still at least 24 px apart (8 mm is 3.2 px: every 8th), along the section only.
+    const far = plan(0.4);
+    if ("note" in far) throw new Error(far.note);
+    expect(far).toMatchObject({ level: 3, every: 8 });
+    expect(far.slabs[0].every).toEqual([8, 8, 1]);
     // At 24 px/mm the 1 mm level reads about 20 × 16 voxels (what shows, and a voxel round it); capped at 300, the 2 mm level.
     expect(levelAt(24, 300)).toBe(1);
-    expect(levelAt(24, 10)).toMatch(/coarsest/);
+    // Capped below what even the coarsest level shows: fewer of its voxels.
+    const few = plan(24, 10);
+    if ("note" in few) throw new Error(few.note);
+    expect(few.level).toBe(3);
+    expect(slabVoxels(few.visible, few.slabs[0])).toBeLessThanOrEqual(10);
+    // One level only, of a great many small chunks: not read for a few glyphs.
+    const one = [{ ...levels[0], size: [40000, 40000, 40000] as Vec3, chunk: [64, 64, 64] as Vec3, voxelBytes: 24 }];
+    expect(planSection(one, axial([20000, 20000, 20000], 0.05), { spacing: 24, maxGlyphs: 8000, size: 1 })).toEqual({ note: expect.stringMatching(/^Zoom in to show glyphs/) });
     // What is read covers what is shown, with a margin, on the section's plane of voxels.
     const p = plan(12);
     if ("note" in p) throw new Error(p.note);
@@ -524,7 +549,10 @@ describe("views", () => {
 describe("settings", () => {
   it("fills in defaults", () => {
     const s = readSaved(undefined);
-    expect(s).toMatchObject({ on: false, kind: "auto", basis: "auto", normalise: "minmax", spacing: 24, show2d: true, show3d: true });
+    expect(s).toMatchObject({ autoBackground: true, kind: "auto", basis: "auto", normalise: "minmax", spacing: 24, show2d: true, show3d: true });
+    // Not set: glyphs come by themselves. A workspace saved before that keeps what it had, and gets no map it did not have.
+    expect(s.on).toBeUndefined();
+    expect(readSaved({ on: false })).toMatchObject({ on: false, autoBackground: false });
     expect(readSaved({ spacing: 1000, flips: [true, 0, false] }).spacing).toBe(200);
   });
 
@@ -548,17 +576,48 @@ describe("settings", () => {
     expect(resolveFrame({ frame: "auto" }, none, "descoteaux07-legacy", "sh")).toBe("voxel");
   });
 
-  it("writes a direction-colour shader for each kind", () => {
+  it("says how an image is read, and what of it was assumed", () => {
+    const saved = readSaved(undefined);
+    expect(describeReading(saved, { metadata: { type: "tensor", order: "dipy", frame: "voxel" } }, 6)).toEqual({ what: "Diffusion tensors", how: "in DIPY's order, along the image's own axes", assumed: [] });
+    expect(describeReading(saved, { metadata: undefined }, 6).assumed).toEqual(["tensors", "the order of their values", "the axes"]);
+    expect(describeReading({ ...saved, basis: "tournier07", flips: [true, false, false] }, { metadata: undefined }, 45)).toEqual({
+      what: "Spherical harmonics of order 8, 45 values",
+      how: "in MRtrix's basis (tournier07), along the scanner's axes, x mirrored",
+      assumed: ["the axes"],
+    });
+  });
+
+  it("writes the maps behind the glyphs for each kind, and knows them again", () => {
     for (const [kind, n] of [
       ["vector", 3],
       ["tensor", 6],
       ["sh", 45],
     ] as const) {
-      const shader = directionShader(options({ kind }), n)!;
-      expect(shader).toContain("emitRGB");
-      expect(shader).toContain("getDataValue(i)");
+      for (const background of ["strength", "direction"] as const) {
+        const shader = backgroundShader(background, options({ kind }), n, 1.5)!;
+        expect(shader).toContain(background === "strength" ? "emitGrayscale" : "emitRGB");
+        expect(shader).toContain("getDataValue(i)");
+        expect(shader).toContain("const float strongest = 1.5;");
+        expect(backgroundOf(shader)).toBe(background);
+      }
     }
-    expect(directionShader(options({ kind: "sh" }), 1)).toBeUndefined();
+    expect(backgroundShader("direction", options({ kind: "sh" }), 1)).toBeUndefined();
+    expect(backgroundOf(backgroundShader("none", options({}), 45))).toBe("none");
+    expect(backgroundOf(backgroundShader("stored", options({}), 45))).toBe("stored");
+    // No shader is the image as stored; one from elsewhere is its own. The colour map of workspaces saved before is known too.
+    expect(backgroundOf(undefined)).toBe("stored");
+    expect(backgroundOf("void main() { emitGrayscale(1.0); }")).toBe("own");
+    expect(backgroundOf("// Direction colour (orientations plugin): |x| red, |y| green, |z| blue, weighted by anisotropy.")).toBe("direction");
+  });
+
+  it("measures how directional a voxel is: a tensor's FA, a harmonic's size without its mean, a vector's length", () => {
+    expect(strengthOf([1.7e-3, 0, 0, 0.3e-3, 0, 0.3e-3], 0, 6, options({ kind: "tensor" }))).toBeCloseTo(0.799, 3);
+    expect(strengthOf([9, 3, 4], 0, 3, options({ kind: "vector" }))).toBeCloseTo(Math.hypot(9, 3, 4), 6);
+    const c = new Array(15).fill(0);
+    [c[0], c[1], c[3], c[10]] = [7, 1, 2, 3];
+    expect(strengthOf(c, 0, 15, options({ kind: "sh" }))).toBeCloseTo(Math.sqrt(14), 6);
+    // MRtrix 0.2's basis: every term but m = 0 (the 3rd and the 10th here) counts twice.
+    expect(strengthOf(c, 0, 15, options({ kind: "sh", basis: "tournier07-legacy" }))).toBeCloseTo(Math.sqrt(2 + 4 + 9), 6);
   });
 });
 

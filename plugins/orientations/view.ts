@@ -108,6 +108,8 @@ export interface Slab {
   n: Vec3;
   d: number;
   h: number;
+  /** Only every so many voxels along x, y and z (1 along the axis across the slab); every voxel when not given. */
+  every?: Vec3;
 }
 
 /**
@@ -155,11 +157,29 @@ export function contains(outer: Box, inner: Box): boolean {
   return [0, 1, 2].every((k) => outer.lo[k] <= inner.lo[k] && outer.hi[k] >= inner.hi[k]);
 }
 
-/** About how many voxels of a box a slab holds: the box's area across the slab's main axis. */
+/** The voxel axis most across a slab. */
+function acrossOf(slab: Slab): number {
+  return [0, 1, 2].reduce((best, k) => (Math.abs(slab.n[k]) > Math.abs(slab.n[best]) ? k : best), 0);
+}
+
+/** A slab with only every `n`th voxel along the two axes that lie most in it. */
+export function thinned(slab: Slab, n: number): Slab {
+  if (n <= 1) return slab;
+  const across = acrossOf(slab);
+  return { ...slab, every: [0, 1, 2].map((k) => (k === across ? 1 : n)) as Vec3 };
+}
+
+/** About how many voxels of a box a slab holds: the box's area across the slab's main axis (those it keeps). */
 export function slabVoxels(box: Box, slab: Slab): number {
-  const dims = [0, 1, 2].map((k) => box.hi[k] - box.lo[k]);
-  const axis = [0, 1, 2].reduce((best, k) => (Math.abs(slab.n[k]) > Math.abs(slab.n[best]) ? k : best), 0);
-  return dims.reduce((p, v) => p * v, 1) / dims[axis];
+  const across = acrossOf(slab);
+  return [0, 1, 2].reduce((p, k) => (k === across ? p : p * Math.ceil((box.hi[k] - box.lo[k]) / (slab.every?.[k] ?? 1))), 1);
+}
+
+/** About how many bytes reading a slab of a box decodes: every chunk it passes through, whole. */
+export function slabBytes(box: Box, slab: Slab, chunk: Vec3, voxelBytes: number): number {
+  const across = acrossOf(slab);
+  const chunks = [0, 1, 2].reduce((p, k) => (k === across ? p : p * (Math.ceil(box.hi[k] / chunk[k]) - Math.floor(box.lo[k] / chunk[k]))), 1);
+  return chunks * chunk[0] * chunk[1] * chunk[2] * voxelBytes;
 }
 
 /**
@@ -189,19 +209,32 @@ export interface SectionPlan {
   key: string;
   /** The sphere's subdivisions for glyphs this size. */
   subdivisions: number;
+  /** One glyph every so many voxels each way (1: every voxel), drawn that much larger. */
+  every: number;
 }
+
+/** A level as planning needs it: with its chunks' size and a voxel's bytes, what a read costs is known too. */
+export interface PlanLevel {
+  voxelSize: number;
+  voxelToRas: Mat4;
+  size: Vec3;
+  chunk?: Vec3;
+  voxelBytes?: number;
+}
+
+/** A view that would decode more than this for its glyphs is not read. */
+export const MOST_BYTES = 256 * 1024 * 1024;
 
 /**
  * What a 2-D view should read: the finest level whose voxels are at least
  * `spacing` pixels apart, or a coarser one while that would be more than
- * `maxGlyphs` glyphs; nothing (with a note) when even the coarsest would be
- * too many, or glyphs under 4 pixels apart.  `levels` finest first.
+ * `maxGlyphs` glyphs. Where even the coarsest level's voxels are closer
+ * than `spacing`, or too many (an image with one level, seen whole), every
+ * second, third … voxel of it, so glyphs are as large and as many as asked
+ * at any zoom; nothing (with a note) when that would mean decoding too much
+ * for so few. `levels` finest first.
  */
-export function planSection(
-  levels: { voxelSize: number; voxelToRas: Mat4; size: Vec3 }[],
-  section: Section,
-  options: { spacing: number; maxGlyphs: number; size: number },
-): SectionPlan | { note: string } {
+export function planSection(levels: PlanLevel[], section: Section, options: { spacing: number; maxGlyphs: number; size: number }): SectionPlan | { note: string } {
   const corners = [
     [0, 0],
     [section.width, 0],
@@ -214,17 +247,24 @@ export function planSection(
     const visible = boxAround(info.voxelToRas, info.size, corners as Vec3[], 0);
     const box = boxAround(info.voxelToRas, info.size, corners as Vec3[], 0.25);
     if (visible === undefined || box === undefined) return { note: "" };
-    const slab = slabOf(info.voxelToRas, section.origin, section.normal);
-    if (slabVoxels(visible, slab) > options.maxGlyphs) continue;
-    const spacingPx = info.voxelSize * section.pxPerMm;
-    // Glyphs a few pixels across show nothing but noise.
-    if (spacingPx < 4) return { note: "Zoom in to show glyphs (under 4 pixels apart)" };
+    const whole = slabOf(info.voxelToRas, section.origin, section.normal);
+    const voxelPx = info.voxelSize * section.pxPerMm;
+    let every = 1;
+    if (slabVoxels(visible, whole) > options.maxGlyphs || voxelPx < options.spacing * 0.98) {
+      if (level < levels.length - 1) continue;
+      every = Math.max(1, Math.ceil((options.spacing * 0.98) / voxelPx));
+      while (slabVoxels(visible, thinned(whole, every)) > options.maxGlyphs) ++every;
+    }
+    const slab = thinned(whole, every);
+    if (every > 1 && info.chunk !== undefined && slabBytes(visible, slab, info.chunk, info.voxelBytes ?? 4) > MOST_BYTES) {
+      return { note: "Zoom in to show glyphs: this image has no level coarse enough to read for a view this wide." };
+    }
     // A finer sphere only where glyphs are big enough to show it.
-    const subdivisions = spacingPx * options.size >= 40 ? 3 : 2;
-    const key = `${level}|${slab.n.map((v) => v.toFixed(4)).join(",")}|${Math.round(slab.d * 1e3)}|${subdivisions}`;
-    return { level, box, visible, slabs: [slab], key, subdivisions };
+    const subdivisions = voxelPx * every * options.size >= 40 ? 3 : 2;
+    const key = `${level}|${slab.n.map((v) => v.toFixed(4)).join(",")}|${Math.round(slab.d * 1e3)}|${subdivisions}|${every}`;
+    return { level, box, visible, slabs: [slab], key, subdivisions, every };
   }
-  return { note: `more than ${options.maxGlyphs} glyphs even at the coarsest level: zoom in` };
+  return { note: "" };
 }
 
 /**
