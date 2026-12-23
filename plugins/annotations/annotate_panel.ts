@@ -1,15 +1,12 @@
 /**
- * The Annotate card: the layer new annotations go to, its groups (shown
- * or hidden, coloured, nested) and its fields (a list of values, a number,
- * text, or an ontology's terms).  They are drawn with the layer's own tools
- * (Layers → the layer's Annotations tab), which "Draw" opens; the
- * annotations themselves are in the annotation table (./table_panel.ts).
+ * The card "Layers, groups and fields": the layer new annotations go to,
+ * its groups (shown or hidden, coloured, nested) and its fields (a list of
+ * values, a number, text, or an ontology's terms).
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, checkbox, el, emptyState, field, iconButton, info, region, select } from "@ngplatform/sdk/dom";
 import type { Annotate } from "./annotate.js";
 import { addGroup, groupOf, groupPath, groupsOf, groupTree, hiddenValues, moveGroup, removeGroup, withinGroup, writeGroups } from "./groups.js";
-import { TABLE_PANEL } from "./manifest.js";
 import { parseTerms } from "./ontology.js";
 import { addField, type Field, fieldsOf, type FieldKind, GROUP, type Group, type LayerMeta, type OntologyRef, removeField, updateField } from "./values.js";
 
@@ -82,42 +79,17 @@ export class AnnotatePanel {
 
   private redraw: (() => void) | undefined;
 
-  /** The layer new annotations go to (or the action that makes one), Draw… and the table. */
+  /** The layer new shapes go to, and one more. */
   private layerRow(): HTMLElement {
     const name = this.model.chosen();
     const editable = this.model.layers().filter((x) => !x.managed);
     const newLayer = () => this.model.newLayer();
-    // Drawing is in one place, the layer's own Annotations tab; each new annotation is selected in the table.
-    const drawIn = () => {
-      if (name === undefined) return;
-      this.ctx.workspace.selectLayer(name);
-      this.ctx.viewer.patchState(
-        (ng) => {
-          const spec = ((ng as { layers?: Record<string, unknown>[] }).layers ?? []).find((x) => x.name === name);
-          if (spec !== undefined) spec.tab = "annotations";
-        },
-        { quiet: true },
-      );
-      this.ctx.ui.showPanel("layers");
-    };
-    const openTable = button("Open table", () => this.ctx.ui.showPanel(TABLE_PANEL), "The table of every annotation, in the Activity dock");
-    if (editable.length === 0) return el("div", { class: "stack" }, emptyState("No annotation layer yet.", { label: "+ New layer", run: newLayer }), el("div", { class: "row" }, openTable));
+    if (editable.length === 0) return emptyState("No annotation layer yet: the first shape drawn makes one.", { label: "+ New layer", run: newLayer });
     return el(
       "div",
-      { class: "stack" },
-      el(
-        "div",
-        { class: "row an-layer" },
-        field("Layer", select(editable.map((x) => [x.spec.name, `${x.spec.name} (${x.spec.annotations.length})`]), name ?? "", (v) => this.model.choose(v), "Layer")),
-        button("+ New layer", newLayer, "A local annotation layer, kept in the link"),
-      ),
-      el(
-        "div",
-        { class: "row" },
-        button("Draw…", drawIn, "Draw with the layer's tools (Layers → Annotations)"),
-        info("Draw… opens the layer's Annotations tab in Layers, with its tools: Ctrl+click in a view to draw. Each new annotation is selected in the annotation table, ready for its values.", "About drawing"),
-        openTable,
-      ),
+      { class: "row an-layer" },
+      field("Layer", select(editable.map((x) => [x.spec.name, `${x.spec.name} (${x.spec.annotations.length})`]), name ?? "", (v) => this.model.choose(v), "Layer")),
+      button("+ New layer", newLayer, "A local annotation layer, kept in the link"),
     );
   }
 

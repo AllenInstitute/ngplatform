@@ -7,7 +7,7 @@
  * the workspace (this plugin's state).
  */
 import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
-import { button, checkbox, el, emptyState, field, iconButton, info, region, select, slider } from "@ngplatform/sdk/dom";
+import { checkbox, el, field, select, slider } from "@ngplatform/sdk/dom";
 import type { AnnotationJson } from "./measure.js";
 import { rankOf, stateLayers, statePart, toGlobalOf } from "./scene.js";
 
@@ -88,6 +88,7 @@ interface TrackGroups {
 /** A label as laid out in one panel: overlay pixels for its pin and its box's reference point, and the box's alignment. */
 interface Placed {
   label: Label;
+  text: string;
   kind: "2d" | "3d";
   key: string;
   pin: [number, number];
@@ -104,11 +105,15 @@ export class Labels {
   /** Group centres in RAS mm, by group id and answer version. */
   private readonly centres = new Map<string, { version: number; mm?: [number, number, number] }>();
   private groups: TrackGroups | undefined;
-  private panelUpdate: (() => void) | undefined;
+  private readonly listeners = new Set<() => void>();
   private queued = false;
   private readonly offs: Disposer[] = [];
 
-  constructor(private readonly ctx: PlatformContext) {
+  /** `nameOf` gives what an annotation's label reads while it has no text of its own (its name, or its size). */
+  constructor(
+    private readonly ctx: PlatformContext,
+    private readonly nameOf: (layer: string, annotation: string) => string,
+  ) {
     this.overlay = ctx.ui.overlay();
     this.lines.setAttribute("class", "labels-lines");
     this.overlay.element.append(this.lines);
@@ -117,7 +122,7 @@ export class Labels {
       ctx.state.onChanged(() => {
         this.read();
         this.schedule();
-        this.panelUpdate?.();
+        this.changed();
       }),
       ctx.viewer.onRendered(() => this.schedule()),
       ctx.viewer.onStateChanged(() => this.schedule()),
@@ -128,17 +133,46 @@ export class Labels {
       this.offs.push(
         groups.onChanged(() => {
           this.schedule();
-          this.panelUpdate?.();
+          this.changed();
         }),
       );
       this.schedule();
-      this.panelUpdate?.();
+      this.changed();
     });
   }
 
   dispose(): void {
     this.offs.forEach((off) => off());
     this.overlay.dispose();
+  }
+
+  /** Calls back when the labels, or the track groups there are, change. */
+  onChange(callback: () => void): Disposer {
+    this.listeners.add(callback);
+    return () => this.listeners.delete(callback);
+  }
+
+  private changed(): void {
+    this.listeners.forEach((l) => l());
+  }
+
+  list(): readonly Label[] {
+    return this.labels;
+  }
+
+  /** An annotation's label. */
+  of(layer: string, annotation: string): Label | undefined {
+    return this.labels.find((l) => l.anchor.kind === "annotation" && l.anchor.layer === layer && l.anchor.annotation === annotation);
+  }
+
+  /** What a label reads in the views. */
+  textOf(label: Label): string {
+    return label.text.trim() !== "" || label.anchor.kind !== "annotation" ? label.text : this.nameOf(label.anchor.layer, label.anchor.annotation);
+  }
+
+  /** Whether what it names is in the scene. */
+  placed(label: Label): boolean {
+    return this.position(label) !== undefined;
   }
 
   private read(): void {
@@ -156,7 +190,11 @@ export class Labels {
     this.write(this.labels.map((l) => (l.id === id ? { ...l, ...patch } : l)));
   }
 
-  add(anchor: Anchor, text: string, colour = "#ffffff"): void {
+  remove(id: string): void {
+    this.write(this.labels.filter((l) => l.id !== id));
+  }
+
+  add(anchor: Anchor, text: string, colour = "#ffffff"): Label {
     const label: Label = {
       id: crypto.randomUUID().slice(0, 8),
       text,
@@ -171,6 +209,7 @@ export class Labels {
       offset3d: [0, 0],
     };
     this.write([...this.labels, label]);
+    return label;
   }
 
   private schedule(): void {
@@ -240,7 +279,8 @@ export class Labels {
     const out: Placed[] = [];
     const base = this.overlay.element.getBoundingClientRect();
     const panels = this.ctx.viewer.panels();
-    const positions = new Map(this.labels.map((l) => [l.id, l.visible && l.text.trim() !== "" ? this.position(l) : undefined]));
+    const texts = new Map(this.labels.map((l) => [l.id, l.visible ? this.textOf(l) : ""]));
+    const positions = new Map(this.labels.map((l) => [l.id, texts.get(l.id)!.trim() !== "" ? this.position(l) : undefined]));
     panels.forEach((panel: ViewPanelInfo, index) => {
       const rect = panel.element.getBoundingClientRect();
       const left = rect.left - base.left;
@@ -262,7 +302,7 @@ export class Labels {
           continue;
         }
         const { fx, fy, gx, gy } = shift(label.placement);
-        out.push({ label, kind: panel.kind, key, pin, at: [pin[0] + offset[0] + gx * GAP, pin[1] + offset[1] + gy * GAP], fx, fy });
+        out.push({ label, text: texts.get(label.id)!, kind: panel.kind, key, pin, at: [pin[0] + offset[0] + gx * GAP, pin[1] + offset[1] + gy * GAP], fx, fy });
       }
       for (const right of [false, true]) {
         const column = side.filter((s) => s.right === right);
@@ -276,7 +316,7 @@ export class Labels {
         column.forEach(({ label, pin }, i) => {
           const offset = panel.kind === "2d" ? label.offset2d : label.offset3d;
           const x = right ? left + rect.width - MARGIN : left + MARGIN;
-          out.push({ label, kind: panel.kind, key: `${label.id}|${index}`, pin, at: [x + offset[0], ys[i] + offset[1]], fx: right ? -1 : 0, fy: -0.5 });
+          out.push({ label, text: texts.get(label.id)!, kind: panel.kind, key: `${label.id}|${index}`, pin, at: [x + offset[0], ys[i] + offset[1]], fx: right ? -1 : 0, fy: -0.5 });
         });
       }
     });
@@ -288,7 +328,7 @@ export class Labels {
     const seen = new Set<string>();
     const ns = "http://www.w3.org/2000/svg";
     const marks: SVGElement[] = [];
-    for (const { label, kind, key, pin, at, fx, fy } of placed) {
+    for (const { label, text, kind, key, pin, at, fx, fy } of placed) {
       seen.add(key);
       let element = this.elements.get(key);
       if (element === undefined) {
@@ -296,7 +336,7 @@ export class Labels {
         this.elements.set(key, element);
         this.overlay.element.append(element);
       }
-      element.firstChild!.textContent = label.text;
+      element.firstChild!.textContent = text;
       element.style.font = `500 ${label.size}px/1.2 var(--ui, sans-serif)`;
       element.style.color = label.colour;
       element.style.left = `${at[0]}px`;
@@ -376,11 +416,11 @@ export class Labels {
     const scale = canvas.width / Math.max(1, canvasRect.width);
     const base = this.overlay.element.getBoundingClientRect();
     const toCanvas = (p: [number, number]): [number, number] => [(p[0] + base.left - canvasRect.left) * scale, (p[1] + base.top - canvasRect.top) * scale];
-    for (const { label, pin, at, fx, fy } of this.layout()) {
+    for (const { label, text, pin, at, fx, fy } of this.layout()) {
       const size = label.size * scale;
       context.font = `500 ${size}px "Source Sans 3", system-ui, sans-serif`;
       const pad = 3 * scale;
-      const boxW = context.measureText(label.text).width + 2 * pad;
+      const boxW = context.measureText(text).width + 2 * pad;
       const boxH = size * 1.2 + 2 * pad;
       const [px, py] = toCanvas(pin);
       const [x0, y0] = toCanvas(at);
@@ -403,75 +443,36 @@ export class Labels {
       context.fillRect(left, top, boxW, boxH);
       context.fillStyle = label.colour;
       context.textBaseline = "top";
-      context.fillText(label.text, left + pad, top + pad + size * 0.1);
+      context.fillText(text, left + pad, top + pad + size * 0.1);
     }
   }
 
-  // ------------------------------------------------------------- panel
+  // ----------------------------------------------------- for the panel
 
-  /**
-   * Drawn once: the buttons that add labels, and the list, a region drawn
-   * again only when the labels change.
-   */
-  render(host: HTMLElement): Disposer {
-    const atPosition = () => {
-      const position = statePart<number[]>(this.ctx, "position");
-      if (position) this.add({ kind: "point", position: [...position] }, "Label");
-    };
-    const forGroups = () => {
-      const have = new Set(this.labels.flatMap((l) => (l.anchor.kind === "group" ? [l.anchor.group] : [])));
-      for (const g of this.groups?.list() ?? []) if (!have.has(g.id)) this.add({ kind: "group", group: g.id }, g.name, g.colour);
-    };
-    const fromAnnotations = () => {
-      const have = new Set(this.labels.flatMap((l) => (l.anchor.kind === "annotation" ? [`${l.anchor.layer}|${l.anchor.annotation}`] : [])));
-      const layers = stateLayers(this.ctx) as unknown as { name: string; annotations?: { id: string; description?: string }[] }[];
-      let added = 0;
-      for (const layer of layers) {
-        for (const a of layer.annotations ?? []) {
-          if (!a.description || have.has(`${layer.name}|${a.id}`)) continue;
-          this.add({ kind: "annotation", layer: layer.name, annotation: a.id }, a.description);
-          added++;
-        }
-      }
-      if (added === 0) this.ctx.ui.toast("No annotations with a description to label: give one a description in its layer's Annotations tab.");
-    };
-    const groupsButton = button("+ Track groups", forGroups, "A label for each track group of Track filtering");
-    // Why it is off, beside it while it is.
-    const noGroups = el("span", { class: "hint" }, "No track groups yet");
-    const list = region((labels: Label[]) => (labels.length === 0 ? emptyState("No labels yet.", { label: "+ At the position", run: atPosition }) : labels.map((l) => this.row(l))), { class: "labels-list" });
-    host.append(
-      el(
-        "div",
-        { class: "stack" },
-        el(
-          "div",
-          { class: "row" },
-          button("+ At the position", atPosition, "A label pinned at the views' position"),
-          groupsButton,
-          noGroups,
-          button("+ Annotations", fromAnnotations, "A label for each annotation with a description"),
-          info("Drag a label in a view to move it, or by its corner to resize it; double-click puts it back. Labels are kept in the link and drawn into screenshots.", "About labels"),
-        ),
-        list,
-      ),
-    );
-    const draw = () => {
-      const none = (this.groups?.list().length ?? 0) === 0;
-      groupsButton.disabled = none;
-      noGroups.hidden = !none;
-      list.update(this.labels);
-    };
-    this.panelUpdate = draw;
-    draw();
-    return () => {
-      if (this.panelUpdate === draw) this.panelUpdate = undefined;
-    };
+  /** How many track groups there are to label. */
+  trackGroups(): number {
+    return this.groups?.list().length ?? 0;
   }
 
-  /** A label's row: shown or not, its text and colour, where and in which views, its size, near its section. */
-  private row(label: Label): HTMLElement {
-    const visible = checkbox(`Show ${label.text}`, label.visible, (on) => this.update(label.id, { visible: on }), { hideLabel: true });
-    const text = el("input", { class: "text-input", type: "text", value: label.text, "aria-label": "Text" }) as HTMLInputElement;
+  /** A label for each track group without one. */
+  labelGroups(): void {
+    const have = new Set(this.labels.flatMap((l) => (l.anchor.kind === "group" ? [l.anchor.group] : [])));
+    for (const g of this.groups?.list() ?? []) if (!have.has(g.id)) this.add({ kind: "group", group: g.id }, g.name, g.colour);
+  }
+
+  /** A label for each named annotation without one, following its name. */
+  labelNamed(): void {
+    const layers = stateLayers(this.ctx) as unknown as { name: string; annotations?: { id: string; description?: string }[] }[];
+    for (const layer of layers) {
+      for (const a of layer.annotations ?? []) if (a.description && this.of(layer.name, a.id) === undefined) this.add({ kind: "annotation", layer: layer.name, annotation: a.id }, "");
+    }
+  }
+
+  /** A label's controls: shown or not, its text and colour, where and in which views, its size, near its section. */
+  controls(label: Label): HTMLElement {
+    const visible = checkbox("Shown", label.visible, (on) => this.update(label.id, { visible: on }));
+    const own = label.anchor.kind === "annotation";
+    const text = el("input", { class: "text-input", type: "text", value: label.text, placeholder: own ? "Its name, or its size" : "", "aria-label": "Label text" }) as HTMLInputElement;
     text.addEventListener("change", () => this.update(label.id, { text: text.value }));
     const colour = el("input", { type: "color", class: "colour-input", value: label.colour, "aria-label": "Colour" }) as HTMLInputElement;
     colour.addEventListener("change", () => this.update(label.id, { colour: colour.value }));
@@ -486,17 +487,9 @@ export class Labels {
       (v) => this.update(label.id, { views: v as Label["views"] }),
       "Views",
     );
-    const size = slider(label.size, { min: 4, max: 64, step: 0.5, unit: "px", label: "Size", onchange: (v) => this.update(label.id, { size: v }) });
+    const size = slider(label.size, { min: 4, max: 64, step: 0.5, unit: "px", label: "Text size", onchange: (v) => this.update(label.id, { size: v }) });
     const near = checkbox("2-D: only near its section", label.nearSection, (on) => this.update(label.id, { nearSection: on }));
-    const what = label.anchor.kind === "group" ? "track group" : label.anchor.kind === "annotation" ? `annotation in ${label.anchor.layer}` : "point";
-    return el(
-      "div",
-      { class: "label-row" },
-      el("div", { class: "label-head" }, visible, text, colour, iconButton("close", `Remove ${label.text}`, () => this.write(this.labels.filter((l) => l.id !== label.id)))),
-      el("div", { class: "grid-2" }, placement, views),
-      near,
-      el("div", { class: "row" }, field("Size", size), el("span", { class: "type" }, what)),
-    );
+    return el("div", { class: "stack label-controls" }, el("div", { class: "label-head" }, text, colour), el("div", { class: "grid-2" }, placement, views), el("div", { class: "row" }, visible, near), field("Text size", size));
   }
 }
 
@@ -521,10 +514,5 @@ export const STYLE = `
 }
 .label-grip { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; cursor: nwse-resize; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; opacity: 0; }
 .view-label:hover .label-grip { opacity: 0.8; }
-.labels-list { display: grid; gap: var(--sp-3); }
-.label-row { border: 1px solid var(--line); padding: var(--sp-3); display: grid; gap: var(--sp-2); }
-.label-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: var(--sp-3); align-items: center; }
-.label-row .row { align-items: end; }
-.label-row .row > .field { flex: 1 1 160px; }
-.label-row .row > .type { padding-bottom: var(--sp-3); }
+.label-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; }
 `;

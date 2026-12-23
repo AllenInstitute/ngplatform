@@ -150,7 +150,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: ANNOTATIONS_MANIFEST,
     load: async () => (await import("./annotations/plugin.js")).plugin,
-    summary: "A table of annotations with groups, values and comments; labels for figures; measurements.",
+    summary: "Draw points, lines, boxes and labels in the views; read their size and the image at them; name, group and list them.",
     group: "annotation",
     offer: offer(ANNOTATIONS_MANIFEST.id),
   },

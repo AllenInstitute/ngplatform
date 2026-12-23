@@ -1,12 +1,51 @@
 /**
- * The Annotations panel's and the annotation table's own styles (the
- * Labels card has its own, in ./labels.ts): only what the app's shared
+ * The Annotations panel's and the annotation table's own styles (labels in
+ * the views have theirs, in ./labels.ts): only what the app's shared
  * parts (cards, rows, fields, hints, the status line) do not give, in the
  * app's tokens.
  */
 export const STYLE = `
 .an { display: grid; gap: var(--sp-2); }
 .an .stack > :is(div, p, span, section, ul, ol):empty { display: none; }
+.an-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.an-tools button { display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3); min-width: 0; }
+.an-tools button span { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.an-tools button:nth-child(3n + 1) { margin-left: 0; }
+.an-tools button:nth-child(n + 4) { margin-top: -1px; }
+:is(.an-tools button, .an-item, .an-details-head) > svg { width: var(--icon); height: var(--icon); flex: none; }
+.an-tools kbd { font: var(--fs-caption) var(--mono); opacity: 0.7; border: 0; padding: 0; background: none; color: inherit; }
+.an-hint { display: grid; gap: var(--sp-2); min-height: 2.6em; align-content: start; }
+.an-list { display: grid; max-height: 236px; overflow: auto; border: 1px solid var(--line); align-content: start; }
+.an-list > .btn { margin: var(--sp-2); justify-self: start; }
+.an-list-head { display: flex; justify-content: space-between; padding: var(--sp-2) var(--sp-3) var(--sp-1); font-size: var(--fs-caption); }
+.an-item { display: flex; align-items: center; gap: var(--sp-3); height: 24px; padding: 0 var(--sp-3); border: 0; background: none; color: var(--text); font: var(--fs-body) var(--ui); text-align: left; cursor: pointer; min-width: 0; }
+.an-item:hover { background: var(--hover); }
+.an-item[aria-current="true"] { outline: 1px solid var(--select); outline-offset: -1px; color: var(--select-strong); }
+.an-item:focus-visible { outline-offset: -1px; }
+.an-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-item.an-unnamed .an-item-name { color: var(--muted); }
+.an-item-size { font: var(--fs-caption) var(--mono); color: var(--muted); white-space: nowrap; }
+.an-details { border-top: 1px solid var(--line); padding-top: var(--sp-4); }
+.an-details[hidden] { display: none; }
+.an-details-head { display: flex; align-items: center; gap: var(--sp-2); }
+.an-details-head > .text-input, .an-details-head > strong { flex: 1; min-width: 0; }
+.an-values-head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+.an-values-head > .faint { text-align: right; font-size: var(--fs-caption); }
+.an-method { align-items: end; }
+.an-method > .btn { justify-self: start; }
+.an-sides { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-3); font-size: var(--fs-body); }
+.an-sides > span { grid-column: 1 / -1; }
+.an-sides label { display: flex; align-items: center; gap: var(--sp-2); color: var(--faint); white-space: nowrap; }
+.an-sides input { flex: 1; width: 0; min-width: 0; }
+body.an-drawing .neuroglancer-display-dimensions-widget { pointer-events: none; }
+.an-draft { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.an-draft polyline { fill: none; stroke-linejoin: round; }
+.an-draft-edge { stroke: var(--view-ink-keyline); stroke-width: 4; opacity: 0.5; }
+.an-draft-line { stroke-width: 1.5; }
+.an-draft-place { stroke: var(--view-ink-keyline); stroke-width: 1; }
+.an-marked { fill: none; stroke: var(--view-ink-hover); stroke-width: 2; }
+.an-size { position: absolute; white-space: nowrap; padding: 1px 5px; background: var(--view-ink-label); color: var(--view-ink-text); font: var(--fs-caption)/1.5 var(--mono); }
+.an-size[hidden] { display: none; }
 .an-end { display: flex; justify-content: flex-end; }
 .an-inline { display: flex; gap: var(--sp-2); align-items: center; }
 .an-inline .num-input { width: 0; flex: 1; min-width: 44px; }
@@ -24,6 +63,7 @@ export const STYLE = `
 .an-result-head { display: grid; gap: var(--sp-1); font-size: var(--fs-body); }
 .an-result-head .faint { font-size: var(--fs-caption); }
 .an-facts { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; font-size: var(--fs-body); }
+.an-facts-wide { grid-template-columns: auto minmax(0, 1fr); }
 .an-facts dt { color: var(--faint); }
 .an-facts dd { margin: 0; font: var(--fs-caption)/1.5 var(--mono); text-align: right; white-space: nowrap; }
 .an-plot-wrap { display: grid; gap: var(--sp-1); }
@@ -63,11 +103,12 @@ export const STYLE = `
 .an-sortable { cursor: pointer; user-select: none; }
 .an-sortable:hover { color: var(--text); }
 .an-editor { overflow: auto; min-height: 0; display: grid; gap: var(--sp-3); align-content: start; border-left: 1px solid var(--line); padding-left: 10px; font-size: var(--fs-body); }
-.an-editor .field { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
-.an-editor .field > span:first-child { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.an-editor .field .text-input, .an-editor select { width: 100%; height: 24px; min-width: 0; }
+:is(.an-editor, .an-editor-in-panel) > .field { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: var(--sp-3); align-items: center; }
+:is(.an-editor, .an-editor-in-panel) > .field > span:first-child { color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.an-editor, .an-editor-in-panel) > .field :is(.text-input, select) { width: 100%; height: 24px; min-width: 0; }
 .an-editor .an-textarea { height: auto; }
 .an-editor-head { display: grid; gap: var(--sp-1); }
+.an-comment-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-2); align-items: end; }
 .an-comment { border-left: 2px solid var(--line-strong); padding: var(--sp-1) 0 var(--sp-1) var(--sp-3); display: grid; gap: var(--sp-1); }
 .an-comment > .faint { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-caption); }
 .an-inline-wide { display: block; }

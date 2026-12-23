@@ -1,18 +1,17 @@
 /**
- * The Statistics card, as Freeview's label statistics: for an image and
- * a region (a box or ellipsoid annotation, a label of a label volume drawn
- * in the Segmentation panel, or a label of a segmentation layer), the voxel
- * count, volume, mean, SD, minimum, maximum and median of the image inside.  The image is read at its finest level whose
- * box around the region fits the memory chosen (as Registration's save
- * chooses a level); each result is a row of a table, saved as CSV.
+ * The card "An image inside a label", as Freeview's label statistics: the
+ * voxel count, volume, mean, SD, minimum, maximum and median of an image
+ * inside a label of a label volume drawn in the Segmentation panel, or of
+ * a segmentation layer (an atlas).  The image is read at its finest level
+ * whose box around the label fits the memory chosen (as Registration's save
+ * chooses a level); each result is a card, all saved as CSV.  Boxes and
+ * ellipsoids are read where they are listed (./panel.ts, ./readings.ts).
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
-import { button, downloadBlob, el, emptyState, field, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
+import { button, downloadBlob, el, emptyState, field, iconButton, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
 import { csv } from "@ngplatform/sdk/format";
-import { apply, between, invertOr, multiply, voxelVolume } from "./geometry.js";
-import type { AnnotationJson } from "./measure.js";
-import { useMeasureTool } from "./measure_panel.js";
-import { annotationFromGlobal, annotationLayers, imagePlacement, onSceneChanged, rankOf } from "./scene.js";
+import { apply, between, invertOr, toVoxel, voxelVolume } from "./geometry.js";
+import { imagePlacement, onSceneChanged, statePart } from "./scene.js";
 import type { LabelVolumes } from "../segmentation/editor.js";
 import { corners, levelWithin, type Region, type Summary, voxelBox } from "./statistics.js";
 import { fmt, physical } from "./ui.js";
@@ -68,15 +67,14 @@ export class Statistics {
     this.update?.();
   }
 
+  /** Whether the scene has a label volume or a segmentation to read an image in. */
+  offered(): boolean {
+    return this.regions().length > 0;
+  }
+
   /** Regions to choose from: [key, title]. */
   private regions(): [string, string][] {
     const out: [string, string][] = [];
-    for (const layer of annotationLayers(this.ctx)) {
-      for (const a of layer.annotations) {
-        if (a.type !== "axis_aligned_bounding_box" && a.type !== "ellipsoid") continue;
-        out.push([`a|${layer.name}|${a.id}`, `${a.type === "ellipsoid" ? "Ellipsoid" : "Box"} ${a.description || a.id.slice(0, 6)} (${layer.name})`]);
-      }
-    }
     for (const s of this.volumes.sessions) {
       for (const value of [...s.counts.keys()].sort((a, b) => a - b)) {
         out.push([`l|${s.fileName}|${value}`, `Label ${value}${s.labels.get(value)?.name ? ` ${s.labels.get(value)!.name}` : ""} (${s.layer})`]);
@@ -109,23 +107,7 @@ export class Statistics {
       let title = "";
       // For each level: the region's test in its voxels, and the box of voxels it reaches.
       let regionAt: (level: number) => { region: Region; box: { lo: number[]; hi: number[] } | undefined };
-      if (kind === "a") {
-        const a = annotationLayers(this.ctx).find((l) => l.name === owner)?.annotations.find((x) => x.id === id);
-        if (a === undefined) throw new Error("the annotation is gone");
-        if (rankOf(a) !== 3) throw new Error("only 3-D annotation layers are measured");
-        const fromGlobal = annotationFromGlobal(this.ctx, owner, placements[0].dims);
-        if (fromGlobal === undefined) throw new Error(`${owner} and ${image} are not in the same three dimensions`);
-        title = `${a.type === "ellipsoid" ? "Ellipsoid" : "Box"} ${a.description || a.id.slice(0, 6)} (${owner})`;
-        regionAt = (level) => {
-          const affine = multiply(fromGlobal, placements[level]!.voxelToGlobal);
-          const toVoxel = invertOr(affine)!;
-          const { lo, hi } = extent(a);
-          return {
-            region: a.type === "ellipsoid" ? { kind: "ellipsoid", affine: Array.from(affine), centre: a.center!, radii: a.radii!.map(Math.abs) } : { kind: "box", affine: Array.from(affine), lo: a.pointA!, hi: a.pointB! },
-            box: voxelBox(corners(lo, hi), toVoxel, levels[level].size),
-          };
-        };
-      } else if (kind === "s") {
+      if (kind === "s") {
         const segStore = layerStore(this.ctx, owner);
         if (segStore === undefined) throw new Error(`${owner}'s voxels cannot be read`);
         const segLevels = await this.voxels.levels(segStore);
@@ -173,8 +155,8 @@ export class Statistics {
       const voxelsOf = (b: { lo: number[]; hi: number[] } | undefined) => (b ? (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]) : 0);
       const level = levelWithin(levels.length, (l) => (placements[l] ? voxelsOf(regionAt(l).box) : Infinity), maxVoxels);
       const { region, box } = regionAt(level);
-      if (box === undefined) throw new Error(`the region is outside ${image}`);
-      if (voxelsOf(box) > maxVoxels) throw new Error(`even the coarsest level needs ${Math.round((voxelsOf(box) * perVoxel) / 2 ** 20)} MB: allow more memory, or draw a smaller region`);
+      if (box === undefined) throw new Error(`the label is outside ${image}`);
+      if (voxelsOf(box) > maxVoxels) throw new Error(`even the coarsest level needs ${Math.round((voxelsOf(box) * perVoxel) / 2 ** 20)} MB: allow more memory`);
       const summary = await this.voxels.stats(store, level, box, region, (done, total) => this.setReport("progress", `Reading: ${Math.round((100 * done) / total)}%`), controller.signal);
       const volume = summary.count * voxelVolume(placements[level]!.voxelToMm);
       if (controller.signal.aborted) {
@@ -193,6 +175,28 @@ export class Statistics {
         this.update?.();
       }
     }
+  }
+
+  /** Takes the label of the segmentation at the views' position. */
+  private async labelHere(): Promise<void> {
+    const owner = this.region.split("|")[1];
+    const store = layerStore(this.ctx, owner);
+    const position = statePart<number[]>(this.ctx, "position");
+    if (store === undefined || position === undefined) return;
+    try {
+      const [finest] = await this.voxels.levels(store);
+      const placed = imagePlacement(this.ctx, owner, finest);
+      if (placed === undefined) throw new Error(`${owner} is not placed in three dimensions here`);
+      const at = toVoxel(placed, position).map(Math.round);
+      if (at.some((v, k) => v < 0 || v >= finest.size[k])) throw new Error(`the views' position is outside ${owner}`);
+      const value = (await this.voxels.labels(store, 0, at, [1, 1, 1]))[0];
+      if (value === 0) this.ctx.ui.toast(`No label of ${owner} at the views' position.`);
+      else this.segValue = value;
+      this.report = undefined;
+    } catch (e) {
+      this.report = { kind: "error", text: `Could not read the label: ${(e as Error).message}` };
+    }
+    this.update?.();
   }
 
   private setReport(kind: "progress" | "error", text: string): void {
@@ -221,7 +225,7 @@ export class Statistics {
       const regions = this.regions();
       if (!images.includes(this.image)) this.image = images[0] ?? "";
       if (!regions.some(([k]) => k === this.region)) this.region = regions[0]?.[0] ?? "";
-      choices.update([images, regions, this.image, this.region, this.running !== undefined]);
+      choices.update([images, regions, this.image, this.region, this.segValue, this.running !== undefined]);
       results.update(this.rows.length);
       const r = this.report;
       if (r === undefined) status.clear();
@@ -242,18 +246,18 @@ export class Statistics {
     const images = readableImages(this.ctx);
     const regions = this.regions();
     if (images.length === 0) return emptyState("No image whose voxels can be read (OME-Zarr, NIfTI or precomputed).", { label: "Open data…", run: () => void this.ctx.commands.invoke("dataset.add") });
-    if (regions.length === 0) return emptyState("No region: draw a box or an ellipsoid, or paint a label in Segmentation.", { label: "Draw a box", run: () => useMeasureTool(this.ctx, "annotateBoundingBox") });
-    const compute = button("Compute", () => void this.compute(), this.running ? "Start again with these choices (the one under way stops)" : "Statistics of the image in the region", "btn primary small");
+    if (regions.length === 0) return emptyState("No label to read in: paint one in Segmentation, or add an atlas.");
+    const compute = button("Compute", () => void this.compute(), this.running ? "Start again with these choices (the one under way stops)" : "Statistics of the image inside the label", "btn primary small");
     return el(
       "div",
       { class: "grid-2" },
       field("Image", select(images.map((n) => [n, n]), this.image, (v) => (this.image = v), "Image")),
-      field("Region", select(regions, this.region, (v) => {
+      field("Label of", select(regions, this.region, (v) => {
         this.region = v;
         this.update?.();
-      }, "Region")),
-      this.region.startsWith("s|") ? field("Label", numberInput(this.segValue, (v) => (this.segValue = Math.round(v)), { step: 1, "aria-label": "Label value" }), "Its number in the segmentation") : null,
-      field("Memory", select(BUDGETS, this.budget, (v) => (this.budget = v), "Memory"), { info: "The finest level of the image whose box round the region fits is read; each result says which level it read." }),
+      }, "Label of")),
+      this.region.startsWith("s|") ? field("Its number", el("span", { class: "an-inline" }, numberInput(this.segValue, (v) => (this.segValue = Math.round(v)), { step: 1, "aria-label": "Label number" }), iconButton("target", "The label at the views' position", () => void this.labelHere()))) : null,
+      field("Memory", select(BUDGETS, this.budget, (v) => (this.budget = v), "Memory"), { info: "The finest level of the image whose box round the label fits is read; each result says which level it read." }),
       el("div", { class: "row an-end" }, this.running ? button("Cancel", () => this.cancel(), "Stop the computation under way") : null, compute),
     );
   }
@@ -296,10 +300,4 @@ export class Statistics {
       ),
     ];
   }
-}
-
-/** An annotation's box in its own coordinates. */
-function extent(a: AnnotationJson): { lo: number[]; hi: number[] } {
-  if (a.type === "ellipsoid") return { lo: a.center!.map((c, k) => c - Math.abs(a.radii![k])), hi: a.center!.map((c, k) => c + Math.abs(a.radii![k])) };
-  return { lo: a.pointA!, hi: a.pointB! };
 }

@@ -2,66 +2,90 @@
 
 ![Labels pinned to structures, in 2-D and 3-D](../../docs/images/plugins/labels.png)
 
-Everything added to annotate a dataset, in the **Annotations** panel in
-the Tools section (four folding cards), and the **Annotation table** in the Activity dock. Label
-volumes drawn by hand are the [Segmentation plugin](../segmentation/README.md).
+Shapes and labels drawn in the views, each with its size, an image's values
+at it, a name, a group, values and comments: in the **Annotations** panel in
+the Tools section, and in the **Annotation table** in the Activity dock.
+Label volumes painted by hand are the
+[Segmentation plugin](../segmentation/README.md).
 
-- **Annotate**: points, lines, boxes, ellipsoids and polylines in local
-  annotation layers, organised as WebKnossos and Neuroglass organise them,
-  for one user: named, nested **groups** (shown or hidden, coloured),
-  **fields** (a list of values, a number, text, or a term of an ontology),
-  and **comments**. The **annotation table** lists every annotation of the
-  scene's local annotation layers with its group, values, size and comments:
-  found by a query, sorted, gone to, edited and deleted from the table,
-  saved as CSV and read back.
-- **Labels**: names on the views for figures, as an anatomy atlas draws
-  them: a pin, a thin leader line, and the name beside it or lined up at the
-  view's edge. Pinned to a point, a track group's centre (from the track
-  filtering plugin's `trackFiltering.groups` service) or an annotation's
-  description. Shown in 2-D, 3-D or both, dragged and resized in the views,
-  painted into Neuroglancer's screenshots.
-- **Measure**: lengths of Neuroglancer's line and polyline annotations,
-  volumes (areas when flat, as a box or ellipsoid drawn in one section is)
-  of boxes and ellipsoids, in physical units
-  through each layer's transform; an image's profile along a line, plotted
-  and saved as CSV. Drawing is Neuroglancer's own annotation tools, in a
-  `measurements` layer this card makes.
-- **Statistics**: an image's voxel count, volume, mean, SD, min, max and
-  median inside a box, an ellipsoid, a label of a label volume drawn in the
-  Segmentation panel, or a label of any readable segmentation layer (an atlas), read at the finest level
-  that fits a memory budget (as Registration's save picks a level); Cancel
-  stops it, and a new Compute replaces the one under way. Label volumes
-  drawn in the Segmentation panel come from that plugin's
-  `segmentation.labelVolumes` service.
+The panel, from the top:
 
-Each card is built from the SDK's parts (`@ngplatform/sdk/dom`) and drawn
-once, its parts that change (a list, the choices, the results) regions drawn
-again only when what they show changes: moving about changes the viewer's
-state, which would otherwise redraw them. Explanations are behind (i)
-controls, empty states carry their action, and the status lines report
-progress and errors only. An edit to a layer made while an annotation is
-being drawn waits for drawing to end, which the plugin hears from the
-state's changes and from the key or click that ends it (it does not poll).
+- **The tools** (point, line, polyline, box, ellipsoid, label), each with a
+  key while the panel is in sight. A tool draws by itself: the first shape
+  makes a local annotation layer. It stays on until Escape.
+- **The list** of what is drawn, newest first within each layer, with its
+  size; 200 rows at a time. Labels follow (an annotation's own label is with
+  the annotation).
+- **The one selected**: its name, size and place; a box's or ellipsoid's
+  sides, typed; the image at it (a point's value, a line's profile, the
+  statistics inside a box or ellipsoid); its group and fields; a label in
+  the views; comments.
+- Two cards: **Layers, groups and fields**, and (with a segmentation in the
+  scene) **An image inside a label**.
+
+Each part is built from the SDK's parts (`@ngplatform/sdk/dom`) and drawn
+again only when what it shows changes: moving about changes the viewer's
+state, which would otherwise redraw them. A part someone is typing in waits
+until they leave it.
+
+## Drawing
+
+Neuroglancer's own tools draw with Ctrl+click in the layer selected, once a
+tool of that layer is on. The panel's tools (`drawing.ts`) take a plain
+click (`ctx.views.pick`, so a drag still moves the view) or Ctrl+click, and
+need no layer. The shapes are Neuroglancer's annotations, as its tools would
+make them (`draw.ts`): a box clicked in one section is one coordinate deep
+along the axis its corners share. Here such a box counts as flat: its area
+is measured, and the image is read in the section shown.
+
+- In a 2-D view the place is worked out from the pixel through the view's
+  projection, on the section; in the 3-D view it is the place Neuroglancer
+  reads under the pointer.
+- The shape begun is held here and drawn in an overlay, with its size;
+  nothing is written until its last place is clicked. Then the shape, its
+  layer if it needs one, and the selection are written as one undo step.
+- The tool is not part of the workspace. It is put down when the panel goes
+  out of sight; a shape begun is dropped when the scene changes.
+- Coordinates are the layer's, through the inverse of its transform. A layer
+  with a dimension the scene lacks cannot be drawn in, and says so.
+
+## Reading an image
+
+`readings.ts` reads the image at the shape selected, in the worker, 0.2 s
+after it last changed; selecting another, or changing it, stops the reading
+under way. The level is the finest with at most 8 million voxels in the box
+round a shape, or 600 samples along a line; the person can choose another
+(up to 1 GB, or 4,096 samples). A voxel is inside when its centre is. A flat
+shape takes the voxels of the section it lies in; half way between two
+sections, the farther one, as Neuroglancer shows. A profile takes the
+nearest voxel, about one sample a voxel, or interpolates between voxels, two
+a voxel. The volume reader takes single 3-D images: a time series says that
+it cannot be read.
 
 It was the Labels plugin: the id (`org.ngplatform.annotations`), the panel's
 id (`annotations.labels`) and the state's key (`labels`, version 1) are
 unchanged, so links and docked panels from then still open. The slice holds
-the labels (`labels`) and the Annotate card's record (`annotate`).
+the labels (`labels`) and the record of groups, fields and comments
+(`annotate`).
 
 | File | What |
 |---|---|
 | `manifest.ts` | The panel and the annotation table, commands, the state slice |
-| `plugin.ts` | Activation; the panel's cards, each drawn once opened |
+| `plugin.ts` | Activation |
+| `panel.ts` | The panel: tools, list, the one selected |
+| `tools.ts`, `draw.ts`, `drawing.ts` | The tools; the shapes they make, outlines, sides, inverse transforms (pure); drawing in the views |
+| `readings.ts`, `plot.ts` | An image's values at a shape, and their files; the profile's plot |
 | `values.ts` | Fields and their values: which are annotation properties, which the plugin keeps (pure) |
 | `groups.ts` | Groups: the tree, the `group` property, the shader that hides and colours (pure) |
 | `ontology.ts` | Term lists: plain, OBO, JSON, a lookup table; finding a term (pure) |
 | `table.ts` | The table's rows, queries, sorting, CSV out and in (pure) |
-| `annotate.ts` | The scene's annotation layers and the plugin's record of them: writing both, tools, selection, new annotations, the tooltip |
-| `annotate_panel.ts`, `table_panel.ts` | The Annotate card; the annotation table and its editor |
-| `labels.ts` | Labels: layout (beside the pin, or callouts at the sides), the overlay, screenshots, the card |
+| `annotate.ts` | The scene's annotation layers and the plugin's record of them: writing both, adding and changing shapes, selection, the tooltip |
+| `annotate_panel.ts` | The card *Layers, groups and fields* |
+| `table_panel.ts`, `editor.ts`, `csv_files.ts` | The annotation table; the group, values and comments controls it shares with the panel; saving and opening CSV |
+| `labels.ts` | Labels: layout (beside the pin, or callouts at the sides), the overlay, screenshots, a label's controls |
 | `geometry.ts` | Placing a grid of voxels or an annotation layer in the global space through its layer's transform; lengths in mm; a 2-D view's pixel back to a position |
-| `measure.ts`, `measure_panel.ts`, `plot.ts` | Measurements and profiles (pure), the card (it also picks Statistics' box tool), the profile plot |
-| `statistics.ts`, `statistics_panel.ts` | Regions and summaries (pure, run in the worker), the card |
+| `measure.ts` | Lengths, areas, volumes, and where a profile samples (pure) |
+| `statistics.ts`, `statistics_panel.ts` | Regions and summaries (pure, run in the worker); the card *An image inside a label* |
 | `voxel_worker.ts`, `voxels.ts` | A worker reading images (through the volume view's reader): levels, values at points, blocks on another grid, statistics in a region |
 | `scene.ts`, `ui.ts` | Shared helpers (also used by the Segmentation plugin) |
 | `style.ts` | The panel's and the table's own styles (the rest are the app's shared classes) |
@@ -94,7 +118,7 @@ goes to the chosen group without being written again. Changing a field's
 list keeps each annotation's value by name.
 
 An edit rewrites the layer's annotations in the state; while an annotation
-is being drawn in steps (a polyline, a line, a box: the platform's
+is being drawn in steps with Neuroglancer's own tools (a polyline, a line, a box: the platform's
 `viewer.annotationInProgress()`), edits wait and are applied, with the
 annotation drawn added, once it is finished, so drawing is never cut short.
 
@@ -128,15 +152,16 @@ the layer's own, space-separated (`points`: points separated by `;`);
 comments are a line each, `time text`. Reading a CSV: a row whose layer and
 id the scene has updates that annotation (description, group, values; new
 comments are added); any other row with a type and coordinates is added, to
-its layer when the scene has it, else to the layer chosen. Groups are made
+its layer when the scene has it, else to the layer chosen, or a new one when
+there is none. Groups are made
 from their paths (` / ` between groups), columns without a field become one
 (a number when every value is one, a list otherwise), and lists gain the
 values they lack.
 
 ### Selection and new annotations
 
-A new annotation drawn in a layer (one id more than the state had) is
-selected and the table shown. An annotation pinned in Neuroglancer's
+A new annotation (drawn here, or with Neuroglancer's own tools: one id more
+than the state had) is selected. An annotation pinned in Neuroglancer's
 selection (Ctrl+right-click) is selected in the table, and one selected in
 the table is pinned there (in the state's `selection`, quietly: it is not an
 undo step). The tooltip reads the annotation under the pointer from
@@ -146,7 +171,8 @@ Neuroglancer's layer values (`viewer.cursor().values[layer].annotationId`).
 
 `ui.overlay()`, `ui.screenshotOverlay()`, `ui.showPanel()`, `ui.form()`,
 `viewer.panels()`, `viewer.lookupTables` (ontologies),
-`viewer.onRendered()`, `viewer.cursor()` (and the annotation under the
+`views.pick()`, `context.set()` (the tools' keys), `viewer.onRendered()`,
+`viewer.cursor()` (and the annotation under the
 pointer), `viewer.layerTransform()`, `viewer.patchState()`, `services`
 (`segmentation.labelVolumes`, when the Segmentation plugin is on), `jobs`,
 `settings`.

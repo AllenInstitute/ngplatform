@@ -1,18 +1,15 @@
 /**
- * The Annotations sections with 10^5 annotations: moving the view (a
- * change of state that leaves the layers as they are) neither writes out
- * the state nor scans the annotations again, in any section; a change to a
- * layer does.  The Measure table draws 500 rows at a time, and its CSV has
- * every measurement.
+ * The Annotations panel with 10^5 annotations: moving the view (a change of
+ * state that leaves the layers as they are) neither writes out the state
+ * nor scans the annotations again; a change to a layer does.  The list
+ * draws 200 rows at a time, and the measurements' CSV has every one.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
-import { Annotate } from "../annotate.js";
-import { Labels } from "../labels.js";
-import { Measure, ROWS_STEP } from "../measure_panel.js";
-import { Statistics } from "../statistics_panel.js";
-import type { Voxels } from "../voxels.js";
+import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
+import { ROWS_STEP } from "../panel.js";
+import { saveMeasurements } from "../readings.js";
+import { mainPanel } from "./main_panel.js";
 
 const MM = 1e-3;
 const N = 100_000;
@@ -52,6 +49,7 @@ function fakeContext(options: { generation: boolean }) {
     onLayersChanged: (f: () => void) => (listeners.layers.add(f), () => listeners.layers.delete(f)),
     onCursorChanged: () => () => {},
     onRendered: () => () => {},
+    panels: () => [],
     cursor: () => ({ active: false, values: {} }),
     annotationInProgress: () => false,
     lookupTables: { catalogue: () => [] },
@@ -69,6 +67,8 @@ function fakeContext(options: { generation: boolean }) {
     },
     workspace: { scenes: () => [{ id: "s1", active: true }], selectLayer: vi.fn() },
     services: { get: () => new Promise(() => {}) },
+    context: { set: () => {} },
+    views: fakeViewTools(),
     ui: { overlay, screenshotOverlay: () => () => {}, toast: vi.fn(), confirm: vi.fn(async () => true), showPanel: vi.fn() },
     commands: { register: (id: string, f: () => unknown) => (commands.set(id, f), () => commands.delete(id)), invoke: vi.fn(async () => undefined) },
   };
@@ -106,17 +106,12 @@ afterEach(() => {
 function everySection(generation: boolean) {
   const f = fakeContext({ generation });
   f.ng.layers.push(lines(N));
-  const annotate = new Annotate(f.ctx);
-  // The annotation table (and the Annotate card) redraw when the model says so.
+  const { model, labels, panel } = mainPanel(f.ctx);
+  // The annotation table redraws when the model says so.
   let notified = 0;
-  annotate.onChange(() => notified++);
-  const labels = new Labels(f.ctx);
-  const measure = new Measure(f.ctx, {} as Voxels);
-  const statistics = new Statistics(f.ctx, {} as Voxels);
-  const hosts = { labels: dom.host(), measure: dom.host(), statistics: dom.host() };
-  labels.render(hosts.labels);
-  measure.render(hosts.measure);
-  statistics.render(hosts.statistics);
+  model.onChange(() => notified++);
+  const host = dom.host();
+  panel.render(host);
   labels.add({ kind: "annotation", layer: "lines", annotation: "a7" }, "a label");
   // Without a generation each move takes seconds: a few are enough to time.
   const moves = generation ? 20 : 3;
@@ -125,11 +120,11 @@ function everySection(generation: boolean) {
   const t0 = performance.now();
   for (let i = 1; i <= moves; ++i) f.move(i);
   const perMove = (performance.now() - t0) / moves;
-  return { f, annotate, measure, hosts, perMove, readsPerMove: f.reads.full / moves, notified: () => notified };
+  return { f, model, host, perMove, readsPerMove: f.reads.full / moves, notified: () => notified };
 }
 
 describe("10^5 annotations", () => {
-  it("moving the view writes out no state and rescans nothing; a layer's change does", () => {
+  it("moving the view writes out no state and scans nothing again; a layer's change does", () => {
     const before = everySection(false);
     const after = everySection(true);
     console.log(`per camera move with ${N} annotations: ${before.perMove.toFixed(1)} ms (${before.readsPerMove} full reads) without a layers generation, ${after.perMove.toFixed(2)} ms (${after.readsPerMove} full reads) with one`);
@@ -138,35 +133,35 @@ describe("10^5 annotations", () => {
     expect(before.notified()).toBe(3);
     expect(after.notified()).toBe(0);
     expect(after.perMove).toBeLessThan(before.perMove / 10);
-    // A layer that changes is read again, once for every section.
-    const { f, annotate, measure, hosts } = after;
+    // A layer that changes is read again, once for every part.
+    const { f, model, host } = after;
     f.reads.full = 0;
-    const l = annotate.layer("lines")!;
-    annotate.write("lines", { ...l.spec, annotations: [...l.spec.annotations, { id: "new", type: "line", pointA: [0, 0, 0], pointB: [0, 0, 10] }] }, l.meta);
+    const l = model.layer("lines")!;
+    model.write("lines", { ...l.spec, annotations: [...l.spec.annotations, { id: "new", type: "line", pointA: [0, 0, 0], pointB: [0, 0, 10] }] }, l.meta);
     expect(f.reads.full).toBe(1);
     expect(after.notified()).toBeGreaterThan(0);
-    expect(measure.measurements().length).toBe(N + 1);
-    expect(dom.text(hosts.measure)).toContain(`Showing ${ROWS_STEP} of 100,001`);
+    expect(model.allRows().length).toBe(N + 1);
+    expect(host.querySelectorAll("button.an-item").length).toBe(ROWS_STEP);
+    expect(dom.text(host)).toContain("Show 200 more of 99,801");
   }, 60_000);
 
-  it("the Measure table draws 500 rows at a time, Show more adds rows, and the CSV has every one", async () => {
+  it("the list draws 200 rows at a time, newest first, and the measurements' CSV has every one", async () => {
     const f = fakeContext({ generation: true });
-    f.ng.layers.push(lines(1234));
-    const measure = new Measure(f.ctx, {} as Voxels);
+    f.ng.layers.push(lines(434));
+    const { panel } = mainPanel(f.ctx);
     const host = dom.host();
-    measure.render(host);
-    expect(host.querySelectorAll("tr").length).toBe(1 + ROWS_STEP);
-    expect(dom.text(host)).toContain("Showing 500 of 1,234");
-    dom.find(host, "button", "Show 500 more").click();
-    expect(host.querySelectorAll("tr").length).toBe(1 + 1000);
-    dom.find(host, "button", "Show 234 more").click();
-    expect(host.querySelectorAll("tr").length).toBe(1 + 1234);
-    expect(dom.text(host)).not.toContain("Showing");
-    // The CSV: a header and every measurement.
+    panel.render(host);
+    const rows = () => host.querySelectorAll<HTMLElement>("button.an-item");
+    expect(rows().length).toBe(ROWS_STEP);
+    expect(rows()[0].getAttribute("data-key")).toBe("lines|a433");
+    dom.find(host, "button", "Show 200 more of 234").click();
+    dom.find(host, "button", "Show 34 more of 34").click();
+    expect(rows().length).toBe(434);
+    expect(dom.text(host)).not.toContain("more of");
     let saved: Blob | undefined;
     vi.stubGlobal("URL", { createObjectURL: (b: Blob) => ((saved = b), "blob:x"), revokeObjectURL: () => {} });
-    f.commands.get("annotations.exportMeasurements")!();
+    saveMeasurements(f.ctx);
     const text = await saved!.text();
-    expect(text.trim().split("\n").length).toBe(1 + 1234);
+    expect(text.trim().split("\n").length).toBe(1 + 434);
   });
 });
