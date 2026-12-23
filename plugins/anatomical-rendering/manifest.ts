@@ -11,20 +11,25 @@ export const ANATOMICAL_RENDERING_MANIFEST: Manifest = {
   kind: "tool",
   enabledByDefault: false,
   description:
-    "Photorealistic views of an OME-Zarr image in the 3-D view, path-traced on a GPU: on this computer or on another reached over SSH, through the runner.",
-  guide: `Path-traced ("cinematic") rendering of an OME-Zarr image, read straight from its store: light is followed through the tissue as it scatters, so surfaces get soft shadows and depth, and translucent tissue glows. It reads OME-Zarr, N5 and Neuroglancer precomputed images (one channel; raw or JPEG chunks, sharded or not). It runs on a GPU with CUDA, through the runner's **render** service: on this computer, or on a workstation or cluster node reached over SSH (see *Jobs on this computer*). Frames come back as they refine and are drawn in Neuroglancer's 3-D view, hiding what is behind the tissue.
+    "Photorealistic views of an OME-Zarr image in the 3-D view, path-traced on this computer's graphics card or on another computer's: choose a look from small pictures of your own image, then take a picture.",
+  guide: `Path-traced ("cinematic") pictures of an OME-Zarr, N5 or Neuroglancer precomputed image, read straight from its store: light is followed through the tissue as it scatters, so surfaces get soft shadows and depth, and translucent tissue glows.
 
-## Starting it
-1. Start a runner with the render service where the GPU is (\`--service render="python -m ngplatform_render.server"\`), and pair with it (Settings › Compute, or the link it prints; over SSH, \`python -m ngplatform_runner tunnel HOST\`).
-2. In the **Anatomical** panel: **Remote** picks the computer; switch on **Render** at the top (also beside **Sections** in the 3-D view). **Rendering** has the image, preset and colours; **Regions**, **Quality**, **Lighting**, **Crops** (a clip facing the camera, clips across x, y, z, and boxes), **Output** (size, stills), **Movie** and **Splat** follow. A 2-D image is not rendered; of an image with time points or channels, Rendering chooses which is (on a computer).
+## A picture in three steps
+1. In the **Anatomical** panel, **Look** shows your own image in every look as small pictures: press one. **Cut** and **Light** are chosen the same way.
+2. Turn and zoom the 3-D view as the picture should be. **Render** (at the top, also beside **Sections** in the 3-D view) shows the look there at once.
+3. **Take a picture**: path-traced at the size and quality set under **Picture**, with about how long is left and Cancel, then saved as a PNG and shown in the panel.
 
-While the camera moves, the last picture stays in place in 3-D and moves with the view; it is rendered again when the camera stops (or, moving far, at half size).
+The small pictures are quick drawings from a small copy of the image; the 3-D view shows the look itself.
 
-## Settings
-- **Preset**: a look per modality (MR, HiP-CT, histology, translucent) or by region (each label in its colour). **Density**, **Exposure** and the light's direction adjust it.
-- **Crops**: a clip facing the camera (pinned or following), clips across x, y or z through the position, and boxes. Regions marked *kept* stay whole through them.
-- **Quality**: how many voxels the GPU holds (levels the store does not have are made by downsampling and kept on the host), and finer detail where the view comes close.
-- **Movie**: add keyframes from the view (go back to one, replace it, reorder), then render a movie on the host (frames path-traced to a sample count, encoded as MP4). Stills, movies and splats are jobs, listed in their cards with Cancel and kept across a reload.
+## More control
+- **Look**: density and exposure; under **Colours and values** the window, the colourmap over the image's histogram, and looks from files.
+- **Cut**: whole, facing you, across x, y or z, or a block; drag the handles in the views. Under **More planes and boxes**, as many as you need. To show one organ alone, use **Use as a mask** in Segmentation.
+- **Light**: a style, or drag over the ball; the numbers are under **Exact light**.
+- **Picture**: also movies (from keyframes, or a turn about the position) and a 3-D copy for the web.
+- **Detail**: how much of the image is held and drawn, and Multiscale.
+
+## Where it renders
+In this browser, on this computer's graphics card, unless you choose a computer under **Where it renders**: one with an NVIDIA GPU running the runner's **render** service (\`--service render="python -m ngplatform_render.server"\`), this one or another reached over SSH (Settings › Compute). That one holds the image at full detail, and also has region colours and splats. Without a graphics card the view is drawn simply, and a picture can take many minutes.
 
 Rendering is for looking, teaching and figures, not for reading values.`,
   links: [

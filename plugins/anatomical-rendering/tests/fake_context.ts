@@ -30,6 +30,8 @@ export class FakeService {
   info: Record<string, unknown> = {};
   /** More for a session's volume (its channels and time points). */
   volume: Record<string, unknown> = {};
+  /** The presets it has, for GET /presets. */
+  presets: Record<string, unknown>[] = [{ name: "HiP-CT brain", modality: "HiP-CT", description: "", density: 40 }];
   /** What a new job answers first (its status, its place in the queue). */
   jobStart: Record<string, unknown> = {};
   /** Refusals to answer once each, in turn, to requests of a method to paths matching: the status, the body, Retry-After. */
@@ -50,7 +52,7 @@ export class FakeService {
       return Promise.resolve(new Response(JSON.stringify(r.body), { status: r.status, headers: { "Content-Type": "application/json", ...(r.retryAfter ? { "Retry-After": String(r.retryAfter) } : {}) } }));
     }
     if (p === "/info") return json({ service: "render", version: "test", gpu: { backend: "cuda", name: "Test GPU", free_mb: 4096, total_mb: 8192 }, presets: ["HiP-CT brain"], ffmpeg: true, ...this.info });
-    if (p === "/presets") return json([{ name: "HiP-CT brain", modality: "HiP-CT", description: "", density: 40 }]);
+    if (p === "/presets") return json(this.presets);
     if (p === "/sessions" && method === "POST") {
       const id = `${this.host}-s${++this.sessions}`;
       return json({ id, status: "ready", progress: 1, message: "level 0 (10 × 10 × 10)", error: null, volume: { lo: 0, hi: 255, dtype: "uint8", channel: body?.volume?.channel ?? 0, time: body?.volume?.time ?? 0, ...this.volume }, labels: null, samples: 0, ms_per_pass: 0 });

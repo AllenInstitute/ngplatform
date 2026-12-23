@@ -1,0 +1,270 @@
+{
+ "base": {
+  "inv_view_projection": [
+   1,
+   0,
+   0,
+   0,
+   0,
+   1,
+   0,
+   0,
+   0,
+   0,
+   -1,
+   -0.10000000149011612,
+   0,
+   0,
+   0,
+   1
+  ],
+  "width": 800,
+  "height": 600,
+  "scale": 1,
+  "world_from_physical": [
+   1,
+   0,
+   0,
+   0,
+   0,
+   1,
+   0,
+   0,
+   0,
+   0,
+   1,
+   0,
+   0,
+   0,
+   0,
+   1
+  ],
+  "orbit_center": [
+   0,
+   0,
+   0
+  ],
+  "unit_mm": 1,
+  "preset": "MR T1 brain",
+  "overrides": {
+   "exposure": 1
+  },
+  "boxes": [],
+  "light": {
+   "direction": [
+    0.38302222155948895,
+    0.6427876096865393,
+    0.6634139481689384
+   ],
+   "camera_space": true,
+   "rgb": [
+    3.2,
+    3,
+    2.8
+   ]
+  },
+  "environment": {
+   "scale": 1
+  },
+  "clips": [],
+  "labels": {
+   "show": false
+  },
+  "objects": {
+   "show": false
+  },
+  "background": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "max_samples": 512,
+  "denoise": true,
+  "denoise_strength": 0,
+  "frame_format": "jpeg"
+ },
+ "looks": {
+  "MR T1 brain": {},
+  "HiP-CT brain": {
+   "preset": "HiP-CT brain"
+  },
+  "Histology (BigBrain)": {
+   "preset": "Histology (BigBrain)"
+  },
+  "Translucent tissue": {
+   "preset": "Translucent tissue"
+  },
+  "Regions (labels)": {
+   "preset": "Regions (labels)"
+  },
+  "HiP-CT organ: brain (fixed)": {
+   "preset": "HiP-CT organ: brain (fixed)"
+  },
+  "HiP-CT organ: brain (fresh frozen)": {
+   "preset": "HiP-CT organ: brain (fresh frozen)"
+  },
+  "HiP-CT organ: heart": {
+   "preset": "HiP-CT organ: heart"
+  },
+  "HiP-CT organ: lung": {
+   "preset": "HiP-CT organ: lung"
+  },
+  "HiP-CT organ: kidney": {
+   "preset": "HiP-CT organ: kidney"
+  },
+  "HiP-CT organ: liver": {
+   "preset": "HiP-CT organ: liver"
+  },
+  "HiP-CT organ: spleen": {
+   "preset": "HiP-CT organ: spleen"
+  },
+  "HiP-CT organ: colon": {
+   "preset": "HiP-CT organ: colon"
+  },
+  "HiP-CT organ: eye": {
+   "preset": "HiP-CT organ: eye"
+  },
+  "HiP-CT organ: placenta": {
+   "preset": "HiP-CT organ: placenta"
+  },
+  "HiP-CT organ: prostate": {
+   "preset": "HiP-CT organ: prostate"
+  },
+  "HiP-CT organ: testis": {
+   "preset": "HiP-CT organ: testis"
+  },
+  "HiP-CT organ: uterus": {
+   "preset": "HiP-CT organ: uterus"
+  },
+  "General: greyscale": {
+   "preset": "General: greyscale"
+  },
+  "General: greyscale, inverted": {
+   "preset": "General: greyscale, inverted"
+  },
+  "General: anatomy": {
+   "preset": "General: anatomy"
+  },
+  "General: thermal": {
+   "preset": "General: thermal"
+  },
+  "General: viridis": {
+   "preset": "General: viridis"
+  },
+  "General: soft tissue and bone": {
+   "preset": "General: soft tissue and bone"
+  },
+  "General: glass": {
+   "preset": "General: glass"
+  },
+  "EM: membranes": {
+   "preset": "EM: membranes"
+  },
+  "Cinematic: brain (fixed)": {
+   "preset": "Cinematic: brain (fixed)"
+  },
+  "Cinematic: heart": {
+   "preset": "Cinematic: heart"
+  },
+  "Cinematic: lung": {
+   "preset": "Cinematic: lung"
+  },
+  "Cinematic: kidney": {
+   "preset": "Cinematic: kidney"
+  },
+  "Cinematic: liver": {
+   "preset": "Cinematic: liver"
+  },
+  "Cinematic: spleen": {
+   "preset": "Cinematic: spleen"
+  },
+  "Cinematic: colon": {
+   "preset": "Cinematic: colon"
+  },
+  "Cinematic: eye": {
+   "preset": "Cinematic: eye"
+  },
+  "Cinematic: placenta": {
+   "preset": "Cinematic: placenta"
+  },
+  "Cinematic: prostate": {
+   "preset": "Cinematic: prostate"
+  },
+  "Cinematic: testis": {
+   "preset": "Cinematic: testis"
+  },
+  "Cinematic: uterus": {
+   "preset": "Cinematic: uterus"
+  }
+ },
+ "lights": {
+  "soft": {
+   "light": {
+    "direction": [
+     0.38302222155948895,
+     0.6427876096865393,
+     0.6634139481689384
+    ],
+    "camera_space": true,
+    "rgb": [
+     1.4400000000000002,
+     1.35,
+     1.26
+    ]
+   },
+   "environment": {
+    "map": "studio",
+    "rotation": 0,
+    "scale": 1.6
+   }
+  },
+  "strong": {
+   "light": {
+    "direction": [
+     0.38302222155948895,
+     0.6427876096865393,
+     0.6634139481689384
+    ],
+    "camera_space": true,
+    "rgb": [
+     7.68,
+     7.199999999999999,
+     6.72
+    ]
+   },
+   "environment": {
+    "map": "studio",
+    "rotation": 0,
+    "scale": 0.25
+   }
+  },
+  "studio": {
+   "light": {
+    "direction": [
+     0.38302222155948895,
+     0.6427876096865393,
+     0.6634139481689384
+    ],
+    "camera_space": true,
+    "rgb": [
+     4.16,
+     3.9000000000000004,
+     3.6399999999999997
+    ]
+   },
+   "environment": {
+    "map": "photo-studio",
+    "rotation": 0,
+    "scale": 1
+   }
+  }
+ },
+ "withDensity": {
+  "preset": "General: glass",
+  "overrides": {
+   "exposure": 1,
+   "density": 77
+  }
+ }
+}

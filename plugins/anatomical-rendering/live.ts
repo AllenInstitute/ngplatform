@@ -38,19 +38,23 @@ import type { MapInput } from "./surface_map.js";
 /** The voxels of the level read for the object by default (Quality › Object); this browser's path tracer shares its own. */
 export const LIVE_VOXELS = 64e6;
 /** The longest side read; a level's texture must also fit the GPU's 3-D textures. */
-const MAX_SIDE = 2048;
+export const MAX_SIDE = 2048;
 /** The bricks (voxels a side) the ray steps over where the preset leaves them clear. */
 const BRICK = 8;
 /** The light held for the object: cells a side at most, passes (the first for the light, then one path a cell each), layers a frame. */
 export const LIGHT_SIDE = 96;
 export const LIGHT_PASSES = 48;
+/** Without a graphics card, how long the processor works on the light at a time: the page answers between. */
+const SOFTWARE_BATCH_MS = 800;
+/** ...and the passes it makes: a grainier light in the shade, in a third of the time. */
+const SOFTWARE_LIGHT_PASSES = 16;
 const LAYERS_PER_DRAW = 8;
 /** At fewest, 1 row in this many path-traced a pass (a slow GPU, or a heavy scene). */
 const MAX_ROWS = 64;
 /** The view at rest is path-traced once the camera has been still this long, up to the view's samples (at most MAX_TRACED). */
 const STILL_MS = 150;
 const MAX_TRACED = 1024;
-const ENV = { top: [0.85, 0.9, 1.0], horizon: [0.55, 0.55, 0.6], bottom: [0.12, 0.11, 0.1], scale: 0.6 };
+export const ENV = { top: [0.85, 0.9, 1.0], horizon: [0.55, 0.55, 0.6], bottom: [0.12, 0.11, 0.1], scale: 0.6 };
 
 /** A preset as the live image takes it: whole, with the view's overrides; "data" stops at the image's data values. */
 export type LivePreset = LevelPreset;
@@ -1247,6 +1251,18 @@ interface Vol {
 
 type V3 = [number, number, number];
 
+/** Whether a WebGL context is drawn by the processor, by its renderer's name (SwiftShader, llvmpipe, Microsoft's basic driver). */
+function drawnByProcessor(gl: WebGL2RenderingContext): boolean {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? "");
+  return softwareRenderer(name);
+}
+
+/** Whether a renderer's name is one of a processor's. */
+export function softwareRenderer(name: string): boolean {
+  return /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name);
+}
+
 /** The voxels each image is read within, when `count` are drawn together within `voxels`: a share, but not too small a one. */
 export function shareOf(voxels: number, count: number): number {
   return count <= 1 ? voxels : Math.max(voxels / count, Math.min(voxels, 32e6));
@@ -1298,6 +1314,31 @@ export class LiveVolume {
   private fb: WebGLFramebuffer | undefined;
   private canBake = false;
   /**
+   * WebGL is drawn by the processor here (no graphics card, or the browser may not use it): the light held and the
+   * path tracer would take minutes a view and keep the page from answering, so the object is drawn simply (short rays
+   * for its light, a voxel a step) and both run only for a still asked for.
+   */
+  private software = false;
+  private get lightPasses(): number {
+    return this.software ? SOFTWARE_LIGHT_PASSES : LIGHT_PASSES;
+  }
+  /** Whether a frame has been drawn with what is held (a still can be asked for). */
+  get drawn(): boolean {
+    return this.held !== undefined && this.gl !== undefined;
+  }
+  /** Why nothing can be drawn ("" when it can). */
+  get failure(): string {
+    return this.failed || (this.wanted.length > 0 && this.wanted.every((u) => this.vols.get(u)?.failed) ? (this.vols.get(this.wanted[0])?.text ?? "").replace(/^Object: /, "") : "");
+  }
+  /** Whether the light is held and the view path-traced in this frame. */
+  private get refines(): boolean {
+    return this.canBake && (!this.software || this.stillJob !== undefined);
+  }
+  /** Drawn simply, for want of a graphics card (known once a frame has been drawn). */
+  get simple(): boolean {
+    return this.software;
+  }
+  /**
    * The view at rest, path-traced: the samples' sums (colour, coverage), read and filled in turn; each pixel's
    * first hit (its depth and object, once a view); the samples each row has had (here, and on the GPU); the camera
    * and look they are of, and since when it has been still.
@@ -1331,8 +1372,9 @@ export class LiveVolume {
     const base = this.failed ? `Object: ${this.failed}` : lines.join("\n");
     const h = this.held;
     if (this.failed || !this.ready() || h === undefined || !this.canBake) return base;
+    if (this.software) return `${base}\ndrawn simply: no graphics card here`;
     const traced = this.traced && this.traced.samples >= 1 ? `; path-traced, ${Math.floor(this.traced.samples)} samples` : "";
-    return `${base}\n${vols.length > 1 ? `${vols.length} images as one volume; ` : ""}light ${h.pass >= LIGHT_PASSES ? "done" : `${Math.max(0, h.pass - 1)} of ${LIGHT_PASSES - 1} passes`}${traced}`;
+    return `${base}\n${vols.length > 1 ? `${vols.length} images as one volume; ` : ""}light ${h.pass >= this.lightPasses ? "done" : `${Math.max(0, h.pass - 1)} of ${this.lightPasses - 1} passes`}${traced}`;
   }
 
   /**
@@ -1770,7 +1812,7 @@ export class LiveVolume {
       }, 400);
     }
     const baking = !(look.lightFollows && frame.moving) && !settling;
-    if (this.canBake && baking && this.held.pass < LIGHT_PASSES) this.bakeSome(gl, scene);
+    if (this.refines && baking && this.held.pass < this.lightPasses) this.bakeSome(gl, scene);
 
     // The view at rest is path-traced, a pass a frame, once the camera has been still a moment; the
     // samples take the object's pixels from 4 samples on, all of them by 32.
@@ -1784,8 +1826,8 @@ export class LiveVolume {
       this.stillSince = now;
       this.traced = undefined;
     }
-    if (this.canBake && !frame.moving && !settling && now - this.stillSince >= STILL_MS) this.traceSome(gl, scene, frame, vp[2], vp[3], max);
-    else if (this.canBake) {
+    if (this.canBake && !this.software && !frame.moving && !settling && now - this.stillSince >= STILL_MS) this.traceSome(gl, scene, frame, vp[2], vp[3], max);
+    else if (this.canBake && !this.software) {
       // A frame after the camera stops, to start path-tracing it.
       clearTimeout(this.settle);
       this.settle = setTimeout(() => this.onRedraw?.(), STILL_MS + 20);
@@ -1802,14 +1844,14 @@ export class LiveVolume {
       gl.uniformMatrix4fv(u("uInvVP"), false, frame.invViewProjection);
       gl.uniformMatrix4fv(u("uVP"), false, frame.viewProjection);
       // A voxel a step while the camera moves, half a voxel at rest.
-      gl.uniform1f(u("uStep"), frame.moving ? 1 : 0.5);
+      gl.uniform1f(u("uStep"), frame.moving || this.software ? 1 : 0.5);
       gl.uniform1f(u("uExposure"), primary.exposure);
       gl.uniform2f(u("uBand"), 0, split * (1 - traced));
       // The light held: its light once marched (pass 0); its surroundings' coming in over passes 2 to 16.
       gl.activeTexture(gl.TEXTURE0 + UNIT.light);
       gl.bindTexture(gl.TEXTURE_3D, this.lightRead!);
       gl.uniform1i(u("uLight"), UNIT.light);
-      const held = this.canBake && baking ? this.held.pass : 0;
+      const held = this.refines && baking ? this.held.pass : 0;
       gl.uniform1i(u("uHasLight"), held >= 1 ? 1 : 0);
       gl.uniform1f(u("uHeldAround"), Math.min(1, Math.max(0, (held - 2) / 14)));
       // Surfaces less than opaque over nothing: the colour output blended by how much they cover, where it can be alone.
@@ -1845,8 +1887,8 @@ export class LiveVolume {
     gl.activeTexture(gl.TEXTURE0);
     // A still asked for: path-traced into its own textures once the light is held (the view's frames go on).
     if (this.stillJob !== undefined) this.stillSome(gl, scene);
-    const tracing = this.traced !== undefined && this.traced.samples < max;
-    if (this.canBake && (this.held.pass < LIGHT_PASSES || tracing || this.stillJob !== undefined)) requestAnimationFrame(() => this.onRedraw?.());
+    const tracing = !this.software && this.traced !== undefined && this.traced.samples < max;
+    if (this.refines && (this.held.pass < this.lightPasses || tracing || this.stillJob !== undefined)) requestAnimationFrame(() => this.onRedraw?.());
     return true;
   }
 
@@ -1892,8 +1934,8 @@ export class LiveVolume {
   /** Some passes of the still (about 30 ms of the GPU's a frame), once the light is held; read back when done. */
   private stillSome(gl: WebGL2RenderingContext, scene: Scene): void {
     const j = this.stillJob!;
-    if (this.held!.pass < LIGHT_PASSES) {
-      j.progress(0.2 * (this.held!.pass / LIGHT_PASSES));
+    if (this.held!.pass < this.lightPasses) {
+      j.progress((0.2 * (this.held!.pass + this.held!.layer / scene.box.grid[2])) / this.lightPasses);
       return;
     }
     const v = j.view;
@@ -1906,7 +1948,7 @@ export class LiveVolume {
       do {
         this.traceSome(gl, scene, { invViewProjection: v.invViewProjection, viewProjection: v.viewProjection } as Frame3d, v.width, v.height, v.samples, 4);
         gl.finish();
-      } while ((this.traced?.samples ?? 0) < v.samples && performance.now() - started < 30);
+      } while ((this.traced?.samples ?? 0) < v.samples && performance.now() - started < (this.software ? SOFTWARE_BATCH_MS : 30));
     } finally {
       [t.sumRead, t.sumFill, t.traced] = [this.sumRead!, this.sumFill!, this.traced];
       [this.sumRead, this.sumFill, this.hitTex, this.countTex, this.counts, this.traceSize, this.traced] = [own.sumRead, own.sumFill, own.hitTex, own.countTex, own.counts, own.size, own.traced];
@@ -2089,8 +2131,10 @@ export class LiveVolume {
     if (p === undefined) return;
     const u = (name: string) => gl.getUniformLocation(p, name);
     const grid = s.box.grid;
-    const frames = this.bakePacer.done(gl);
+    // (Drawn by the processor, a batch is waited for and the next sized by how long it took.)
+    const frames = this.software ? null : this.bakePacer.done(gl);
     if (frames === undefined) return;
+    const from = performance.now(), batch = this.bakeRows;
     // Sized by the last batch: a new grid starts at an eighth of a layer.
     if (this.bakeRows === 0) this.bakeRows = Math.max(1, grid[1] >> 3);
     else if (frames !== null && frames >= SLOW_FRAMES) this.bakeRows = Math.max(1, Math.floor(this.bakeRows / 2));
@@ -2110,7 +2154,7 @@ export class LiveVolume {
       const at = `pass ${h.pass} layer ${h.layer} row ${h.row}`;
       // Bands of rows (a scissor), layer after layer.
       gl.enable(gl.SCISSOR_TEST);
-      for (let left = this.bakeRows; left > 0 && h.pass < LIGHT_PASSES; ) {
+      for (let left = this.bakeRows; left > 0 && h.pass < this.lightPasses; ) {
         const rows = Math.min(left, grid[1] - h.row);
         gl.framebufferTextureLayer(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.lightFill!, 0, h.layer);
         gl.uniform1i(u("uLayer"), h.layer);
@@ -2130,7 +2174,10 @@ export class LiveVolume {
       gl.disable(gl.SCISSOR_TEST);
       if (GPU_TIMING) gpuTimed(gl, this.fb!, t0, `light ${this.bakeRows} rows of ${grid.join("×")} from ${at}`);
     });
-    this.bakePacer.sent(gl);
+    if (this.software) {
+      gl.finish();
+      if (batch > 0) this.bakeRows = Math.max(1, Math.min(LAYERS_PER_DRAW * grid[1], Math.round((batch * SOFTWARE_BATCH_MS) / Math.max(1, performance.now() - from))));
+    } else this.bakePacer.sent(gl);
   }
 
   /**
@@ -2268,6 +2315,7 @@ export class LiveVolume {
     this.tf = this.texture(gl, gl.TEXTURE_2D);
     // Drawing into float textures (the light held) needs this; without it the short rays stand in.
     this.canBake = gl.getExtension("EXT_color_buffer_float") !== null;
+    this.software = drawnByProcessor(gl);
     this.lightRead = this.texture(gl, gl.TEXTURE_3D);
     this.lightFill = this.texture(gl, gl.TEXTURE_3D);
     this.fb = gl.createFramebuffer()!;
