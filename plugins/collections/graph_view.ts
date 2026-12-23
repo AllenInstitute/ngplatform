@@ -1,41 +1,45 @@
 /**
- * The Collection panel's graph, laid out so it stays readable with a
- * hundred members: a group per coordinate system, the system's box on top
- * and its members in rows of two below it, each member's box naming the
- * transform that joins it (so no edge label crosses a box).  Members joined
- * to no system are grouped last.  A group of more than `shown` members
- * shows the first few and a "+N more" box that opens it; the Members card
- * lists every one.  Transforms between systems are arcs in a gutter on the
- * right, their kinds written in the system's box.
+ * The Collection panel's drawing of how its images are joined, laid out for
+ * a narrow column: for each space (coordinate system) the images joined to
+ * it, one a row, a line from each to a trunk on the right that runs down
+ * into the space's box below them, and what the transform does written on the
+ * line ("moved 12.1 mm" above it, "turned 12.0°, scaled 0.95" below).  A
+ * space joined to another has that link in a row under it, with an arrow in
+ * the gutter to the other.  Images joined to no space come last.  A space
+ * with more than `SHOWN` images shows the first few and a "+N more" box that
+ * opens it; the Members list has every one.
  *
- * Pure functions, no DOM: the panel (./plugin.ts) draws the boxes and moves
- * the keyboard's focus between them with `nextBox`.  Tested in ./tests.
+ * Each image, link and space is a box that can be pressed; `nextBox` moves
+ * the keyboard's focus between them.  Pure functions, no DOM: the panel
+ * draws them.  Tested in ./tests.
  */
 
-/** What the graph shows: the systems, the members (by the ids, names and own systems a transform may name them by) and the transforms. */
+/** What the graph shows: the spaces, the images (by the ids, names and own systems a transform may name them by) and the transforms. */
 export interface GraphInput {
-  systems: { id: string; name?: string }[];
+  systems: { id: string; name?: string; note?: string }[];
   members: { name: string; keys: string[]; warped?: boolean; hidden?: boolean }[];
-  transforms: { input: string; output: string; type: string }[];
+  /** `key` names the link; `words`: what it does, a few words each (none: nothing). */
+  links: { key: string; input: string; output: string; words: string[] }[];
 }
 
 export interface GraphBox {
   /** Unique in the layout, and kept across redraws (the focus follows it). */
   key: string;
-  kind: "system" | "member" | "more";
+  kind: "system" | "member" | "link" | "more";
   x: number;
   y: number;
   w: number;
   h: number;
-  /** The text shown: a name, and a second line (the transform, or the system's own transforms). */
+  /** The text shown: a name (or a link's first words), and a second line. */
   lines: [string, string?];
-  /** The accessible name: "member brain.ome.zarr, in system MNI, translation". */
+  /** The accessible name: "image brain.ome.zarr, in MNI". */
   label: string;
   /** The full text, for the hover title. */
   title: string;
-  /** The system it chooses (a system's box), or the member (a member's). */
+  /** The space (a space's box; the one a row belongs to), the image, or the link's key. */
   system?: string;
   member?: string;
+  link?: string;
   /** The group a "more" box opens or closes. */
   group?: string;
   warped?: boolean;
@@ -46,24 +50,24 @@ export interface GraphLayout {
   width: number;
   height: number;
   boxes: GraphBox[];
-  /** Arcs between systems' boxes, in the gutter. */
-  arcs: { d: string }[];
-  /** Lines from a system's box down to its rows of members. */
-  spines: { d: string }[];
+  /** The links' lines, by the link they are of (none: the trunk they share); `arrow`: it ends in one. */
+  lines: { d: string; link?: string; arrow?: boolean; hidden?: boolean }[];
 }
 
-/** The layout's measures, in the SVG's own units (the panel scales it to its width). */
+/** The layout's measures, in CSS pixels at the panel's usual width. */
 export const GRAPH = {
-  width: 320,
-  pad: 4,
-  gutter: 18,
-  indent: 14,
-  columns: 2,
-  gap: 4,
-  groupGap: 10,
+  width: 296,
+  pad: 2,
+  /** On the right of the spaces' boxes, for the arrows between them. */
+  gutter: 14,
+  /** An image's box. */
+  member: 108,
+  row: 30,
+  gap: 7,
+  groupGap: 12,
   line: 13,
-  /** A caption character's width, near enough, for cutting names to their box. */
-  char: 6.4,
+  /** A caption character's width, near enough, for cutting text to its box. */
+  char: 5.7,
 };
 
 /** The members a group shows before the rest are folded into "+N more". */
@@ -80,153 +84,217 @@ export function shortName(name: string, chars: number): string {
 }
 
 /** The characters that fit a box `w` wide. */
-const charsIn = (w: number) => Math.max(4, Math.floor((w - 12) / GRAPH.char));
+const charsIn = (w: number) => Math.max(4, Math.floor((w - 8) / GRAPH.char));
+
+/** A link's words on two lines of `chars`: as many as fit on the first, the rest on the second. */
+export function twoLines(words: string[], chars: number): [string, string?] {
+  let n = words.length;
+  while (n > 1 && words.slice(0, n).join(", ").length > chars) --n;
+  const rest = words.slice(n).join(", ");
+  return [fit(words.slice(0, n).join(", "), chars), rest === "" ? undefined : fit(rest, chars)];
+}
+
+/** Spaces with each before those it leads to, where they do not go round. */
+function inOrder(systems: GraphInput["systems"], between: Map<string, { to: string }[]>): GraphInput["systems"] {
+  const out: GraphInput["systems"] = [];
+  const seen = new Set<string>();
+  const byId = new Map(systems.map((s) => [s.id, s]));
+  const visit = (s: GraphInput["systems"][number]) => {
+    if (seen.has(s.id)) return;
+    seen.add(s.id);
+    for (const { to } of between.get(s.id) ?? []) if (byId.has(to)) visit(byId.get(to)!);
+    out.unshift(s);
+  };
+  for (const s of [...systems].reverse()) visit(s);
+  return out;
+}
 
 /**
- * The graph's boxes, arcs and size.  `open` holds the groups shown in full;
- * `chosen` is the system the tab is viewed in (said in its name).
+ * The graph's boxes, lines and size.  `open` holds the groups shown in full;
+ * `chosen` is the space the images are shown in (said in its name).
  */
 export function layoutGraph(input: GraphInput, open: ReadonlySet<string> = new Set(), chosen?: string): GraphLayout {
-  const { width: W, pad, gutter, indent, columns, gap, groupGap, line } = GRAPH;
+  const { width: W, pad, gutter, member: memberW, row, gap, groupGap, line } = GRAPH;
   const systemName = new Map(input.systems.map((s) => [s.id, s.name ?? s.id]));
   const memberOf = new Map<string, string>();
-  for (const m of input.members) for (const k of m.keys) memberOf.set(k, m.name);
+  for (const m of input.members) for (const k of m.keys) if (!memberOf.has(k)) memberOf.set(k, m.name);
   const byName = new Map(input.members.map((m) => [m.name, m]));
 
-  // Each member under each system a transform joins it to directly, with the transforms' kinds.
-  const joined = new Map<string, Map<string, string[]>>(input.systems.map((s) => [s.id, new Map()]));
-  const elsewhere = new Map<string, string[]>();
-  const between = new Map<string, { to: string; text: string }[]>();
-  for (const t of input.transforms) {
-    const [a, b] = [memberOf.get(t.input), memberOf.get(t.output)];
-    const [sa, sb] = [systemName.has(t.input) ? t.input : undefined, systemName.has(t.output) ? t.output : undefined];
+  // Each link where it is drawn: a member's to a space (either way round) in the space's group; between spaces, under the
+  // one it leaves; the rest (between two images, or to something not here) with the images joined to nothing.
+  type Entry = { member?: string; link?: GraphInput["links"][number]; to?: string };
+  const joined = new Map<string, Entry[]>(input.systems.map((s) => [s.id, []]));
+  const between = new Map<string, { to: string; link: GraphInput["links"][number] }[]>();
+  const elsewhere: Entry[] = [];
+  const placed = new Set<string>();
+  for (const l of input.links) {
+    const [a, b] = [memberOf.get(l.input), memberOf.get(l.output)];
+    const [sa, sb] = [systemName.has(l.input) ? l.input : undefined, systemName.has(l.output) ? l.output : undefined];
     const member = a ?? b;
     const system = a !== undefined ? sb : sa;
     if (member !== undefined && system !== undefined) {
-      const kinds = joined.get(system)!.get(member) ?? [];
-      if (!kinds.includes(t.type)) kinds.push(t.type);
-      joined.get(system)!.set(member, kinds);
-    } else if (a !== undefined && b !== undefined) {
-      const list = elsewhere.get(a) ?? [];
-      list.push(`${t.type} → ${b}`);
-      elsewhere.set(a, list);
-    } else if (sa !== undefined && sb !== undefined) {
-      const list = between.get(sa) ?? [];
-      list.push({ to: sb, text: `${t.type} → ${systemName.get(sb)}` });
-      between.set(sa, list);
+      joined.get(system)!.push({ member, link: l });
+      placed.add(member);
+    } else if (sa !== undefined && sb !== undefined) between.set(sa, [...(between.get(sa) ?? []), { to: sb, link: l }]);
+    else {
+      elsewhere.push({ member: a, link: l, to: b ?? systemName.get(l.output) ?? l.output });
+      if (a !== undefined) placed.add(a);
     }
   }
-  const placed = new Set([...joined.values()].flatMap((m) => [...m.keys()]));
-  const loose = input.members.filter((m) => !placed.has(m.name));
+  for (const m of input.members) if (!placed.has(m.name)) elsewhere.push({ member: m.name });
 
   const boxes: GraphBox[] = [];
-  const arcs: { d: string }[] = [];
-  const spines: { d: string }[] = [];
+  const lines: GraphLayout["lines"] = [];
   const headW = W - 2 * pad - gutter;
-  const areaX = pad + indent;
-  const boxW = (W - pad - gutter - areaX - (columns - 1) * gap) / columns;
-  const memberH = 2 * line + 8;
+  const trunk = pad + headW - 10;
+  const linkX = pad + memberW + 2;
+  const linkW = trunk - linkX - 4;
   const heads = new Map<string, GraphBox>();
   let y = pad;
 
-  /** A group's members in rows, folded past SHOWN unless open; returns the y below it. */
-  const rows = (group: string, entries: { name: string; kinds: string[]; system?: string; systemText: string }[], top: number): number => {
+  /** A group's rows, folded past SHOWN unless open; the trunk's top, when any row is joined to it. */
+  const rows = (group: string, entries: Entry[], system: string | undefined): number | undefined => {
     const folded = entries.length > SHOWN && !open.has(group);
     const shown = folded ? entries.slice(0, SHOWN - 1) : entries;
-    const cells: GraphBox[] = shown.map((e, i) => {
-      const m = byName.get(e.name)!;
-      const how = e.kinds.length ? e.kinds.join(", ") : "no transform";
-      const state = m.warped ? ", warped through a displacement field" : m.hidden ? ", hidden in the system viewed" : "";
-      return {
-        key: `m:${group}:${e.name}`,
-        kind: "member",
-        x: areaX + (i % columns) * (boxW + gap),
-        y: top + Math.floor(i / columns) * (memberH + gap),
-        w: boxW,
-        h: memberH,
-        lines: [fit(shortName(e.name, charsIn(boxW)), charsIn(boxW)), fit(how, charsIn(boxW))],
-        label: `member ${e.name}, ${e.systemText}, ${how}${state}`,
-        title: `${e.name}: ${how}${state}`,
-        member: e.name,
-        system: e.system,
-        warped: m.warped,
-        hidden: m.hidden,
-      };
-    });
+    let first: number | undefined;
+    let last: string | undefined;
+    for (const e of shown) {
+      const m = e.member === undefined ? undefined : byName.get(e.member)!;
+      const mid = y + row / 2;
+      const where = system === undefined ? "" : `, in ${systemName.get(system)}`;
+      const state = m?.warped ? ", warped through a displacement field" : m?.hidden ? ", hidden" : "";
+      // An image with several links in a row has its box once.
+      if (m !== undefined && last !== m.name)
+        boxes.push({
+          key: `m:${group}:${m.name}`,
+          kind: "member",
+          x: pad,
+          y: mid - 10,
+          w: memberW,
+          h: 20,
+          lines: [fit(shortName(m.name, charsIn(memberW)), charsIn(memberW))],
+          label: `image ${m.name}${where || ", joined to nothing"}${state}`,
+          title: `${m.name}${state}`,
+          member: m.name,
+          system,
+          warped: m.warped,
+          hidden: m.hidden,
+        });
+      last = m?.name;
+      if (e.link !== undefined) {
+        const from = m?.name ?? systemName.get(e.link.input) ?? e.link.input;
+        const to = system === undefined ? e.to! : systemName.get(system)!;
+        const said = e.link.words.length ? e.link.words : [system === undefined ? "the same place" : "where its file puts it"];
+        const words = system === undefined ? [`${m === undefined ? `${from} ` : ""}→ ${to}`, ...said] : said;
+        boxes.push({
+          key: `l:${e.link.key}`,
+          kind: "link",
+          x: linkX,
+          y,
+          w: linkW,
+          h: row,
+          lines: system === undefined ? [fit(words[0], charsIn(linkW)), fit(said.join(", "), charsIn(linkW))] : twoLines(words, charsIn(linkW)),
+          label: `link ${from} to ${to}: ${said.join(", ")}`,
+          title: `${from} → ${to}: ${said.join(", ")}`,
+          link: e.link.key,
+          system,
+        });
+        if (system !== undefined) {
+          first ??= mid;
+          lines.push({ d: `M${pad + memberW},${mid} H${trunk}`, link: e.link.key, hidden: m?.hidden });
+        }
+      }
+      y += row + gap;
+    }
     if (entries.length > SHOWN) {
-      const i = cells.length;
-      const more = folded ? `+${entries.length - shown.length} more` : "Show fewer";
-      cells.push({
+      const where = system === undefined ? "joined to no space" : `in ${systemName.get(system)}`;
+      boxes.push({
         key: `more:${group}`,
         kind: "more",
-        x: areaX + (i % columns) * (boxW + gap),
-        y: top + Math.floor(i / columns) * (memberH + gap),
-        w: boxW,
-        h: memberH,
-        lines: [more],
-        label: folded ? `${entries.length - shown.length} more members, ${entries[0].systemText}` : `Show fewer members, ${entries[0].systemText}`,
-        title: folded ? `Show all ${entries.length} members` : `Show the first ${SHOWN - 1}`,
+        x: pad,
+        y,
+        w: memberW,
+        h: 20,
+        lines: [folded ? `+${entries.length - shown.length} more` : "Show fewer"],
+        label: folded ? `${entries.length - shown.length} more, ${where}` : `Show fewer, ${where}`,
+        title: folded ? `Show all ${entries.length}` : `Show the first ${SHOWN - 1}`,
         group,
       });
+      y += 20 + gap;
     }
-    boxes.push(...cells);
-    const n = Math.ceil(cells.length / columns);
-    // The spine: from the group's top down to its last row, a tick to each row.
-    if (n > 0) {
-      const sx = pad + indent / 2;
-      const mid = (r: number) => top + r * (memberH + gap) + memberH / 2;
-      spines.push({ d: `M${sx},${top - gap} V${mid(n - 1)} ${Array.from({ length: n }, (_, r) => `M${sx},${mid(r)} H${areaX}`).join(" ")}` });
-    }
-    return top + n * (memberH + gap) - gap;
+    return first;
   };
 
-  for (const s of input.systems) {
+  for (const s of inOrder(input.systems, between)) {
     const name = systemName.get(s.id)!;
-    const own = (between.get(s.id) ?? []).map((b) => b.text);
-    const entries = [...joined.get(s.id)!].map(([member, kinds]) => ({ name: member, kinds, system: s.id, systemText: `in system ${name}` }));
-    const h = own.length ? memberH : line + 9;
+    const entries = joined.get(s.id)!;
+    const top = rows(`s:${s.id}`, entries, s.id);
+    if (top !== undefined) {
+      y += 6;
+      lines.push({ d: `M${trunk},${top} V${y}`, arrow: true });
+    }
+    const n = new Set(entries.map((e) => e.member)).size;
+    const note = s.note ?? "";
     const head: GraphBox = {
       key: `s:${s.id}`,
       kind: "system",
       x: pad,
       y,
       w: headW,
-      h,
-      lines: [fit(name, charsIn(headW)), own.length ? fit(own.join("; "), charsIn(headW)) : undefined],
-      label: `system ${name}${s.id === chosen ? ", viewed" : ""}, ${entries.length} member${entries.length === 1 ? "" : "s"}${own.length ? `, ${own.join("; ")}` : ""}`,
-      title: own.length ? `${name}: ${own.join("; ")}` : name,
+      h: 24,
+      lines: [fit(name, charsIn(headW) - note.length - 2), note || undefined],
+      label: `space ${name}${s.id === chosen ? ", shown" : ""}, ${n} image${n === 1 ? "" : "s"}`,
+      title: `${name}${note ? ` (${note})` : ""}`,
       system: s.id,
     };
     boxes.push(head);
     heads.set(s.id, head);
-    y += h + gap;
-    y = entries.length ? rows(`s:${s.id}`, entries, y) + groupGap : y - gap + groupGap;
+    y += head.h + gap;
+    for (const { to, link } of between.get(s.id) ?? []) {
+      const said = link.words.length ? link.words.join(", ") : "the same place";
+      const text = `→ ${systemName.get(to)}: ${said}`;
+      const w = headW - 14;
+      lines.push({ d: `M${pad + 7},${head.y + head.h} V${y + 10} H${pad + 14}`, link: link.key });
+      boxes.push({
+        key: `l:${link.key}`,
+        kind: "link",
+        x: pad + 14,
+        y,
+        w,
+        h: 20,
+        lines: [fit(text, charsIn(w))],
+        label: `link ${name} to ${systemName.get(to)}: ${said}`,
+        title: `${name} ${text}`,
+        link: link.key,
+        system: s.id,
+      });
+      y += 20 + gap;
+    }
+    y += groupGap - gap;
   }
-  if (loose.length) {
-    const entries = loose.map((m) => ({ name: m.name, kinds: elsewhere.get(m.name) ?? [], systemText: "joined to no system" }));
-    y = rows("loose", entries, y + line + 2) + groupGap;
+  if (elsewhere.length) {
+    y += line + 5;
+    rows("loose", elsewhere, undefined);
+    y += groupGap - gap;
   }
 
-  // Transforms between systems: an arc from one box's right edge to the other's, in the gutter.
-  for (const [from, list] of between) {
-    for (const { to } of list) {
-      const a = heads.get(from);
-      const b = heads.get(to);
-      if (!a || !b || a === b) continue;
-      const ax = a.x + a.w;
-      const ay = a.y + a.h / 2;
-      const by = b.y + b.h / 2;
-      const out = ax + gutter - 4;
-      arcs.push({ d: `M${ax},${ay} C${out},${ay} ${out},${by} ${ax},${by}` });
+  // Between spaces: from the link's row to the other's box, in the gutter.
+  for (const list of between.values()) {
+    for (const { to, link } of list) {
+      const a = boxes.find((b) => b.key === `l:${link.key}`)!;
+      const b = heads.get(to)!;
+      const x = a.x + a.w;
+      const [ay, by] = [a.y + a.h / 2, b.y + b.h / 2];
+      lines.push({ d: `M${x},${ay} H${x + gutter - 5} V${by} H${x + 1}`, link: link.key, arrow: true });
     }
   }
-  return { width: W, height: Math.max(y - groupGap + pad, 2 * pad + line), boxes, arcs, spines };
+  return { width: W, height: Math.max(y - groupGap + pad, 2 * pad + line), boxes, lines };
 }
 
-/** Where the loose group's heading goes, when there is one: just above its first box. */
+/** Where the heading of the images joined to nothing goes, when there are any: just above the first. */
 export function looseHeading(layout: GraphLayout): { x: number; y: number } | undefined {
-  const first = layout.boxes.find((b) => b.key.startsWith("m:loose:") || b.key === "more:loose");
-  return first && { x: GRAPH.pad, y: first.y - 4 };
+  const first = layout.boxes.findIndex((b) => b.key.startsWith("m:loose:") || b.key === "more:loose" || (b.kind === "link" && b.system === undefined));
+  return first === -1 ? undefined : { x: GRAPH.pad, y: Math.min(...layout.boxes.slice(first).map((b) => b.y)) - 4 };
 }
 
 /**
@@ -251,17 +319,19 @@ export function nextBox(boxes: readonly GraphBox[], i: number, key: string): num
     case "ArrowUp": {
       const here = boxes[i];
       const down = key === "ArrowDown";
+      const middle = (b: GraphBox) => b.y + b.h / 2;
       const cx = here.x + here.w / 2;
       let best: number | undefined;
       let bestRow = down ? Infinity : -Infinity;
       let bestAcross = Infinity;
       boxes.forEach((b, j) => {
-        if (down ? b.y <= here.y : b.y >= here.y) return;
+        const y = middle(b);
+        if (down ? y <= middle(here) : y >= middle(here)) return;
         const across = Math.abs(b.x + b.w / 2 - cx);
-        const nearer = down ? b.y < bestRow : b.y > bestRow;
-        if (nearer || (b.y === bestRow && across < bestAcross)) {
+        const nearer = down ? y < bestRow : y > bestRow;
+        if (nearer || (y === bestRow && across < bestAcross)) {
           best = j;
-          bestRow = b.y;
+          bestRow = y;
           bestAcross = across;
         }
       });

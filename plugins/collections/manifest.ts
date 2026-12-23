@@ -14,27 +14,28 @@ export const ADD_COLLECTION = "collections.add";
 export const COLLECTIONS_MANIFEST: Manifest = {
   id: "org.ngplatform.collections",
   name: "OME Collections",
-  version: "0.2.0",
+  version: "0.3.0",
   kind: "tool",
   enabledByDefault: false,
-  description: "OME-Zarr collections (RFC-8, draft): open one, or make one of a scene's images, in a tab of its own; see how its images relate and build the relationships (coordinate systems, transforms).",
-  guide: `A collection groups OME-Zarr images (and other collections) with the coordinate systems they share and the transforms between them, as RFC-8 of OME-NGFF drafts it ("Collections and Extensibility", under review).
+  description: "Keeps images and labels together with where each lies, as OME-Zarr collections (RFC-8, draft): make one of the scene's images, or open one, see how its images are joined, change it and save it.",
+  guide: `A collection keeps images and labels together with where each one lies, as one small file to save, share and open again. It holds names, addresses, spaces and links; the images stay where they are.
 
-## Add collection
-With the plugin on, the scene bar has an **Add collection +** tab after the scenes. It opens a sheet:
-- **From this scene**: makes a collection of the scene's OME-Zarr images, each a member placed as the scene shows it, in one coordinate system; it opens in a tab of its own with the graph of how they relate.
-- **Found**: collections holding the workspace's images (a parent Zarr group whose \`zarr.json\` is a collection).
-- **Open**: a collection document by address (a \`.json\` file, or a Zarr group whose \`zarr.json\` holds the collection), or a \`.json\` file from this computer.
-- **Example**: a small gallery of the SRB 2026a template.
+## Make one
+Open the **Collection** panel in a scene of OME-Zarr images. It lists each with its size and how it lies; untick any to leave out, and press **Make the collection**. It opens in a tab of its own, each image where it was, and looking as it did. The **Add collection +** tab does the same, and opens a collection by address (a \`.json\` file, or a Zarr group that holds one), from a file on this computer, or the example.
 
-Each collection is a tab (a scene of its own) whose viewer shows only its images.
+## Images
+Each has a small picture, its size and voxels, and where it lies. The buttons beside it hide it, go to it, or take it out. What is not right is said under it, with what mends it:
+- **Moved in the views since**: you moved the layer (with Registration, say). **Keep** writes that in the collection; **Put back** undoes the move.
+- **Not shown: nothing joins it to…**: **Place it as its file says** joins it.
+- **Its image could not be read**: **Try again**.
 
-## A collection's tab
-- **Graph**: a group per coordinate system with its images below it, each naming its transform; a group of more than 12 opens from **+N more**. Arrow keys move between boxes and Enter chooses. Click a system to view the images in it: each is placed by the chain of transforms to it (walked backwards where needed, inverted); an image with no chain to it is hidden, and its line under **Members** says why (a transform kind not read, such as \`byDimension\`). Label images are shown as segmentations.
-- **Build it**: add or remove members (a dataset of the workspace or an address), coordinate systems, and relationships (identity, translation, scale, an affine in a 3 × 4 grid or twelve numbers pasted, displacement field) between a member or system and another. **From the view** writes a member's placement as you have moved it in the viewer (its layer's transform) as its transform into the system viewed.
-- **Download** or **Copy** the collection's JSON. Edits are kept with the tab (in the link and the undo history); a collection read from an address is not written back there.
+## How they are joined
+A drawing of the spaces, the images, and the links between them in words (*moved 11.1 mm, turned 12.0°, scaled 0.95*). Press a link for its numbers, or the matrix itself; press a space for its name and unit. Below are a space and a link to add. With two spaces or more, **Shown in the space** chooses which one the images are placed in.
 
-The RFC is a draft; this follows its text of October 2026.`,
+## Keep it
+**Save as a file** downloads the collection as \`.json\`. Until then it is kept in the page's link. Every change can be undone. A collection read from the web is never written back there.
+
+The format is a draft: this reads and writes version 1 of RFC-8 (October 2026). A file written as version 3 (December 2026) is refused, and says so.`,
   license: "Apache-2.0",
   activation: ["onStartup"],
   contributes: {
