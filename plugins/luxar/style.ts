@@ -133,7 +133,7 @@ export const COLOUR_LABELS: [ColourBy, string][] = [
   ["solid", "One colour"],
   ["object", "Each its own colour"],
   ["segment", "As Neuroglancer colours each segment"],
-  ["layer", "As the layer's Vertex colour"],
+  ["layer", "As set in the layer's card"],
 ];
 export const COLORMAP_LABELS: [Colormap, string][] = COLORMAPS.map((c) => [c, c === "grey" ? "Grey" : c[0].toUpperCase() + c.slice(1)]);
 export const TONE_LABELS: [ToneMap, string][] = [

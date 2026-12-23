@@ -82,7 +82,7 @@ export function imageOfLayer(layer: LayerInfo): string | undefined {
 export function storeOfLayer(layer: LayerInfo, spec?: { source?: unknown }): string | undefined {
   if (layer.type !== "segmentation" && layer.type !== "auto") return undefined;
   for (const source of drawnSources(layer.sources, spec)) {
-    // The values it chose to load (Vertex colour writes them after "#") go with it: another choice is another reader.
+    // The values it chose to load (Colour by writes them after "#") go with it: another choice is another reader.
     const [at, chosen] = source.split("#attributes=");
     const url = storeUrlOfSource(at);
     if (url !== undefined) return chosen ? `${url}#attributes=${chosen}` : url;
@@ -173,7 +173,7 @@ export class Luxar {
     view.setStrength(strengthOf(this.ctx.viewer.layerSpec(name)));
   }
 
-  /** A layer's Colour by look (its Display tab's Vertex colour), as its state has it now. */
+  /** A layer's Colour by look (in its card's Rendering tab), as its state has it now. */
   private lookOf(name: string): ColourByLook | undefined {
     return this.ctx.viewer.colourLook?.(name) ?? layerColourLook(this.ctx.viewer.layerSpec(name));
   }

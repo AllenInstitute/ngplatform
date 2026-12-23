@@ -1335,7 +1335,7 @@ class AnatomicalRendering {
     return meshStoreUrl(volume, Array.from(shown.ids()).slice(0, AnatomicalRendering.MESH_SEGMENTS));
   }
 
-  /** A layer's Colour by look (its Display tab's Vertex colour), as its state has it now. */
+  /** A layer's Colour by look (in its card's Rendering tab), as its state has it now. */
   private lookOf(layer: LayerInfo): ColourByLook | undefined {
     return this.ctx.viewer.colourLook?.(layer.name) ?? layerColourLook(this.ctx.viewer.layerSpec?.(layer.name));
   }
@@ -4814,7 +4814,7 @@ class AnatomicalRendering {
       surfaceField.hidden = zvLayer;
       insideField.hidden = zvLayer;
       objectImage.hidden = zvLayer;
-      objectsNote.textContent = aloneScene ? (om ? `The store's ${String((om as Record<string, unknown>).kind ?? "geometry")} (level ${String((om as Record<string, unknown>).level ?? "?")}) alone: the scene has no image. Coloured as the layer is (its Display tab, Vertex colour).` : "The store's geometry alone (the scene has no image): read when the computer opens it.")
+      objectsNote.textContent = aloneScene ? (om ? `The store's ${String((om as Record<string, unknown>).kind ?? "geometry")} (level ${String((om as Record<string, unknown>).level ?? "?")}) alone: the scene has no image. Coloured as the layer is (Colour by, in its Rendering tab).` : "The store's geometry alone (the scene has no image): read when the computer opens it.")
         : !s.objects.on ? ""
         : zvLayer ? (om ? `The store's ${String((om as Record<string, unknown>).kind ?? "geometry")} (level ${String((om as Record<string, unknown>).level ?? "?")}) as solid surfaces in the volume.` : "The store's geometry, as solid surfaces in the volume: read when the computer opens it.")
         : seen === undefined || seen.all || seen.size === 0 ? "Choose segments in the layer: they are the objects."

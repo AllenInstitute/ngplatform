@@ -395,7 +395,7 @@ export interface ViewerApi {
   /** Calls back when what a segmentation layer shows, or how its segments are coloured, changes. */
   onSegmentsChanged(layer: string, callback: () => void): Disposer;
   /**
-   * A Zarr Vectors layer's Colour by look (Display, Vertex colour) as it
+   * A Zarr Vectors layer's Colour by look (Colour by in its card) as it
    * draws now, the default a store chose included (a taxonomy's coarsest
    * group), for a plugin that draws the layer itself in its colours;
    * undefined when it colours by segment or with a shader of its own.

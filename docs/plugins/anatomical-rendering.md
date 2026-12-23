@@ -456,7 +456,7 @@ the budget:
 - **Points** are spheres.
 - **Meshes** are triangles.
 - **Everything else** is coloured by object.
-- **Coloured as the layer**, when its **Vertex colour** (Display tab)
+- **Coloured as the layer**, when **Colour by** in its card (Rendering tab)
   colours by a group or an attribute: each tube, sphere or triangle in its
   group's colour (the store's, or a palette's), the groups not chosen
   left out; or by the attribute through the layer's colour map between

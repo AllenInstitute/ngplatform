@@ -367,9 +367,9 @@ function lineColour(model: PanelModel, name: string, kind: SettingsKind, set: (p
     }
   });
 
-  // As the layer: what its Vertex colour is (its Rendering tab), and those colours.
+  // As the layer: what its own Colour by is (its Rendering tab), and those colours.
   const own = region((l: ColourByLook | null) => {
-    const change = "Change it in the layer's Rendering tab, Vertex colour.";
+    const change = "Change it in the layer's Rendering tab, under Colour.";
     if (l?.by === "attribute") {
       return [
         bar(barOf(colourTable(l.colormap ?? "viridis")), `Colour map ${l.colormap ?? "viridis"}`),

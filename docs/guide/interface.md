@@ -256,7 +256,7 @@ layer opens on **Rendering**.
 | Tab | What it holds |
 |---|---|
 | **Rendering** | How it is drawn: resolution (its histogram says *not drawn* while the layer is hidden or not in a view), opacity, blending; for images the **Colour map**, then the shader's controls (contrast: the colour bar across the range, the range's ends, a histogram, and Min-Max, 1-99% and 5-95% as one control, the one that set the range marked until the range is changed another way) above its code; for segmentations the **Lookup table**; for surfaces the **Surface** controls. |
-| **Segments** | For segmentations: search segments by id, label or property, show and hide them, colours. |
+| **Segments** | For segmentations: search segments by id, label or property, show and hide them, colours. A layer of vectors names it for what it holds: **Streamlines**, **Neurons**, **Points**. |
 | **Annotations** | The tools that draw points, lines, boxes, ellipsoids and polylines (the one place to draw: the Annotations plugin's **Draw…** opens it), and the list of annotations. |
 | **Schema** | For annotation layers: the properties each annotation carries. |
 

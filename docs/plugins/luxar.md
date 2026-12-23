@@ -54,7 +54,7 @@ the image, which cannot show on white; press a look to change them.
 - **One colour**, or **each its own colour**.
 - **As Neuroglancer colours each segment**: a track-filtering group is drawn
   in its colour.
-- **As the layer's Vertex colour** (its Rendering tab, see
+- **As set in the layer's card** (Colour in its Rendering tab, see
   [Zarr Vectors](zarr-vectors.md)), when it has one: a group colours each
   vertex, groups not chosen hidden; a value goes through the layer's own
   colour map between its low and high, shown as a bar.
