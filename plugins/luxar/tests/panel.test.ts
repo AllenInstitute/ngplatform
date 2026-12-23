@@ -16,7 +16,7 @@ vi.hoisted(() => {
 
 import type { StoreInfo } from "../client.js";
 import { LUXAR_CAN_DRAW } from "../manifest.js";
-import { Luxar } from "../plugin.js";
+import { Luxar, storeOfLayer } from "../plugin.js";
 import { colourTable, LUT_SIZE } from "../style.js";
 import cave from "./fixtures/cave_minnie65_public.json";
 
@@ -424,5 +424,14 @@ describe("the Luxar panel", () => {
     expect(f.context.get(LUXAR_CAN_DRAW)).toBe(false);
     luxar.dispose();
     expect(f.context.get(LUXAR_CAN_DRAW)).toBe(false);
+  });
+});
+
+describe("a layer's store", () => {
+  it("the values a layer chose to load go with its store", () => {
+    const layer = (source: string) => ({ name: "t", type: "segmentation", visible: true, sources: [source] }) as unknown as Parameters<typeof storeOfLayer>[0];
+    expect(storeOfLayer(layer("https://h/t.zarrvectors/|zarr-vectors:"))).toBe("https://h/t.zarrvectors/");
+    expect(storeOfLayer(layer("https://h/t.zarrvectors/|zarr-vectors:#attributes=FA,MD"))).toBe("https://h/t.zarrvectors/#attributes=FA,MD");
+    expect(storeOfLayer(layer("zarr-vectors://https://h/t.zarrvectors#attributes=FA"))).toBe("https://h/t.zarrvectors/#attributes=FA");
   });
 });

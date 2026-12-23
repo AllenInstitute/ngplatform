@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LayerTransform } from "@ngplatform/sdk";
 import type { StoreInfo } from "../client.js";
 import { axisWords, looksFor, lookOfStyle, RAS_AXES } from "../looks.js";
+import { withAttributes } from "../chunk_build.js";
 import { barOf, colourTable, covers, DEFAULT_STYLE, LUT_SIZE, readStyle, through } from "../style.js";
 
 const RAS = { space: "RASmm" } as StoreInfo;
@@ -55,5 +56,16 @@ describe("what x, y and z are called", () => {
     // Turned by hand: the scene's x may no longer be left to right.
     expect(axisWords(RAS, undefined, placed([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]))).toBeUndefined();
     expect(axisWords(RAS, undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe("values stored with the lines", () => {
+  it("a reader is given only the attributes its colouring names", () => {
+    const store = { description: { attributes: [{ id: "FA" }, { id: "MD" }, { id: "length" }], hasObjects: true }, levels: [{ path: "0", arrays: { vertices: "v", attributes: ["fa0", "md0", "len0"] } }, { path: "1", arrays: { vertices: "w", attributes: ["fa1", undefined, "len1"] } }] };
+    const one = withAttributes(store, ["length", "gone"]);
+    expect(one.description).toEqual({ attributes: [{ id: "length" }], hasObjects: true });
+    expect(one.levels.map((l) => l.arrays)).toEqual([{ vertices: "v", attributes: ["len0"] }, { vertices: "w", attributes: ["len1"] }]);
+    expect(withAttributes(store, []).levels[0].arrays.attributes).toEqual([]);
+    expect(store.levels[0].arrays.attributes).toHaveLength(3);
   });
 });

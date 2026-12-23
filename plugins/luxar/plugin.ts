@@ -81,8 +81,10 @@ export function imageOfLayer(layer: LayerInfo): string | undefined {
 export function storeOfLayer(layer: LayerInfo, spec?: { source?: unknown }): string | undefined {
   if (layer.type !== "segmentation" && layer.type !== "auto") return undefined;
   for (const source of drawnSources(layer.sources, spec)) {
-    const url = storeUrlOfSource(source);
-    if (url !== undefined) return url;
+    // The values it chose to load (Vertex colour writes them after "#") go with it: another choice is another reader.
+    const [at, chosen] = source.split("#attributes=");
+    const url = storeUrlOfSource(at);
+    if (url !== undefined) return chosen ? `${url}#attributes=${chosen}` : url;
   }
   return undefined;
 }

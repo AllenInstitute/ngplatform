@@ -18,7 +18,9 @@ Vectors mesh store (below). Nothing is converted and no files are written.
 | File | What |
 |---|---|
 | `manifest.ts` | The Luxar panel, its commands, context key and state slice |
-| `plugin.ts` | The panel (cards from the SDK's parts, updated in place); which layers are drawn; setting Neuroglancer's own drawing of them aside |
+| `plugin.ts` | Which layers are drawn; setting Neuroglancer's own drawing of them aside; each layer's style, saved |
+| `panel.ts` | The panel: one layer, its switch and looks, its colour with the colours shown, the rest under More; updated in place |
+| `looks.ts` | The looks (a few settings together) for each kind of layer, and what x, y and z are called |
 | `layer_view.ts` | One layer drawn Luxar-style: its worker, its 3-D and 2-D drawing, the uniforms from its style |
 | `view3d.ts` | The 3-D view, through `viewer.draw3d`: the float target, tone mapping, depth |
 | `view2d.ts` | The 2-D views, on a canvas over them (the platform's overlay), with each panel's camera |
@@ -40,7 +42,6 @@ Vectors mesh store (below). Nothing is converted and no files are written.
 | `view_math.ts` | Matrices, frustum and slab tests, level choice |
 | `camera.ts` | Optional momentum on rotating the 3-D view |
 | `style.ts` | The per-layer style kept in the workspace |
-| `fork/draws-after-sections.patch` | A proposed Neuroglancer change (not applied): layers that draw after the 3-D view's sections |
 | `tests/` | `npm test` runs them |
 
 ## Why a renderer in Luxar's style, not Luxar's viewer
@@ -65,7 +66,14 @@ data formats directly:
   `β = 2^(6s - 2)` for sharpness `s` (0.5 is a Gaussian, 1 a hard edge).
   Points are round sprites with the same profile. A line thinner than
   1.5 px is drawn that wide and dimmer, so its light is kept.
-- **Blending**: *glow* adds light in a float (RGBA16F) target and tone maps
+- **Blending**: *cover* (the Glow look) adds light up among the lines and lays
+  it over the image: the target's alpha holds the light whatever its colour
+  (L), and what is shown is the lines' mean colour (rgb / L) covering by
+  ACES(L). Alone on black it looks as added light does, but a line keeps its
+  colour over bright tissue and on white, crowded lines tend to their mean
+  colour rather than white, and a colour map's dark end stays dark, so the
+  panel's bar holds. *Cover through* (See through) is the same without
+  the depth test. *Glow*, in links made before, adds light in a float (RGBA16F) target and tone maps
   it (ACES filmic on the brightest channel, keeping the colour where many
   lines add up, the default; ACES per channel, as three.js does, which
   turns bright light white; Reinhard; or a clamp), Luxar's "luminous" (depth-tested)
@@ -78,13 +86,14 @@ data formats directly:
 - **Colour** by direction (RGB of |tangent|, in the layer's physical x, y,
   z, smoothed across joints), by object (a hashed hue per object id), by a
   vertex attribute through a colormap (viridis, magma, inferno, plasma,
-  turbo, grey; polynomial fits), one colour, or as the layer is coloured
+  turbo, grey: the SDK's tables, 33 colours each, `style.colourTable`, which
+  the panel's bar is drawn from too), one colour, or as the layer is coloured
   (its Display tab's Colour by, read with `@ngplatform/sdk/colour_by`):
   by a group, each vertex's object is its group (`scalarOf`: "group:…";
   `chunk_build` slots vertices by group and keeps each slot's stored
   colour), so the object table colours and hides groups and a change of
   the groups chosen only remakes tables; by an attribute, through the
-  layer's own colour map as a 32-colour table (colour map 6, `uLut`)
+  layer's own colour map (`uLut`)
   between its low and high, `uHideOutside` dropping what lies outside.
 - **2-D views**: Luxar slices the dimensions it does not show by
   proximity. Here a 2-D view shows the lines within half the slab's
@@ -131,14 +140,14 @@ gaps along chunk faces.
   surface at each pixel), and each fragment's light is then multiplied by
   `e^(-d/L)`, `d` its distance (store units) behind that surface (the
   pixel's depth taken back through the inverse of the view's projection),
-  `L` the *Glow depth* times the diagonal of the layer's bounds (2 % by
+  `L` the *Depth of glow* times the diagonal of the layer's bounds (2 % by
   default: 4.4 mm for a 220 mm hemisphere). The nearest surface keeps all
   its light, a fold 1.5 mm behind it 70 %, one 10 mm behind 10 %; layers
   spaced `s` apart add up to at most `1 / (1 - e^(-s/L))` (`layeredLight`
   in `view_math.ts`), so the light at a pixel stays near one surface's
   however deep the folds (it is the per-pixel coverage, weighted by depth,
   rather than a gain for the whole view). The surface's area no longer
-  counts in automatic brightness then. Glow depth 0 is the old sum. The
+  counts in automatic brightness then. Depth of glow 0 is the old sum. The
   depth pass costs a second draw of the triangles; *emission and
   absorption*
   also absorbs `absorption / max(f, 0.2)` (a longer path through a surface
@@ -245,30 +254,21 @@ Neuroglancer's offscreen framebuffer bound. The drawer:
    attachment only, so pick ids are untouched);
 4. where the tone-mapped light is clear (15 % or more), writes the nearest
    line's depth into Neuroglancer's depth buffer and its depth output (pick
-   id 0), so the sections Neuroglancer draws after the opaque layers do not
-   paint over lines in front of them, and the pointer's 3-D position lands
-   on the lines; faint glow writes none;
+   id 0), so annotations and other layers drawn next are hidden behind
+   the lines, and the pointer's 3-D position lands on them; faint glow
+   writes none;
 5. puts back every piece of GL state it changed.
 
 The image underneath is Neuroglancer's (sections, or the volume-view
 plugin's solid, which writes depth): the tractogram composites on it.
 
-**The sections.** Neuroglancer draws its cross-sections in the 3-D view
-*after* the opaque layers, and `draw3d` draws with the opaque layers. So
-where lines are in front of a section, the section is kept out by their
-depth, and the lines show over the background rather than over the
-section: bright where lines crowd, but a dim line over a pale section
-reads as a dark streak. With **Sections** off in the 3-D view (common for
-tractography) this does not arise. The proper fix is in Neuroglancer: let
-a layer draw after the sections, so light adds over them. That is
-[`fork/draws-after-sections.patch`](fork/draws-after-sections.patch)
-(against the fork's `src/perspective_view/`, 30 lines: a
-`drawsAfterSections` flag on render layers, drawn right after
-`drawSliceViews`, with `renderContext.sectionsDrawn` set). The platform
-side is already here: `Drawer3d.afterSections` (this plugin sets it) and
-`Frame3d.sectionsDrawn`; with an unpatched Neuroglancer the flag is
-ignored and nothing changes. Built against a patched copy, the glow adds
-over the sections as in the 2-D views.
+**The sections.** Neuroglancer's 3-D panel draws its opaque layers, then its
+sections, then its annotation layers, into one framebuffer. A drawer that sets
+`afterSections` (this one does) is drawn with the annotations
+(`src/engine/draw3d.ts`), so its light is laid over the sections and
+depth-tested against them. Drawn with the opaque layers, as before, a line in
+front of a section kept the section out and showed over the background: a
+dark fringe round every bundle.
 
 ### How it sits over the 2-D views
 
@@ -278,7 +278,7 @@ canvas over the views (`ui.overlay()`), after each frame Neuroglancer draws
 `project`: its map from global positions to pixels and depth is affine, so
 four projections give it exactly. The canvas is blended over the views
 with CSS `mix-blend-mode: plus-lighter` for glow (light added to the image
-beneath, as in 3-D) and normally for emission and solid. Screenshots get
+beneath, as in 3-D) and normally for the others. Screenshots get
 the canvas painted in (`ui.screenshotOverlay`).
 
 ### Levels of detail
@@ -326,7 +326,7 @@ browser restores it.
 Light that adds up depends on how many lines there are: a whole brain at a
 fine level turns white, and coarse levels of a tractogram (which keep a
 sample of the streamlines, `object_sparsity`, a tenth per level in the
-HCP-1065 store) look dim. *Automatic brightness* (on by default) measures
+HCP-1065 store) look dim. *Even out crowded views* (on by default) measures
 how many times over the drawn lines would cover the view (their length on
 screen, from each chunk's total segment length and the view's pixels per
 unit, times their width, over the view's area; for a 2-D view, times the
@@ -339,7 +339,7 @@ the objects was tried first: it makes a sparse sample's few lines glare.
 
 ### Bloom
 
-Luxar's glow around bright light (*Bloom*, an amount per layer, 0 is off,
+Luxar's glow around bright light (*Halo*, an amount per layer, 0 is off,
 the default; lines, points and splats, in the 3-D view and the 2-D views).
 After the light is added up in the float target and before it is tone
 mapped (`bloom.ts`):
@@ -464,7 +464,7 @@ object: how strongly it is drawn (alpha: 1 chosen, the layer's
 notSelectedAlpha for the others, 0 not at all), and the object's colour
 as Neuroglancer colours it (a colour chosen for it, the layer's default
 colour, or the hash of its id with the layer's seed, and the layer's
-saturation; *Colour: the layer's segment colours*). The line, point and
+saturation; *Colour by: As Neuroglancer colours each segment*). The line, point and
 mesh shaders look the vertex's object up, drop what is not drawn and scale
 the light of the rest by its alpha. Tables are made again when the
 segments, colours or notSelectedAlpha change (`viewer.onSegmentsChanged`),
@@ -493,8 +493,8 @@ others are left out there.
 
 A group is a segmentation layer of its own, in the group's colour (its
 `segmentDefaultColor`). Switched on here, it is drawn in that colour (a layer
-whose segments have colours of their own starts with *Colour: the layer's
-segment colours*), and:
+whose segments have colours of their own starts with *Colour by: As
+Neuroglancer colours each segment*), and:
 
 - until track filtering has made the group a store of its own, from the
   dataset's store, showing only the group's streamlines (track filtering
@@ -524,7 +524,7 @@ group's whole store comes.
 
 ### Momentum
 
-*Momentum when rotating the 3-D view* (off by default) measures the
+*Keep turning* (off by default) measures the
 orientation Neuroglancer's own drag gives in the last tenth of a second
 before release and keeps turning, damped as Luxar's orbit controls are (a
 quarter of the speed lost per 60 Hz frame). Any press, wheel or key stops
@@ -599,8 +599,6 @@ screening and camera damping follow Luxar's viewer
 2024-2026, Loic A. Royer and Luxar Contributors. The shaders here are
 written for this plugin (no Luxar source is copied); the constants (the
 1% floor, `K = ln 100`, `β = 2^(6s − 2)`, the 120° mitre limit, the 0.75
-damping per frame) are Luxar's. The colormap polynomials are Matt Zucker's
-fits of matplotlib's colormaps (CC0) and Google's fit of Turbo
-(Apache-2.0). ACES filmic is Krzysztof Narkowicz's fit.
+damping per frame) are Luxar's. ACES filmic is Krzysztof Narkowicz's fit.
 
 Looked after by the ngplatform maintainers.

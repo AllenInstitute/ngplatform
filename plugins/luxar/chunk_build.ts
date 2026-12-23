@@ -30,6 +30,17 @@ export interface ChunkInput {
   faces?: Uint32Array;
 }
 
+/** `store` knowing only the vertex attributes `ids`, so a reader of it reads no others (each level's arrays go with them). */
+export function withAttributes<L extends { arrays: { attributes: unknown[] } }, S extends { description: { attributes: { id: string }[] }; levels: L[] }>(store: S, ids: readonly string[]): S {
+  const kept = store.description.attributes.map((a, i) => (ids.includes(a.id) ? i : -1)).filter((i) => i >= 0);
+  const pick = <T>(list: T[]) => kept.map((i) => list[i]);
+  return {
+    ...store,
+    description: { ...store.description, attributes: pick(store.description.attributes) },
+    levels: store.levels.map((l) => ({ ...l, arrays: { ...l.arrays, attributes: pick(l.arrays.attributes) } })),
+  };
+}
+
 /**
  * What each vertex's fourth value holds: nothing, its object's colour key,
  * an attribute's value, or the group it belongs to (an attribute holding

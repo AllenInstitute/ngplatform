@@ -58,7 +58,7 @@ export class StoreClient {
 
   constructor(
     readonly storeUrl: string,
-    /** `attributes`: vertex attributes the store is opened with (a point cloud's group and colour, say); else none. */
+    /** `attributes`: the only vertex attributes to know of (a point cloud's group and colour, say); else those the store shows. */
     options: { adopt?: StoreClient; headers?: readonly AuthHeader[]; attributes?: readonly string[] } = {},
   ) {
     this.worker = options.adopt?.handOff() ?? new Worker(new URL("./luxar_worker.ts", import.meta.url), { type: "module", name: "luxar" });
@@ -129,7 +129,7 @@ export class StoreClient {
       this.requested.clear();
       this.onChunk?.();
     };
-    this.worker.postMessage({ type: "open", storeUrl, epoch: this.epoch, headers: options.headers ?? [], attributes: options.attributes ?? [] });
+    this.worker.postMessage({ type: "open", storeUrl, epoch: this.epoch, headers: options.headers ?? [], attributes: options.attributes });
     this.objects = new ObjectSets((key, plan, ids) => {
       if (!this.detached) this.worker.postMessage({ type: "objects", key, level: plan.level, mode: plan.mode, ids, scalar: this.scalar }, [ids.buffer]);
     });
