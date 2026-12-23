@@ -11,7 +11,7 @@ headless browser (software WebGL), 2026-11-14.*
 **Kind:** tool · on by default · in the corner of the first section (the
 map, while zoomed in), in the status line (the breadcrumb and
 the level, right of the activity message) and in the views (zoom boxes);
-the switch **Zoom boxes** beside **Sections**; ++alt+arrow-up++ and
+the switch **Zoom boxes** in the 3-D view's **View** menu; ++alt+arrow-up++ and
 ++alt+arrow-down++; every action is also in the command palette ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/scale-navigator)
 
@@ -90,7 +90,7 @@ across.
 - **Point** at a box's line or label to highlight it; **click** it to
   frame that layer, as the breadcrumb does. A click inside a box is the
   view's, as usual.
-- **Zoom boxes** beside **Sections** in the 3-D view (or *Show or hide
+- **Zoom boxes** in the 3-D view's **View** menu (or *Show or hide
   zoom boxes* in the palette) turns them off and on; the choice is kept in
   the scene.
 

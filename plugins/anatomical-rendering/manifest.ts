@@ -16,7 +16,7 @@ export const ANATOMICAL_RENDERING_MANIFEST: Manifest = {
 
 ## A picture in three steps
 1. In the **Anatomical** panel, **Look** lists the looks, each with its colours: press one. **Cut** and **Light** are small pictures of your own image: press one of each.
-2. Turn and zoom the 3-D view as the picture should be. **Render** (at the top, also beside **Sections** in the 3-D view) shows the look there at once.
+2. Turn and zoom the 3-D view as the picture should be. **Render** (at the top, also in the 3-D view's **View** menu) shows the look there at once.
 3. **Take a picture**: path-traced at the size and quality set under **Picture**, with about how long is left and Cancel, then saved as a PNG and shown in the panel.
 
 A look's bar is its colourmap, from the lowest value it shows to where the colours stop changing. The small pictures are quick drawings from a small copy of the image, in the look chosen.
