@@ -946,6 +946,7 @@ export class Editor implements LabelVolumes {
     session.palette = info.palette;
     for (const [value, label] of info.labels) session.labels.set(value, label);
     if (info.reference && this.ctx.viewer.layers().some((l) => l.name === info.reference)) await this.chooseReference(session, info.reference);
+    session.from = "brought back from this browser";
     this.adopt(session, replace === undefined);
     session.applyColours([...session.counts.keys(), ...session.labels.keys()]);
   }
@@ -958,6 +959,7 @@ export class Editor implements LabelVolumes {
     await restoreInto(volume, info);
     await this.theirLabels(info.original!.layer, session);
     if (info.reference && this.ctx.viewer.layers().some((l) => l.name === info.reference)) await this.chooseReference(session, info.reference);
+    session.from = "brought back from this browser";
     this.adopt(session, replace === undefined);
     session.applyColours([...session.labels.keys()]);
     session.refresh();
@@ -1149,8 +1151,8 @@ export class Editor implements LabelVolumes {
     for (const v of session.counts.keys()) if (first === undefined || v < first) first = v;
     this.value = first ?? 1;
     session.applyColours([...session.counts.keys(), this.value]);
-    // A brush that shows at the scale of the whole grid: a fiftieth of its largest side across.
-    if (this.autoRadius && this.unit === "voxels") this.radius = Math.max(2, Math.round(Math.max(...session.volume.size) / 100));
+    // A brush that shows at the scale of the whole grid: a twenty-fifth of its largest side across.
+    if (this.autoRadius && this.unit === "voxels") this.radius = Math.max(2, Math.round(Math.max(...session.volume.size) / 50));
     if (edit) {
       // A new layer opens with the brush, as WebKnossos's volume layers do.
       this.editing = true;
@@ -1185,6 +1187,7 @@ export class Editor implements LabelVolumes {
       await this.copyInto(volume, store, 0, `Opening ${file.name}`);
       const session = await Session.open(this.ctx, this.voxels, volume, name);
       await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
+      session.from = `opened from ${file.name}`;
       this.adopt(session);
       session.changed(volume.keys());
       this.ctx.log.info(`Opened ${file.name} to edit: ${level.size.join(" × ")} voxels, ${volume.type}.`);
@@ -2518,6 +2521,7 @@ export class Editor implements LabelVolumes {
       for (const l of saved.labels) if (l.name || l.colour) session.labels.set(l.value, { name: l.name ?? "", colour: l.colour ?? session.colour(l.value) });
       await this.theirLabels(saved.note.original.layer, session);
       await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
+      session.from = `opened from ${folder}`;
       this.adopt(session);
       session.changed(volume.keys());
       session.applyColours([...session.labels.keys()]);

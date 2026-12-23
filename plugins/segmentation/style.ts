@@ -106,10 +106,11 @@ export const STYLE = `
 .sg-status { max-width: 300px; padding: 0 var(--sp-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); color: var(--text); }
 .sg-text:disabled { color: var(--faint); cursor: default; }
 .sg-text.sg-accept { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
-.sg-group .sg-text + .sg-text, .sg-group .sg-text + .sg-icon, .sg-group .sg-progress + .sg-text { margin-left: var(--sp-2); }
+.sg-group .sg-value + .sg-text, .sg-group .sg-status + .sg-text, .sg-group .sg-text + .sg-text, .sg-group .sg-text + .sg-icon, .sg-group .sg-progress + .sg-text { margin-left: var(--sp-2); }
 .sg-bar .sg-jobs, .sg-bar .sg-ways { width: auto; height: 24px; font-size: var(--fs-body); }
 .sg-bar.sg-compact .sg-wide-only { display: none; }
-.sg-bar.sg-compact .sg-segment-select { width: 104px; }
+.sg-bar.sg-compact .sg-segment-select { width: 80px; }
+.sg-bar.sg-compact .sg-value { min-width: 52px; }
 .sg-bar.sg-compact .sg-status { max-width: 200px; }
 .sg-progress { width: 90px; height: 8px; }
 

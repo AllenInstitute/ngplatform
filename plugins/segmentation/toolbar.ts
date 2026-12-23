@@ -70,7 +70,7 @@ export class Toolbar {
     this.bar.style.left = `${Math.round(centre)}px`;
     // Narrow: only what is pressed, so that it stays on one line.
     this.bar.classList.toggle("sg-compact", width < COMPACT);
-    this.bar.style.maxWidth = `${Math.max(120, Math.round(width) - 16)}px`;
+    this.bar.style.maxWidth = `${Math.max(120, Math.round(width) - 6)}px`;
   }
 
   /** Undo and Redo: what each takes, the last stroke or a change to the workspace (they undo as one history). */

@@ -131,7 +131,7 @@ export class Panel {
         const rows = e.rows();
         badge(segmentsCard, String(rows.length));
         const v = s.volume;
-        saveBody.update([s.fileName, v instanceof CowVolume, e.saveInPlace, e.saveFormat, e.saveCrop, niftiBytes(v) > MAX_NIFTI, v.chunkCount, s.unsaved, s.keptHere, s.savedTo, s.savedTo && Math.floor(Date.now() / 60_000), e.saveStatus?.kind]);
+        saveBody.update([s.fileName, v instanceof CowVolume, e.saveInPlace, e.saveFormat, e.saveCrop, niftiBytes(v) > MAX_NIFTI, v.chunkCount, s.unsaved, s.keptHere, s.savedTo, s.savedTo && Math.floor(Date.now() / 60_000), s.from, e.saveStatus?.kind]);
         workBody.update(this.workKey(s, rows.find((r) => r.value === e.value)));
         // A hash of the rows, not the rows: with 100k segments their text alone is megabytes.
         segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type]);
@@ -242,7 +242,7 @@ export class Panel {
         : el(
             "div",
             { class: "sg-choices" },
-            ...JOBS.map((j) => choice(j.id === "organ" ? "organ" : j.id === "structure" ? "quick" : "brush", j.title, `${j.hint}.${j.id === "organ" && e.sam.kept === 0 ? ` The first time, a ${Math.round(MODEL_BYTES / 1e6)} MB model is downloaded.` : ""}`, () => go(j.id, image))),
+            ...JOBS.map((j) => choice(j.id === "organ" ? "organ" : j.id === "structure" ? "quick" : "brush", j.title, `${j.hint}.${j.id === "organ" && e.sam.kept === 0 ? ` The first time, its model (${Math.round(MODEL_BYTES / 1e6)} MB) is downloaded.` : ""}`, () => go(j.id, image))),
           ),
       correct === undefined
         ? null
@@ -473,7 +473,11 @@ export class Panel {
           : `${plural(n, "change")} since it was saved as ${to.name}; ${here}`
         : volume.chunkCount === 0
           ? "Nothing painted yet"
-          : `Not saved to a file yet; ${here}`;
+          : session.from !== undefined
+            ? n === 0
+              ? `${session.from[0].toUpperCase()}${session.from.slice(1)}; not changed since`
+              : `${plural(n, "change")} since it was ${session.from}; ${here}`
+            : `Not saved to a file yet; ${here}`;
     const pending = volume.chunkCount > 0 && (to === undefined || n > 0);
     const big = !inPlace && niftiBytes(volume) > MAX_NIFTI;
     const how = inPlace
@@ -844,7 +848,7 @@ export class Panel {
     return el(
       "div",
       { class: "stack" },
-      found ? null : el("p", { class: "hint" }, from === undefined ? "Choose an image under “Image values” first." : `Finds everything in ${from} that is not background, for you to check.${e.sam.kept === 0 ? ` The first time, a ${Math.round(MODEL_BYTES / 1e6)} MB model is downloaded.` : ""}`),
+      found ? null : el("p", { class: "hint" }, from === undefined ? "Choose an image under “Image values” first." : `Finds everything in ${from} that is not background, for you to check.${e.sam.kept === 0 ? ` The first time, its model (${Math.round(MODEL_BYTES / 1e6)} MB) is downloaded.` : ""}`),
       el("div", { class: "row" }, show, find, info(ORGAN_INFO, "About finding the organ")),
       e.masks.status === undefined ? null : el("span", { class: "muted", role: "status" }, e.masks.status),
     );
@@ -926,7 +930,7 @@ export class Panel {
     const m = way.id === MOBILE_SAM.id ? e.sam : way.id === MEDSAM2.id ? e.medsam2 : way.id === SAMMED3D.id ? e.sammed3d : undefined;
     const bytes = m === undefined ? 0 : m === e.sam ? MODEL_BYTES : (m as MedSam2Model | SamMed3dModel).bytes;
     const said = known?.hint ?? way.description ?? "";
-    const first = m !== undefined && m.kept === 0 ? ` The first time, a ${Math.round(bytes / 1e6)} MB model is downloaded.` : "";
+    const first = m !== undefined && m.kept === 0 ? ` The first time, its model (${Math.round(bytes / 1e6)} MB) is downloaded.` : "";
     const next = e.pending
       ? el(
           "div",

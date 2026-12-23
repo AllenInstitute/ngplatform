@@ -169,7 +169,7 @@ describe("the Segmentation panel", () => {
   });
 
   it("always says whether what is painted is saved, and where", () => {
-    const s = session(false) as { unsaved: number; savedTo?: { name: string; time: number }; keptHere: boolean; volume: LabelVolume };
+    const s = session(false) as { unsaved: number; savedTo?: { name: string; time: number }; keptHere: boolean; from?: string; volume: LabelVolume };
     const e = fakeEditor(s as Partial<Session>);
     const { host } = draw(e);
     const said = () => dom.text(host.querySelector(".sg-saved")!);
@@ -187,6 +187,9 @@ describe("the Segmentation panel", () => {
     s.unsaved = 3;
     e.changed();
     expect(said()).toBe("3 changes since it was saved as labels.nii.gz; kept in this browser");
+    Object.assign(s, { unsaved: 0, savedTo: undefined, from: "brought back from this browser" });
+    e.changed();
+    expect(said()).toBe("Brought back from this browser; not changed since");
   });
 
   it("makes every on/off control with the shared parts", () => {
