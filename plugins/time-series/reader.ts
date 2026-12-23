@@ -14,6 +14,7 @@
  */
 import { httpJson } from "@ngplatform/sdk/precomputed";
 import { httpAccess, openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
+import { type Curves, prepare, takenOff } from "./correlate.js";
 import { withZarr2 } from "../volume-view/zarr2.js";
 import { storedOrder } from "../volume-view/volume_reader.js";
 
@@ -28,6 +29,8 @@ export interface SeriesInfo {
   shape: number[];
   /** Which axis is time. */
   timeAxis: number;
+  /** The axes a map over the image has: those of space (neither time nor channels). */
+  spatial: number[];
   /** The time axis's unit as the store gives it ("second", "millisecond"…), if any. */
   timeUnit?: string;
   type: string;
@@ -79,6 +82,12 @@ function baseAxes(multiscale: any): { name: string; type?: string; unit?: string
 export function timeAxisOf(axes: { name: string; type?: string }[]): number {
   const typed = axes.findIndex((a) => a.type === "time");
   return typed !== -1 ? typed : axes.findIndex((a) => a.name === "t");
+}
+
+/** The axes of space among an image's: of type "space", else (no types given) all but time and channels. */
+export function spatialAxesOf(axes: { name: string; type?: string }[]): number[] {
+  const time = timeAxisOf(axes);
+  return axes.flatMap((a, i) => (i !== time && (a.type === undefined ? a.name !== "c" : a.type === "space") ? [i] : []));
 }
 
 /** Decoded chunks, by key, up to a number of bytes; the least recently used go first. */
@@ -200,6 +209,22 @@ export function describePlan(info: SeriesInfo, plan: ReadPlan): string {
   return parts.join(", ");
 }
 
+/** The most memory the curves of a map may take (float32), so also the most a map reads. */
+export const MAP_BYTES = 600e6;
+
+/** What a map at a level takes: its voxels, the bytes of its curves in memory (float32) and as stored (before compression). */
+export function mapCost(info: SeriesInfo, level: number): { voxels: number; memory: number; read: number } {
+  const { shape } = info.levels[level];
+  const voxels = info.spatial.reduce((n, a) => n * shape[a], 1);
+  const values = voxels * shape[info.timeAxis];
+  return { voxels, memory: 4 * values, read: NUMERIC[info.type as keyof typeof NUMERIC].BYTES_PER_ELEMENT * values };
+}
+
+/** The levels a map can be made at (their curves fit in MAP_BYTES), finest first. */
+export function mapLevels(info: SeriesInfo): number[] {
+  return info.levels.map((_, i) => i).filter((i) => mapCost(info, i).memory <= MAP_BYTES);
+}
+
 /** The voxel of `level` whose centre is nearest a finest-level voxel's, along each axis. */
 export function levelVoxel(level: SeriesLevel, voxel: ArrayLike<number>): number[] {
   return level.shape.map((n, a) => Math.max(0, Math.min(n - 1, Math.round((voxel[a] - level.offset[a]) / level.factor[a]))));
@@ -236,6 +261,17 @@ interface LevelArray {
   chunk: number[];
   grid: number[];
   fill: number;
+}
+
+/** A level's curves, prepared (see `SeriesReader.curves`), and how many voxels have none. */
+export interface LevelCurves {
+  parts: Curves[];
+  points: number;
+  /** Voxels in the level. */
+  voxels: number;
+  /** Voxels whose values do not change (once their drift is off), and those with a time point that has no value. */
+  flat: number;
+  missing: number;
 }
 
 /** A read's chunks: each chunk's index (stored order) and the voxels' offsets in it. */
@@ -310,6 +346,7 @@ export class SeriesReader {
       axes: names,
       shape: finest.shape,
       timeAxis,
+      spatial: spatialAxesOf(axes),
       timeUnit: axes[timeAxis].unit,
       type: finest.type,
       levels,
@@ -322,12 +359,14 @@ export class SeriesReader {
   }
 
   private read(level: number, index: number[]): Promise<Float32Array | undefined> {
+    return this.cache.get(this.key(level, index), () => this.fetch(level, index));
+  }
+
+  /** A chunk read and decoded, not kept. */
+  private async fetch(level: number, index: number[], signal?: AbortSignal): Promise<Float32Array | undefined> {
     const { reader } = this.arrays[level];
-    const { array } = reader;
-    return this.cache.get(this.key(level, index), async () => {
-      const bytes = await reader.readChunk(index);
-      return bytes === undefined ? undefined : toFloat(bytes, array.elementType as keyof typeof NUMERIC, array.bigEndian);
-    });
+    const bytes = await reader.readChunk(index, signal);
+    return bytes === undefined ? undefined : toFloat(bytes, reader.array.elementType as keyof typeof NUMERIC, reader.array.bigEndian);
   }
 
   /** The chunks a read takes, and the voxels' offsets in each (voxels outside the image are left out). */
@@ -410,6 +449,97 @@ export class SeriesReader {
     const { sum, count } = this.sums();
     for (const item of work) this.add(0, item, await this.read(0, item.index), sum, count);
     return this.means(sum, count);
+  }
+
+  /**
+   * Every voxel's curve at a level, prepared for correlating (./correlate.ts):
+   * one part a chunk in space, flat voxels and those with missing values
+   * counted and left out.  `at` gives the index along each axis that is
+   * neither space nor time (a channel).  Chunks are not put in the cache:
+   * they would push out what the plot reads.
+   */
+  async curves(level: number, at: number[], line: boolean, signal: AbortSignal, progress?: Progress): Promise<LevelCurves> {
+    if (this.info === undefined) throw new Error("no image is open");
+    const { timeAxis, spatial, levels } = this.info;
+    const { shape } = levels[level];
+    const { dimOf, chunk, grid, fill } = this.arrays[level];
+    const td = dimOf[timeAxis];
+    const points = shape[timeAxis];
+    const off = takenOff(points, line);
+    const strides = new Array<number>(chunk.length).fill(1);
+    for (let d = chunk.length - 2; d >= 0; --d) strides[d] = strides[d + 1] * chunk[d + 1];
+    // Strides in the level's volume, the last spatial axis fastest.
+    const across = new Array<number>(spatial.length).fill(1);
+    for (let k = spatial.length - 2; k >= 0; --k) across[k] = across[k + 1] * shape[spatial[k + 1]];
+    const spots = spatial.map((a) => grid[dimOf[a]]);
+    const total = spots.reduce((n, g) => n * g, 1);
+    const out: LevelCurves = { parts: [], points, voxels: spatial.reduce((n, a) => n * shape[a], 1), flat: 0, missing: 0 };
+    for (let s = 0; s < total; ++s) {
+      // This chunk's place along each spatial axis, and the box of it inside the image.
+      const c = new Array<number>(spatial.length);
+      for (let k = spatial.length - 1, rest = s; k >= 0; --k) {
+        c[k] = rest % spots[k];
+        rest = Math.floor(rest / spots[k]);
+      }
+      const lo = spatial.map((a, k) => c[k] * chunk[dimOf[a]]);
+      const size = spatial.map((a, k) => Math.min(chunk[dimOf[a]], shape[a] - lo[k]));
+      const voxels = size.reduce((n, x) => n * x, 1);
+      const first = new Array<number>(chunk.length).fill(0);
+      spatial.forEach((a, k) => (first[dimOf[a]] = c[k]));
+      let base = 0;
+      at.forEach((i, a) => {
+        if (a === timeAxis || spatial.includes(a)) return;
+        const d = dimOf[a];
+        first[d] = Math.floor(i / chunk[d]);
+        base += (i % chunk[d]) * strides[d];
+      });
+      // Each voxel's place in the chunk and in the level's volume.
+      const inside = new Uint32Array(voxels);
+      const index = new Uint32Array(voxels);
+      for (let v = 0; v < voxels; ++v) {
+        let from = base;
+        let to = 0;
+        for (let k = spatial.length - 1, rest = v; k >= 0; --k) {
+          const i = rest % size[k];
+          rest = Math.floor(rest / size[k]);
+          from += i * strides[dimOf[spatial[k]]];
+          to += (lo[k] + i) * across[k];
+        }
+        inside[v] = from;
+        index[v] = to;
+      }
+      const curves = new Float32Array(voxels * points);
+      let next = 0;
+      let done = 0;
+      const run = async () => {
+        while (next < grid[td] && !signal.aborted) {
+          const tc = next++;
+          const where = [...first];
+          where[td] = tc;
+          const data = await (this.cache.has(this.key(level, where)) ? this.read(level, where) : this.fetch(level, where, signal));
+          if (signal.aborted) return;
+          for (let t = tc * chunk[td], k = 0; t < Math.min(points, (tc + 1) * chunk[td]); ++t, k += strides[td]) {
+            for (let v = 0, to = t; v < voxels; ++v, to += points) curves[to] = data === undefined ? fill : data[k + inside[v]];
+          }
+          progress?.(s * grid[td] + ++done, total * grid[td]);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, grid[td]) }, run));
+      signal.throwIfAborted();
+      // Prepared in place, those with a curve moved to the front.
+      let kept = 0;
+      for (let v = 0; v < voxels; ++v) {
+        const what = prepare(curves, v * points, points, off);
+        if (what !== "ok") {
+          out[what]++;
+          continue;
+        }
+        if (kept !== v) curves.copyWithin(kept * points, v * points, (v + 1) * points);
+        index[kept++] = index[v];
+      }
+      if (kept > 0) out.parts.push(kept === voxels ? { index, data: curves } : { index: index.slice(0, kept), data: curves.slice(0, kept * points) });
+    }
+    return out;
   }
 
   private sums(): { sum: Float64Array; count: Uint32Array } {

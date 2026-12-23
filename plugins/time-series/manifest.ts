@@ -40,9 +40,9 @@ export const TIME_SERIES_MANIFEST: Manifest = {
 - **Save CSV**: a row per time point (its index and time), a column per plotted series, with the values as read.
 - A movie of the time-lapse: the camera icon → **Movie: sweep slices or time…**, a sweep along \`t\`.`,
   license: "Apache-2.0",
-  activation: [`onView:${TIME_SERIES_PANEL}`, "onCommand:timeSeries.pin", "onCommand:timeSeries.play", "onCommand:timeSeries.pinParcel"],
+  activation: ["onStartup"],
   contributes: {
-    panels: [{ id: TIME_SERIES_PANEL, title: "Time series", slot: "bottom", order: 50 }],
+    panels: [{ id: TIME_SERIES_PANEL, title: "Time series", slot: "bottom", order: 50, minSize: 280 }],
     commands: [
       { id: "timeSeries.pin", title: "Time series: pin the voxel or vertex under the mouse", group: "Time series" },
       { id: "timeSeries.play", title: "Time series: play or pause", group: "Time series" },

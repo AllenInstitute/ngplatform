@@ -1,6 +1,7 @@
 /** The main thread's side of the time series worker: requests as promises, with progress and cancel. */
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
-import type { ReadPlan, SeriesInfo } from "./reader.js";
+import type { Correlation } from "./correlate.js";
+import type { LevelCurves, ReadPlan, SeriesInfo } from "./reader.js";
 
 export type { ReadPlan, SeriesInfo };
 
@@ -30,6 +31,21 @@ export class SeriesClient {
   /** The finest level's mean time course when the worker has every chunk it needs; else undefined. */
   async meanIfCached(url: string, voxels: Int32Array, signal?: AbortSignal): Promise<Float32Array | undefined> {
     return (await this.request<{ values: Float32Array | null }>({ type: "cached", url, voxels }, { signal, transfer: [voxels.buffer] })).values ?? undefined;
+  }
+
+  /** Reads every voxel's curve at a level and keeps them, prepared, in the worker (in place of any kept before). */
+  curves(url: string, what: { level: number; at: number[]; line: boolean }, options: { progress?: (done: number, total: number) => void; signal?: AbortSignal } = {}): Promise<Omit<LevelCurves, "parts">> {
+    return this.request({ type: "curves", url, ...what }, options);
+  }
+
+  /** r between a curve and every curve kept. */
+  correlate(reference: Float32Array): Promise<Correlation> {
+    return this.request({ type: "correlate", reference: reference.slice() });
+  }
+
+  /** Lets go of the curves kept, if the worker is running. */
+  forget(): void {
+    void this.request({ type: "forget" }).catch(() => undefined);
   }
 
   dispose(): void {
