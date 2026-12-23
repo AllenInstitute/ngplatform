@@ -71,7 +71,8 @@ Every annotation of the scene: sort by a heading, press a row to go to it, edit 
       { id: TABLE_PANEL, title: "Annotation table", slot: "bottom", order: 15, minSize: 300 },
     ],
     appState: { key: "labels", version: 1 },
-    contextKeys: [SHOWN, DRAFTING],
+    // (The last is Segmentation's: read here, for the keys the two share.)
+    contextKeys: [SHOWN, DRAFTING, "segmentation.editing"],
     commands: [
       { id: "annotations.tool", title: "Drawing tool", group: "Annotations", args: { type: "object", properties: { tool: { type: "string", enum: TOOLS.map((t) => t.id) } }, required: ["tool"] } },
       { id: "annotations.takeBack", title: "Take back the last click of the shape being drawn", group: "Annotations", when: DRAFTING },
