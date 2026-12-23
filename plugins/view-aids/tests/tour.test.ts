@@ -32,7 +32,8 @@ describe("the tour", () => {
     expect(startOf(ids, undefined)).toBe(0);
     expect(startOf(ids, { id: "gone", there: true })).toBe(0);
     expect(startOf(ids, { id: "a", there: true })).toBe(1);
-    expect(startOf(ids, { id: "b", there: false })).toBe(1);
+    expect(startOf(ids, { id: "b", there: false }, "b")).toBe(1);
+    expect(startOf(ids, { id: "b", there: false })).toBe(0);
     expect(startOf(ids, { id: "c", there: true })).toBe(0);
   });
 
@@ -58,6 +59,22 @@ describe("the tour", () => {
     void tour.play();
     await vi.advanceTimersByTimeAsync(500);
     expect(been).toEqual(["first a", "first b"]);
+  });
+
+  it("goes back to where it was paused when the views have moved, but starts afresh once it has ended", async () => {
+    const { tour, been, at } = make(["a", "b"]);
+    void tour.play();
+    await vi.advanceTimersByTimeAsync(500);
+    tour.pause();
+    at("a", false);
+    void tour.play();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(been).toEqual(["first a", "first a", "b"]);
+    expect(tour.playing).toBe(false);
+    at("b", false);
+    void tour.play();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(been[3]).toBe("first a");
   });
 
   it("paused on the way and played again at once, runs once", async () => {

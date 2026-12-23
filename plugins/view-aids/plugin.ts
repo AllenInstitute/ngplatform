@@ -38,6 +38,8 @@ const SCALE_BAR = 36;
 /** The bar's height with its gap, and the cards' (pictures, names alone). */
 const BAR = 28;
 const CARDS = { pictures: 86, names: 30 };
+/** No view for this long: none is shown (less, the layout is changing), ms. */
+const GONE_MS = 250;
 /** Time to turn to a face, and to fly to a bookmark, pressed or in a tour (ms). */
 const TURN_MS = 300;
 const FLY_MS = 800;
@@ -68,6 +70,7 @@ class ViewAids {
   private dragTo: Quat | undefined;
   private panelRect: DOMRect | undefined;
   private layersAt: { generation: number | undefined; any: boolean } = { generation: undefined, any: false };
+  private seen = 0;
   private queued = false;
   private disposed = false;
   private readonly offs: Disposer[] = [];
@@ -193,13 +196,16 @@ class ViewAids {
     this.queued = true;
     requestAnimationFrame(() => {
       this.queued = false;
-      this.place();
+      if (!this.disposed) this.place();
     });
   }
 
   /** Places and draws the aids over the 3-D view (the first, when there are several); the bookmarks over the last section when there is none. */
   private place(): void {
     const panels = this.ctx.viewer.panels();
+    // A change of layout takes the views away for a moment: the aids stay as they are, and keep the focus.
+    if (panels.length > 0) this.seen = performance.now();
+    else if (performance.now() - this.seen < GONE_MS) return void setTimeout(() => this.schedule(), GONE_MS);
     const panel = panels.find((p) => p.kind === "3d");
     const axes = axesOf(this.part("dimensions"), this.part("displayDimensions"));
     this.setAxes(axes);

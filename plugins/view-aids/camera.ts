@@ -35,7 +35,8 @@ export function readCamera(raw: unknown): Camera {
     const v = num(r[key]);
     if (v !== undefined) camera[key] = v;
   }
-  if (r.layout !== undefined && r.layout !== null) camera.layout = r.layout;
+  // The platform shows Neuroglancer's "4panel" as "4panel-alt" (the 3-D view bottom right): one layout, not a change of it.
+  if (r.layout !== undefined && r.layout !== null) camera.layout = r.layout === "4panel" ? "4panel-alt" : r.layout;
   return camera;
 }
 

@@ -167,19 +167,20 @@ whichever layout the scene uses. The position (in the scene's units) is at
 the top left; click it to type a position. After it, beyond a thin line,
 the pointer's position over the views, each value with its unit. Each panel has buttons to make
 it fill the view or to open it in a new window, and the 3-D panel has
-switches along its bottom: **Sections**, and those of tools that draw there.
+**Sections** in its bottom corner, beside a **View** menu of the switches of
+tools that draw there.
 
-The 3-D view also has the [View aids](../plugins/view-aids.md): an
-orientation cube in its top right (click a face, edge or corner to look
-from there; **Realign** to the nearest standard view), labels at its sides
-for point annotations with a description, **Graphics** (off hides the axis
-lines, the box, the scale bar and the aids) and bookmarks of the camera in
-a strip along its bottom edge.
+The 3-D view also has the [View aids](../plugins/view-aids.md): a cube in its
+top right (drag it to turn the view; press a side, an edge or a corner to look
+from there), **Keep this view** at its bottom left (each view kept is a picture
+to press to come back, and **Play** goes through them as a tour), labels at its
+sides for point annotations with a description, and **Graphics** in the
+**View** menu (off leaves the data alone).
 
 Where an image layer lies inside a coarser one, the [Scale
 navigator](../plugins/scale-navigator.md) draws a grey box in the 2-D and
 3-D views, labelled with its name and voxel size; click its line or label
-to frame that layer (**Zoom boxes** beside **Sections** hides them), and
+to frame that layer (**Zoom boxes** in the **View** menu hides them), and
 ++alt+arrow-up++ and ++alt+arrow-down++ step to the coarser or the finer
 layer.
 

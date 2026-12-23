@@ -275,8 +275,10 @@ export class BookmarkStrip {
     };
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
-      if (e.key === "Enter") done(true, true);
-      else if (e.key === "Escape") done(false, true);
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      // (Else the key would go on to press the card it gives the focus to.)
+      e.preventDefault();
+      done(e.key === "Enter", true);
     });
     input.addEventListener("blur", () => done(true, false));
     card.append(input);
