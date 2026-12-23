@@ -71,7 +71,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: SCALE_NAVIGATOR_MANIFEST,
     load: async () => (await import("./scale-navigator/plugin.js")).plugin,
-    summary: "A breadcrumb of nested image layers and the pyramid level drawn, in the status line; zoom boxes in the views.",
+    summary: "Where you are in a large image: a map of the whole and the zoom, in a view's corner; boxes and steps between images that lie inside one another.",
     group: "views",
     offer: offer(SCALE_NAVIGATOR_MANIFEST.id),
   },
