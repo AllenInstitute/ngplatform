@@ -1627,9 +1627,8 @@ textarea.state-input.tall { min-height: 50vh; }
 .view-card-values > .readout-unit { font: var(--fs-caption) var(--mono); }
 .view-card .row { flex-wrap: nowrap; }
 
-/* The 3-D view's switches on a narrow panel (engine/switch_fold.ts): below
-   560 px the plugins' switches fold into one View button, before Sections,
-   whose menu (the floating surface) lists them; the row never wraps. */
+/* The 3-D view's switches (engine/switch_fold.ts): the plugins' fold into one
+   View button, before Sections, whose menu (the floating surface) lists them. */
 .engine .view-switches-more { display: none; }
 .engine div.perspective-panel-show-slice-views[data-folded] { flex-wrap: nowrap; white-space: nowrap; }
 .engine div.perspective-panel-show-slice-views[data-folded] > label.perspective-panel-toggle:not(:last-of-type) { display: none; }
