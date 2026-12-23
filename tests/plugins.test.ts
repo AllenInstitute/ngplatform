@@ -286,6 +286,28 @@ describe("sign-in providers from plugins", () => {
   });
 });
 
+describe("a plugin the person turns off", () => {
+  it("is told while it runs, and one that fails or does not run stops nothing", async () => {
+    const { s } = services();
+    const host = new PluginHost(s);
+    const told: string[] = [];
+    const add = (id: string, turnedOff?: () => void) => host.register({ ...manifest, id, activation: ["onStartup"], contributes: {} }, async () => ({ activate() {}, turnedOff }));
+    add("org.example.looks", () => told.push("looks"));
+    add("org.example.fails", () => {
+      throw new Error("no");
+    });
+    add("org.example.plain");
+    host.turnedOff("org.example.looks");
+    expect(told).toEqual([]);
+    for (const id of ["org.example.looks", "org.example.fails", "org.example.plain"]) {
+      await host.activate(id);
+      host.turnedOff(id);
+    }
+    host.turnedOff("org.example.none");
+    expect(told).toEqual(["looks"]);
+  });
+});
+
 describe("handles a plugin disposes itself", () => {
   it("are disposed once, and forgotten (not disposed again when the plugin stops)", async () => {
     const { s } = services();

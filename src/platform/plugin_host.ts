@@ -400,6 +400,17 @@ export class PluginHost {
     this.changed();
   }
 
+  /** Tells a running plugin that the person turns it off, before the workspace is kept and the page reloads (PluginModule.turnedOff). */
+  turnedOff(id: string): void {
+    const entry = this.plugins.get(id);
+    if (entry?.status !== "active") return;
+    try {
+      entry.module?.turnedOff?.();
+    } catch (e) {
+      this.services.log(`${entry.manifest.name} left something in the workspace: ${(e as Error).message}`, "error", id);
+    }
+  }
+
   async disable(id: string, reason?: string): Promise<void> {
     const entry = this.plugins.get(id);
     if (entry === undefined) return;

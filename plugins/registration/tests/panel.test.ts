@@ -22,11 +22,16 @@ interface FakeLayer {
   rank: number;
   source: string;
   matrix: Float64Array;
+  shader?: string;
+  opacity?: number;
+  shaderControls?: Record<string, unknown>;
+  /** The order it keeps its dimensions in. */
+  names?: string[];
 }
 
 function transformOf(l: FakeLayer): LayerTransform {
   const n = l.rank;
-  const names = ["x", "y", "z", "t"].slice(0, n);
+  const names = l.names ?? ["x", "y", "z", "t"].slice(0, n);
   return {
     rank: n,
     input: { names, scales: names.map(() => MM), units: names.map(() => "m"), bounds: { lower: names.map(() => 0), upper: names.map(() => 100) } },
@@ -45,7 +50,7 @@ function fakeContext() {
   };
   let state: unknown;
   let cursor: number[] | undefined;
-  const listeners = { state: new Set<() => void>(), layers: new Set<() => void>(), ng: new Set<() => void>() };
+  const listeners = { state: new Set<() => void>(), layers: new Set<() => void>(), rendered: new Set<() => void>(), ng: new Set<() => void>() };
   const fire = (set: Set<() => void>) => [...set].forEach((f) => f());
   const panels = new Map<string, (host: HTMLElement) => (() => void) | void>();
   const commands = new Map<string, () => unknown>();
@@ -64,9 +69,19 @@ function fakeContext() {
         layers.find((x) => x.name === name)!.matrix = Float64Array.from(m);
         fire(listeners.ng);
       },
+      setImageLook: vi.fn((name: string, look: { shader?: string | null; opacity?: number | null; controls?: Record<string, unknown> }) => {
+        const l = layers.find((x) => x.name === name)!;
+        if (look.shader !== undefined) l.shader = look.shader ?? undefined;
+        if (look.opacity !== undefined) l.opacity = look.opacity ?? undefined;
+        if (look.controls !== undefined) l.shaderControls = { ...l.shaderControls, ...look.controls };
+        return true;
+      }),
+      setLayerVisible: (name: string, on: boolean) => void (layers.find((x) => x.name === name)!.visible = on),
+      panels: () => [],
+      onRendered: (f: () => void) => (listeners.rendered.add(f), () => listeners.rendered.delete(f)),
       layerSpec: (name: string) => {
         const l = layers.find((x) => x.name === name);
-        return l && { type: l.type, source: l.source };
+        return l && { type: l.type, source: l.source, shader: l.shader, opacity: l.opacity, shaderControls: l.shaderControls };
       },
       getState: () => ng,
       patchState: (edit: (s: Json) => void) => {
@@ -87,6 +102,11 @@ function fakeContext() {
     ui: {
       panel: (id: string, render: (host: HTMLElement) => (() => void) | void) => (panels.set(id, render), () => panels.delete(id)),
       showPanel: vi.fn(),
+      overlay: () => {
+        const element = document.createElement("div");
+        document.body.append(element);
+        return { element, dispose: () => element.remove() };
+      },
       toast: vi.fn(),
       confirm: vi.fn(async () => true),
     },
@@ -107,6 +127,13 @@ function fakeContext() {
     commands,
     invoked,
     saved: () => state as Saved,
+    layer: (name: string) => layers.find((l) => l.name === name)!,
+    /** How many watch the views being drawn. */
+    watching: () => listeners.rendered.size,
+    remove(name: string) {
+      layers.splice(layers.findIndex((l) => l.name === name), 1);
+      fire(listeners.layers);
+    },
     matrix: (name: string) => layers.find((l) => l.name === name)!.matrix,
     add(name: string, o: Partial<FakeLayer> = {}) {
       layers.push({ name, type: "image", visible: true, rank: 3, source: `zarr://https://example.org/${name}.ome.zarr`, matrix: identity(), ...o });
@@ -196,6 +223,9 @@ describe("the Registration panel", () => {
   const number = (host: HTMLElement, label: string) => host.querySelector<HTMLInputElement>(`input.num-input[aria-label="${label}"]`)!;
   const button = (host: HTMLElement, label: string) => dom.find<HTMLButtonElement>(host, "button", label);
   const card = (host: HTMLElement, id: string) => host.querySelector<HTMLDetailsElement>(`details[data-card="${id}"]`)!;
+  const pairCount = (host: HTMLElement) => dom.text(button(host, "Place pairs").parentNode as HTMLElement).replace(/^.*pairs /, "");
+  /** The status line of the transform files: before the "Moved image" card. */
+  const fileLine = (host: HTMLElement) => Array.from(card(host, "registration.image").parentNode!.childNodes as unknown as HTMLElement[]).find((e) => e.className?.startsWith("status-line"))!;
   const mark = (f: ReturnType<typeof fakeContext>, role: "fixed" | "moving", at: number[]) => {
     f.point(at);
     f.commands.get(role === "fixed" ? "registration.fixedHere" : "registration.movingHere")!();
@@ -214,7 +244,7 @@ describe("the Registration panel", () => {
     expect(dom.text(host)).not.toContain("No 3-D layer");
     expect(empty.isConnected).toBe(true);
     expect(host.querySelector(".hint")!.textContent).toBe("Only 3-D layers can be moved: “movie” is 4-D.");
-    expect(dom.text(host)).toContain("Transform");
+    expect(dom.text(host)).toContain("Exact values");
   });
 
   it("is built of cards with stable ids, and the shared controls", async () => {
@@ -223,16 +253,16 @@ describe("the Registration panel", () => {
     const { host } = await open(f);
     expect(Array.from(host.querySelectorAll("details"), (d) => d.getAttribute("data-card"))).toEqual([
       "registration.transform",
-      "registration.straighten",
       "registration.landmarks",
-      "registration.transformFile",
+      "registration.straighten",
       "registration.image",
     ]);
-    // The landmarks and the box in the views lead; the sliders are there, closed, for exact entry.
+    // In the order of the task: the two images, align, check, by hand (the sliders closed, for exact entry), save.
     expect(card(host, "registration.transform").open).toBe(false);
-    expect(dom.text(host.querySelector(".rg-lead")!)).toContain("Landmarks");
+    expect(dom.text(host.querySelector(".rg-lead")!)).toMatch(/^Moves .*Stays/);
+    expect(Array.from(host.querySelectorAll(".section-title"), (h) => h.childNodes[0].textContent)).toEqual(["Align", "Check", "By hand", "Save"]);
     // No private number boxes, radios or headings; every select in the shared field style; every on/off control the SDK's.
-    expect(host.querySelectorAll(".rg-num, h3, input[type=radio]")).toEqual([]);
+    expect(host.querySelectorAll(".rg-num, input[type=radio]")).toEqual([]);
     expect(Array.from(host.querySelectorAll("select"), (s) => s.className).every((c) => c === "text-input")).toBe(true);
     expect(Array.from(host.querySelectorAll("input[type=checkbox]"), (c) => (c.parentNode as Element).className).every((c) => c === "choice")).toBe(true);
     expect(host.querySelectorAll(".slider").length).toBe(9);
@@ -273,7 +303,7 @@ describe("the Registration panel", () => {
     expect(f.saved().pairs[0].moving).toEqual([12, 20, 30]);
     // Live: moving onto fixed, 2 mm along -x.
     expect(f.matrix("brain")[12]).toBeCloseTo(-2, 9);
-    expect(host.querySelector(".rg-lead")!.querySelector(".readout-value")!.textContent).toBe("1\u2009pair");
+    expect(pairCount(host)).toMatch(/^1\spair$/);
     expect(dom.text(host.querySelector(".rg-pairs")!)).toContain("Fixed x, y, z (mm) Moving x, y, z (mm) Error 1 10.0, 20.0, 30.0");
     expect(dom.text(host)).toContain("RMS 0.00 mm");
     // The landmarks show in their annotation layers, the moving one where the layer now puts it.
@@ -339,7 +369,7 @@ describe("the Registration panel", () => {
     expect(f.saved().pairs[0].moving).toBeDefined();
     f.ctx.state.set(before);
     expect(dom.text(host.querySelector(".rg-pairs")!)).toContain("—");
-    expect(host.querySelector(".rg-lead")!.querySelector(".readout-value")!.textContent).toBe("1\u2009pair");
+    expect(pairCount(host)).toMatch(/^1\spair$/);
     f.ctx.state.set({ ...before, pairs: [] });
     expect(host.querySelector(".rg-pairs")).toBeNull();
     expect(button(host, "Clear pairs").disabled).toBe(true);
@@ -575,6 +605,203 @@ describe("the Registration panel", () => {
     expect(card(host, "registration.image").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
   });
 
+  /** Two images open, and what the worker answers an alignment with: moved 7 mm along x (RAS), when it is let answer. */
+  const answered = (result: Record<string, unknown> = {}) => ({
+    result: { ok: true, move: Float64Array.from([1, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), before: 0.21, after: 0.74, overlap: 0.9, repeat: 0.03, rival: 0.4, spacing: 1, shifted: 7, turned: 0, scale: 1, resized: true, ...result },
+    levels: { fixed: { level: 1, of: 3, voxelSize: 1 }, moving: { level: 0, of: 1, voxelSize: 2 } },
+  });
+  const pressed = (host: HTMLElement, label: string) => button(host, label).getAttribute("aria-pressed") === "true";
+
+  it("aligns one image to the other: one change, shown before and after, undone by the state put back", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    // Its dimensions kept z, y, x, as OME-Zarr files do: the move found along x goes to its third row.
+    f.add("brain", { names: ["z", "y", "x"] });
+    const { worker, requests } = fakeWorker(async () => answered());
+    const { host } = await open(f, worker);
+    expect(dom.find<HTMLSelectElement>(host, 'select[aria-label="Image that stays"]').value).toBe("fixed");
+    const before = f.saved();
+    button(host, "Align").click();
+    expect(button(host, "Align").disabled).toBe(true);
+    expect(button(host, "Cancel").hidden).toBe(false);
+    await settle();
+    expect(requests).toEqual([expect.objectContaining({ type: "align", model: "similarity", near: false, fixed: { store: "https://example.org/fixed.ome.zarr/", move: Array.from(identity()) } })]);
+    const m = f.matrix("brain");
+    expect([m[12], m[13], m[14]]).toEqual([0, 0, 7]);
+    expect(f.matrix("fixed")).toEqual(identity());
+    expect(dom.text(host)).toContain("Match 0.21 → 0.74 of 1");
+    expect(dom.text(host)).toContain("Voxels, stays 1.00 mm, level 2 of 3");
+    expect(dom.text(host)).toContain("not proof of the right place");
+    expect(pressed(host, "Aligned")).toBe(true);
+    button(host, "Before").click();
+    expect(f.matrix("brain")[14]).toBe(0);
+    expect(pressed(host, "Before")).toBe(true);
+    button(host, "Aligned").click();
+    expect(f.matrix("brain")[14]).toBe(7);
+    // Moved another way: the numbers no longer say where it is, and go.
+    f.layer("brain").matrix = identity().map((v, i) => (i === 12 ? 3 : v));
+    f.ctx.state.set({ ...before, layer: "brain" });
+    expect(dom.text(host)).not.toContain("Match 0.21");
+  });
+
+  it("offers both placements when the one with its size changed lies apart from the one without", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain");
+    const grown = Float64Array.from([1.05, 0, 0, 9, 0, 1.05, 0, 0, 0, 0, 1.05, 0, 0, 0, 0, 1]);
+    const { worker } = fakeWorker(async () =>
+      answered({ resized: false, apart: 6.61, within: { applied: 0.149, other: 0.088 }, other: { move: grown, after: 0.82, overlap: 1, repeat: 0.7, shifted: 9, turned: 0, scale: 1.05, resized: true } }),
+    );
+    const { host } = await open(f, worker);
+    button(host, "Align").click();
+    await settle();
+    expect(f.matrix("brain")[12]).toBe(7);
+    expect(pressed(host, "Position, angle")).toBe(true);
+    expect(dom.text(host)).toContain("“Position, angle” and “With size” put the image 6.61 mm apart");
+    expect(dom.text(host)).toContain("(0.15 without, 0.09 with)");
+    expect(dom.text(host)).toContain("they cannot say which is right");
+    button(host, "With size").click();
+    expect([f.matrix("brain")[0], f.matrix("brain")[12]]).toEqual([1.05, 9]);
+    expect(pressed(host, "With size")).toBe(true);
+    // The numbers are those of the placement shown.
+    expect(dom.text(host)).toContain("Match 0.21 → 0.82 of 1");
+    // Each switch is in the state, so that undo goes back over it.
+    expect(f.saved().at).toEqual(Array.from(f.matrix("brain")));
+    button(host, "Before").click();
+    expect(f.matrix("brain")).toEqual(identity());
+    expect(f.saved().at).toEqual(Array.from(identity()));
+    button(host, "Position, angle").click();
+    expect(f.matrix("brain")[12]).toBe(7);
+  });
+
+  it("moves nothing when an alignment is not to be trusted, fails, is cancelled, or the image was moved meanwhile", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain");
+    let answer: (signal?: AbortSignal) => Promise<unknown> = async () => answered({ ok: false, failure: "ambiguous", rival: 0.93 });
+    const { worker } = fakeWorker((_m, signal) => answer(signal));
+    const { host } = await open(f, worker);
+    const run = async () => {
+      button(host, "Align").click();
+      await settle();
+    };
+    await run();
+    expect(dom.text(host)).toContain("Not aligned: “brain” is where it was, because another place, far from the best, matches 93 % as well.");
+    expect(dom.text(host)).not.toContain("Match");
+    answer = async () => Promise.reject(new Error("HTTP 503"));
+    await run();
+    expect(dom.text(host)).toContain("Could not align: HTTP 503.");
+    expect(button(host, "Retry")).toBeDefined();
+    answer = (signal) => new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new DOMException("x", "AbortError"))));
+    await run();
+    button(host, "Cancel").click();
+    await settle();
+    expect(button(host, "Align").disabled).toBe(false);
+    expect(dom.text(host)).not.toContain("Could not align");
+    expect(f.matrix("brain")).toEqual(identity());
+    let letGo!: (v: unknown) => void;
+    answer = () => new Promise((resolve) => (letGo = resolve));
+    await run();
+    dom.type(number(host, "Translate X (L-R)"), "5");
+    letGo(answered());
+    await settle();
+    expect(f.matrix("brain")[12]).toBeCloseTo(5, 9);
+    expect(dom.text(host)).toContain("Not applied: the images, or where they are, changed meanwhile.");
+  });
+
+  it("drops an answer that comes as another image is chosen, or as the plugin is switched off", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("other");
+    f.add("brain");
+    let letGo!: (v: unknown) => void;
+    const { worker } = fakeWorker(() => new Promise((resolve) => (letGo = resolve)));
+    const { host } = await open(f, worker);
+    button(host, "Align").click();
+    const stays = dom.find<HTMLSelectElement>(host, 'select[aria-label="Image that stays"]');
+    stays.value = "other";
+    dom.fire(stays, "change");
+    letGo(answered());
+    await settle();
+    expect(f.matrix("brain")).toEqual(identity());
+    expect(f.saved().stays).toBe("other");
+    expect(button(host, "Align").disabled).toBe(false);
+    button(host, "Align").click();
+    f.dispose();
+    letGo(answered());
+    await settle();
+    expect(f.matrix("brain")).toEqual(identity());
+  });
+
+  it("says why it cannot align, and lets labels be placed by hand", async () => {
+    const f = fakeContext();
+    f.add("brain");
+    const { host } = await open(f);
+    expect(button(host, "Align").disabled).toBe(true);
+    expect(dom.text(host)).toContain("open the image it should match");
+    f.add("labels", { type: "segmentation" });
+    const layer = dom.find<HTMLSelectElement>(host, 'select[aria-label="Moving layer"]');
+    layer.value = "labels";
+    dom.fire(layer, "change");
+    expect(dom.text(host)).toContain("Only images can be aligned by their brightness.");
+    expect(button(host, "Place pairs").disabled).toBe(false);
+    layer.value = "brain";
+    dom.fire(layer, "change");
+    f.add("other");
+    expect(button(host, "Align").disabled).toBe(false);
+    f.ctx.state.set({ ...f.saved(), all: true });
+    expect(button(host, "Align").disabled).toBe(true);
+    expect(dom.text(host)).toContain("“other” moves with it");
+  });
+
+  it("compares the two images in the views, and draws them as before when off, unchosen or switched off", async () => {
+    const shader = "void main() {\n  emitGrayscale(1.0);\n}\n";
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain", { shader, opacity: 0.3 });
+    const { host } = await open(f);
+    button(host, "Wipe").click();
+    expect(f.layer("brain").shader).toContain("compare_line");
+    expect(f.layer("brain").opacity).toBe(1);
+    expect(f.saved().compare).toEqual({ mode: "wipe", layer: "brain", opacity: 0.3 });
+    expect(f.watching()).toBe(1);
+    dom.type(number(host, "Line at"), "25");
+    expect(f.layer("brain").shaderControls).toEqual({ compare_line: 0.25 });
+    // From one way to another: still the shader and opacity it had at first.
+    button(host, "Squares").click();
+    expect(f.layer("brain").shader).toContain("compare_square");
+    expect(f.watching()).toBe(0);
+    button(host, "Blend").click();
+    expect(f.layer("brain")).toMatchObject({ shader, opacity: 0.5 });
+    dom.type(number(host, "Moving image"), "80");
+    expect(f.layer("brain").opacity).toBeCloseTo(0.8, 9);
+    button(host, "Off").click();
+    expect(f.layer("brain")).toMatchObject({ shader, opacity: 0.3 });
+    expect(f.saved().compare).toBeUndefined();
+    // The other image moves: the upper of the two is still the one changed, on the other side of the line.
+    button(host, "Wipe").click();
+    const layer = dom.find<HTMLSelectElement>(host, 'select[aria-label="Moving layer"]');
+    layer.value = "fixed";
+    dom.fire(layer, "change");
+    expect(f.layer("brain").shader).toContain("if (!movingHere)");
+    f.dispose();
+    expect(f.layer("brain")).toMatchObject({ shader, opacity: 0.3 });
+    expect(f.watching()).toBe(0);
+  });
+
+  it("draws the images as they were when the plugin is turned off, before the page goes", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain", { opacity: 0.3 });
+    const { registration, host } = await open(f);
+    button(host, "Wipe").click();
+    expect(f.layer("brain").shader).toContain("compare_line");
+    registration.endCompare();
+    expect(f.layer("brain")).toMatchObject({ shader: undefined, opacity: 0.3 });
+    expect(f.saved().compare).toBeUndefined();
+    expect(f.raw.viewer.setImageLook).toHaveBeenLastCalledWith("brain", { shader: null, opacity: 0.3 }, { quiet: true });
+  });
+
   it("asks before saving an LTA without the volumes' geometry", async () => {
     const f = fakeContext();
     f.add("brain");
@@ -611,11 +838,11 @@ describe("the Registration panel", () => {
     // Emptied, so the same file chosen again fires a change.
     expect(input.value).toBe("");
     expect(f.matrix("brain")[12]).toBeCloseTo(-5, 9);
-    // A file it cannot read: said in its card.
+    // A file it cannot read: said under its buttons.
     await choose(new File(["nonsense"], "bad.lta"));
-    expect(dom.text(card(host, "registration.transformFile").querySelector<HTMLElement>(".status-line")!)).toMatch(/^Could not read bad.lta/);
+    expect(dom.text(fileLine(host))).toMatch(/^Could not read bad.lta/);
     await choose(itk);
-    expect(card(host, "registration.transformFile").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
+    expect(fileLine(host).hidden).toBe(true);
   });
 
   it("lets go of its panel when disposed, and of its worker and timers when switched off", async () => {

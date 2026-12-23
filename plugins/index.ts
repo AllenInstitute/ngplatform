@@ -106,7 +106,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: REGISTRATION_MANIFEST,
     load: async () => (await import("./registration/plugin.js")).plugin,
-    summary: "Moves an image onto another, by hand or from landmarks.",
+    summary: "Aligns an image to another by their brightness, by hand or from landmarks, and compares them in the views.",
     group: "images",
     offer: offer(REGISTRATION_MANIFEST.id),
   },

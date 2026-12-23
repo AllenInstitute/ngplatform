@@ -1,19 +1,22 @@
 /**
  * Registration's worker: reads an image layer's store (OME-Zarr, a NIfTI
- * read as virtual Zarr, or a precomputed image) and writes it moved, off
- * the main thread.
+ * read as virtual Zarr, or a precomputed image) and writes it moved, or
+ * aligns two of them by their brightness (./align.ts), off the main thread.
  *
  * In:  { type: "geometry", id, store }
  *      { type: "save", id, store, grid?, move, header, method, format, name, label, maxBytes }
+ *      { type: "align", id, fixed: { store, move }, moving: { store, move }, model, near }
  *      { type: "cancel", id }
  * Out: { type: "geometry", id, size, voxelToRas, voxelSize, levels }
  *      { type: "saved", id, files: [path, bytes][], level, voxelSize, size, written }
+ *      { type: "aligned", id, result, levels: { fixed, moving } }
  *      { type: "progress", id, what, done, total }
  *      { type: "error", id, message }
  */
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
 import { VolumeReader } from "../volume-view/volume_reader.js";
+import { align, type AlignModel, type AlignResult, type AlignVolume, atMost, pickLevel } from "./align.js";
 import { saveInBlocks, saveInSlabs } from "./blocks.js";
 import { identity4, multiply4 } from "./fit.js";
 import { bytesText } from "@ngplatform/sdk/format";
@@ -54,6 +57,38 @@ export interface SaveRequest {
   /** NIfTI and MGH: the file to write, here, slab by slab; then the full resolution is saved however large. */
   file?: FileSystemFileHandle;
 }
+
+/** An image to align: its store, and its move from where its file puts it to where it is shown (RAS mm, row-major). */
+export interface AlignImage {
+  store: string;
+  move: number[];
+}
+
+export interface AlignRequest {
+  /** The image that stays, and the one to be moved. */
+  fixed: AlignImage;
+  moving: AlignImage;
+  model: AlignModel;
+  near: boolean;
+}
+
+/** The level of an image that was compared: which (0 the finest), of how many, and its voxel's size (mm). */
+export interface AlignLevel {
+  level: number;
+  of: number;
+  voxelSize: number;
+}
+
+export interface AlignAnswer {
+  result: AlignResult;
+  levels: { fixed: AlignLevel; moving: AlignLevel };
+}
+
+/** The most voxels of an image that are compared: 256 x 256 x 256. */
+const ALIGN_VOXELS = 2 ** 24;
+
+/** An image without a coarser level is read whole and averaged down only up to this size. */
+const ALIGN_BYTES = 512 * 2 ** 20;
 
 const controllers = new Map<number, AbortController>();
 
@@ -241,6 +276,37 @@ async function save(msg: SaveRequest & { id: number }, signal: AbortSignal): Pro
   );
 }
 
+/** Reads both images, each at its finest level of at most ALIGN_VOXELS, and aligns the moving one. */
+async function alignImages(msg: AlignRequest & { id: number }, signal: AbortSignal): Promise<void> {
+  const read = async (image: AlignImage, what: string): Promise<{ volume: AlignVolume; level: AlignLevel }> => {
+    const reader = new VolumeReader();
+    const { levels } = await reader.open([image.store], undefined, signal);
+    const i = pickLevel(levels, ALIGN_VOXELS);
+    const bytes = levelBytes(levels[i]);
+    if (bytes > ALIGN_BYTES) throw new Error(`the ${what} has no level small enough to compare: its coarsest is ${bytesText(bytes)}, more than ${bytesText(ALIGN_BYTES)}`);
+    const raw = await reader.rawVolume(i, signal, (done, total) => {
+      signal.throwIfAborted();
+      postMessage({ type: "progress", id: msg.id, what: `Reading the ${what}`, done, total });
+    });
+    const volume = atMost({ data: typed(raw.type as VoxelType, raw.data), size: raw.size, placed: multiply4(Float64Array.from(image.move), levels[i].voxelToRas) }, ALIGN_VOXELS);
+    return { volume, level: { level: i, of: levels.length, voxelSize: levels[i].voxelSize } };
+  };
+  const fixed = await read(msg.fixed, "image that stays");
+  const moving = await read(msg.moving, "image that moves");
+  const result = await align(fixed.volume, moving.volume, {
+    model: msg.model,
+    near: msg.near,
+    progress: (done) => postMessage({ type: "progress", id: msg.id, what: "Searching", done, total: 1 }),
+    // A cancel is a message: this lets it in.
+    pause: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+    },
+  });
+  signal.throwIfAborted();
+  postMessage({ type: "aligned", id: msg.id, result, levels: { fixed: fixed.level, moving: moving.level } });
+}
+
 self.onmessage = (event: MessageEvent) => {
   const msg = event.data;
   if (msg.type === "cancel") {
@@ -258,6 +324,8 @@ self.onmessage = (event: MessageEvent) => {
     });
   } else if (msg.type === "save") {
     work = save(msg, signal);
+  } else if (msg.type === "align") {
+    work = alignImages(msg, signal);
   } else {
     work = Promise.reject(new Error(`unknown request ${msg.type}`));
   }

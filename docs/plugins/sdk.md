@@ -20,7 +20,7 @@ The types, the manifest check and the parts a panel is built from.
 
 | Export | What |
 |---|---|
-| `PluginModule` | What a tool plugin's `plugin.ts` exports: `activate(ctx)`, and `deactivate()` if it needs one. |
+| `PluginModule` | What a tool plugin's `plugin.ts` exports: `activate(ctx)`, and `deactivate()` if it needs one; `turnedOff()` takes out of the workspace what it put there only for looking, before the person's turning it off reloads the page. |
 | `Manifest` | What the platform shows before loading a plugin: id, name, kind, `contributes` (commands, panels, scene kinds, state), `guide`. |
 | `PlatformContext` | The `ctx` a tool plugin is given: `commands`, `ui`, `workspace`, `viewer`, `views`, `state`, `settings`, `context`, `jobs`, `runner`, `hosts`, `services`, `open`, `log`, `auth` and `subscriptions`. |
 | `WorkspaceApi`, `ViewerApi` | Scenes, datasets and layers; the views, positions, layers' specs and drawing in the 3-D view; a layer's box, voxel size and pyramid levels (`LayerBounds`) and the level drawn (`RenderedLevel`). |

@@ -132,6 +132,16 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     onSegmentsChanged: (layer, callback) => engine.onSegmentsChanged(layer, callback),
     hideLayerDrawing: (layer, hidden) => engine.hideDrawing(layer, hidden),
     wipeLayer: (layer, at) => engine.wipeLayer(layer, at),
+    setImageLook: (layer, look, options) => {
+      if (options?.quiet) {
+        let set = false;
+        store.quietly(() => (set = engine.setImageLook(layer, look)));
+        return set;
+      }
+      const set = engine.setImageLook(layer, look);
+      store.scheduleSettle();
+      return set;
+    },
     annotationInProgress: () => engine.annotationInProgress(),
     setSurfaceOverlay: (layer, map) => engine.setSurfaceOverlay(layer, map),
     setTemporaryBackground: (rgb) => engine.setTemporaryBackground(rgb),
