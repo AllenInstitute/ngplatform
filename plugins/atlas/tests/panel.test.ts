@@ -702,6 +702,26 @@ describe("the Atlas panel", () => {
       expect(counter.counts[1].level).toBe(0);
     });
 
+    it("lists the largest thousand of an image's many values, and says how many more there are", async () => {
+      world.add("seg");
+      await open();
+      await looked(imageOf(Array.from({ length: 1500 }, (_, i) => 5_000_000 + 7 * i), () => 50));
+      expect(rows()).toHaveLength(1000);
+      expect(dom.text(host)).toContain("the largest 1,000 are listed; 500 more are not.");
+    });
+
+    it("keeps a count under way when the table is taken off, and reports no cancel", async () => {
+      world.add("seg", { table: FS });
+      await open();
+      await world.raw.viewer.lookupTables.apply("seg", undefined);
+      await settle();
+      expect(dom.text(host)).not.toContain("cancelled");
+      counter.counts[0].answer.resolve(aseg());
+      await looked(aseg());
+      expect(match()).toContain("fit one table");
+      expect(rows()).toHaveLength(25);
+    });
+
     it("reads nothing while the panel is not shown", async () => {
       world.add("seg", { table: FS });
       new AtlasPanel(world.ctx, counter);

@@ -120,7 +120,7 @@ export function volumeText(mm3: number, unit: { size: number }): string {
   const v = mm3 / unit.size;
   if (v === 0) return "0";
   if (v < 0.01) return "<0.01";
-  return v >= 1e6 ? v.toExponential(1).replace("e+", "e") : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2);
+  return v >= 1e6 ? v.toExponential(1).replace("e+", "e") : v >= 1000 ? Math.round(v).toLocaleString("en-GB") : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2);
 }
 
 /** Right − left, in per cent of the mean of the two. */
@@ -351,8 +351,6 @@ export class AtlasPanel {
     this.setAtlas(undefined);
     if (table === undefined) {
       this.tableState = { kind: "idle" };
-      this.countAbort?.abort();
-      this.countState = { kind: "idle" };
       await this.identify();
       return;
     }
@@ -871,6 +869,8 @@ export class AtlasPanel {
     const grid = el("p", { class: "hint at-grow" });
     const saveCsv = button("Save CSV", () => this.saveCsv(), "Every region's voxels and volume, its own, with everything under it, and by side");
     const countStatus = statusLine();
+    const largeText = el("span", { class: "hint at-grow" });
+    const large = el("div", { class: "row" }, largeText, button("Count them all", () => void (this.countState.kind === "large" && this.count(this.countState.level))));
     const cancelCount = button("Cancel", () => this.countAbort?.abort(), "Stop counting (the counts already made stay)");
     const fullCount = button("Measure at the finest level", () => void (this.counted && this.refine(this.counted, 0)));
     const browse = el(
@@ -887,14 +887,14 @@ export class AtlasPanel {
 
     const cards = {
       match: card("atlas.match", "Which atlas is this?", { open: true, badge: matchBadge }, el("div", { class: "row" }, matchStatus, cancelLook), finding, fits),
-      regions: card("atlas.regions", "Regions", { open: true, badge: regionsBadge, info: REGION_INFO }, el("div", { class: "row" }, countStatus, cancelCount), browse),
+      regions: card("atlas.regions", "Regions", { open: true, badge: regionsBadge, info: REGION_INFO }, el("div", { class: "row" }, countStatus, cancelCount), large, browse),
     };
     // Image layers of labels: offered as segmentations (the Atlas reads segmentation layers).
     const asLabels = el("div", { class: "stack at-as-labels" });
     const top = el("div", { class: "stack at-top" }, head, tableStatus, misfit);
     return {
       ...{ asLabels, empty, top, head, layer, layerField, own, table, tableStatus, misfit, misfitText, matchStatus, cancelLook, finding, fits, matchBadge, cursor, browse, search, only, shown, shownText, cols, tree, regionsBadge },
-      ...{ noChoice, chosen, chosenName, chosenPath, chosenVolume, sides, sideButtons, cancelGo, goStatus, grid, saveCsv, countStatus, cancelCount, fullCount, cards },
+      ...{ noChoice, chosen, chosenName, chosenPath, chosenVolume, sides, sideButtons, cancelGo, goStatus, grid, saveCsv, large, largeText, countStatus, cancelCount, fullCount, cards },
       rows: new Map<Region, HTMLElement>(),
       items: new Map<HTMLElement, Region>(),
       /** What each table offered calls the value named in it. */
@@ -1035,7 +1035,7 @@ export class AtlasPanel {
     else p.matchStatus.clear();
     p.cancelLook.hidden = s.kind !== "reading";
     p.finding.hidden = p.fits.hidden = s.kind !== "done";
-    p.matchBadge.textContent = s.kind === "done" ? (s.match.fits.length === 0 ? "none fits" : s.match.fits.length === 1 ? "1 table fits" : `${s.match.fits.length} tables fit`) : "";
+    p.matchBadge.textContent = s.kind === "done" ? badgeText(s.match.fits) : "";
     p.samples = [];
     if (s.kind !== "done") return;
     const { match, look } = s;
@@ -1065,7 +1065,7 @@ export class AtlasPanel {
         "p",
         { class: "hint" },
         part ? `Read from ${part.join(" × ")} voxels in the middle of level ${level} (${size.join(" × ")}), which is too large to read whole.` : level > 0 ? `Read at level ${level} (${physicalText(Math.cbrt(look.voxelVolume))} voxels): regions smaller than that may be missing.` : "",
-        clear ? "" : `${part || level > 0 ? " " : ""}A table of your own: the layer’s Rendering tab, Lookup table, File….`,
+        clear ? "" : `${part || level > 0 ? " " : ""}A table of your own: in the layer’s Rendering tab, File… beside Lookup table.`,
       ),
     );
     p.fits.replaceChildren(...rows);
@@ -1182,6 +1182,8 @@ export class AtlasPanel {
     if (p.rows.size === 0) tree.append(el("p", { class: "empty" }, this.query.trim() !== "" ? "No region matches." : unseen > 0 ? "No regions seen at this level." : "No regions in the image."));
     // A coarse count may miss small regions: they are said to be unseen, not absent.
     if (unseen > 0 && this.counted) tree.append(el("p", { class: "hint at-unseen" }, `${unseen.toLocaleString()} more not seen at level ${this.counted.level}; they may be smaller than a voxel there.`));
+    const unlisted = this.counted === undefined ? 0 : [...this.counted.labels.keys()].filter((v) => v !== 0n && atlas.regionOf(v) === undefined).length;
+    if (unlisted > 0) tree.append(el("p", { class: "hint at-unseen" }, `Of the values without a name, the largest ${VALUES_LISTED.toLocaleString()} are listed; ${unlisted.toLocaleString()} more are not.`));
     tree.scrollTop = scroll;
     if (had) this.rove()?.focus();
   }
@@ -1428,10 +1430,10 @@ export class AtlasPanel {
     else if (s.kind === "refining") p.countStatus.progress(`Counting at level ${s.level}${s.level === 0 ? " (the finest)" : ""}…${s.percent === undefined ? "" : ` ${s.percent}%`}`);
     else if (s.kind === "cancelled") p.countStatus.error("Counting cancelled.", again);
     else if (s.kind === "failed") p.countStatus.error(`Could not count the voxels: ${s.message}`, again);
-    else if (s.kind === "large")
-      p.countStatus.error(`No volumes yet: the smallest level of this image has ${millions(s.voxels)} voxels.`, { label: "Count them all", run: () => void this.count(s.level) });
     else if (s.kind === "unreadable") p.countStatus.error("Volumes, and going to a region, need an OME-Zarr, N5, NIfTI, MGH or precomputed label image.");
     else p.countStatus.clear();
+    p.large.hidden = s.kind !== "large";
+    if (s.kind === "large") p.largeText.textContent = `No volumes yet: the smallest level of this image has ${millions(s.voxels)} voxels.`;
     const c = this.counted;
     const finest = c?.sizes && voxelsOf(c.sizes[0]);
     p.grid.textContent = c ? `Measured at level ${c.level}${c.level === 0 ? ", the finest" : ", not the finest"}: ${c.size.join(" × ")} voxels of ${physicalText(Math.cbrt(c.voxelVolume))}.` : "";
@@ -1442,6 +1444,9 @@ export class AtlasPanel {
     if (finest !== undefined && c !== undefined) p.fullCount.title = `Reads all ${millions(finest)} voxels of level 0${c.seconds ? `: about ${durationText((c.seconds * finest) / voxelsOf(c.size))} at the speed of the last count` : ""}`;
   }
 }
+
+const badgeText = (fits: readonly Fit[]) =>
+  fits.length === 0 ? "none fits" : fits.length > 1 ? `${fits.length} tables ${fits[0].clear ? "fit" : "may fit"}` : fits[0].clear ? "1 table fits" : "1 table may fit";
 
 /** What was found, in a sentence or two. */
 function findingText({ fits, values, run, nearest }: Match): string {

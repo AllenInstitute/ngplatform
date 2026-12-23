@@ -143,7 +143,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: ATLAS_MANIFEST,
     load: async () => (await import("./atlas/plugin.js")).plugin,
-    summary: "An atlas's regions as a tree: search, show, go to, measure.",
+    summary: "Names a label image's regions: finds the table that fits, lists them with left and right volumes, goes to them.",
     group: "labels",
     offer: offer(ATLAS_MANIFEST.id),
   },
