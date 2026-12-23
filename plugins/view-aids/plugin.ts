@@ -305,7 +305,7 @@ class ViewAids {
     });
   }
 
-  /** A scroll over the cube zooms the view beneath it, as anywhere else on it. */
+  /** A scroll over the cube (with Ctrl, a zoom) does what it does anywhere else on the view. */
   private wheelBelow(e: WheelEvent): void {
     const panel = this.ctx.viewer.panels().find((p) => p.kind === "3d");
     panel?.element.dispatchEvent(new WheelEvent("wheel", e));
