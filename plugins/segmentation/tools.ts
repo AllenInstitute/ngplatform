@@ -1,8 +1,9 @@
 /**
  * The tools, as WebKnossos's tool bar has them: Move (the views as
  * Neuroglancer moves them), and the tools that draw with the left button.
- * Pure: which tools there are, their keys, cycling through them, and the
- * brush's size steps.
+ * Pure: which tools there are, their keys, cycling through them, the
+ * brush's size steps; and the three jobs a person comes with, each with the
+ * tools it needs.
  */
 
 export type Tool = "move" | "brush" | "erase" | "lasso" | "fill" | "pick" | "quick" | "ai";
@@ -27,6 +28,42 @@ export const TOOLS: ToolInfo[] = [
   { id: "quick", group: "draw", title: "Quick select", key: "Q", hint: "Drag a box round a structure in a 2-D view, or click it: by threshold" },
   { id: "ai", group: "ai", title: "AI segment", key: "A", hint: "Segment with a model: a box or clicks in a 2-D view; a section, a section tracked through the volume, or 3-D at once" },
 ];
+
+/** What a person comes to do: the panel asks, and the tool bar shows that job's tools only. */
+export type Job = "organ" | "structure" | "paint";
+
+export const JOBS: { id: Job; title: string; short: string; hint: string }[] = [
+  { id: "organ", title: "Find the whole organ", short: "Whole organ", hint: "A mask of everything that is not background, made for you to check" },
+  { id: "structure", title: "Pick out a structure", short: "Structure", hint: "Click it or drag a box round it; its outline is found for you" },
+  { id: "paint", title: "Paint by hand", short: "Paint", hint: "Brush, eraser, lasso and fill" },
+];
+
+/** The tools of painting by hand (Move first). */
+export const PAINT_TOOLS = TOOLS.filter((t) => t.group === "draw" && t.id !== "quick");
+
+/**
+ * The ways to pick out a structure, by their method's id, in the words of
+ * what each does; a method another plugin adds goes by its own title.
+ */
+export const WAYS: Record<string, { short: string; hint: string }> = {
+  medsam2: { short: "Section by section", hint: "Drag a box round it in one section, then press Follow to carry it through the sections each way." },
+  sammed3d: { short: "In 3-D at once", hint: "Drag a box round it on a section through its middle, or click there: all of it is found at once, in a 19 cm cube. Click again to add, Shift+click to take away." },
+  mobilesam: { short: "One section", hint: "Drag a box round it, or click it: its outline in that section. Click again to add, Shift+click to take away." },
+  threshold: { short: "By brightness", hint: "Drag a box round it, or click it: what is about as bright is taken. No model is needed." },
+};
+
+/** The edges the organ's mask can have. */
+export const EDGES: { keep: "tight" | "tissue" | "extra"; label: string; title: string }[] = [
+  { keep: "tight", label: "Tighter", title: "Close to the organ: it can cut faint tissue" },
+  { keep: "tissue", label: "Keep tissue", title: "Loosened so that tissue is not cut, with a margin of about 1 mm" },
+  { keep: "extra", label: "Wider", title: "As Keep tissue, with a margin of about 3 mm" },
+];
+
+/** The job a tool belongs to; Move belongs to whichever is under way, and what marks sections to the organ's mask while there is one. */
+export function jobOf(tool: Tool, now: Job, organ: boolean): Job {
+  if (tool === "move") return now;
+  return selects(tool) ? (organ ? "organ" : "structure") : "paint";
+}
 
 /** Whether a tool proposes a mask from a box or clicks (quick select, or a model's). */
 export const selects = (tool: Tool): boolean => tool === "quick" || tool === "ai";

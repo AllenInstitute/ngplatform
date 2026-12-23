@@ -1,8 +1,8 @@
 /**
  * The Segmentation panel against a stand-in editor (only the fields and
- * calls the panel uses), and the browser copies: the empty state, a save
- * that fails (the status line, the Save card opened, Save again), the
- * kept copies listed with size and age and removed only when confirmed,
+ * calls the panel uses), and the browser copies: the empty state, the three
+ * things to do on an image, whether what is painted is saved, a save that
+ * fails (the status line, Save again), the organ's states, the kept copies listed with size and age and removed only when confirmed,
  * on/off controls from the shared parts, the panel kept in place, and a
  * session's changes kept when the page is hidden.
  */
@@ -12,7 +12,7 @@ import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import type { Editor } from "../editor.js";
 import { age, forgetPersist, type KeptInfo, keptBytes, persist } from "../keep.js";
 import { LabelVolume } from "../label_volume.js";
-import { Panel } from "../panel.js";
+import { Panel, volumeText } from "../panel.js";
 import { SamModel } from "../sam_model.js";
 import { MedSam2Model } from "../medsam2_model.js";
 import { SamMed3dModel } from "../sammed3d_model.js";
@@ -22,9 +22,10 @@ import type { Voxels } from "../../annotations/voxels.js";
 
 const PLACE = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
-function fakeContext() {
+function fakeContext(images: string[] = [], segmentations: string[] = []) {
+  const layers = [...images.map((name) => ({ name, type: "image" })), ...segmentations.map((name) => ({ name, type: "segmentation" }))].map((l) => ({ ...l, visible: true, ready: true, sources: [`zarr3://http://x/${l.name}`] }));
   const ctx = {
-    viewer: { layers: () => [], layerSpec: () => undefined },
+    viewer: { layers: () => layers, layerSpec: (name: string) => layers.some((l) => l.name === name) ? { name, source: `zarr3://http://x/${name}` } : undefined },
     ui: { toast: vi.fn(), confirm: vi.fn(async () => true), showPanel: vi.fn() },
     commands: { invoke: vi.fn(async () => undefined) },
     log: { info: vi.fn(), error: vi.fn() },
@@ -39,6 +40,19 @@ function fakeEditor(session?: Partial<Session>) {
     current: session as Session | undefined,
     editing: false,
     tool: "move",
+    job: "paint" as "organ" | "structure" | "paint",
+    starting: false,
+    organ: undefined as unknown,
+    maskImage: vi.fn(async () => {}),
+    maskOrgan: vi.fn(async () => {}),
+    stopOrgan: vi.fn(),
+    retryOrgan: vi.fn(async () => {}),
+    start: vi.fn(async () => {}),
+    setJob: vi.fn(async () => {}),
+    defaultImage: () => undefined as string | undefined,
+    ways: () => [{ id: "medsam2", title: "AI 3-D (MedSAM2)", ai: true, prompts: ["box"] }, { id: "threshold", title: "Threshold", prompts: ["box"] }],
+    way: () => ({ id: "medsam2", title: "AI 3-D (MedSAM2)", ai: true, prompts: ["box"] }),
+    chooseWay: vi.fn(),
     value: 1,
     radius: 2,
     unit: "voxels",
@@ -65,7 +79,7 @@ function fakeEditor(session?: Partial<Session>) {
     saveStatus: undefined as { kind: "progress" | "error"; text: string } | undefined,
     saveFailures: 0,
     keptHere: [] as KeptInfo[],
-    masks: { list: () => [], status: undefined, remove: vi.fn() },
+    masks: { list: () => [] as { layer: string; labels?: string; value: number }[], status: undefined, remove: vi.fn() },
     storage: {},
     sam: new SamModel(),
     medsam2: new MedSam2Model(),
@@ -86,14 +100,12 @@ function fakeEditor(session?: Partial<Session>) {
   return e;
 }
 
-const session = (): Partial<Session> => ({
-  fileName: "labels-1.ngplabels",
-  layer: "Labels",
-  volume: new LabelVolume([64, 64, 64], "uint8", PLACE, "t"),
-  unsaved: 2,
-  reference: undefined,
-  placement: () => undefined,
-});
+/** A volume with 10 voxels painted (or none), 2 changes since it was last saved. */
+const session = (painted = true): Partial<Session> => {
+  const volume = new LabelVolume([64, 64, 64], "uint8", PLACE, "t");
+  if (painted) volume.chunk(0, true)!.fill(1, 0, 10);
+  return { fileName: "labels-1.ngplabels", layer: "Labels", volume, unsaved: painted ? 2 : 0, savedTo: undefined, keptHere: true, counts: new Map(painted ? [[1, 10]] : []), labels: new Map(), colour: () => "#ff0000", reference: undefined, placement: () => undefined };
+};
 
 let dom: FakeDom;
 beforeEach(() => {
@@ -106,43 +118,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function draw(e: ReturnType<typeof fakeEditor>) {
-  const { ctx, raw } = fakeContext();
+function draw(e: ReturnType<typeof fakeEditor>, images: string[] = [], segmentations: string[] = []) {
+  const { ctx, raw } = fakeContext(images, segmentations);
   const host = dom.host();
-  const off = new Panel(ctx, e as unknown as Editor, {} as Voxels).render(host);
+  const off = new Panel(ctx, e as unknown as Editor, { levels: async () => [] } as unknown as Voxels).render(host);
   return { host, raw, off };
 }
 
 describe("the Segmentation panel", () => {
-  it("with nothing to draw on, says so with Open data… in a card (no heading of its own)", () => {
+  it("with nothing to draw on, says so with Open data…", () => {
     const { host, raw } = draw(fakeEditor());
-    expect(host.querySelector(".an-sub")).toBeNull();
-    expect(dom.text(dom.find(host, "span.card-title", "New segmentation layer"))).toBe("New segmentation layer");
-    expect(dom.text(host)).toContain("No image or segmentation to draw on.");
+    expect(dom.text(host)).toContain("Open an image first");
     dom.find(host, "button", "Open data…").click();
     expect(raw.commands.invoke).toHaveBeenCalledWith("dataset.add");
     expect(dom.find(host, "div.status-line").hidden).toBe(true);
   });
 
-  it("shows a failed save in its status line, opens the Save card once, and saves again from there", () => {
+  it("asks what to do, and each choice starts at once on the image shown", () => {
+    const e = fakeEditor();
+    e.defaultImage = () => "t2";
+    const { host } = draw(e, ["t1", "t2"], ["atlas"]);
+    expect(dom.text(host)).toContain("What do you want to do?");
+    const choices = [...host.querySelectorAll("button.sg-choice")] as HTMLButtonElement[];
+    expect(choices.map((c) => dom.text(c.querySelector(".sg-choice-title")!))).toEqual(["Find the whole organ", "Pick out a structure", "Paint by hand", "Correct atlas"]);
+    for (const c of choices) c.click();
+    expect(e.start.mock.calls).toEqual([["organ", "t2"], ["structure", "t2"], ["paint", "t2"], ["paint", "atlas"]]);
+    // The other ways to start are there, closed.
+    expect((host.querySelector('details[data-card="segmentation.other"]') as HTMLDetailsElement).open).toBe(false);
+    e.starting = true;
+    e.changed();
+    expect(([...host.querySelectorAll("button.sg-choice")] as HTMLButtonElement[]).every((c) => c.disabled)).toBe(true);
+  });
+
+  it("shows a failed save in its status line, and saves again from there", () => {
     const e = fakeEditor(session());
     const { host } = draw(e);
-    const save = host.querySelector('details[data-card="segmentation.save"]') as HTMLDetailsElement;
-    expect(save.open).toBe(false);
     e.saveStatus = { kind: "progress", text: "Writing: 40%" };
     e.changed();
     const status = dom.find(host, "div.status-line");
     expect(dom.text(status)).toBe("Writing: 40%");
+    expect((dom.find(host, "button", "Save…") as HTMLButtonElement).disabled).toBe(true);
     e.saveStatus = { kind: "error", text: "Could not save: the disk is full" };
-    e.saveFailures++;
     e.changed();
     expect(status.className).toContain("error");
     expect(dom.text(status)).toContain("Could not save: the disk is full");
-    expect(save.open).toBe(true);
-    // Closed by the person, it stays closed for the same failure.
-    save.open = false;
-    e.changed();
-    expect(save.open).toBe(false);
     dom.find(status, "button", "Save again").click();
     expect(e.save).toHaveBeenCalled();
     e.saveStatus = undefined;
@@ -150,12 +169,25 @@ describe("the Segmentation panel", () => {
     expect(status.hidden).toBe(true);
   });
 
-  it("narrates nothing: no counts or 'nothing unsaved' line, the unsaved count on the Save card", () => {
-    const { host } = draw(fakeEditor(session()));
-    const text = dom.text(host);
-    expect(text).not.toContain("Nothing unsaved");
-    expect(text).not.toContain("not saved");
-    expect(dom.text(dom.find(host, 'details[data-card="segmentation.save"]').querySelector(".card-badge")!)).toBe("2 unsaved");
+  it("always says whether what is painted is saved, and where", () => {
+    const s = session(false) as { unsaved: number; savedTo?: { name: string; time: number }; keptHere: boolean; volume: LabelVolume };
+    const e = fakeEditor(s as Partial<Session>);
+    const { host } = draw(e);
+    const said = () => dom.text(host.querySelector(".sg-saved")!);
+    expect(said()).toBe("Nothing painted yet");
+    s.volume.chunk(0, true)![0] = 1;
+    s.unsaved = 1;
+    e.changed();
+    expect(said()).toBe("Not saved to a file yet; kept in this browser");
+    s.keptHere = false;
+    e.changed();
+    expect(said()).toContain("could not keep a copy");
+    Object.assign(s, { unsaved: 0, keptHere: true, savedTo: { name: "labels.nii.gz", time: Date.now() } });
+    e.changed();
+    expect(said()).toBe("Saved as labels.nii.gz, just now");
+    s.unsaved = 3;
+    e.changed();
+    expect(said()).toBe("3 changes since it was saved as labels.nii.gz; kept in this browser");
   });
 
   it("makes every on/off control with the shared parts", () => {
@@ -164,23 +196,61 @@ describe("the Segmentation panel", () => {
     const boxes = [...host.querySelectorAll("input")].filter((i) => i.getAttribute("type") === "checkbox");
     expect(boxes.length).toBeGreaterThan(0);
     for (const b of boxes) expect((b.parentNode as HTMLElement).className).toBe("choice");
-    const crop = boxes.find((b) => b.getAttribute("aria-label") === null && dom.text(b.parentNode as HTMLElement) === "Only the painted box")!;
+    const crop = boxes.find((b) => b.getAttribute("aria-label") === null && dom.text(b.parentNode as HTMLElement).startsWith("Only the painted box"))!;
     dom.check(crop, true);
     expect(e.saveCrop).toBe(true);
   });
 
-  it("offers the brush when nothing is painted", () => {
+  it("shows one job's part at a time: painting's tools, a structure's ways, the organ's progress, mask and failure", () => {
     const e = fakeEditor(session());
-    e.rows.mockReturnValue([{ value: 1, name: "", colour: "#ff0000", voxels: 0, visible: true }]);
     const { host } = draw(e);
-    dom.find(host, "button", "Brush (B)").click();
+    const work = () => dom.text(host.querySelector(".sg-work")!);
+    dom.find(host, "button", "Brush").click();
     expect(e.setTool).toHaveBeenCalledWith("brush");
+    dom.find(host, "button", "Structure").click();
+    expect(e.setJob).toHaveBeenCalledWith("structure");
+    e.job = "structure";
+    e.changed();
+    expect(work()).toContain("Drag a box round it in one section");
+    expect(work()).not.toContain("Brush");
+    e.job = "organ";
+    e.organ = { state: "running", status: { text: "Finding it: 10 of 72 sections", fraction: 0.1 }, boxes: [], made: false };
+    e.changed();
+    expect(work()).toContain("10 of 72 sections");
+    dom.find(host, "button", "Stop").click();
+    expect(e.stopOrgan).toHaveBeenCalled();
+    const setKeep = vi.fn();
+    e.organ = { state: "review", keep: "tissue", agreement: 0.95, marked: 0, boxes: [], made: true, setKeep };
+    e.pending = { voxels: 131072 } as never;
+    e.changed();
+    // Of 64³ voxels of 1 mm.
+    expect(work()).toContain("131.1 cm³, 50 % of the image");
+    dom.find(host, "button", "Wider").click();
+    expect(setKeep).toHaveBeenCalledWith("extra");
+    e.organ = { state: "failed", problem: "MobileSAM could not be downloaded from huggingface.co.", boxes: [] };
+    e.changed();
+    expect(work()).toContain("could not be downloaded from huggingface.co");
+    dom.find(host, "button", "Try again").click();
+    expect(e.retryOrgan).toHaveBeenCalled();
   });
 
-  it("is kept in place: a change to the segments leaves the tool's card as it was", () => {
+  it("shows an image only inside the segment by ticking it, and says when another segment masks it", () => {
+    const e = fakeEditor(session());
+    const { host } = draw(e, ["t1", "t2"]);
+    const boxes = () => [...host.querySelector('details[data-card="segmentation.mask"]')!.querySelectorAll("input")] as HTMLInputElement[];
+    dom.check(boxes()[1], true);
+    expect(e.maskImage).toHaveBeenCalledWith("t2", 1);
+    e.masks.list = () => [{ layer: "t2", labels: "Labels", value: 4 }];
+    e.changed();
+    expect(dom.text(host.querySelector('details[data-card="segmentation.mask"]')!)).toContain("inside segment 4");
+    dom.check(boxes()[1], false);
+    expect(e.masks.remove).toHaveBeenCalledWith("t2");
+  });
+
+  it("is kept in place: a change to another segment leaves the job's part as it was", () => {
     const e = fakeEditor(session());
     const { host } = draw(e);
-    const tools = () => dom.find(host, 'details[data-card="segmentation.tool"]').querySelector("div.segmented");
+    const tools = () => host.querySelector(".sg-work")!.querySelectorAll("div.segmented")[1];
     const tool = tools();
     e.rows.mockReturnValue([
       { value: 1, name: "", colour: "#ff0000", voxels: 10, visible: true },
@@ -189,6 +259,11 @@ describe("the Segmentation panel", () => {
     e.changed();
     expect(dom.text(host)).toContain("two");
     expect(tools()).toBe(tool);
+  });
+
+  it("gives volumes in cm³ from 1 cm³ up", () => {
+    expect(volumeText(1_727_000)).toBe("1727 cm³");
+    expect(volumeText(12)).toBe("12 mm³");
   });
 
   it("lists the copies kept in this browser with size and age, and removes one only when confirmed", async () => {

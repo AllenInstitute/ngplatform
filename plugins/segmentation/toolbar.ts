@@ -1,17 +1,21 @@
 /**
- * The tool bar over the views while a label volume is edited, as
- * WebKnossos's: the tools, the brush's size or the fill's reach in 2-D or
- * 3-D, the active segment and New segment, undo, redo, interpolation and
- * saving.  It sits at the top of the 2-D views, centred over them (not
+ * The tool bar over the views while a label volume is edited: what is being
+ * done (the whole organ, a structure, painting by hand) with that job's few
+ * tools and what it waits for, the active segment and New segment, undo,
+ * redo and saving; the rest is in the panel.  It sits at the top of the 2-D views, centred over them (not
  * over the 3-D view, where the left button rotates).
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
-import { el } from "@ngplatform/sdk/dom";
+import { el, select } from "@ngplatform/sdk/dom";
 import type { Editor } from "./editor.js";
 import { iconButton } from "./icons.js";
 import { LABEL_MAX } from "./label_volume.js";
 import { type SegmentRow, segmentName } from "./segments.js";
-import { brushes, selects, TOOLS } from "./tools.js";
+import { BOXES, LEAST_BOXES } from "./organ_flow.js";
+import { brushes, EDGES, type Job, JOBS, PAINT_TOOLS, type Tool, WAYS } from "./tools.js";
+
+/** Narrower than this (px), the bar leaves out its hints and shortens the segment's name. */
+const COMPACT = 800;
 
 export class Toolbar {
   private readonly overlay: { element: HTMLElement; dispose(): void };
@@ -64,6 +68,8 @@ export class Toolbar {
     // Below the views' corner buttons (maximise, layout), which it would cover.
     this.bar.style.top = `${Math.round(top) + 30}px`;
     this.bar.style.left = `${Math.round(centre)}px`;
+    // Narrow: only what is pressed, so that it stays on one line.
+    this.bar.classList.toggle("sg-compact", width < COMPACT);
     this.bar.style.maxWidth = `${Math.max(120, Math.round(width) - 16)}px`;
   }
 
@@ -92,113 +98,137 @@ export class Toolbar {
       return;
     }
     const group = (...children: (Node | null)[]) => el("div", { class: "sg-group" }, ...children);
-
-    // Drawing by hand, then segmenting with a model.
-    const toolButton = (t: (typeof TOOLS)[number]) => iconButton(t.id, `${t.title} (${t.key}): ${t.hint}`, () => e.setTool(t.id), e.tool === t.id);
-    const tools = el("div", { class: "row" }, group(...TOOLS.filter((t) => t.group === "draw").map(toolButton)), group(...TOOLS.filter((t) => t.group === "ai").map(toolButton)));
-
-    let option: HTMLElement | null = null;
-    if (brushes(e.tool)) {
-      const unit = e.unit === "voxels" ? (e.radius === 1 ? "voxel" : "voxels") : e.unit;
-      option = group(
-        iconButton("minus", "Smaller brush ([ or Alt+wheel)", () => e.brushSize(-1)),
-        el("span", { class: "sg-value", title: "The brush's radius" }, `${e.radius} ${unit}`),
-        iconButton("plus", "Larger brush (] or Alt+wheel)", () => e.brushSize(1)),
-      );
-    } else if (e.tool === "lasso") {
-      const modes = el("div", { class: "segmented sg-dims" });
-      for (const [erase, label, title] of [[false, "Paint", "Paint inside the outline with the active segment"], [true, "Erase", "Erase inside the outline"]] as const) {
-        modes.append(el("button", { type: "button", title, "aria-pressed": String(e.lassoErase === erase), onclick: () => {
-          e.lassoErase = erase;
-          e.changed();
-        } }, label));
-      }
-      option = group(modes);
-    } else if (e.tool === "fill") {
-      const dims = el("div", { class: "segmented sg-dims" });
-      for (const [three, label, title] of [[false, "2-D", "Fill the section clicked (F)"], [true, "3-D", "Fill in a box round the click (Shift+F)"]] as const) {
-        dims.append(el("button", { type: "button", title, "aria-pressed": String(e.fill3d === three), onclick: () => {
-          e.fill3d = three;
-          e.changed();
-        } }, label));
-      }
-      option = group(dims);
-    } else if (selects(e.tool) && e.organ) {
-      // The organ's mask: what a click does now, or what is being done (its card in the panel has the rest).
-      const o = e.organ;
-      const text = o.state === "running" ? (o.status?.text ?? "") : o.state === "boxes" ? `Drag a tight box in each section (${o.boxes.length} drawn)` : "Click: add a piece. Shift+click: take it away";
-      option = group(
-        el("span", { class: "sg-status", title: text }, text),
-        o.status?.fraction === undefined ? null : el("progress", { class: "sg-progress", max: "1", value: String(o.status.fraction) }),
-        ...(o.state === "review" ? [iconButton("check", "Accept: paint the mask with the active segment (Enter)", () => e.acceptPreview()), iconButton("close", "Drop the mask (Escape)", () => e.cancelPreview())] : []),
-      );
-    } else if (selects(e.tool) && e.quickStatus) {
-      // A download, an embedding or spreading under way: what, how far, and Stop.
-      const s = e.quickStatus;
-      option = group(
-        el("span", { class: "sg-status", title: s.text }, s.text),
-        s.fraction === undefined ? null : el("progress", { class: "sg-progress", max: "1", value: String(s.fraction) }),
-        iconButton("close", "Stop (Escape)", () => e.cancelPreview()),
-      );
-    } else if (selects(e.tool) && e.pending) {
-      // The proposed mask, shown over the views: paint it or drop it, or spread it to the next sections.
-      const accept = iconButton("check", "Accept: paint the mask with the active segment (Enter)", () => e.acceptPreview());
-      accept.classList.add("sg-accept");
-      const spread = e.canSpread()
-        ? el("button", { type: "button", class: "sg-text", title: e.quickMethod().propagate ? `Track the mask through up to ${e.spreadCount} sections each way, until the object ends; Enter paints them as one stroke` : `Spread the mask to ${e.spreadCount} sections each way (each section's prompt is the box round the mask before it); Enter paints them as one stroke`, onclick: () => e.spread() }, `${e.quickMethod().propagate ? "Track" : "Spread"} ±${e.spreadCount}`)
-        : null;
-      option = group(
-        el("span", { class: "sg-value", title: "The voxels quick select proposes" }, `${e.pending.voxels.toLocaleString()} voxels`),
-        spread,
-        accept,
-        iconButton("close", "Cancel: drop the mask (Escape)", () => e.cancelPreview()),
-      );
-    } else if (selects(e.tool)) {
-      // The tool's methods (Threshold and plugins' for Quick select; the models for AI segment), and whether the mask shows first.
-      const methods = el("div", { class: "segmented sg-dims" });
-      const chosen = e.quickMethod();
-      for (const m of e.quickMethods()) {
-        methods.append(el("button", { type: "button", title: m.description ?? m.title, "aria-pressed": String(m === chosen), onclick: () => e.chooseMethod(m.id) }, m.title.replace(/^AI (3-D )?\((.*)\)$/, "$2")));
-      }
-      const modes = el("div", { class: "segmented sg-dims" });
-      for (const [mode, label, title] of [["preview", "Preview", "Show the mask first: Enter paints it, Escape drops it"], ["paint", "At once", "Paint the mask at once (undo takes it back)"]] as const) {
-        modes.append(el("button", { type: "button", title, "aria-pressed": String(e.quickMode === mode), onclick: () => {
-          e.quickMode = mode;
-          e.changed();
-        } }, label));
-      }
-      option = group(methods, modes);
-    }
+    const jobs = select(JOBS.map((j) => [j.id, j.short]), e.job, (v) => {
+      // Declined (a mask made is not dropped): the job as it was.
+      void e.setJob(v as Job).then(() => this.draw());
+    }, "What to do");
+    jobs.classList.add("sg-jobs");
+    jobs.title = "What to do: its tools are shown here, its settings in the Segmentation panel";
+    const work = e.job === "organ" ? this.organ(group) : e.job === "structure" ? this.structure(group) : this.paint(group);
 
     // The active segment: its colour, id and name, the others to choose from, and New segment.
     const rows = e.rows();
     const active = rows.find((r) => r.value === e.value);
-    const choose = segmentPicker(rows, e.value, (v) => e.activate(v));
-    const segment = group(
-      el("span", { class: "sg-chip", style: `background:${active?.colour ?? session.colour(e.value)}`, title: `Segment ${e.value}` }),
-      choose,
-      iconButton("plus", `New segment (C): ${rowsMax(rows.map((r) => r.value), LABEL_MAX[session.volume.type])}`, () => e.newSegment()),
-    );
+    const segment =
+      e.job === "organ"
+        ? null
+        : group(
+            el("span", { class: "sg-chip", style: `background:${active?.colour ?? session.colour(e.value)}`, title: `Painting segment ${e.value}` }),
+            segmentPicker(rows, e.value, (v) => e.activate(v)),
+            iconButton("plus", `New segment (C): ${rowsMax(rows.map((r) => r.value), LABEL_MAX[session.volume.type])}`, () => e.newSegment()),
+          );
 
     const undo = (this.undoButton = iconButton("undo", "Undo (Ctrl+Z)", () => e.undo(false)));
     const redo = (this.redoButton = iconButton("redo", "Redo (Ctrl+Y)", () => e.undo(true)));
     this.drawUndo();
     const save = iconButton("save", `Save ${session.layer} (${e.saveFormat === "zarr" ? "OME-Zarr" : "NIfTI"}; the format is in the Segmentation panel)${session.unsaved ? `: ${session.unsaved} change${session.unsaved === 1 ? "" : "s"} not saved` : ""}`, () => void e.save());
     save.classList.toggle("sg-unsaved", session.unsaved > 0);
-    const actions = group(
-      undo,
-      redo,
-      iconButton("interpolate", "Interpolate (V): fill the sections between two where the active segment is drawn, across the view last drawn in", () => e.interpolate()),
-      save,
-    );
 
     this.bar.replaceChildren(
-      ...[tools, option, segment, actions].filter((x): x is HTMLElement => x !== null),
+      ...[group(jobs), ...work, segment, group(undo, redo, save)].filter((x): x is HTMLElement => x !== null),
       group(iconButton("close", "Stop editing: hide the tool bar (the Segmentation panel shows it again)", () => e.setEditing(false))),
     );
     this.placed = "";
     this.place();
   }
+
+  /** Painting by hand: its tools, and the brush's size or how the tool works. */
+  private paint(group: Group): (HTMLElement | null)[] {
+    const e = this.editor;
+    const tools = group(...PAINT_TOOLS.map((t) => iconButton(t.id, `${t.title} (${t.key}): ${t.hint}`, () => e.setTool(t.id), e.tool === t.id)));
+    /** Two settings to choose between. */
+    const either = (now: boolean, of: [boolean, string, string][], set: (v: boolean) => void) => {
+      const s = el("div", { class: "segmented sg-dims" });
+      for (const [v, label, title] of of) {
+        s.append(el("button", { type: "button", title, "aria-pressed": String(now === v), onclick: () => {
+          set(v);
+          e.changed();
+        } }, label));
+      }
+      return group(s);
+    };
+    if (brushes(e.tool)) {
+      const unit = e.unit === "voxels" ? (e.radius === 1 ? "voxel" : "voxels") : e.unit;
+      return [
+        tools,
+        group(
+          iconButton("minus", "Smaller brush ([ or Alt+wheel)", () => e.brushSize(-1)),
+          el("span", { class: "sg-value", title: "The brush's radius" }, `${e.radius} ${unit}`),
+          iconButton("plus", "Larger brush (] or Alt+wheel)", () => e.brushSize(1)),
+        ),
+      ];
+    }
+    if (e.tool === "lasso") return [tools, either(e.lassoErase, [[false, "Paint", "Paint inside the outline with the active segment"], [true, "Erase", "Erase inside the outline"]], (v) => (e.lassoErase = v))];
+    if (e.tool === "fill") return [tools, either(e.fill3d, [[false, "2-D", "Fill the section clicked (F)"], [true, "3-D", "Fill in a box round the click (Shift+F)"]], (v) => (e.fill3d = v))];
+    return [tools];
+  }
+
+  /** What is being done and how far along, with Stop. */
+  private progress(group: Group, s: { text: string; fraction?: number }, stop: () => void, title: string): HTMLElement {
+    return group(
+      el("span", { class: "sg-status", title: s.text }, s.text),
+      s.fraction === undefined ? null : el("progress", { class: "sg-progress", max: "1", value: String(s.fraction), "aria-label": s.text }),
+      textButton("Stop", stop, title),
+    );
+  }
+
+  /** Moving the views, or marking in them. */
+  private hand(group: Group, mark: Tool, title: string): HTMLElement {
+    const e = this.editor;
+    return group(iconButton("move", "Move (M): the views as usual", () => e.setTool("move"), e.tool === "move"), iconButton("ai", title, () => e.setTool(mark), e.tool === mark));
+  }
+
+  /** Picking out a structure: how, then what it found, to accept, carry on or drop. */
+  private structure(group: Group): HTMLElement[] {
+    const e = this.editor;
+    const way = e.way();
+    if (e.quickStatus) return [this.progress(group, e.quickStatus, () => e.cancelPreview(), "Stop (Escape): nothing is painted")];
+    const mark = way.ai === true ? "ai" : "quick";
+    const hand = this.hand(group, mark, `${way.ai === true ? "Pick out (A)" : "Pick out (Q)"}: ${WAYS[way.id]?.hint ?? way.description ?? way.title}`);
+    if (e.pending) {
+      const spread = e.canSpread() ? textButton(`Follow ±${e.spreadCount}`, () => e.spread(), `Find it in up to ${e.spreadCount} sections each way too${way.propagate ? ", until it ends" : ""} (how many is in the Segmentation panel)`) : null;
+      const accept = textButton("Accept", () => e.acceptPreview(), `Paint these ${e.pending.voxels.toLocaleString()} voxels with segment ${e.value} (Enter)`);
+      accept.classList.add("sg-accept");
+      return [hand, group(el("span", { class: "sg-value sg-wide-only" }, `${e.pending.voxels.toLocaleString()} voxels`), spread, accept, iconButton("close", "Drop it (Escape)", () => e.cancelPreview()))];
+    }
+    const ways = select(e.ways().map((m) => [m.id, WAYS[m.id]?.short ?? m.title]), way.id, (v) => e.chooseWay(v), "How to find it");
+    ways.classList.add("sg-ways");
+    ways.title = way.description ?? way.title;
+    return [hand, group(ways)];
+  }
+
+  /** The whole organ: how far along, or the mask made, with its edge, to accept or drop. */
+  private organ(group: Group): HTMLElement[] {
+    const e = this.editor;
+    const o = e.organ;
+    if (o === undefined) {
+      const find = textButton("Find the organ", () => void e.maskOrgan(), "Find the whole organ in the image: a mask to check, then accept");
+      return [group(find)];
+    }
+    const drop = iconButton("close", "Drop the mask (Escape)", () => e.cancelPreview());
+    if (o.state === "running") return [this.progress(group, o.status ?? { text: "Working…" }, () => e.stopOrgan(), o.made ? "Stop: the mask stays as it was" : "Stop: nothing is kept")];
+    if (o.state === "failed") return [group(el("span", { class: "sg-status", title: o.problem }, "The model could not be loaded"), textButton("Try again", () => void e.retryOrgan(), o.problem), drop)];
+    if (o.state === "boxes") {
+      const run = textButton("Find the organ", () => void e.runOrganBoxes(), "Find it from these boxes");
+      run.disabled = o.boxes.length < LEAST_BOXES;
+      return [group(el("span", { class: "sg-status" }, `Drag tight boxes round it: ${o.boxes.length} of about ${BOXES}`), run, iconButton("close", e.pending ? "Back to the mask" : "Cancel", () => (e.pending ? o.dropBoxes() : e.stopOrgan())))];
+    }
+    const accept = textButton("Accept", () => e.acceptPreview(), `Paint the mask with segment ${e.value} (Enter)`);
+    accept.classList.add("sg-accept");
+    return [this.hand(group, "ai", "Correct the mask (A): click a piece left out, Shift+click one that does not belong"), group(el("span", { class: "sg-status sg-wide-only" }, "Click adds · Shift+click takes away")), group(edges(e)), group(accept, drop)];
+  }
+}
+
+type Group = (...children: (Node | null)[]) => HTMLElement;
+
+const textButton = (label: string, onclick: () => void, title: string) => el("button", { type: "button", class: "sg-text", title, onclick }, label);
+
+/** The organ's mask kept closer to it or further out. */
+export function edges(e: Editor): HTMLElement {
+  const o = e.organ;
+  const of = el("div", { class: "segmented sg-dims", role: "group", "aria-label": "The mask's edge" });
+  for (const { keep, label, title } of EDGES) of.append(el("button", { type: "button", title, "aria-pressed": String(o?.keep === keep), onclick: () => void o?.setKeep(keep) }, label));
+  return of;
 }
 
 /** The most segments the picker lists at once: typing narrows them. */

@@ -14,10 +14,27 @@ export const STYLE = `
 .sg-inline { display: flex; gap: var(--sp-2); align-items: center; }
 .sg-inline .num-input { width: 0; flex: 1; min-width: 44px; }
 .sg-inline select.text-input { width: auto; flex: none; }
-.sg-save { align-items: end; }
-.sg-active-value { gap: var(--sp-3); }
-/* Room for a 32-bit id (ten digits): a copied segmentation's run past the shared field's 64 px. */
-.sg-active-value .num-input { width: calc(10ch + 2 * var(--sp-2) + 2px); }
+.sg-save { flex-wrap: nowrap; }
+.sg-save > .text-input { flex: 1; min-width: 0; width: 0; }
+.sg-saving { display: grid; gap: var(--sp-2); }
+.sg-saved { color: var(--muted); font-size: var(--fs-body); overflow-wrap: anywhere; min-width: 0; }
+.sg-saved.sg-pending { color: var(--text); }
+.sg-ask { font-weight: 600; color: var(--text-strong); }
+.sg-choices { display: grid; gap: var(--sp-2); }
+.sg-choice { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: var(--sp-4); align-items: center; padding: var(--sp-4); text-align: left; font: inherit; color: var(--text); background: none; border: 1px solid var(--line-strong); cursor: pointer; }
+.sg-choice:hover:not(:disabled) { background: var(--hover); border-color: var(--line-hover); }
+.sg-choice:disabled { opacity: 0.5; cursor: default; }
+.sg-choice svg { width: 20px; height: 20px; color: var(--muted); }
+.sg-choice > span { display: grid; gap: 2px; }
+.sg-choice-title { font-weight: 600; font-size: var(--fs-body); color: var(--text-strong); overflow-wrap: anywhere; }
+.sg-work { padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.sg-tabs { flex-wrap: nowrap; }
+.sg-tabs button { flex: 1; min-width: 0; }
+.sg-painting { display: grid; grid-template-columns: auto 20px minmax(0, 1fr) auto auto; gap: var(--sp-3); align-items: center; font-size: var(--fs-body); }
+.sg-painting .colour-input { width: 18px; height: 18px; padding: 0; border-color: var(--swatch-line); background: none; cursor: pointer; }
+.sg-painting .colour-input::-webkit-color-swatch-wrapper { padding: 0; }
+.sg-painting .colour-input::-webkit-color-swatch { border: 0; }
+.sg-painting .sg-name { height: 24px; min-width: 0; width: 100%; }
 .sg-kept-row { flex-wrap: nowrap; }
 .sg-kept-name { display: grid; flex: 1; min-width: 0; }
 .sg-kept-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -87,9 +104,18 @@ export const STYLE = `
 .sg-text { height: 24px; padding: 0 var(--sp-4); font: var(--fs-body) var(--ui); color: var(--text); background: var(--ink-2); border: 1px solid var(--line); cursor: pointer; }
 .sg-text:hover { background: var(--ink-4); }
 .sg-status { max-width: 300px; padding: 0 var(--sp-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-body); color: var(--text); }
-.sg-progress { width: 120px; height: 8px; }
+.sg-text:disabled { color: var(--faint); cursor: default; }
+.sg-text.sg-accept { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
+.sg-group .sg-text + .sg-text, .sg-group .sg-text + .sg-icon, .sg-group .sg-progress + .sg-text { margin-left: var(--sp-2); }
+.sg-bar .sg-jobs, .sg-bar .sg-ways { width: auto; height: 24px; font-size: var(--fs-body); }
+.sg-bar.sg-compact .sg-wide-only { display: none; }
+.sg-bar.sg-compact .sg-segment-select { width: 104px; }
+.sg-bar.sg-compact .sg-status { max-width: 200px; }
+.sg-progress { width: 90px; height: 8px; }
 
-.sg-ring { position: absolute; pointer-events: none; border: 1.5px solid var(--text-strong); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px var(--scrim); }
+.sg-ring { position: absolute; pointer-events: none; border: 1.5px solid var(--text-strong); border-radius: 50%; transform: translate(-50%, -50%); box-shadow: 0 0 0 1px var(--scrim), inset 0 0 0 1px var(--scrim); }
+.sg-caption { position: absolute; top: calc(100% + 4px); left: 50%; transform: translateX(-50%); padding: 0 var(--sp-2); background: var(--ink-1); border: 1px solid var(--line); font: var(--fs-caption) var(--ui); color: var(--text); white-space: nowrap; }
+.sg-caption[hidden] { display: none; }
 .sg-box { position: absolute; pointer-events: none; border: 1.5px dashed var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .sg-path { position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .sg-path polygon { fill: color-mix(in srgb, var(--warn) 12%, transparent); stroke: var(--warn); stroke-width: 1.5; stroke-linejoin: round; }

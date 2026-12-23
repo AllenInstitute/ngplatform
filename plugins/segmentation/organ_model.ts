@@ -18,6 +18,12 @@ import { SamModel } from "./sam_model.js";
 export const READ_VOXELS = 3e7;
 /** The coarsest level is read whole, in steps, up to this many voxels; past it the image has no level coarse enough. */
 export const MOST_VOXELS = 5e8;
+/** The level an organ's mask is made on unless another is chosen: the finest that is no finer than the mask needs. */
+export function suggestedLevel(levels: { size: number[] }[]): number {
+  const i = levels.findIndex((l) => l.size[0] * l.size[1] * l.size[2] <= READ_VOXELS);
+  return i >= 0 ? i : Math.max(0, levels.length - 1);
+}
+
 /** The model's workers at most, each about 300 MB. */
 export const WORKERS = 6;
 
@@ -175,6 +181,16 @@ export class OrganRun {
 
   /** Adds what the user points at to the mask, or takes it away (./organ_mask.ts `mark`). */
   async mark(mark: Mark, progress: Progress, signal: AbortSignal): Promise<MarkResult> {
+    try {
+      return await this.follow(mark, progress, signal);
+    } catch (e) {
+      // Stopped (or failed) part way: the mask is as it was, and the next mark starts from there.
+      if (this.worker !== undefined) await this.call("stopMark");
+      throw e;
+    }
+  }
+
+  private async follow(mark: Mark, progress: Progress, signal: AbortSignal): Promise<MarkResult> {
     let step = await this.call("mark", mark);
     while ("next" in step) {
       const { encode, ask } = step.next;

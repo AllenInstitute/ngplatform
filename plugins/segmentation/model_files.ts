@@ -9,6 +9,22 @@ export interface ModelFile {
   bytes: number;
 }
 
+/**
+ * Why a model could not be had, for a person: which files did not come and
+ * from where, and what to do.  `message` is what the worker said (an address
+ * and a status, a failed import, or what the runtime threw).
+ */
+export function modelProblem(name: string, message: string): string {
+  const host = /https?:\/\/([^/\s:]+)/.exec(message)?.[1];
+  const status = /:\s(\d{3})\b/.exec(message)?.[1];
+  const again = "Nothing in the image or your segments was changed.";
+  if (host !== undefined && status === "404") return `${name} could not be downloaded: its files are no longer at ${host}. ${again}`;
+  if (host !== undefined) return `${name} could not be downloaded from ${host}${status ? ` (it answered ${status})` : ""}. Check that this computer can reach it, then try again. ${again}`;
+  if (/failed to fetch|networkerror|load failed|bytes of/i.test(message)) return `${name} could not be downloaded. Check the internet connection, then try again. ${again}`;
+  if (/memory|allocation|out of bounds|bad_alloc/i.test(message)) return `${name} did not fit in this browser's memory. Close other tabs, then try again. ${again}`;
+  return `${name} could not be started: ${message.replace(/\.$/, "")}. ${again}`;
+}
+
 /** A model file, from the browser's Cache Storage or downloaded (and kept there), with its progress. */
 export async function fetchKept(cacheName: string, file: ModelFile, progress: (loaded: number) => void): Promise<Uint8Array> {
   const cache = typeof caches !== "undefined" ? await caches.open(cacheName).catch(() => undefined) : undefined;
