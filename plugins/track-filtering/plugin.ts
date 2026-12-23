@@ -491,6 +491,8 @@ export class TrackGroups {
   private waiting = false;
   /** Why the dataset's file could not be opened, until it is tried again. */
   private openFailed: string | undefined;
+  /** It was tried again: its layer in the views may have failed with it, which only a reload mends. */
+  private openedAgain = false;
   /** Groups whose layer is being made (making one refreshes the workspace, which asks again). */
   private creating = new Set<string>();
   /** Bumped when a group's answer changes, for the service's listeners. */
@@ -1709,6 +1711,7 @@ export class TrackGroups {
     if (this.openFailed !== undefined) {
       // Opened again, by a new reader; its groups are counted when it has.
       this.engineUrl = undefined;
+      this.openedAgain = true;
       this.refresh();
       return this.evaluateAll();
     }
@@ -1753,7 +1756,7 @@ export class TrackGroups {
     }
     if (props === undefined || rowOf === undefined) {
       this.waiting = true;
-      this.setResult(group, { mask: undefined, count: 0, state: "waiting", detail: "Reading the objects' attributes…" });
+      this.setResult(group, { mask: undefined, count: 0, state: "waiting", detail: `Reading the ${this.nouns().objects}' attributes…${this.openedAgain ? " If this stays, reload the page." : ""}` });
       return;
     }
     const n = props.ids.length;
