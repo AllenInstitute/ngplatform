@@ -79,10 +79,9 @@ Every annotation of the scene: sort by a heading, press a row to go to it, edit 
       { id: "annotations.exportStatistics", title: "Save an image's statistics inside every box and ellipsoid as CSV", group: "Annotations" },
       { id: "annotations.showTable", title: "Show the annotation table", group: "Annotations" },
     ],
-    // While the panel is in sight.  Segmentation has some of the same keys while it paints: it comes later in
-    // plugins/index.ts, and the key bound last wins.
+    // While the panel is in sight. The line's and the box's keys are Segmentation's while it paints.
     keybindings: [
-      ...TOOLS.map((t) => ({ key: t.key, command: "annotations.tool", args: { tool: t.id }, when: SHOWN })),
+      ...TOOLS.map((t) => ({ key: t.key, command: "annotations.tool", args: { tool: t.id }, when: t.id === "line" || t.id === "box" ? `${SHOWN} && !segmentation.editing` : SHOWN })),
       { key: "mod+z", command: "annotations.takeBack", when: DRAFTING },
     ],
   },
