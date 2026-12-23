@@ -117,6 +117,9 @@ export function labelOf(shown: unknown): bigint | undefined {
   return typeof v === "number" && Number.isInteger(v) && v >= 0 ? BigInt(v) : undefined;
 }
 
+/** A place or a size got with the mouse, no finer than a region of `size` needs: short numbers, and a short link. */
+const tidy = (v: number, size: number) => (size > 0 ? Number(v.toFixed(Math.min(12, Math.max(0, 2 - Math.floor(Math.log10(size)))))) : v);
+
 const WORKERS: Engines = { roi: (url) => new RoiEngine(url), labels: (url) => new LabelsEngine(url) };
 
 /** Points per batch when saving .trk: about 48 MB of the file in memory at a time. */
@@ -155,6 +158,10 @@ export function percentText(share: number): string {
 }
 /** How often the panel follows progress, ms. */
 const PROGRESS_MS = 100;
+/** A region moved in its layer is saved once it has stayed this long. */
+const SETTLED_MS = 400;
+/** One held by its handle or a slider is saved when let go, and after this long should that never be told. */
+const HELD_MS = 30_000;
 /**
  * The largest .trk built for a download (browsers without a save dialog
  * hold the whole file until it is saved); past it, Chrome or Edge, or the
@@ -468,7 +475,7 @@ export class TrackGroups {
   /** How the rest showed before one group was shown alone, to put back. */
   private restBefore: Rest | undefined;
   /** What the next click in a view places, and whether it starts a group of its own. */
-  private placing: { what: Placed; fresh: boolean; off: Disposer } | undefined;
+  private placing: { what: Placed; fresh: boolean; put: (at: number[]) => void; off: Disposer } | undefined;
   /** The region whose exact place and size are open in the panel. */
   private openRoi: string | undefined;
   /** Label layers' names of labels, by layer, once their table is read. */
@@ -479,6 +486,8 @@ export class TrackGroups {
   private writing = false;
   /** An evaluation waited for something (the store, the attributes, the coordinate space). */
   private waiting = false;
+  /** Why the dataset's file could not be opened, until it is tried again. */
+  private openFailed: string | undefined;
   /** Groups whose layer is being made (making one refreshes the workspace, which asks again). */
   private creating = new Set<string>();
   /** Bumped when a group's answer changes, for the service's listeners. */
@@ -634,17 +643,18 @@ export class TrackGroups {
   }
 
   /** Saves once changes stop for a moment (a drag is one undo step, not hundreds). */
-  private saveSoon(): void {
+  private saveSoon(after = SETTLED_MS): void {
     if (this.commitTimer !== undefined) clearTimeout(this.commitTimer);
     this.commitTimer = setTimeout(() => {
       this.commitTimer = undefined;
       this.write();
-    }, 400);
+    }, after);
   }
 
   private updateGroup(id: string, edit: (g: Group) => Group, soon = false): void {
     this.saved = { ...this.saved, groups: this.saved.groups.map((g) => (g.id === id ? edit(g) : g)) };
-    if (soon) this.saveSoon();
+    // Letting go saves it, however long it was held still on the way.
+    if (soon) this.saveSoon(HELD_MS);
     else this.save();
   }
 
@@ -765,6 +775,7 @@ export class TrackGroups {
       this.labels?.dispose();
       this.labels = undefined;
       this.info = undefined;
+      this.openFailed = undefined;
       this.engineUrl = url;
       if (url !== undefined && (kind === "segmentation" || kind === "precomputed-annotations")) {
         this.labels = this.engines.labels(url);
@@ -789,7 +800,13 @@ export class TrackGroups {
             this.evaluateAll();
             this.sync();
           },
-          (e) => this.ctx.log.error(`Could not open ${url} for region tests: ${(e as Error).message}`),
+          (e) => {
+            this.ctx.log.error(`Could not open ${url} for region tests: ${(e as Error).message}`);
+            if (this.engine !== engine) return;
+            this.openFailed = `The file could not be opened: ${(e as Error).message}. If it is not drawn either, reload the page once it can be reached.`;
+            this.evaluateAll();
+            this.sync();
+          },
         );
       }
     }
@@ -1002,6 +1019,9 @@ export class TrackGroups {
   private deleteGroup(group: Group): void {
     if (group.layer !== undefined && this.layerInfo(group.layer) !== undefined) this.ctx.workspace.removeLayer(group.layer);
     const groups = this.saved.groups.filter((g) => g.id !== group.id);
+    // With the last one goes the layer its regions were written in.
+    const regions = this.currentDataset === undefined || this.groups().length > 1 ? undefined : this.roiLayerName(this.currentDataset);
+    if (regions !== undefined && this.layerInfo(regions) !== undefined) this.ctx.workspace.removeLayer(regions);
     this.results.delete(group.id);
     this.dropGroupStore(group.id);
     // Its answers still being worked out are dropped when they come (a new token), its timers cleared.
@@ -1170,7 +1190,8 @@ export class TrackGroups {
       return;
     }
     if (what === "label") this.readLabelNames();
-    const pick = this.ctx.views.pick((at) => {
+    const put = (at: number[]) => {
+      if (at.length < 3 || !at.slice(0, 3).every(Number.isFinite)) return;
       if (what === "label") {
         const mask = this.labelAtMouse();
         if (mask === undefined) {
@@ -1181,10 +1202,10 @@ export class TrackGroups {
         this.addRoi("mask", [at[0], at[1], at[2]], fresh, mask);
         return;
       }
-      if (at.length < 3 || !at.slice(0, 3).every(Number.isFinite)) return;
       this.stopPlacing();
       this.addRoi(what, [at[0], at[1], at[2]], fresh);
-    });
+    };
+    const pick = this.ctx.views.pick(put);
     // Escape gives it up, wherever the keyboard is.
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -1195,11 +1216,13 @@ export class TrackGroups {
     this.placing = {
       what,
       fresh,
+      put,
       off: () => {
         pick();
         window.removeEventListener("keydown", onKey, true);
       },
     };
+    this.syncShapes();
     this.updateAll();
   }
 
@@ -1208,6 +1231,7 @@ export class TrackGroups {
     if (this.placing === undefined) return;
     this.placing.off();
     this.placing = undefined;
+    this.syncShapes();
     this.updateAll();
   }
 
@@ -1262,12 +1286,10 @@ export class TrackGroups {
       const factor = (dims[info.axisNames[0]]?.[0] ?? 1) / (info.axisScales[0] || 1);
       size = Math.round((stored / factor) * 10) / 10;
     }
-    // A place on the screen is no finer than this: short numbers, and a short link.
-    const tidy = (v: number) => (size > 0 ? Number(v.toFixed(Math.max(0, 2 - Math.floor(Math.log10(size))))) : v);
     const roi: Roi = {
       id: `r${Date.now().toString(36)}`,
       shape,
-      center: center.map(tidy) as Roi["center"],
+      center: center.map((v) => tidy(v, size)) as Roi["center"],
       radius: size,
       size: [size * 2, size * 2, size * 2],
       op: "and",
@@ -1333,7 +1355,7 @@ export class TrackGroups {
         group.rois.forEach((roi, i) => {
           if (roi.shape === "mask") return;
           const shape = this.roiShape(group, roi, i, scales);
-          want.set(roi.id, { shape, key: JSON.stringify([group.id, group.name, group.colour, group.id === this.saved.editing, i, roi.shape, roi.center, roi.radius, roi.size, roi.axis, scales]) });
+          want.set(roi.id, { shape, key: JSON.stringify([group.id, group.name, group.colour, group.id === this.saved.editing, this.placing !== undefined, i, roi.shape, roi.center, roi.radius, roi.size, roi.axis, scales]) });
         });
       }
     }
@@ -1362,6 +1384,8 @@ export class TrackGroups {
       // Its letter, as the panel's sentence names it: the edited group's only, or two would be "A".
       ...(group.id === this.saved.editing ? { caption: { text: letter(index) } } : { caption: undefined }),
       card: (host: HTMLElement) => this.regionCard(host, group.id, roi.id),
+      // While a click is waited for, a click on a region that is there already places the new one too.
+      onClick: this.placing === undefined ? undefined : () => this.placing?.put(mousePoint(this.ctx.viewer.cursor()) ?? []),
     };
     // While dragged, a preview and no undo step; let go, one undo step.
     const edit = (patch: Partial<Roi>, done: boolean) => {
@@ -1376,7 +1400,13 @@ export class TrackGroups {
         lower: roi.center.map((c, k) => c - half[k]),
         upper: roi.center.map((c, k) => c + half[k]),
         onChange: ({ lower, upper }, done) =>
-          edit({ center: [0, 1, 2].map((k) => (lower[k] + upper[k]) / 2) as Roi["center"], size: [0, 1, 2].map((k) => Math.max(0.1, Math.abs(upper[k] - lower[k]))) as Roi["size"] }, done),
+          edit(
+            {
+              center: [0, 1, 2].map((k) => tidy((lower[k] + upper[k]) / 2, Math.abs(upper[k] - lower[k]))) as Roi["center"],
+              size: [0, 1, 2].map((k) => tidy(Math.max(0.1, Math.abs(upper[k] - lower[k])), Math.abs(upper[k] - lower[k]))) as Roi["size"],
+            },
+            done,
+          ),
       };
     }
     // The radius is in units of the first axis: as many of each axis's units.
@@ -1389,7 +1419,10 @@ export class TrackGroups {
       centre: [...roi.center],
       radii: [0, 1, 2].map((k) => roi.radius * per(k) * (k === flat ? DISK_THICKNESS : 1)),
       uniform: true,
-      onChange: ({ centre, radii }, done) => edit({ center: [centre[0], centre[1], centre[2]], radius: Math.max(0.1, radii[across] / per(across)) }, done),
+      onChange: ({ centre, radii }, done) => {
+        const radius = Math.max(0.1, radii[across] / per(across));
+        edit({ center: [0, 1, 2].map((k) => tidy(centre[k], radius)) as Roi["center"], radius: tidy(radius, radius) }, done);
+      },
     };
   }
 
@@ -1660,6 +1693,12 @@ export class TrackGroups {
 
   /** Works a group's answer out again, at once (after it failed). */
   private retry(id: string): void {
+    if (this.openFailed !== undefined) {
+      // Opened again, by a new reader; its groups are counted when it has.
+      this.engineUrl = undefined;
+      this.refresh();
+      return this.evaluateAll();
+    }
     const group = this.groups().find((g) => g.id === id);
     if (group !== undefined) this.evaluateGroup(group, true);
   }
@@ -1693,6 +1732,10 @@ export class TrackGroups {
     const current = () => this.tokens.get(group.id) === token;
     if (this.info?.objects === false) {
       this.setResult(group, { mask: undefined, count: 0, state: "error", detail: "This store has no objects to group." });
+      return;
+    }
+    if (this.openFailed !== undefined) {
+      this.setResult(group, { mask: undefined, count: 0, state: "error", detail: this.openFailed });
       return;
     }
     if (props === undefined || rowOf === undefined) {
@@ -1991,9 +2034,9 @@ export class TrackGroups {
         if (!this.disposed && this.rest() === "shown") this.setRest(this.restBeside(), true);
       });
     }
+    if (result.state === "exact" || result.state === "empty") this.scheduleGroupStore(group);
     this.updateAll();
     this.cardSync?.();
-    if (result.state === "exact" || result.state === "empty") this.scheduleGroupStore(group);
   }
 
   /**
@@ -2012,7 +2055,10 @@ export class TrackGroups {
     const mask = this.results.get(group.id)?.mask;
     const current = this.groupStores.get(group.id);
     // The same objects as the store being made or shown (a region moved within them, say): kept.
-    if (current !== undefined && sameAnswer(current.mask, mask)) return;
+    if (current !== undefined && sameAnswer(current.mask, mask)) {
+      current.mask = mask;
+      return;
+    }
     current?.controller.abort();
     if (current?.timer !== undefined) clearTimeout(current.timer);
     const entry: GroupStore = { mask, controller: new AbortController(), source: current?.source };
@@ -3097,7 +3143,9 @@ export class TrackGroups {
     const all = this.kind() === "zarr-vectors" ? (this.props?.ids.length ?? 0) : 0;
     // The sample's count is no share of every one.
     if (all > 0 && r.state !== "preview" && r.count > 0) parts.push(percentText(r.count / all));
-    const lengths = this.groupStores.get(group.id)?.lengths;
+    // Of these very streamlines, not of the answer before.
+    const store = this.groupStores.get(group.id);
+    const lengths = store !== undefined && store.mask === r.mask ? store.lengths : undefined;
     if (r.count > 0 && r.state !== "preview" && lengths !== undefined && lengths !== null && lengths.n > 0) parts.push(`mean ${lengthText(lengths.mean)}${lengths.n < r.count ? " (a sample)" : ""}`);
     return parts.join(" · ");
   }
@@ -3602,6 +3650,10 @@ export const plugin: PluginModule = {
     ctx.subscriptions.push(() => groups.dispose());
     ctx.ui.panel(FILTERING_PANEL, (host) => groups.render(host));
     ctx.commands.register("trackFiltering.show", () => ctx.ui.showPanel(FILTERING_PANEL));
+    ctx.commands.register("trackFiltering.pick", () => {
+      ctx.ui.showPanel(FILTERING_PANEL);
+      groups.place("sphere", true);
+    });
     ctx.commands.register("trackFiltering.newGroup", () => groups.newGroup());
     ctx.commands.register("trackFiltering.addSphere", () => groups.addSphere());
     ctx.commands.register("trackFiltering.addBox", () => groups.addBox());

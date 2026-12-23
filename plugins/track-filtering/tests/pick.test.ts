@@ -61,6 +61,38 @@ describe("picking a bundle", () => {
     groups.dispose();
   });
 
+  it("places a region over one that is there already, which else is selected by a click", async () => {
+    const { w, groups } = await made({ groups: [sphereGroup()], editing: "g1" });
+    expect(w.views.shapes.get("g1r")!.onClick).toBeUndefined();
+    groups.place("box", false);
+    w.ctx.viewer.cursor = () => ({ active: true, position: [1, 2, 0], names: [], units: [], values: {} });
+    w.views.shapes.get("g1r")!.onClick!();
+    expect(groups["groups"]()[0].rois.map((r) => [r.shape, r.center])).toEqual([["sphere", [0, 0, 0]], ["box", [1, 2, 0]]]);
+    expect(w.views.shapes.get("g1r")!.onClick).toBeUndefined();
+    groups.dispose();
+  });
+
+  it("says when the file cannot be opened, and opens it again when asked", async () => {
+    const w = world({ groups: [sphereGroup()], editing: "g1" });
+    const roi = w.engines.roi;
+    let fail = true;
+    w.engines.roi = (url) => {
+      const engine = roi(url);
+      if (fail) Object.assign(engine, { ready: Promise.reject(new Error("404")) });
+      return engine;
+    };
+    const groups = new TrackGroups(w.ctx, w.engines);
+    await settle();
+    expect(groups["results"].get("g1")).toMatchObject({ state: "error", detail: expect.stringContaining("The file could not be opened: 404") });
+    fail = false;
+    groups["retry"]("g1");
+    await settle();
+    w.readers[1].evaluations.at(-1)!.answer([1n]);
+    await settle();
+    expect(groups["results"].get("g1")).toMatchObject({ state: "exact", count: 1 });
+    groups.dispose();
+  });
+
   it("draws a bundle in its own colour, as Display's Colour by reads it", async () => {
     const { w, groups, spec } = await made();
     groups.place("sphere", true);
@@ -132,6 +164,9 @@ describe("picking a bundle", () => {
     expect(tests.length).toBe(before + 2);
     expect(tests.at(-1)!.geometry.center[0]).toBeCloseTo(3);
     const steps = w.writes.length;
+    // Held still for a while on the way: still one step, made when it is let go.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(w.writes.length).toBe(steps);
     move(4, true);
     expect(w.writes.length).toBe(steps + 1);
     await settle();
@@ -150,6 +185,12 @@ describe("picking a bundle", () => {
     // Two straight lines, 20 mm each.
     expect(groups["countText"](groups["groups"]()[0])).toBe("2 streamlines · 33% · mean 20 mm");
     expect(w.opened).toHaveLength(0);
+    // Another answer: its length is not said before it is measured.
+    w.views.drag("g1r", { centre: [9, 0, 0], radii: [5, 5, 5] });
+    await settle();
+    w.readers[0].evaluations.at(-1)!.answer([1n]);
+    await settle();
+    expect(groups["countText"](groups["groups"]()[0])).toBe("1 streamline · 17%");
     groups.dispose();
   });
 });
