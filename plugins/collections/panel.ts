@@ -22,17 +22,18 @@ export const STYLE = `
 .cl-name { font-weight: 600; font-size: var(--fs-control); }
 .cl-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cl-list { display: grid; }
-.cl-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; gap: var(--sp-2) var(--sp-4); align-items: start; padding: var(--sp-3) 0; }
+.cl-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: var(--sp-2) var(--sp-4); align-items: start; padding: var(--sp-3) 0; }
 .cl-row + .cl-row, .cl-heading + .cl-row, .cl-row + .cl-heading { border-top: 1px solid var(--line); }
 .cl-row.off .cl-pic img, .cl-row.off .cl-title { opacity: 0.5; }
 .cl-pic { display: block; width: 40px; height: 40px; background: #000; border: 1px solid var(--line); box-sizing: border-box; overflow: hidden; }
 .cl-pic img { display: block; width: 100%; height: 100%; }
 .cl-text { display: grid; min-width: 0; }
 .cl-text > .choice { min-height: 0; align-items: start; }
-.cl-title { overflow-wrap: anywhere; }
-.cl-row > .row { flex-wrap: nowrap; gap: 0; }
+.cl-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cl-head { display: flex; align-items: start; }
+.cl-head > .btn.icon { margin-top: calc(-1 * var(--sp-2)); }
 .cl-heading { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--ctl-h); padding: var(--sp-3) 0; color: var(--muted); }
-.cl-problem { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-body); }
+.cl-problem { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); font-size: var(--fs-body); }
 .cl-problem > span { flex: 1 1 140px; min-width: 0; overflow-wrap: anywhere; }
 .cl-problem.failed > span { color: var(--err); }
 .cl-url { color: var(--faint); font: var(--fs-caption) var(--mono); overflow-wrap: anywhere; }
@@ -183,14 +184,14 @@ function linkEditor(c: Collections, first: LinkInfo): Editor<LinkInfo> {
       el(
         "div",
         { class: "row" },
-        button(first.member ? "Where its file puts it" : "The same place", () => void c.setLink(link, IDENTITY), "Undo every move, turn and change of size of this link"),
+        button(first.member ? "Put it where its file does" : "The same place", () => void c.setLink(link, IDENTITY), "Undo every move, turn and change of size of this link"),
         button("Remove the link", () => void c.edit({ op: "removeTransform", index: link.index })),
       ),
     );
   const update = (l: LinkInfo) => {
     link = l;
     title.textContent = `${l.from} → ${l.to}`;
-    said.textContent = l.words.length ? `${sentence(l.words.join(", "))}.` : l.member ? "Where its file puts it." : "The same place.";
+    said.textContent = l.words.length ? `${sentence(l.words.join(", "))}.` : l.member ? "Where its own file puts it." : "The same place.";
     written.textContent = describeTransform(l.raw);
     for (const u of updates) u(l);
   };
@@ -285,16 +286,16 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
       el(
         "div",
         { class: "cl-text" },
-        el("span", { class: "cl-title", title: m.url }, m.name),
+        el(
+          "div",
+          { class: "cl-head" },
+          el("span", { class: "cl-title", title: m.url }, m.name),
+          m.visible === undefined ? null : iconButton(m.visible ? "eye" : "eye-off", `${m.visible ? "Hide" : "Show"} ${m.name}`, () => ctx.viewer.setLayerVisible(m.layer, !m.visible)),
+          m.visible === undefined ? null : iconButton("target", `Go to ${m.name}`, () => c.goTo(m.layer)),
+          m.own ? remove(m.name, m.id) : null,
+        ),
         el("span", { class: "hint" }, `${m.labels ? "Labels, " : ""}${m.size || (m.problem ? "size not known" : "reading its size…")}`),
-        m.warped || m.relation ? el("span", { class: "hint" }, sentence([m.warped ? "warped by a displacement field as it is viewed" : "", m.relation].filter(Boolean).join("; "))) : null,
-      ),
-      el(
-        "div",
-        { class: "row" },
-        m.visible === undefined ? null : iconButton(m.visible ? "eye" : "eye-off", `${m.visible ? "Hide" : "Show"} ${m.name}`, () => ctx.viewer.setLayerVisible(m.layer, !m.visible), { "aria-pressed": String(m.visible) }),
-        m.visible === undefined ? null : iconButton("target", `Go to ${m.name}`, () => c.goTo(m.layer)),
-        m.own ? remove(m.name, m.id) : null,
+        m.lies ? el("span", { class: "hint" }, sentence(m.lies)) : null,
       ),
       m.problem
         ? el(
@@ -423,6 +424,8 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
       e.preventDefault();
       nodes[current].setAttribute("tabindex", "-1");
       nodes[to].setAttribute("tabindex", "0");
+      current = to;
+      focused = boxes[to].key;
       nodes[to].focus();
     });
     // Drawn again (something pressed, a group opened) while a box had the focus: the same box takes it back.

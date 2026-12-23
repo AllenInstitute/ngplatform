@@ -244,8 +244,18 @@ export function members(root: CollectionNode): Member[] {
   return out;
 }
 
+/** `work` on a tree, done once for each (a tree is not changed once read). */
+function oncePerTree<T>(work: (root: CollectionNode) => T): (root: CollectionNode) => T {
+  const done = new WeakMap<CollectionNode, T>();
+  return (root) => {
+    if (!done.has(root)) done.set(root, work(root));
+    return done.get(root)!;
+  };
+}
+
 /** Every coordinate system and transform in the tree, with the node each belongs to. */
-export function graph(root: CollectionNode): { systems: { node: string; id: string; axes: string[] }[]; transforms: { node: string; input: string; output: string; type: string; raw: any; document: string }[] } {
+export const graph = oncePerTree(readGraph);
+function readGraph(root: CollectionNode): { systems: { node: string; id: string; axes: string[] }[]; transforms: { node: string; input: string; output: string; type: string; raw: any; document: string }[] } {
   const systems: { node: string; id: string; axes: string[] }[] = [];
   const transforms: { node: string; input: string; output: string; type: string; raw: any; document: string }[] = [];
   const visit = (n: CollectionNode) => {
@@ -275,18 +285,25 @@ export function invert(m: Mat4): Mat4 | undefined {
   ];
 }
 
+/** Each named system's axes. */
+const axesAt = oncePerTree((root) => {
+  const out = new Map<string, string[]>();
+  for (const s of graph(root).systems) if (!out.has(s.id)) out.set(s.id, s.axes);
+  return out;
+});
+
 /**
  * The axes a transform's numbers are on: its output's, as the tree names
  * them; for an output it does not name (an image's own space), its input's;
  * for neither, z, y, x, as an image's are.
  */
 export function axesOf(root: CollectionNode, t: { input: string; output: string }): string[] {
-  const { systems } = graph(root);
-  return systems.find((s) => s.id === t.output)?.axes ?? systems.find((s) => s.id === t.input)?.axes ?? ["z", "y", "x"];
+  const axes = axesAt(root);
+  return axes.get(t.output) ?? axes.get(t.input) ?? ["z", "y", "x"];
 }
 
 /** A system's unit in millimetres by its id (a collection's or a member's own); undefined when the tree names no such system. */
-function unitAt(root: CollectionNode): (id: string) => number | undefined {
+const unitAt = oncePerTree((root: CollectionNode): ((id: string) => number | undefined) => {
   const units = new Map<string, number>();
   const visit = (n: CollectionNode) => {
     for (const s of n.systems) if (!units.has(s.id)) units.set(s.id, unitOf(s).mm);
@@ -300,10 +317,11 @@ function unitAt(root: CollectionNode): (id: string) => number | undefined {
   };
   own(root);
   return (id) => units.get(id);
-}
+});
 
 /** The units (mm) of a transform's two ends: an end the document gives none has the other's; neither, millimetres. */
-export function endUnits(root: CollectionNode, input: string, output: string, unit = unitAt(root)): [number, number] {
+export function endUnits(root: CollectionNode, input: string, output: string): [number, number] {
+  const unit = unitAt(root);
   const [a, b] = [unit(input), unit(output)];
   return [a ?? b ?? 1, b ?? a ?? 1];
 }
@@ -320,6 +338,22 @@ export function linkMatrix(root: CollectionNode, t: { input: string; output: str
   return m && toPhysical(m, ...endUnits(root, t.input, t.output));
 }
 
+/** The affine transforms walked either way, by the end each leaves, as matrices between places in millimetres. */
+const affineEdges = oncePerTree((root) => {
+  const out = new Map<string, { to: string; m: Mat4 }[]>();
+  const add = (from: string, to: string, m: Mat4 | undefined) => {
+    if (m === undefined) return;
+    if (!out.has(from)) out.set(from, []);
+    out.get(from)!.push({ to, m });
+  };
+  for (const t of graph(root).transforms) {
+    const m = linkMatrix(root, t);
+    add(t.input, t.output, m);
+    add(t.output, t.input, m && invert(m));
+  }
+  return out;
+});
+
 /**
  * Where `member` sits in coordinate system `system`: the transforms of the
  * tree from the member (its id, name or one of its systems) to `system`,
@@ -329,23 +363,16 @@ export function linkMatrix(root: CollectionNode, t: { input: string; output: str
  * between places in millimetres (as a layer's placement is).
  */
 export function placeInto(root: CollectionNode, member: CollectionNode, system: string): Mat4 | undefined {
-  const unit = unitAt(root);
-  const edges = graph(root).transforms.flatMap((t) => {
-    const numbers = transformMatrix(t.raw, axesOf(root, t));
-    if (numbers === undefined) return [];
-    const m = toPhysical(numbers, ...endUnits(root, t.input, t.output, unit));
-    const back = invert(m);
-    return [{ from: t.input, to: t.output, m }, ...(back ? [{ from: t.output, to: t.input, m: back }] : [])];
-  });
+  const edges = affineEdges(root);
   const starts = keysOf(member);
   const seen = new Map<string, Mat4>(starts.map((s) => [s, [...IDENTITY]]));
   const queue = [...starts];
   while (queue.length > 0) {
     const at = queue.shift()!;
     const here = seen.get(at)!;
-    if (at === system) return inUnits(here, unit(system) ?? 1);
-    for (const e of edges) {
-      if (e.from !== at || seen.has(e.to)) continue;
+    if (at === system) return inUnits(here, unitAt(root)(system) ?? 1);
+    for (const e of edges.get(at) ?? []) {
+      if (seen.has(e.to)) continue;
       seen.set(e.to, multiply(e.m, here));
       queue.push(e.to);
     }
@@ -438,9 +465,8 @@ export const MAX_FIELDS = 3;
  * units.  Undefined when none joins them.
  */
 export function chainInto(root: CollectionNode, member: CollectionNode, system: string): Step[] | undefined {
-  const known = (id: string) => graph(root).systems.find((s) => s.id === id)?.axes;
-  const unit = unitAt(root);
-  const target = unit(system) ?? 1;
+  const known = (id: string) => axesAt(root).get(id);
+  const target = unitAt(root)(system) ?? 1;
   // A transform's steps with their lengths in the target's units: its numbers are in its input's (`a` mm) and its output's (`b`).
   const inTarget = (steps: Step[] | undefined, a: number, b: number): Step[] | undefined => {
     if (steps === undefined || (a === b && b === target)) return steps;
@@ -448,7 +474,7 @@ export function chainInto(root: CollectionNode, member: CollectionNode, system: 
     return [...start, ...steps.map((s) => (s.kind === "affine" ? { ...s, m: s.m.map((v, i) => (i % 4 === 3 && i < 12 ? (v * b) / target : v)) } : s))];
   };
   const edges = graph(root).transforms.flatMap((t) => {
-    const [a, b] = endUnits(root, t.input, t.output, unit);
+    const [a, b] = endUnits(root, t.input, t.output);
     // A system the tree does not name (a member's own) has the axes of the other side.
     const output = known(t.output) ?? known(t.input);
     const input = known(t.input) ?? known(t.output);

@@ -194,10 +194,8 @@ export interface SceneImage {
   labels: boolean;
   /** Its size and its voxels', in words; "" until known. */
   size: string;
-  /** How it is moved from where its file puts it, in words; "" when it is not. */
-  moved: string;
-  /** Where its box lies among the others'. */
-  relation: string;
+  /** Where it lies: how it is moved from where its file puts it, in words, and its box among the others'. */
+  lies: string;
   /** It is on this computer: its address holds only for this visit. */
   local: boolean;
 }
@@ -217,7 +215,8 @@ export interface MemberInfo {
   /** Whether its layer shows, or undefined when it has none that can be. */
   visible: boolean | undefined;
   size: string;
-  relation: string;
+  /** Where it lies in the space shown, in words: how it is moved from where its file puts it, and its box among the others'. */
+  lies: string;
   problem?: Problem;
 }
 
@@ -276,6 +275,9 @@ function hiddenWhy(root: CollectionNode, node: CollectionNode, space: string): H
 
 const FIELD_LABELS: Hidden = { why: "Not shown: a label image is not warped through a displacement field." };
 
+/** What is said of an image nothing moves. */
+export const AT_HOME = "where its file puts it";
+
 const inMm = (m: Mat4, unit: number): Mat4 => m.map((v, i) => (i % 4 === 3 && i < 12 ? v * unit : v));
 const isIdentity = (m: Mat4): boolean => m.every((v, i) => Math.abs(v - IDENTITY[i]) < 1e-9);
 
@@ -295,6 +297,7 @@ export class Collections {
   readonly pictures: Pictures;
   private readonly listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private layersSeen: number | undefined;
   /** Collections found above the workspace's images: group URL to its name (null: none there). */
   private found = new Map<string, string | null>();
   private looking = new Set<string>();
@@ -311,7 +314,7 @@ export class Collections {
   private lie: { key: string; words: string[] } = { key: "", words: [] };
 
   constructor(readonly ctx: PlatformContext) {
-    this.pictures = new Pictures(coarsestOf, () => this.changed());
+    this.pictures = new Pictures(coarsestOf, () => this.later());
     ctx.subscriptions.push(
       ctx.workspace.onChanged(() => {
         void this.follow();
@@ -321,7 +324,12 @@ export class Collections {
       ctx.state.onChanged(() => void this.follow()),
       // Layers load, are moved, shown and hidden.
       ctx.viewer.onLayersChanged(() => this.later()),
-      ctx.viewer.onStateChanged(() => this.later()),
+      ctx.viewer.onStateChanged(() => {
+        // Not for each move of the view.
+        const now = ctx.viewer.layersGeneration?.();
+        if (now === undefined || now !== this.layersSeen) this.later();
+        this.layersSeen = now;
+      }),
       () => {
         ++this.generation;
         clearTimeout(this.timer);
@@ -764,7 +772,7 @@ export class Collections {
       const reason = unread.get(url);
       if (reason !== undefined) {
         this.hidden.set(layer, { why: `Its image could not be read: ${reason}.`, failed: true });
-        this.changed();
+        this.later();
       }
       const problem = await this.setPlacement(layer, inMm(placement, unit), still);
       if (!still()) return;
@@ -775,7 +783,7 @@ export class Collections {
         this.setVisible(layer, false);
       }
     }
-    this.changed();
+    this.later();
   }
 
   private setVisible(layer: string, visible: boolean): void {
@@ -948,6 +956,13 @@ export class Collections {
       const layer = this.layerOf(node);
       const info = layers.get(layer);
       const { t, box } = at[i];
+      const home = t && boxOf(t, t.defaultMatrix);
+      const wanted = this.wanted(node);
+      const moved = this.warped.has(layer)
+        ? "warped by a displacement field as it is viewed"
+        : wanted && box !== undefined
+          ? moveWords(wanted, home && middleOf(home)).join(", ") || AT_HOME
+          : "";
       return {
         id: node.id ?? node.name,
         own: own.has(node),
@@ -959,7 +974,7 @@ export class Collections {
         warped: this.warped.has(layer),
         visible: this.hidden.has(layer) ? undefined : info?.visible,
         size: Collections.sizeOf(box),
-        relation: lie[i],
+        lies: this.hidden.has(layer) ? "" : [moved, lie[i]].filter(Boolean).join("; "),
         problem: this.problemOf(node, layer, info, t, box),
       };
     });
@@ -1213,11 +1228,11 @@ export class Collections {
                 ? ""
                 : `moved, which cannot be kept: ${placement}`
               : moveWords(placement, home && middleOf(home)).join(", ");
-        images.push({ name: l.name, url, labels: l.type === "segmentation" || isLabelImage(undefined, url), size: Collections.sizeOf(box), moved, relation: "", local: workspace.local.locate(url) !== undefined, box });
+        images.push({ name: l.name, url, labels: l.type === "segmentation" || isLabelImage(undefined, url), size: Collections.sizeOf(box), lies: moved || AT_HOME, local: workspace.local.locate(url) !== undefined, box });
       }
     }
     const lie = this.relationsOf(images);
-    return { images: images.map(({ box: _box, ...image }, i) => ({ ...image, relation: lie[i] })), left };
+    return { images: images.map(({ box: _box, ...image }, i) => ({ ...image, lies: [image.lies, lie[i]].filter(Boolean).join("; ") })), left };
   }
 
   /**

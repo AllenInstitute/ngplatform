@@ -48,7 +48,10 @@ function nearestRotation(l: number[]): number[] {
   let q = l.map((v) => v / s);
   for (let i = 0; i < 50; ++i) {
     const inverse = invert4(Float64Array.from([q[0], q[1], q[2], 0, q[3], q[4], q[5], 0, q[6], q[7], q[8], 0, 0, 0, 0, 1]));
-    q = q.map((v, k) => (v + inverse[4 * (k % 3) + Math.floor(k / 3)]) / 2);
+    const next = q.map((v, k) => (v + inverse[4 * (k % 3) + Math.floor(k / 3)]) / 2);
+    const still = next.every((v, k) => Math.abs(v - q[k]) < 1e-15);
+    q = next;
+    if (still) break;
   }
   return q;
 }
@@ -225,7 +228,13 @@ export function within(a: Box, b: Box): { part: number; apart: number } {
  * t1", "12 mm from t1", "the largest here"; "" alone, or when not known.
  */
 export function relations(images: { name: string; box: Box | undefined }[]): string[] {
-  const known = images.filter((i): i is { name: string; box: Box } => i.box !== undefined).map((i) => ({ ...i, volume: extentOf(i.box).reduce((a, b) => a * b, 1) }));
+  const known = images.filter((i): i is { name: string; box: Box } => i.box !== undefined).map((i) => {
+    const corners = cornersOf(i.box);
+    const ends = [0, 1, 2].map((k) => [Math.min(...corners.map((c) => c[k])), Math.max(...corners.map((c) => c[k]))]);
+    return { ...i, ends, volume: extentOf(i.box).reduce((a, b) => a * b, 1) };
+  });
+  // Quickly told: along x, y and z its ends are within the other's (to a hundredth of its size).
+  const fits = (a: number[][], b: number[][]) => a.every(([lo, hi], k) => lo >= b[k][0] - (hi - lo) / 100 && hi <= b[k][1] + (hi - lo) / 100);
   if (known.length < 2) return images.map(() => "");
   const largest = known.reduce((a, b) => (b.volume > a.volume * (1 + 1e-6) ? b : a));
   return images.map((image) => {
@@ -234,7 +243,7 @@ export function relations(images: { name: string; box: Box | undefined }[]): str
     if (me === largest) return "the largest here";
     // Only a box as large could hold it: the smallest of those that do.
     const others = known.filter((k) => k !== me && k.volume >= me.volume * (1 - 1e-6)).sort((a, b) => a.volume - b.volume);
-    const holder = others.find((o) => holds(o.box, me.box));
+    const holder = others.find((o) => fits(me.ends, o.ends) && holds(o.box, me.box));
     if (holder) return `${holds(me.box, holder.box) ? "the same box as" : "inside"} ${holder.name}`;
     const { part, apart } = within(me.box, largest.box);
     if (part > 0) return `${Math.max(1, Math.min(99, Math.round(part * 100)))} % of its box inside ${largest.name}`;

@@ -184,7 +184,7 @@ export function layoutGraph(input: GraphInput, open: ReadonlySet<string> = new S
       if (e.link !== undefined) {
         const from = m?.name ?? systemName.get(e.link.input) ?? e.link.input;
         const to = system === undefined ? e.to! : systemName.get(system)!;
-        const said = e.link.words.length ? e.link.words : [system === undefined ? "the same place" : "as its file places it"];
+        const said = e.link.words.length ? e.link.words : [system === undefined ? "the same place" : "where its file puts it"];
         const words = system === undefined ? [`${m === undefined ? `${from} ` : ""}→ ${to}`, ...said] : said;
         boxes.push({
           key: `l:${e.link.key}`,

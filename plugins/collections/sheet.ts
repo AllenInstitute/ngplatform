@@ -41,7 +41,7 @@ export function sceneSection(c: Collections, run: (work: () => Promise<boolean>)
               update();
             }),
             el("span", { class: "hint" }, `${i.labels ? "Labels, " : ""}${i.size || "reading its size…"}`),
-            el("span", { class: "hint" }, sentence([i.moved || "where its file puts it", i.relation].filter(Boolean).join("; "))),
+            el("span", { class: "hint" }, sentence(i.lies)),
           ),
         ),
       ),

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { chainInto, collectionFromScene, isLabelImage, stepsMatrix, unappliedKinds, unitOf, displayRangeOf, editCollection, fieldWarp, firstLevel, freshId, graph, invert, isCollection, members, parentGroups, placeInto, placementOf, readCollection, resolvePath, sceneSystems, transformJson, transformMatrix, transformSteps, zarrGroupUrl } from "../collection.js";
+import { endUnits, imageUnit, keysOf, linkMatrix, withFullAddresses, chainInto, collectionFromScene, isLabelImage, stepsMatrix, unappliedKinds, unitOf, displayRangeOf, editCollection, fieldWarp, firstLevel, freshId, graph, invert, isCollection, members, parentGroups, placeInto, readCollection, resolvePath, sceneSystems, transformJson, transformMatrix, transformSteps, zarrGroupUrl } from "../collection.js";
 
 const example = JSON.parse(readFileSync(new URL("../examples/srb_gallery.json", import.meta.url), "utf8"));
 
@@ -229,14 +229,6 @@ describe("building a collection", () => {
     expect(transformMatrix(s, ["z", "y", "x"])).toEqual([-1, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   });
 
-  it("finds where a layer is placed relative to its own placement", () => {
-    // Output order z, y, x; the image's own: 0.1 mm voxels; shown moved 5 mm along x.
-    const own = [0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 1];
-    const now = [0.1, 0, 0, 0, 0, 0.1, 0, 0, 0, 0, 0.1, 5, 0, 0, 0, 1];
-    expect(placementOf(now, own, ["z", "y", "x"])).toEqual([1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
-    expect(placementOf(now, own, ["c", "y", "x"])).toBeUndefined();
-  });
-
   it("makes a collection of a scene's images, placed as the scene shows them", () => {
     const doc = collectionFromScene("My scene", { name: "Scene", unit: "micrometer" }, [
       { name: "A", url: "https://host/a.zarr" },
@@ -402,5 +394,95 @@ describe("units and label images", () => {
     expect(isLabelImage(undefined, "https://x/labels.ome.zarr")).toBe(false);
     const root = readCollection({ ome: { type: "collection", nodes: [{ type: "multiscale", name: "L", attributes: { "image-label": {} }, path: "l.zarr" }] } }, "https://x/c.json");
     expect(root.nodes[0].label).toBe(true);
+  });
+});
+
+describe("units, and members' own spaces", () => {
+  const axes = (unit: string) => ["z", "y", "x"].map((name) => ({ name, type: "space", unit }));
+  const doc = {
+    ome: {
+      version: "0.x",
+      type: "collection",
+      name: "units",
+      nodes: [{ type: "multiscale", name: "cell", id: "cell", path: { type: "zarr", path: "cell.zarr" }, attributes: { coordinateSystems: [{ id: "cell-own", axes: axes("micrometer") }] } }],
+      attributes: {
+        scene: {
+          coordinateSystems: [{ id: "slab", name: "Slab", axes: axes("millimeter") }, { id: "stage", name: "Stage", axes: axes("nanometer") }],
+          coordinateTransformations: [
+            // 1 µm is 0.001 mm: the same size, moved 2 mm along x.
+            { type: "sequence", transformations: [{ type: "scale", scale: [1e-3, 1e-3, 1e-3] }, { type: "translation", translation: [0, 0, 2] }], input: { id: "cell-own" }, output: { id: "slab" } },
+            { type: "scale", scale: [1e6, 1e6, 1e6], input: { id: "slab" }, output: { id: "stage" } },
+          ],
+        },
+      },
+    },
+  };
+
+  it("places an image at its true size in a space of another unit, near or by way of another", () => {
+    const root = readCollection(doc, "https://x.org/c.json");
+    const [{ node }] = members(root);
+    // Lengths in the space's unit, the linear part between millimetres.
+    const slab = placeInto(root, node, "slab")!;
+    expect([slab[0], slab[5], slab[3]].map((v) => Number(v.toFixed(9)))).toEqual([1, 1, 2]);
+    const stage = placeInto(root, node, "stage")!;
+    expect(stage[0]).toBeCloseTo(1, 9);
+    expect(stage[3]).toBeCloseTo(2e6, 3);
+    expect(stepsMatrix(chainInto(root, node, "stage")!)![3]).toBeCloseTo(2e6, 3);
+    expect(endUnits(root, "cell-own", "slab")).toEqual([1e-3, 1]);
+    // What a link does, in millimetres.
+    const m = linkMatrix(root, graph(root).transforms[0])!;
+    expect([m[0], m[3]].map((v) => Number(v.toFixed(9)))).toEqual([1, 2]);
+  });
+
+  it("reads a transform that names an image's own space by the image's address", () => {
+    const by = structuredClone(doc);
+    (by.ome.attributes.scene.coordinateTransformations[0] as any).input = { path: "./cell.zarr", id: "whatever-it-calls-it" };
+    const root = readCollection(by, "https://x.org/c.json");
+    expect(placeInto(root, members(root)[0].node, "slab")![3]).toBeCloseTo(2, 9);
+  });
+
+  it("refuses a document of the proposal's version 3 by name", () => {
+    expect(() => readCollection({ ome: { version: "0.x", content: { type: "collection", nodes: [] } } }, "https://x.org/c.json")).toThrow(/version 3 .* only version 1/);
+  });
+
+  it("writes the images' own units and labels when made from a scene, each id and name once", () => {
+    const made = collectionFromScene("Set", { name: "Shared space", unit: "millimeter" }, [
+      { name: "cell", url: "https://x.org/cell.zarr", unit: "micrometer" },
+      { name: "cell-own", url: "https://x.org/b.zarr", unit: "millimeter", labels: true },
+    ]);
+    const root = readCollection(made, "https://x.org/c.json");
+    const nodes = members(root).map((m) => m.node);
+    expect(nodes.map((n) => [n.label === true, n.systems[0].units[0]])).toEqual([[false, "micrometer"], [true, "millimeter"]]);
+    expect(made.ome.attributes.scene.coordinateTransformations[0]).toMatchObject({ type: "scale", scale: [1e-3, 1e-3, 1e-3] });
+    expect(placeInto(root, nodes[0], "shared-space")!.slice(0, 4).map((v) => Number(v.toFixed(9)))).toEqual([1, 0, 0, 0]);
+    const ids = nodes.flatMap((n) => [n.id, ...n.systems.map((s) => s.id)]);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const id of ids) expect(id).toMatch(/^[a-zA-Z0-9-_.]+$/);
+  });
+
+  it("adds an image with a name of its own, where its file puts it, and renames and adds spaces", () => {
+    let d: any = editCollection(doc, { op: "addMember", name: "cell", url: "https://x.org/two.zarr", unit: "nanometer", into: "slab" });
+    let root = readCollection(d, "https://x.org/c.json");
+    const added = members(root)[1].node;
+    expect(added.name).toBe("cell 2");
+    expect(placeInto(root, added, "slab")![0]).toBeCloseTo(1, 9);
+    d = editCollection(d, { op: "renameSystem", id: "slab", name: "Tissue slab" });
+    expect(sceneSystems(readCollection(d, "https://x.org/c.json"))[0]).toMatchObject({ id: "slab", name: "Tissue slab" });
+    // The first space of a collection that had none: every image in it where its own file puts it.
+    const bare = { ome: { type: "collection", name: "bare", nodes: doc.ome.nodes } };
+    root = readCollection(editCollection(bare, { op: "addSystem", name: "Atlas", unit: "millimeter", join: true }), "https://x.org/c.json");
+    expect(placeInto(root, members(root)[0].node, "atlas")![0]).toBeCloseTo(1, 9);
+    expect(keysOf(members(root)[0].node)).toEqual(["cell", "cell", "cell-own"]);
+  });
+
+  it("reads an image's unit, and writes a copy's addresses in full", () => {
+    expect(imageUnit({ attributes: { ome: { multiscales: [{ axes: [{ name: "c", type: "channel" }, { name: "x", type: "space", unit: "millimeter" }] }] } } })).toBe("millimeter");
+    expect(imageUnit({ multiscales: [{ axes: ["z", "y", "x"] }] })).toBeUndefined();
+    const field: any = structuredClone(doc);
+    field.ome.attributes.scene.coordinateTransformations.push({ type: "sequence", transformations: [{ type: "displacements", path: "warp.zarr" }], input: { id: "cell" }, output: { id: "stage" } });
+    const full = withFullAddresses(field, "https://x.org/set/c.json");
+    expect(full.ome.nodes[0].path.path).toBe("https://x.org/set/cell.zarr");
+    expect(full.ome.attributes.scene.coordinateTransformations[2].transformations[0].path).toBe("https://x.org/set/warp.zarr");
+    expect(field.ome.nodes[0].path.path).toBe("cell.zarr");
   });
 });
