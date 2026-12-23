@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeDocument } from "@ngplatform/sdk/testing";
 import type { GlyphSet } from "../glyphs.js";
-import { CONTEXT_LOST, GlyphOverlay, sectionClip } from "../overlay.js";
+import { CONTEXT_LOST, GlyphOverlay, scaleBarBox, sectionClip } from "../overlay.js";
 import { type DrawParams, GlyphRenderer } from "../render.js";
 import type { Section } from "../view.js";
 import { type FakeGl, type FakeProgram, fakeGl } from "./fake_gl.js";
@@ -156,6 +156,11 @@ describe("the 2-D views' overlay", () => {
     const clip = (p: number[]) => [0, 1, 2].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
     expect(clip([0, 0, 0]).map((v) => Math.round(v * 1e6) / 1e6)).toEqual([0, 0, 0]);
     for (const v of clip([50, 25, 4])) expect(v).toBeCloseTo(1, 6);
+  });
+
+  it("knows the scale bar's box, as large as the view lets it be", () => {
+    expect(scaleBarBox({ left: 400, top: 20, width: 408, height: 398 })).toEqual({ left: 410, top: 382, width: 108, height: 26 });
+    expect(scaleBarBox({ left: 0, top: 0, width: 200, height: 100 }).width).toBe(58);
   });
 
   it("says when the browser has no WebGL2", () => {

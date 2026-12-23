@@ -20,7 +20,7 @@ import type { CheckResult } from "./check.js";
 import { OrientationClient } from "./client.js";
 import { computeGlyphs, type GlyphOptions, type GlyphSet, voxelFrame, withFlips } from "./glyphs.js";
 import { ORIENTATIONS_PANEL } from "./manifest.js";
-import { CONTEXT_LOST, GlyphOverlay, type PanelDraw } from "./overlay.js";
+import { CONTEXT_LOST, GlyphOverlay, scaleBarBox, type PanelDraw, type Rect } from "./overlay.js";
 import { type PanelModel, renderPanel, type VoxelView } from "./panel.js";
 import type { Look } from "./picture.js";
 import { type Probe, probeImage } from "./probe.js";
@@ -617,12 +617,11 @@ export class Orientations {
       if (this.saved.show2d && layerShown && slot.shown !== undefined) {
         const rect = panel.element.getBoundingClientRect();
         const voxel = opened.levels[slot.shown.level].voxelSize * slot.shown.every;
+        const view = { left: rect.left - base.left, top: rect.top - base.top, width: rect.width, height: rect.height };
         draws.push({
-          left: rect.left - base.left,
-          top: rect.top - base.top,
-          width: rect.width,
-          height: rect.height,
+          ...view,
           section,
+          clear: this.furniture(panel.element, view, base, draws.length === 0),
           sets: [{ set: slot.shown.set, scale: (voxel * this.saved.size) / 2, depthRange: 4 * voxel * Math.max(1, this.saved.size) }],
         });
       }
@@ -641,7 +640,7 @@ export class Orientations {
     // Only when something moved or arrived: Neuroglancer draws many frames
     // while chunks load, and glyphs are many triangles.
     const signature = draws
-      .map((d) => [d.left, d.top, d.width, d.height, ...d.section.toScreen.map((v) => v.toPrecision(7)), ...d.sets.map((s) => `${this.idOf(s.set)}:${s.scale}`)].join(","))
+      .map((d) => [d.left, d.top, d.width, d.height, ...(d.clear ?? []).flatMap((r) => [r.left, r.top, r.width, r.height]), ...d.section.toScreen.map((v) => v.toPrecision(7)), ...d.sets.map((s) => `${this.idOf(s.set)}:${s.scale}`)].join(","))
       .join("|");
     if (!force && signature === this.drawn) return;
     this.drawn = signature;
@@ -649,6 +648,17 @@ export class Orientations {
     this.glyphOverlay.draw(draws, 2);
     this.stats.draws++;
     this.stats.drawMs += performance.now() - started;
+  }
+
+  /** What of a view stays readable over the glyphs: its layout buttons and axes, and the scale bar (Neuroglancer draws it in the first section only). */
+  private furniture(panel: HTMLElement, view: Rect, base: DOMRect, first: boolean): Rect[] {
+    const out: Rect[] = [];
+    for (const e of panel.querySelectorAll?.(".neuroglancer-data-panel-layout-controls > button, .neuroglancer-display-dimensions-widget") ?? []) {
+      const r = e.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) out.push({ left: r.left - base.left, top: r.top - base.top, width: r.width, height: r.height });
+    }
+    if (first && this.ctx.viewer.statePart?.("showScaleBar") !== false) out.push(scaleBarBox(view));
+    return out;
   }
 
   private drawn = "";
