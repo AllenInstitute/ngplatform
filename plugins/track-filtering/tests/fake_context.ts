@@ -11,7 +11,7 @@ import type { LabelsEngine } from "../labels_client.js";
 import type { Engines, Saved } from "../plugin.js";
 import type { RoiGeometry } from "../roi.js";
 import type { Curves, RoiEngine, RoiResult, StoreInfo } from "../roi_client.js";
-import { type TrkSpace, writeTrk } from "../trk.js";
+import { curveLengths, type TrkSpace, writeTrk } from "../trk.js";
 
 /** The tractogram: a store on this computer, so its groups can be written into it. */
 export const STORE = "http://127.0.0.1:4180/local/d1/tracts.zarr/";
@@ -108,19 +108,25 @@ export class FakeRoiEngine {
     return d.promise;
   }
 
-  trk(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<ArrayBuffer> {
-    const d = deferred<ArrayBuffer>();
+  trk(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<{ bytes: ArrayBuffer; lengths: Float32Array }> {
+    const d = deferred<{ bytes: ArrayBuffer; lengths: Float32Array }>();
+    const made = (curves: Curves) => ({ bytes: writeTrk(curves, space), lengths: curveLengths(curves, space.scale) });
     signal?.addEventListener("abort", () => d.reject(new DOMException("Aborted", "AbortError")));
     this.reads.push({
       ids,
       level,
       signal,
       trk: space,
-      answer: (curves) => d.resolve(writeTrk(curves ?? curvesOf(ids, level), space)),
-      answerBytes: (bytes) => d.resolve(bytes),
+      answer: (curves) => d.resolve(made(curves ?? curvesOf(ids, level))),
+      answerBytes: (bytes) => d.resolve({ bytes, lengths: new Float32Array(ids.length) }),
       fail: (e) => d.reject(e),
     });
     return d.promise;
+  }
+
+  /** Lengths alone (a store of one level): read as `trk` is. */
+  async lengths(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<Float32Array> {
+    return (await this.trk(ids, level, space, signal)).lengths;
   }
 
   async objectIds(segmentIds: BigUint64Array): Promise<{ objectIds: BigUint64Array; missing: number }> {

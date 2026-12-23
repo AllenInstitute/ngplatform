@@ -13,7 +13,7 @@
  * angle of the disk's normal there.  A mask is a volume's voxels (a
  * painted label image, or an image above a threshold): a segment passes
  * through it when a point along it, at most half a voxel from the next,
- * lies in a voxel of the mask.
+ * lies in a voxel of the mask; an end is in it when its voxel is.
  */
 
 export type RoiShape = "sphere" | "box" | "disk" | "mask";
@@ -36,8 +36,8 @@ export interface Roi {
   axis?: number;
   /** Disk: the most a crossing segment may turn from the normal, degrees; none: any. */
   angle?: number;
-  /** Mask: the layer whose voxels it is, and which of them: at or above a value (images), or one label (none: any but 0). */
-  mask?: { layer: string; threshold?: number; label?: number };
+  /** Mask: the layer whose voxels it is, and which of them: at or above a value (images), or one label (none: any but 0), with its name when a table gives one. */
+  mask?: { layer: string; threshold?: number; label?: number; name?: string };
 }
 
 /** A mask as the worker reads it: the image, which of its levels, and store coordinates to that level's voxel indices. */
@@ -388,17 +388,25 @@ export function chunkEnds(geometry: ChunkGeometry, linked: Map<number, number>):
   return out;
 }
 
-/** Counts, per object, its line ends inside the region (into `counts`, keyed as IdSet keys them). */
-export function testEnds(ends: ChunkEnds, roi: RoiGeometry, counts: Map<number | bigint, number>): void {
+/** Counts, per object, its line ends inside the region, or in the mask's voxels (into `counts`, keyed as IdSet keys them). */
+export function testEnds(ends: ChunkEnds, roi: RoiGeometry, counts: Map<number | bigint, number>, mask?: MaskVolume): void {
   const { lo, hi } = roiBounds(roi);
   const r2 = roi.radius * roi.radius;
   const p = ends.positions;
+  const m = mask?.storeToVoxel;
+  const inMask = (x: number, y: number, z: number) => {
+    const [i, j, k] = [0, 1, 2].map((r) => Math.round(m![4 * r] * x + m![4 * r + 1] * y + m![4 * r + 2] * z + m![4 * r + 3]));
+    const [nx, ny, nz] = mask!.size;
+    return i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && mask!.bits[i + nx * (j + ny * k)] === 1;
+  };
   for (let i = 0; i < ends.idLow.length; ++i) {
     const x = p[3 * i];
     const y = p[3 * i + 1];
     const z = p[3 * i + 2];
     const inside =
-      roi.shape === "sphere"
+      mask !== undefined
+        ? inMask(x, y, z)
+        : roi.shape === "sphere"
         ? (x - roi.center[0]) ** 2 + (y - roi.center[1]) ** 2 + (z - roi.center[2]) ** 2 <= r2
         : x >= lo[0] && x <= hi[0] && y >= lo[1] && y <= hi[1] && z >= lo[2] && z <= hi[2];
     if (!inside) continue;
