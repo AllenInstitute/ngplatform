@@ -3,10 +3,11 @@
  * to another: eased, the orientations turning by slerp, zooms changing by
  * the same factor each moment; at once when the system asks for less
  * motion.  A move is written to the state frame by frame, so it is one
- * undo step, as a drag is; a click, a wheel or a key in the page stops it.
+ * undo step, as a drag is (or part of the step before, for a tour's later
+ * moves); a click, a wheel or a key in the page stops it.
  */
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { easeInOut, type Quat, readQuat, slerp } from "./geometry.js";
+import { angleBetween, easeInOut, type Quat, readQuat, slerp } from "./geometry.js";
 
 /** What a bookmark restores: the state's navigation keys. */
 export interface Camera {
@@ -27,13 +28,13 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : u
 export function readCamera(raw: unknown): Camera {
   const r = (raw ?? {}) as Json;
   const position = Array.isArray(r.position) && r.position.every((v) => typeof v === "number") ? (r.position as number[]).slice() : undefined;
-  const camera: Camera = { projectionOrientation: readQuat(r.projectionOrientation) };
+  // Neuroglancer leaves an orientation out of its state while it is the plain one: so read here, going back turns the sections back too.
+  const camera: Camera = { projectionOrientation: readQuat(r.projectionOrientation), crossSectionOrientation: readQuat(r.crossSectionOrientation) };
   if (position) camera.position = position;
   for (const key of ["projectionScale", "projectionDepth", "crossSectionScale", "crossSectionDepth"] as const) {
     const v = num(r[key]);
     if (v !== undefined) camera[key] = v;
   }
-  if (Array.isArray(r.crossSectionOrientation)) camera.crossSectionOrientation = readQuat(r.crossSectionOrientation);
   if (r.layout !== undefined && r.layout !== null) camera.layout = r.layout;
   return camera;
 }
@@ -44,6 +45,20 @@ export function cameraNow(ctx: PlatformContext): Camera {
   const raw: Json = {};
   for (const key of ["position", "projectionOrientation", "projectionScale", "projectionDepth", "crossSectionOrientation", "crossSectionScale", "crossSectionDepth", "layout"]) raw[key] = part(key);
   return readCamera(raw);
+}
+
+/**
+ * Whether the views stand at a camera, all but unnoticeably: a bookmark is
+ * marked as the one shown only while they do.  What `target` does not say is
+ * not compared.
+ */
+export function atCamera(now: Camera, target: Camera): boolean {
+  const near = (a: number | undefined, b: number | undefined) => b === undefined || (a !== undefined && Math.abs(a - b) <= 1e-3 * Math.max(Math.abs(a), Math.abs(b)));
+  if (!near(now.projectionScale, target.projectionScale) || !near(now.crossSectionScale, target.crossSectionScale)) return false;
+  if (angleBetween(now.projectionOrientation, target.projectionOrientation) > 2e-3) return false;
+  if (target.crossSectionOrientation !== undefined && angleBetween(now.crossSectionOrientation ?? [0, 0, 0, 1], target.crossSectionOrientation) > 2e-3) return false;
+  if (target.position !== undefined && now.position !== undefined && now.position.length === target.position.length && now.position.some((v, i) => Math.abs(v - target.position![i]) > 1e-2)) return false;
+  return target.layout === undefined || JSON.stringify(now.layout) === JSON.stringify(target.layout);
 }
 
 /** Geometric interpolation for zooms (scales), linear when either is not positive. */
@@ -62,7 +77,8 @@ export function cameraBetween(a: Camera, b: Camera, t: number): Camera {
   const out: Camera = { projectionOrientation: slerp(a.projectionOrientation, b.projectionOrientation, t) };
   if (b.position !== undefined) {
     out.position =
-      a.position !== undefined && a.position.length === b.position.length ? a.position.map((v, i) => v + (b.position![i] - v) * t) : t >= 1 ? b.position.slice() : undefined;
+      a.position !== undefined && a.position.length === b.position.length ? a.position.map((v, i) => v + (b.position![i] - v) * t) : t >= 1 && a.position === undefined ? b.position.slice() : undefined;
+    // (A position with other dimensions than the scene has now, a channel added since, cannot be gone to.)
     if (out.position === undefined) delete out.position;
   }
   for (const key of ["projectionScale", "crossSectionScale"] as const) {
@@ -99,20 +115,21 @@ export class CameraMover {
   private finish: ((done: boolean) => void) | undefined;
   private readonly offs: (() => void)[] = [];
 
-  constructor(private readonly ctx: PlatformContext) {
+  /** `onUser`: the user did something in the page (not on the aids themselves), which has stopped any move. */
+  constructor(
+    private readonly ctx: PlatformContext,
+    onUser: () => void,
+  ) {
     const stop = (e: Event) => {
       // The aids' own controls start moves; anything else the user does stops one.
       if (e.target instanceof Element && e.target.closest(".view-aids-control")) return;
       this.stop();
+      onUser();
     };
     for (const type of ["pointerdown", "wheel", "keydown"] as const) {
-      window.addEventListener(type, stop, true);
+      window.addEventListener(type, stop, { capture: true, passive: true });
       this.offs.push(() => window.removeEventListener(type, stop, true));
     }
-  }
-
-  get moving(): boolean {
-    return this.frame !== undefined;
   }
 
   /** Where a move under way is going; undefined when none is. */
@@ -122,10 +139,17 @@ export class CameraMover {
 
   private goal: Camera | undefined;
 
-  to(target: Camera, ms: number): Promise<boolean> {
+  /**
+   * `withState` edits the state further as the move begins (which layers are
+   * shown); `quiet` makes the move part of the undo step before it.
+   */
+  to(target: Camera, ms: number, options: { quiet?: boolean; withState?: (ng: Json) => void } = {}): Promise<boolean> {
     this.stop();
     this.goal = target;
     const from = cameraNow(this.ctx);
+    if (options.quiet && from.position !== undefined) this.ctx.viewer.setPosition(from.position, { quiet: true });
+    if (options.withState) this.ctx.viewer.patchState(options.withState);
+    if (atCamera(from, target)) return Promise.resolve(true);
     const layoutChanges = target.layout !== undefined && JSON.stringify(target.layout) !== JSON.stringify(from.layout);
     const write = (camera: Camera, withLayout: boolean) => this.ctx.viewer.patchState((ng) => writeCamera(ng, camera, withLayout));
     if (ms <= 0 || prefersReducedMotion()) {

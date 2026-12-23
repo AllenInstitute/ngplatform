@@ -9,6 +9,7 @@ import {
   nearestStandard,
   pickCube,
   projectCube,
+  pushTurn,
   quarterTurn,
   type Quat,
   shownOrientation,
@@ -251,5 +252,20 @@ describe("quarter turns", () => {
     let p = q;
     for (let i = 0; i < 4; ++i) p = quarterTurn(p, "up");
     near(axes(p).f, a.f);
+  });
+});
+
+describe("dragging the cube", () => {
+  const q: Quat = [0.1, 0.2, 0.3, Math.sqrt(1 - 0.14)];
+  it("a quarter of a push is a quarter turn, the front following the pointer", () => {
+    expect(angleBetween(pushTurn(q, Math.PI / 2, 0), quarterTurn(q, "right"))).toBeLessThan(1e-6);
+    expect(angleBetween(pushTurn(q, -Math.PI / 2, 0), quarterTurn(q, "left"))).toBeLessThan(1e-6);
+    expect(angleBetween(pushTurn(q, 0, Math.PI / 2), quarterTurn(q, "down"))).toBeLessThan(1e-6);
+    expect(angleBetween(pushTurn(q, 0, -Math.PI / 2), quarterTurn(q, "up"))).toBeLessThan(1e-6);
+  });
+  it("many small pushes add up", () => {
+    let p = q;
+    for (let i = 0; i < 90; ++i) p = pushTurn(p, Math.PI / 180, 0);
+    expect(angleBetween(p, quarterTurn(q, "right"))).toBeLessThan(1e-6);
   });
 });

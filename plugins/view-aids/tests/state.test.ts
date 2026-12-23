@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { cameraBetween, readCamera, writeCamera } from "../camera.js";
+import { atCamera, cameraBetween, readCamera, writeCamera } from "../camera.js";
 import { angleBetween, type Quat } from "../geometry.js";
-import { graphicsNow, nextName, readSaved } from "../state.js";
+import { graphicsNow, layersShown, moved, nextName, readSaved, showLayers } from "../state.js";
 
 describe("the saved state", () => {
   it("starts with the cube and labels on, graphics shown, no bookmarks", () => {
@@ -24,6 +24,33 @@ describe("the saved state", () => {
     expect(saved.bookmarks[0]).toMatchObject({ id: "a", name: "Front", camera: { position: [1, 2, 3], projectionOrientation: [0, 0, 0, 1], projectionScale: 50, layout: "3d" } });
     expect(saved.bookmarks[1].thumbnail).toBeUndefined();
     expect(saved.bookmarks[1].name).toBe("View");
+  });
+
+  it("reads what newer versions added, and only when well formed", () => {
+    const camera = { projectionOrientation: [0, 0, 0, 1] };
+    const saved = readSaved({ folded: true, bookmarks: [{ id: "a", camera, layers: { t1: true, atlas: false, odd: 3 } }, { id: "b", camera, layers: ["t1"] }] });
+    expect(saved.folded).toBe(true);
+    expect(saved.bookmarks[0].layers).toEqual({ t1: true, atlas: false });
+    expect("layers" in saved.bookmarks[1]).toBe(false);
+  });
+
+  it("brings back which layers were shown, leaving layers added since alone", () => {
+    const layers: Record<string, unknown>[] = [{ name: "t1" }, { name: "atlas", visible: false }, { name: "old", archived: true }];
+    const shown = layersShown(layers);
+    expect(shown).toEqual({ t1: true, atlas: false });
+    const later: Record<string, unknown>[] = [{ name: "t1", visible: false }, { name: "atlas" }, { name: "new" }, { name: "toString", visible: false }];
+    showLayers(later, shown);
+    expect(later).toEqual([{ name: "t1" }, { name: "atlas", visible: false }, { name: "new" }, { name: "toString", visible: false }]);
+  });
+
+  it("puts a bookmark elsewhere in the order", () => {
+    const order = (id: string, to: number) => moved([{ id: "a" }, { id: "b" }, { id: "c" }], id, to).map((x) => x.id).join("");
+    expect(order("a", 3)).toBe("bca");
+    expect(order("a", 2)).toBe("bac");
+    expect(order("c", 0)).toBe("cab");
+    expect(order("b", 1)).toBe("abc");
+    expect(order("b", 2)).toBe("abc");
+    expect(order("x", 0)).toBe("abc");
   });
 
   it("names new bookmarks by the first free number", () => {
@@ -67,5 +94,22 @@ describe("cameras", () => {
     expect(ng.projectionScale).toBe(1000);
     writeCamera(ng, b, true);
     expect(ng.layout).toBe("3d");
+  });
+  it("knows whether the views stand at a camera", () => {
+    expect(atCamera(cameraBetween(a, b, 1), { ...b, layout: undefined })).toBe(true);
+    expect(atCamera(a, b)).toBe(false);
+    expect(atCamera({ ...b, projectionScale: 1010 }, b)).toBe(false);
+    expect(atCamera({ ...b, layout: "4panel" }, b)).toBe(false);
+    // A camera that does not say is not held to it.
+    expect(atCamera(b, readCamera({ projectionOrientation: turn }))).toBe(true);
+  });
+
+  it("turns the sections back to plain, which Neuroglancer's state leaves out", () => {
+    const tilted = readCamera({ crossSectionOrientation: turn });
+    expect(cameraBetween(tilted, readCamera({}), 1).crossSectionOrientation).toEqual([0, 0, 0, 1]);
+  });
+
+  it("does not go to a position with other dimensions than the scene's", () => {
+    expect(cameraBetween(readCamera({ position: [1, 2, 3, 0] }), b, 1).position).toBeUndefined();
   });
 });
