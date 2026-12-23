@@ -220,6 +220,8 @@ takes images with one of each only.
   through the position, taking away the side toward you; **Block**, a box
   about the tissue's middle. Several can be on; pressing one again
   switches it off. Drag a cut's handles in the views to move it.
+  The sections in the 3-D view can cover a cut: **Hide them** switches
+  them off there. They are never in the picture.
 - **Crops of each image**: the Cut card shows the selected image's own
   boxes and planes, which cut it alone, and those for all layers. **All
   layers** beside one moves it to every image switched on (pressed), or

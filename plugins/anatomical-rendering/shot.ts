@@ -17,8 +17,8 @@ export function sizeOf(width: number, height: number): string {
 /** Qualities by name: the samples a movie's frame has a pixel (a picture has twice as many). */
 export const QUALITIES: { id: string; name: string; samples: number; about: string }[] = [
   { id: "quick", name: "Quick", samples: 16, about: "Grainy: for checking the look and the framing." },
-  { id: "good", name: "Good", samples: 128, about: "Clean at the size of a slide." },
-  { id: "fine", name: "Fine", samples: 512, about: "For print and see-through looks: four times as long as Good." },
+  { id: "good", name: "Good", samples: 128, about: "For slides and screens." },
+  { id: "fine", name: "Fine", samples: 512, about: "For print and see-through looks: four times the light paths of Good." },
 ];
 
 /** The quality these samples are; "" for a number of one's own. */
