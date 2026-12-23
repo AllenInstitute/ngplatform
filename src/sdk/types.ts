@@ -412,6 +412,14 @@ export interface ViewerApi {
    * temporary set made meanwhile included, and its notSelectedAlpha).
    */
   hideLayerDrawing(layer: string, hidden: boolean): void;
+  /**
+   * Draws a layer only from `at` (0 to 1 across each section) to the right,
+   * so what is beneath it shows on the left of that line (a before and
+   * after), or whole again with undefined.  Not saved in the link; the
+   * plugin draws the line.  By the layer's name: a renamed layer is wiped
+   * again by its new one.
+   */
+  wipeLayer?(layer: string, at: number | undefined): void;
   /** Shows a surface map (an attribute of a surface layer's store) as its overlay, as Display → Surface's Overlay does; false when the layer is not a surface. */
   setSurfaceOverlay(layer: string, map: string): boolean;
   /** Whether an annotation is being drawn in steps (a polyline, a line, a box): a plugin's edits to annotation layers wait for it. */
@@ -548,6 +556,8 @@ export interface RenderedLevel {
   drawn?: number;
   /** The finest level Neuroglancer asked for at this zoom (it may still be loading). */
   wanted?: number;
+  /** How many of its pieces (chunks) on screen are not there yet, loading or failed: one that several sections show counts in each. */
+  missing?: number;
   /** The size of a screen pixel in the cross-sections, in the same unit. */
   pixelSize: number;
   /** The layer's Resolution (slice) target: screen pixels per voxel it aims for (1 by default). */

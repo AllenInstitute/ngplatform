@@ -112,6 +112,9 @@ export function sourceUrls(source: unknown): string[] {
  */
 export const DERIVED_LOCAL = /\/local\/derived-[0-9a-f]+\//;
 
+/** An image the page computes as it is viewed (src/virtual/computed.ts): its address is its whole recipe. */
+const COMPUTED = /\/virtual\/ngp\//;
+
 /** A URL in comparable form: trimmed, no trailing slash before a `|` adapter or the end. */
 export function normaliseUrl(url: string): string {
   // A Zarr Vectors store's `#attributes=` chooses which of its values are
@@ -187,8 +190,11 @@ export type LayerTypes = Record<string, string>;
 /**
  * Adds a dataset for every layer whose source no dataset holds yet, and
  * fills in a dataset's kind once the viewer has resolved its layer's type.
- * Datasets are never dropped here: one used by no scene stays in the
- * workspace, ready to add back.
+ * A dataset used by no scene stays in the workspace, ready to add back,
+ * but for one kind: an image computed as it is viewed is nothing but its
+ * recipe, so when a layer's recipe changes (a filter tuned) the new one
+ * takes the place of those no scene shows, rather than each setting tried
+ * staying in the link.
  */
 export function syncDatasets(
   p: PlatformState,
@@ -198,6 +204,7 @@ export function syncDatasets(
 ): PlatformState {
   let datasets = p.datasets;
   let changed = false;
+  let recipe = false;
   for (const spec of layersOf(ng)) {
     const key = datasetKey(spec);
     const name = layerName(spec);
@@ -209,10 +216,15 @@ export function syncDatasets(
         { id: makeId("d-"), key, name: uniqueName(name || "dataset", datasets.map((d) => d.name)), source: spec.source, kind: type },
       ];
       changed = true;
+      recipe ||= COMPUTED.test(key);
     } else if ((known.kind === "auto" || known.kind === "new") && type !== "auto" && type !== "new") {
       datasets = datasets.map((d) => (d === known ? { ...d, kind: type } : d));
       changed = true;
     }
+  }
+  if (recipe) {
+    const unused = new Set(unusedDatasets({ ...p, datasets }, ng).filter((d) => COMPUTED.test(d.key)));
+    datasets = datasets.filter((d) => !unused.has(d));
   }
   return changed ? { ...p, datasets } : p;
 }

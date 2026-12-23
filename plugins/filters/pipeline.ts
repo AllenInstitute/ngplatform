@@ -2,18 +2,21 @@
  * The Filters panel's steps as chunkmirage ops: each step a kind and its
  * settings, made into the op specs of a pipeline (`opsOf`).  Gaussian, mean
  * (chunkmirage's `uniform`), difference of Gaussians, threshold and
- * morphology are chunkmirage's own ops; median and Frangi's vesselness are
- * `python` ops whose code is the plugin's (`MEDIAN`, `FRANGI`), their
- * settings sliders (`params`) and their #halo set from them.  Sizes are in
+ * morphology are chunkmirage's own ops; median, Frangi's vesselness,
+ * sharpening, edge strength and the background taken away are `python` ops
+ * whose code is the plugin's (`OWN_CODE`), their settings sliders
+ * (`params`) and their #halo set from them.  Sizes are in
  * voxels of the level computed: a coarse level is a preview.
  */
 
-export type StepKind = "gaussian" | "mean" | "median" | "dog" | "frangi" | "threshold" | "morphology" | "python";
+export type StepKind = "gaussian" | "mean" | "median" | "dog" | "frangi" | "threshold" | "morphology" | "python" | "sharpen" | "edges" | "flatten";
 
 export interface Step {
   kind: StepKind;
-  /** Gaussian and difference of Gaussians: sigma, voxels. */
+  /** Gaussian, difference of Gaussians, sharpen, edges and flatten (the background's blur): sigma, voxels. */
   sigma: number;
+  /** Sharpen: how many times the detail is added back. */
+  amount: number;
   /** Mean, median and morphology: radius, voxels. */
   radius: number;
   /** Frangi: the scales' sigma, voxels, from and to. */
@@ -34,6 +37,9 @@ export const STEP_KINDS: [StepKind, string][] = [
   ["gaussian", "Gaussian"],
   ["mean", "Mean"],
   ["median", "Median"],
+  ["sharpen", "Sharpen (unsharp mask)"],
+  ["edges", "Edge strength (gradient)"],
+  ["flatten", "Take away the background"],
   ["dog", "Difference of Gaussians"],
   ["frangi", "Frangi vesselness"],
   ["threshold", "Threshold"],
@@ -59,12 +65,13 @@ export const CHUNK = [64, 64, 64];
  * (32 voxels) of context on each side of each 64-voxel chunk: a halo of 32
  * already reads 8 times the chunk.  Gaussian reads ceil(3 sigma), difference
  * of Gaussians ceil(4.8 sigma) (its wider blur is 1.6 sigma), mean and
- * median the radius (and 1), morphology 2 radius + 1, Frangi 3 sigma + 1.
+ * median the radius (and 1), morphology 2 radius + 1, Frangi and edges
+ * 3 sigma + 1.
  */
-export const LIMITS = { sigma: 10, dogSigma: 6, radius: 15, frangiSigma: 10 } as const;
+export const LIMITS = { sigma: 10, dogSigma: 6, radius: 15, frangiSigma: 10, amount: 5 } as const;
 
 /** The smallest: a sigma of 0.1 (Frangi's 0.5, as its code has it), a radius of 1. */
-export const MINIMA = { sigma: 0.1, radius: 1, frangiSigma: 0.5 } as const;
+export const MINIMA = { sigma: 0.1, radius: 1, frangiSigma: 0.5, amount: 0.1 } as const;
 
 const within = (v: number, min: number, max: number) => (Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : v);
 
@@ -73,14 +80,18 @@ export function bounded(s: Step): Step {
   return {
     ...s,
     sigma: within(s.sigma, MINIMA.sigma, s.kind === "dog" ? LIMITS.dogSigma : LIMITS.sigma),
+    amount: within(s.amount, MINIMA.amount, LIMITS.amount),
     radius: within(Number.isFinite(s.radius) ? Math.round(s.radius) : s.radius, MINIMA.radius, LIMITS.radius),
     sigmaLow: within(s.sigmaLow, MINIMA.frangiSigma, LIMITS.frangiSigma),
     sigmaHigh: within(s.sigmaHigh, MINIMA.frangiSigma, LIMITS.frangiSigma),
   };
 }
 
+/** The sigma a step starts with, where it is not 1. */
+const SIGMA: Partial<Record<StepKind, number>> = { sharpen: 1.5, flatten: 8 };
+
 export function newStep(kind: StepKind = "gaussian"): Step {
-  return { kind, sigma: 1, radius: 1, sigmaLow: 1, sigmaHigh: 3, bright: true, low: 100, high: Number.NaN, operation: "open", code: PYTHON_START };
+  return { kind, sigma: SIGMA[kind] ?? 1, amount: 1.5, radius: 1, sigmaLow: 1, sigmaHigh: 3, bright: true, low: 100, high: Number.NaN, operation: "open", code: PYTHON_START };
 }
 
 export const MEDIAN = `#halo 1
@@ -109,6 +120,48 @@ def apply(block, sigma_low, sigma_high, bright):
     return frangi(block.astype(np.float32), sigmas=sigmas, black_ridges=not bright).astype(np.float32)
 `;
 
+export const SHARPEN = `#halo 5
+#output float32 image
+#uicontrol float sigma slider(min=0.1, max=16, default=1.5)
+#uicontrol float amount slider(min=0, max=10, default=1.5)
+# Unsharp mask: the detail a Gaussian blur of sigma voxels takes away, added back amount times.
+import numpy as np
+from scipy.ndimage import gaussian_filter
+
+def apply(block, sigma, amount):
+    b = block.astype(np.float32)
+    return b + np.float32(amount) * (b - gaussian_filter(b, sigma, truncate=3, mode="nearest"))
+`;
+
+export const EDGES = `#halo 4
+#output float32 image
+#uicontrol float sigma slider(min=0.1, max=16, default=1)
+# Edge strength: how fast the image changes from voxel to voxel (the gradient's length, in the
+# image's units per voxel), after a Gaussian blur of sigma voxels.
+import numpy as np
+from scipy.ndimage import gaussian_filter
+
+def apply(block, sigma):
+    z, y, x = np.gradient(gaussian_filter(block.astype(np.float32), sigma, truncate=3, mode="nearest"))
+    return np.sqrt(z * z + y * y + x * x)
+`;
+
+export const FLATTEN = `#halo 24
+#output float32 image
+#uicontrol float sigma slider(min=0.1, max=16, default=8)
+# The background taken away: each voxel less the Gaussian average (sigma voxels) round it, so 0 is
+# "as its surroundings" and what is left is in the image's units.
+import numpy as np
+from scipy.ndimage import gaussian_filter
+
+def apply(block, sigma):
+    b = block.astype(np.float32)
+    return b - gaussian_filter(b, sigma, truncate=3, mode="nearest")
+`;
+
+/** The plugin's own Python, which runs from a link without asking. */
+export const OWN_CODE = [MEDIAN, FRANGI, SHARPEN, EDGES, FLATTEN];
+
 const withHalo = (code: string, halo: number) => code.replace(/^#halo[ \d]*$/m, `#halo ${Math.max(0, Math.ceil(halo))}`);
 
 /** A step as chunkmirage's op spec, its sizes within LIMITS. */
@@ -129,6 +182,12 @@ export function opOf(step: Step): Record<string, unknown> {
       const high = Math.max(s.sigmaLow, s.sigmaHigh);
       return { op: "python", code: withHalo(FRANGI, 3 * high + 1), params: { sigma_low: s.sigmaLow, sigma_high: s.sigmaHigh, bright: s.bright } };
     }
+    case "sharpen":
+      return { op: "python", code: withHalo(SHARPEN, 3 * s.sigma), params: { sigma: s.sigma, amount: s.amount } };
+    case "edges":
+      return { op: "python", code: withHalo(EDGES, Math.ceil(3 * s.sigma) + 1), params: { sigma: s.sigma } };
+    case "flatten":
+      return { op: "python", code: withHalo(FLATTEN, 3 * s.sigma), params: { sigma: s.sigma } };
     case "threshold":
       return { op: "threshold", low: s.low, ...(Number.isFinite(s.high) ? { high: s.high } : {}) };
     case "morphology":
@@ -149,6 +208,12 @@ export function describe(s: Step): string {
       return `gaussian σ ${s.sigma}`;
     case "dog":
       return `DoG σ ${s.sigma}`;
+    case "sharpen":
+      return `sharpened σ ${s.sigma} × ${s.amount}`;
+    case "edges":
+      return `edges σ ${s.sigma}`;
+    case "flatten":
+      return `less background σ ${s.sigma}`;
     case "mean":
     case "median":
       return `${s.kind} r ${s.radius}`;
@@ -187,15 +252,17 @@ export function makesLabels(steps: Step[]): boolean {
 /** Whether a step has a setting left empty that it needs (a threshold's "below" may be empty). */
 export function blankSetting(s: Step): boolean {
   const needed: number[] =
-    s.kind === "gaussian" || s.kind === "dog"
+    s.kind === "gaussian" || s.kind === "dog" || s.kind === "edges" || s.kind === "flatten"
       ? [s.sigma]
-      : s.kind === "frangi"
-        ? [s.sigmaLow, s.sigmaHigh]
-        : s.kind === "threshold"
-          ? [s.low]
-          : s.kind === "python"
-            ? []
-            : [s.radius];
+      : s.kind === "sharpen"
+        ? [s.sigma, s.amount]
+        : s.kind === "frangi"
+          ? [s.sigmaLow, s.sigmaHigh]
+          : s.kind === "threshold"
+            ? [s.low]
+            : s.kind === "python"
+              ? []
+              : [s.radius];
   return needed.some((v) => !Number.isFinite(v));
 }
 
@@ -230,6 +297,9 @@ export function stepsOf(ops: Record<string, unknown>[] | undefined): Step[] | un
       case "python":
         if (sameCode(op.code, MEDIAN)) steps.push({ ...newStep("median"), radius: numberOr(params.radius, 1) });
         else if (sameCode(op.code, FRANGI)) steps.push({ ...newStep("frangi"), sigmaLow: numberOr(params.sigma_low, 1), sigmaHigh: numberOr(params.sigma_high, 3), bright: params.bright !== false });
+        else if (sameCode(op.code, SHARPEN)) steps.push({ ...newStep("sharpen"), sigma: numberOr(params.sigma, 1.5), amount: numberOr(params.amount, 1.5) });
+        else if (sameCode(op.code, EDGES)) steps.push({ ...newStep("edges"), sigma: numberOr(params.sigma, 1) });
+        else if (sameCode(op.code, FLATTEN)) steps.push({ ...newStep("flatten"), sigma: numberOr(params.sigma, 8) });
         else steps.push({ ...newStep("python"), code: String(op.code ?? "") });
         break;
       default:
@@ -256,6 +326,7 @@ export function readSteps(saved: SavedFilters["steps"]): Step[] | undefined {
     return bounded({
       kind,
       sigma: num(s.sigma, d.sigma),
+      amount: num(s.amount, d.amount),
       radius: num(s.radius, d.radius),
       sigmaLow: num(s.sigmaLow, d.sigmaLow),
       sigmaHigh: num(s.sigmaHigh, d.sigmaHigh),

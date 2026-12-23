@@ -431,7 +431,7 @@ export class ComputedImages {
 
   /** Why `on` would not run `spec`'s Python; its service knows the platform's own by their text, and says so. */
   private async refusesPython(spec: PipelineView, on: string): Promise<string | undefined> {
-    const code = pythonOf(spec).filter((c) => !OWN_PYTHON.has(anyHalo(c)));
+    const code = pythonOf(spec);
     if (code.length === 0) return undefined;
     let asked = this.abilities.get(on);
     if (asked === undefined) {
@@ -443,7 +443,9 @@ export class ComputedImages {
     if (said?.allow_code !== false) return undefined;
     // The plugin these come with may be off here, as for someone sent a link to a filtered view.
     const known = await Promise.all(code.map(async (c) => digest(anyHalo(c)).then((d) => said.own_python?.some((own) => own.startsWith(d)) === true)));
-    return known.every(Boolean) ? undefined : `${on} does not run Python written in a layer`;
+    if (known.every(Boolean)) return undefined;
+    // One of the platform's own that a service installed before it does not have, or anyone's.
+    return code.every((c, i) => known[i] || OWN_PYTHON.has(anyHalo(c))) ? `the filter service on ${on} does not have this filter` : `${on} does not run Python written in a layer`;
   }
 
   /** Answers for one piece (or the image's description) from the computer `on`. */

@@ -45,6 +45,7 @@ import { type ChunkSourceStatistics, chunkStatistics, mountViewSettings } from "
 import { guardSelectedValues, type SelectedValues } from "./selected_values.js";
 import { watchOutlines } from "./outlines.js";
 import { watchSwitchGroups } from "./switch_fold.js";
+import { Wipes, type WipeTarget } from "./wipe.js";
 import { type CaptureOptions, type CapturePanel, captureDimensions, capturePanels, CaptureSession } from "./capture.js";
 
 export type Json = Record<string, unknown>;
@@ -503,6 +504,26 @@ export class Engine {
     };
     entry.off = opacity.changed.add(rezero);
     opacity.value = 0;
+  }
+
+  /** Layers drawn only right of a line in the sections (./wipe.ts). */
+  private readonly wipes = new Wipes((name) => (this.managed(name)?.layer?.renderLayers ?? []) as unknown as WipeTarget[]);
+  private wipesFollowed = false;
+
+  /**
+   * Draws a layer only from `at` (0 to 1 across each section) to the right,
+   * for a while (a plugin's before and after), or whole again with
+   * undefined.  Not saved in the link; by name, so it holds while the layer
+   * is made afresh (its source changed).
+   */
+  wipeLayer(name: string, at: number | undefined): void {
+    if (!this.wipesFollowed) {
+      this.wipesFollowed = true;
+      this.viewer.display.updateStarted.add(() => {
+        if (this.wipes.any) this.wipes.apply();
+      });
+    }
+    this.wipes.set(name, at);
   }
 
   private opacityOf(name: string): { value: number; changed: { add(f: () => void): () => void } } | undefined {
@@ -1472,6 +1493,7 @@ export class Engine {
     const levels = Engine.histogramLevels(h);
     let drawn: number | undefined;
     let wanted: number | undefined;
+    let waiting = 0;
     const { numBins, value } = h;
     for (const [scale, row] of h.spatialScales) {
       if (!Number.isFinite(scale)) continue;
@@ -1482,6 +1504,7 @@ export class Engine {
         present += value[base + i];
         missing += value[base + numBins + i];
       }
+      waiting += missing;
       if (present + missing > 0 && (wanted === undefined || scale < wanted)) wanted = scale;
       if (present > 0 && (drawn === undefined || scale < drawn)) drawn = scale;
     }
@@ -1494,7 +1517,7 @@ export class Engine {
     // The histogram's pixel size is the last frame's that drew: the view's own when nothing did.
     const pixelSize = (wanted !== undefined ? h.pixelSize : undefined) ?? this.viewer.crossSectionScale.value * info.canonicalVoxelPhysicalSize;
     const target = (this.managed(name)?.layer as { sliceViewRenderScaleTarget?: { value: number } } | null | undefined)?.sliceViewRenderScaleTarget?.value ?? 1;
-    return { levels, drawn: index(drawn), wanted: index(wanted), pixelSize, renderScaleTarget: target };
+    return { levels, drawn: index(drawn), wanted: index(wanted), missing: waiting, pixelSize, renderScaleTarget: target };
   }
 
   /** The view panels shown now, 2-D and 3-D. */
