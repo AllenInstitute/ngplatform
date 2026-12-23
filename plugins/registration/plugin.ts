@@ -1506,14 +1506,14 @@ export class Registration {
       (v) => this.save({ near: v === "near" ? true : undefined }),
       "Search",
     );
-    const align = button("Align", () => void this.align(), undefined, "btn small");
+    const align = button("Align", () => void this.align(), undefined, "btn primary small");
     const stopAlign = button("Cancel", () => this.aligning?.abort());
     const cannot = el("p", { class: "hint" });
     const which = (["before", "after"] as const).map((w) => el("button", { type: "button", "data-shows": w, onclick: () => this.showAligned(w) }, w === "before" ? "Before" : "Aligned"));
     const outcome = region((answer: AlignAnswer | null) => {
       if (answer === null) return null;
       const { result, levels } = answer;
-      const level = ({ level, of, voxelSize }: AlignAnswer["levels"]["fixed"]) => `${fmt(voxelSize)} mm${of > 1 ? ` (level ${level + 1} of ${of})` : ""}`;
+      const level = ({ level, of, voxelSize }: AlignAnswer["levels"]["fixed"]) => readout(fmt(voxelSize), of > 1 ? `mm, level ${level + 1} of ${of}` : "mm");
       const row = (label: string, ...values: HTMLElement[]) => [el("span", { class: "rg-label" }, label), el("span", { class: "rg-values" }, ...values)];
       return el(
         "div",
@@ -1524,8 +1524,8 @@ export class Registration {
           { class: "rg-lead" },
           ...row("Moved", readout(fmt(result.shifted), "mm"), readout(result.turned.toFixed(1), "°"), readout(result.scale.toFixed(3), "× size")),
           ...row("Match", readout(`${result.before.toFixed(2)} → ${result.after.toFixed(2)}`, "of 1")),
-          ...row("Searched twice", readout(fmt(result.repeat), "mm apart")),
-          ...row("Voxels used", readout(level(levels.fixed), "stays"), readout(level(levels.moving), "moves")),
+          ...row("Two searches", readout(fmt(result.repeat), "mm apart")),
+          ...(JSON.stringify(levels.moving) === JSON.stringify(levels.fixed) ? row("Voxels read", level(levels.fixed)) : [...row("Voxels, moves", level(levels.moving)), ...row("Voxels, stays", level(levels.fixed))]),
         ),
         el("p", { class: "hint" }, "A better match is not proof of the right place, and gives no error in mm. Check it in the views."),
       );
@@ -1674,7 +1674,7 @@ export class Registration {
     const fixedHere = button("Fixed here", () => this.mark("fixed"));
     const movingHere = button("Moving here", () => this.mark("moving"));
     const placePairs = button("Place pairs", () => this.setPlacing(this.placing === undefined), "Clicks in the views place landmarks: a fixed point, then its partner in the moving layer");
-    const placeHint = el("p", { class: "hint rg-wide" });
+    const placeHint = el("p", { class: "hint" });
     const pairs = region((key: { pairs: Pair[]; errors: (number | undefined)[]; names: string[] }) => {
       if (key.pairs.length === 0) return null;
       // In x, y, z order (or the layer's own names'), whatever order the layer keeps its dimensions in.
@@ -1746,7 +1746,7 @@ export class Registration {
       file.value = "";
       if (chosen) void this.importFile(chosen);
     });
-    const saveTransform = button("Save transform", () => void this.exportFile(this.transformFormat), undefined, "btn small");
+    const saveTransform = button("Save transform", () => void this.exportFile(this.transformFormat));
     const importButton = button("Import…", () => file.click());
 
     // ---- Image.
@@ -1808,7 +1808,13 @@ export class Registration {
         cannot,
         lines.align,
         outcome,
-        el("div", { class: "rg-lead" }, el("span", { class: "rg-label" }, "Or by hand"), el("div", { class: "row" }, editInViews, placePairs, pairCount), placeHint),
+      ),
+      part("Check", "Draws the two images together in the sections. Look along edges both show: the brain's outline, the ventricles. Off draws them as before.", modeRow, amounts),
+      part(
+        "By hand",
+        "Edit in views: drag the layer's box to move it, its ring to turn it, its corners to scale it. Place pairs: click a feature in the image that stays, then the same one in the image that moves, and so on; the layer is fitted to them.",
+        el("div", { class: "row" }, editInViews, placePairs, pairCount),
+        placeHint,
         card(
           "registration.transform",
           "Exact values",
@@ -1821,7 +1827,7 @@ export class Registration {
         card(
           "registration.landmarks",
           "Pairs",
-          { info: "Place pairs: each click in a view is a landmark, a fixed point then its match in the moving layer. Or a fixed point at the mouse: Alt+F, its match: Alt+M. Drag a numbered point in a view to move it." },
+          { info: "Each pair is a point in the image that stays (fixed) and its match in the image that moves. Mark a fixed point at the mouse: Alt+F, its match: Alt+M. Drag a numbered point in a view to move it." },
           el("div", { class: "row" }, fixedHere, movingHere),
           pairs,
           field("Model", model),
@@ -1846,7 +1852,6 @@ export class Registration {
           lines.straighten,
         ),
       ),
-      part("Check", "Draws the two images together in the 2-D views. Look along edges both show: the brain's outline, the ventricles. Off draws them as before.", modeRow, amounts),
       part(
         "Save",
         "The transform is the layer's new placement relative to its file's, moving to fixed RAS mm. Imports LTA, ITK / ANTs (.txt, .mat), 4 × 4 text and MNI .xfm; register.dat and FSL .mat are read against the image that stays.",
@@ -1956,6 +1961,7 @@ export class Registration {
       // Landmarks.
       const r = this.result;
       pairs.update({ pairs: saved.pairs, errors: this.pairErrors(), names: t?.output.names ?? ["x", "y", "z"] });
+      pairCount.hidden = saved.pairs.length === 0;
       pairCount.set({ value: saved.pairs.length, unit: saved.pairs.length === 1 ? "pair" : "pairs" });
       fixedHere.disabled = movingHere.disabled = placePairs.disabled = !has;
       editInViews.disabled = !has || this.frame === undefined;

@@ -52,14 +52,21 @@ export function compared(shader: string | undefined, mode: Head["mode"], moving:
     mode === "wipe"
       ? `  vec4 at = uProjectionMatrix * vec4(vChunkPosition + uTranslation, 1.0);\n  bool movingHere = 0.5 + 0.5 * at.x / at.w < ${SPLIT};`
       : `  vec2 square = floor(gl_FragCoord.xy / ${SQUARE});\n  bool movingHere = mod(square.x + square.y, 2.0) < 0.5;`;
-  // Volume rendering compiles the same shader with `main` defined as another name, and has no section to compare in.
+  // Volume rendering compiles the same shader and has no section to compare in: it draws the image as it was.
+  // Neuroglancer defines VOLUME_RENDERING as `true` or `false`, which #if reads only as numbers.
   return `${HEAD}${JSON.stringify(head)}
 ${control}
 ${code.replace(MAIN, "$1comparedMain$2")}
 ${TAIL}
-#ifdef main
+#define true 1
+#define false 0
+#if VOLUME_RENDERING
+#undef true
+#undef false
 void main() { comparedMain(); }
 #else
+#undef true
+#undef false
 void main() {
 ${here}
   if (${moving ? "movingHere" : "!movingHere"}) comparedMain();
