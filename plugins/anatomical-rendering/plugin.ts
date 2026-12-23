@@ -508,7 +508,7 @@ const STYLE = `
 .ar-bar-row:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
 .ar-bar-row[aria-pressed="true"] { color: var(--text-strong); font-weight: 600; border-color: var(--text); }
 .ar-bar-name { line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ar-bar { height: 14px; outline: 1px solid var(--line); outline-offset: -1px; }
+.ar-bar { display: block; width: 100%; height: 14px; outline: 1px solid var(--line); outline-offset: -1px; }
 .ar-more > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); padding: var(--sp-3) 0; }
 .ar-more > summary:hover { color: var(--text); }
 .ar-more > .stack { padding: var(--sp-2) 0 var(--sp-4); }

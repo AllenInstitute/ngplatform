@@ -55,13 +55,16 @@ export function lookGroups(list: readonly { name: string; description?: unknown;
 /** Colours this near the last one (0 to 1, each of red, green and blue) count as it. */
 const SAME = 0.05;
 
+/** A colour of a bar, and how far along it lies (0 to 1). */
+export type BarStop = [at: number, colour: string];
+
 /**
- * A look's colourmap as a CSS background, its own colours, left to right from the lowest value it shows to where the
- * colours stop changing (many hold one colour far above the tissue's values); "" when it has none. Between two stops
+ * A look's colourmap as the colours of its bar (each with its place, 0 to 1), its own colours, left to right from the lowest value it shows to where the
+ * colours stop changing (many hold one colour far above the tissue's values); none when it has none. Between two stops
  * the colours go straight from one to the other, as they do in the render.
  */
-export function lookBar(stops: readonly DataStop[] | undefined): string {
-  if (!stops?.length) return "";
+export function lookBar(stops: readonly DataStop[] | undefined): BarStop[] {
+  if (!stops?.length) return [];
   const sorted = [...stops].sort((a, b) => a.value - b.value);
   const [lo, top] = visibleEnds(sorted);
   const seen = sorted.filter((s) => s.value >= lo && s.value <= top);
@@ -69,6 +72,6 @@ export function lookBar(stops: readonly DataStop[] | undefined): string {
   while (seen.length > 2 && seen[seen.length - 2].color.every((k, i) => Math.abs(k - last.color[i]) <= SAME)) seen.pop();
   const hi = seen[seen.length - 1].value;
   const css = (s: DataStop) => `rgb(${s.color.map((k) => Math.round(255 * Math.min(1, Math.max(0, k)))).join(" ")})`;
-  if (seen.length === 1 || hi <= lo) return css(seen[0]);
-  return `linear-gradient(to right, ${seen.map((s) => `${css(s)} ${((100 * (s.value - lo)) / (hi - lo)).toFixed(2)}%`).join(", ")})`;
+  if (seen.length === 1 || hi <= lo) return [[0, css(seen[0])]];
+  return seen.map((s) => [(s.value - lo) / (hi - lo), css(s)]);
 }

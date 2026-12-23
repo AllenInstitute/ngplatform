@@ -183,12 +183,12 @@ describe("the general presets", () => {
 
   it("a look's bar runs from its lowest visible value to where its colours stop changing, in its own colours", () => {
     const at = (value: number, k: number, opacity: number) => ({ value, color: [k, 0, 0], opacity });
-    expect(lookBar([at(0, 1, 0), at(20, 0.1, 0.5), at(30, 0.2, 0.5), at(60, 1, 1), at(90, 0, 0)])).toBe("linear-gradient(to right, rgb(26 0 0) 0.00%, rgb(51 0 0) 25.00%, rgb(255 0 0) 100.00%)");
-    expect(lookBar([at(5, 0.5, 1)])).toBe("rgb(128 0 0)");
-    expect(lookBar([at(0, 0, 1), at(10, 0.9, 1), at(20, 0.93, 1), at(90, 0.93, 1)])).toBe("linear-gradient(to right, rgb(0 0 0) 0.00%, rgb(230 0 0) 100.00%)");
-    expect([lookBar([]), lookBar(undefined)]).toEqual(["", ""]);
+    expect(lookBar([at(0, 1, 0), at(20, 0.1, 0.5), at(30, 0.2, 0.5), at(60, 1, 1), at(90, 0, 0)])).toEqual([[0, "rgb(26 0 0)"], [0.25, "rgb(51 0 0)"], [1, "rgb(255 0 0)"]]);
+    expect(lookBar([at(5, 0.5, 1)])).toEqual([[0, "rgb(128 0 0)"]]);
+    expect(lookBar([at(0, 0, 1), at(10, 0.9, 1), at(20, 0.93, 1), at(90, 0.93, 1)])).toEqual([[0, "rgb(0 0 0)"], [1, "rgb(230 0 0)"]]);
+    expect([lookBar([]), lookBar(undefined)]).toEqual([[], []]);
     // Every look that comes with the app has one.
-    for (const l of lookGroups(PRESETS).flatMap((g) => g.looks)) expect(lookBar(l.stops), l.preset).toMatch(/^(linear-gradient|rgb)\(/);
+    for (const l of lookGroups(PRESETS).flatMap((g) => g.looks)) expect(lookBar(l.stops).length, l.preset).toBeGreaterThan(0);
   });
 
   it("leave none of this browser's out, and each once", () => {
