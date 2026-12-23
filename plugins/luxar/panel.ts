@@ -41,6 +41,7 @@ type NumberKey = "width" | "exposure" | "sharpness" | "absorption" | "detail" | 
 export const PANEL_STYLE = `
 .lx-head { margin: 0 0 var(--sp-3); }
 .lx-bar { height: 14px; border: 1px solid var(--line); box-sizing: border-box; background-origin: border-box; }
+.stack > .lx-bar:empty { display: block; }
 .lx-ends { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); font: var(--fs-caption) var(--mono); color: var(--muted); }
 .lx-ends > .num-input { flex: 0 1 84px; min-width: 0; width: 84px; }
 .lx-ends > .num-input:last-child { text-align: right; }
@@ -219,7 +220,7 @@ function settingsCards(model: PanelModel, name: string, kind: SettingsKind): { c
   const about = shownWhen(el("p", { class: "hint" }), drawn);
   syncs.push(() => {
     const look = current();
-    const text = look !== undefined ? look.about : `None of these: ${BLENDING_LABELS.find(([b]) => b === style().blending)![1].toLowerCase()} (More, Light).`;
+    const text = look !== undefined ? look.about : `None of these. Under More, How light combines is: ${BLENDING_LABELS.find(([b]) => b === style().blending)![1].toLowerCase()}.`;
     if (about.textContent !== text) about.textContent = text;
   });
   const width = splats
@@ -267,9 +268,8 @@ function settingsCards(model: PanelModel, name: string, kind: SettingsKind): { c
       el(
         "div",
         { class: "lx-more" },
-        ...(splats ? [] : [heading("Sections"), slabField(model, name, syncs)]),
-        heading("Detail"),
         number("Detail", "detail", { min: 0.25, max: 12, step: 0.25, unit: splats ? "M spots" : "M vertices", info: "About how much each view reads and draws, in millions: more is finer and slower." }),
+        ...(splats ? [] : [heading("Sections"), slabField(model, name, syncs)]),
         heading("Light"),
         choice("How light combines", blendings, () => (splats && style().blending !== "emission" ? "glow" : style().blending), (blending) => set({ blending })),
         ...(splats ? [] : [shownWhen(auto, () => !solid()), shownWhen(number("Edges", "sharpness", { min: 0, max: 1, step: 0.05, info: "From soft (0) to hard (1). At 0.5 a line looks about two fifths as wide as its width." }), () => !solid())]),

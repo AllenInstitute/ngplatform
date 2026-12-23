@@ -62,7 +62,7 @@ export interface BuiltChunk {
   length: number;
   /** Vertices drawn as points when there are no segments (a point cloud): the chunk's own. */
   pointCount: number;
-  /** The value's 2nd and 98th percentiles, for an attribute. */
+  /** The lowest and highest value, for an attribute: what the panel puts at its colour map's ends. */
   valueRange?: [number, number];
   /** The vertices' bounds, store coordinates. */
   lower: [number, number, number];
@@ -105,18 +105,17 @@ export function objectKey(lo: number, hi: number): number {
   return (h >>> 0) / 4294967296;
 }
 
-function percentiles(values: Float32Array, count: number): [number, number] | undefined {
-  // A sample is plenty for a colormap's range.
-  const step = Math.max(1, Math.floor(count / 20000));
-  const sample: number[] = [];
-  for (let i = 0; i < count; i += step) {
+/** The lowest and highest value among the first `count` vertices (those that are numbers). */
+function rangeOf(values: Float32Array, count: number): [number, number] | undefined {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < count; ++i) {
     const v = values[4 * i + 3];
-    if (Number.isFinite(v)) sample.push(v);
+    if (!Number.isFinite(v)) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
   }
-  if (sample.length === 0) return undefined;
-  sample.sort((a, b) => a - b);
-  const at = (q: number) => sample[Math.min(sample.length - 1, Math.max(0, Math.round(q * (sample.length - 1))))];
-  return [at(0.02), at(0.98)];
+  return lo <= hi ? [lo, hi] : undefined;
 }
 
 export function buildChunk(input: ChunkInput, scalar: ScalarSource): BuiltChunk {
@@ -275,7 +274,7 @@ export function buildChunk(input: ChunkInput, scalar: ScalarSource): BuiltChunk 
     length,
     // A point cloud's vertices are its points; a mesh's are its triangles' corners.
     pointCount: count === 0 && triangleCount === 0 ? own : 0,
-    valueRange: scalar.kind === "attribute" ? percentiles(vertices, n) : undefined,
+    valueRange: scalar.kind === "attribute" ? rangeOf(vertices, n) : undefined,
     lower,
     upper,
     objects: objects.size,

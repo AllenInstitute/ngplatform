@@ -218,7 +218,7 @@ describe("the Luxar panel", () => {
     const luxar = new Luxar(f.ctx);
     luxar.render(host);
     expect([...host.querySelectorAll("[data-look]")].every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
-    expect(dom.text(host.querySelector("[data-card=luxar.look]")!)).toContain("None of these: light added to the image");
+    expect(dom.text(host.querySelector("[data-card=luxar.look]")!)).toContain("How light combines is: light added to the image");
     expect(luxar.styleOf("my tracts")).toMatchObject({ blending: "glow", slab: undefined });
     expect(f.writes()).toBe(0);
     luxar.dispose();
