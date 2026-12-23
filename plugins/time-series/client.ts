@@ -1,7 +1,7 @@
 /** The main thread's side of the time series worker: requests as promises, with progress and cancel. */
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
-import type { Correlation } from "./correlate.js";
-import type { LevelCurves, ReadPlan, SeriesInfo } from "./reader.js";
+import type { Correlation, LevelCurves } from "./correlate.js";
+import type { ReadPlan, SeriesInfo } from "./reader.js";
 
 export type { ReadPlan, SeriesInfo };
 
@@ -38,9 +38,9 @@ export class SeriesClient {
     return this.request({ type: "curves", url, ...what }, options);
   }
 
-  /** r between a curve and every curve kept. */
-  correlate(reference: Float32Array): Promise<Correlation> {
-    return this.request({ type: "correlate", reference: reference.slice() });
+  /** r between a curve, or the kept curve of a voxel (its index in the level's volume), and every curve kept. */
+  correlate(reference: Float32Array | number): Promise<Correlation> {
+    return this.request({ type: "correlate", reference });
   }
 
   /** Lets go of the curves kept, if the worker is running. */

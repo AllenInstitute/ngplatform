@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { LayerTransform } from "@ngplatform/sdk";
-import { correlate, expected, parseBlocks, prepare, takenOff } from "../correlate.js";
+import { correlate, correlateWith, expected, parseBlocks, prepare, takenOff } from "../correlate.js";
 import { isMapSource, mapGrid, MapStore } from "../map.js";
 import { ChunkCache, MAP_BYTES, mapCost, mapLevels, type SeriesInfo, SeriesReader, spatialAxesOf } from "../reader.js";
 
@@ -90,17 +90,21 @@ describe("a level's curves", () => {
       const info = await reader.open("http://movie.test/");
       expect(info.spatial).toEqual([2, 3]);
       const steps: number[] = [];
-      const { parts, ...counts } = await reader.curves(0, [0, 1, 0, 0], true, new AbortController().signal, (done, total) => steps.push(done / total));
+      const curves = await reader.curves(0, [0, 1, 0, 0], true, new AbortController().signal, (done, total) => steps.push(done / total));
+      const { parts: _parts, ...counts } = curves;
       expect(counts).toEqual({ points: 12, voxels: 18, flat: 3, missing: 1 });
       expect(steps.at(-1)).toBe(1);
       // Only the channel asked for: 3 chunks along time, 2 × 2 in space.
       expect(read).toBe(12);
       const curve = (y: number, x: number) => Array.from({ length: 12 }, (_, t) => value(t, 1, y, x));
-      const reference = Float32Array.from(curve(1, 2));
-      prepare(reference, 0, 12, takenOff(12, true));
-      const { r, strongest } = correlate(parts, reference, counts.voxels);
+      const { r, strongest } = correlateWith(curves, Float32Array.from(curve(1, 2)), true);
       expect(strongest).toBe(1 * 6 + 2);
       for (let y = 0; y < 3; ++y) for (let x = 0; x < 6; ++x) expect(r[6 * y + x]).toBeCloseTo(x === 5 || (y === 2 && x === 0) ? 0 : pearson(curve(y, x), curve(1, 2), true), 4);
+      // The same from the level's own voxel; a flat one, or one with a gap, is nothing to compare with.
+      correlateWith(curves, 1 * 6 + 2, true).r.forEach((v, i) => expect(v).toBeCloseTo(r[i], 5));
+      expect(() => correlateWith(curves, 5, true)).toThrow("do not change (once the drift is taken off), or some are missing");
+      expect(() => correlateWith(curves, new Float32Array(12).fill(3), false)).toThrow("that curve does not change");
+      expect(() => correlateWith(curves, new Float32Array(12).fill(NaN), false)).toThrow("no value");
       const stopped = new AbortController();
       stopped.abort();
       await expect(reader.curves(0, [0, 0, 0, 0], true, stopped.signal)).rejects.toThrow();

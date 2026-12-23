@@ -13,7 +13,7 @@ import type { Json, LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import type { VirtualStore } from "@ngplatform/sdk/virtual";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import { openNifti } from "../../../src/virtual/images/nifti.js";
-import { correlate, type Curves, prepare, takenOff } from "../correlate.js";
+import { correlateWith, type LevelCurves } from "../correlate.js";
 import { notRead, type SeriesSource, TimeSeries } from "../plugin.js";
 import { ChunkCache, SeriesReader } from "../reader.js";
 
@@ -149,7 +149,7 @@ function fakeContext() {
 function fixtureSource(store: { get(key: string): Promise<Uint8Array | undefined> }) {
   const reader = new SeriesReader(new ChunkCache(1 << 20));
   let failOpen = 0;
-  let held: { parts: Curves[]; line: boolean; voxels: number } | undefined;
+  let held: { curves: LevelCurves; line: boolean } | undefined;
   const opened: string[] = [];
   const source: SeriesSource = {
     open: async (url: string) => {
@@ -163,15 +163,12 @@ function fixtureSource(store: { get(key: string): Promise<Uint8Array | undefined
     mean: async (_url, voxels, options = {}) => reader.mean(voxels, options.signal ?? new AbortController().signal, options.progress, options.plan),
     meanIfCached: async (_url, voxels) => reader.meanIfCached(voxels),
     curves: async (_url, { level, at, line }, options = {}) => {
-      const { parts, ...counts } = await reader.curves(level, at, line, options.signal ?? new AbortController().signal, options.progress);
-      held = { parts, line, voxels: counts.voxels };
+      const curves = await reader.curves(level, at, line, options.signal ?? new AbortController().signal, options.progress);
+      held = { curves, line };
+      const { parts: _parts, ...counts } = curves;
       return counts;
     },
-    correlate: async (reference) => {
-      const own = reference.slice();
-      if (prepare(own, 0, own.length, takenOff(own.length, held!.line)) !== "ok") throw new Error("the curve it is compared with is flat");
-      return correlate(held!.parts, own, held!.voxels);
-    },
+    correlate: async (reference) => correlateWith(held!.curves, reference, held!.line),
     forget: vi.fn(),
     dispose: vi.fn(),
   };
@@ -344,7 +341,7 @@ describe("the Time series panel", () => {
     await settle(() => !(dom.find(host, "button", "Show the map") as HTMLButtonElement).disabled);
     // The fixture's voxels all rise along a straight line: with that taken off nothing is left, and the panel says so.
     dom.find(host, "button", "Show the map").click();
-    await settle(() => dom.text(host).includes("No map: the curve it is compared with is flat"));
+    await settle(() => dom.text(host).includes("No map: that voxel's values do not change (once the drift is taken off)"));
     expect(f.raw.workspace.addLayer).not.toHaveBeenCalled();
     const drift = [...host.querySelectorAll("label")].find((l) => dom.text(l).includes("Take off drift"))!.querySelector("input")!;
     dom.check(drift, false);

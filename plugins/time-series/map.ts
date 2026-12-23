@@ -14,7 +14,8 @@ import type { Json, LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import { type PageServer, servePageStore } from "@ngplatform/sdk/page_store";
 import { jsonBytes, type VirtualStore } from "@ngplatform/sdk/virtual";
 import type { SeriesClient } from "./client.js";
-import type { LevelCurves, SeriesInfo } from "./reader.js";
+import type { LevelCurves } from "./correlate.js";
+import type { SeriesInfo } from "./reader.js";
 import { inputsOf } from "./series.js";
 import { LayerMap } from "./space.js";
 
@@ -34,6 +35,9 @@ export const CUTOFF = 0.5;
 /** The colours of r at 0 and at 1 (between them, mixed), for r above 0 and below it. */
 const WARM = [[0.6, 0.06, 0.04], [1, 0.9, 0.25]];
 const COOL = [[0.05, 0.16, 0.62], [0.35, 0.95, 1]];
+
+/** Its bounding box, as the platform draws a layer's; given with the layer, as one drawn once it has loaded would be an undo step more. */
+const OUTLINE = "#666666";
 
 const vec = (c: number[]) => `vec3(${c.map((x) => x.toFixed(2)).join(", ")})`;
 
@@ -182,7 +186,8 @@ export interface MapWanted {
   line: boolean;
   /** The layer's transform (a layer moved since has its map moved). */
   place: string;
-  reference: Float32Array;
+  /** What every voxel is compared with: a curve, or the curve of a voxel of the level itself (its index in the level's volume). */
+  reference: Float32Array | number;
   /** The reference in words. */
   label: string;
 }
@@ -352,8 +357,19 @@ export class CurveMap {
     // Adding a layer selects it: the image stays the one selected.
     const selected = this.ctx.workspace.selectedLayer();
     this.adding();
-    this.ctx.workspace.addLayer(dataset, { type: "image", name: `${w.layer} correlation`, source, shader: MAP_SHADER, opacity: 0.9 }, { quiet: true });
+    this.ctx.workspace.addLayer(dataset, { type: "image", name: `${w.layer} correlation`, source, shader: MAP_SHADER, opacity: 0.9, annotationColor: OUTLINE }, { quiet: true });
     if (selected !== undefined) this.ctx.workspace.selectLayer(selected);
+  }
+
+  /** Lets the map last asked for be asked for again, after it failed. */
+  again(): void {
+    if (!this.busy) this.wanted = undefined;
+    this.error = undefined;
+  }
+
+  /** Whether the image could not be read (rather than a curve there is nothing to compare with). */
+  get unread(): boolean {
+    return this.error !== undefined && this.held === undefined;
   }
 
   /** Stops making the map and lets go of the curves; its layer is the caller's to remove (its store stays, for undo). */

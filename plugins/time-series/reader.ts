@@ -14,7 +14,7 @@
  */
 import { httpJson } from "@ngplatform/sdk/precomputed";
 import { httpAccess, openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
-import { type Curves, prepare, takenOff } from "./correlate.js";
+import { type LevelCurves, prepare, takenOff } from "./correlate.js";
 import { withZarr2 } from "../volume-view/zarr2.js";
 import { storedOrder } from "../volume-view/volume_reader.js";
 
@@ -261,17 +261,6 @@ interface LevelArray {
   chunk: number[];
   grid: number[];
   fill: number;
-}
-
-/** A level's curves, prepared (see `SeriesReader.curves`), and how many voxels have none. */
-export interface LevelCurves {
-  parts: Curves[];
-  points: number;
-  /** Voxels in the level. */
-  voxels: number;
-  /** Voxels whose values do not change (once their drift is off), and those with a time point that has no value. */
-  flat: number;
-  missing: number;
 }
 
 /** A read's chunks: each chunk's index (stored order) and the voxels' offsets in it. */

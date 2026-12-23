@@ -92,6 +92,38 @@ export function correlate(parts: Curves[], reference: Float32Array, voxels: numb
   return { r, strongest };
 }
 
+/** A level's curves, prepared, and how many voxels have none. */
+export interface LevelCurves {
+  parts: Curves[];
+  points: number;
+  /** Voxels in the level. */
+  voxels: number;
+  /** Voxels whose values do not change (once their drift is off), and those with a time point that has no value. */
+  flat: number;
+  missing: number;
+}
+
+/**
+ * r between every curve of a level and a reference: a curve as it is (its
+ * mean, and with `line` its drift, are taken off here), or one of the
+ * level's own voxels.  An error says why there is nothing to compare with.
+ */
+export function correlateWith(curves: LevelCurves, reference: Float32Array | number, line: boolean): Correlation {
+  const { parts, points, voxels } = curves;
+  if (typeof reference === "number") {
+    for (const { index, data } of parts) {
+      const k = index.indexOf(reference);
+      if (k !== -1) return correlate(parts, data.slice(k * points, (k + 1) * points), voxels);
+    }
+    throw new Error(`that voxel's values do not change${line ? " (once the drift is taken off)" : ""}, or some are missing: there is nothing to compare with`);
+  }
+  const own = reference.slice();
+  const what = own.length === points ? prepare(own, 0, points, takenOff(points, line)) : "missing";
+  if (what === "flat") throw new Error(`that curve does not change${line ? " (once the drift is taken off)" : ""}: there is nothing to compare with`);
+  if (what === "missing") throw new Error("that curve has no value at some time points");
+  return correlate(parts, own, voxels);
+}
+
 // --------------------------------------------------------------- blocks
 
 /** A time something was on: its start and length, in the time axis's unit. */

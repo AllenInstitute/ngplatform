@@ -27,7 +27,7 @@ import { type Block, expected, MIN_POINTS, parseBlocks } from "./correlate.js";
 import { TIME_SERIES_PANEL } from "./manifest.js";
 import { CurveMap, CUTOFF, isMapSource, mapColour, type MapWanted } from "./map.js";
 import { Plot, type PlotSeries, swatch } from "./plot.js";
-import { describePlan, mapCost, mapLevels, movingPlan } from "./reader.js";
+import { describePlan, levelVoxel, mapCost, mapLevels, movingPlan } from "./reader.js";
 import { type AnnotationJson, regionVoxels, shapeOf } from "./region.js";
 import { COLOURS, coordinateOf, formatTime, freeColour, indexAt, inputsOf, nextIndex, percentChange, percentChangeSpread, RATES, seriesCsv, stepIndex, type TimeAxis, timeAxis, timeOf, timesOf, voxelAt, voxelLabel } from "./series.js";
 import { LayerMap, type Place, placeOf } from "./space.js";
@@ -678,16 +678,11 @@ export class TimeSeries {
     return map === undefined || info === undefined || axis === undefined ? undefined : voxelAt(map, info, this.position());
   }
 
-  /** Whether the crosshair's curve is wanted: the panel is shown, or a map may follow it. */
-  private get active(): boolean {
-    return this.plot !== undefined || this.mapAsked || this.curveMap.layers().length > 0;
-  }
-
-  /** The voxel at the crosshair: its time course. */
+  /** The voxel at the crosshair: its time course, while the panel is shown. */
   private readHere(): void {
     clearTimeout(this.hereTimer);
     this.hereTimer = undefined;
-    if (!this.active || this.surface !== undefined) return;
+    if (this.plot === undefined || this.surface !== undefined) return;
     const next = this.follow(this.here, this.hereVoxel(), "the voxel at the crosshair");
     if (next === this.here) return;
     this.here = next;
@@ -1161,6 +1156,7 @@ export class TimeSeries {
       empty: this.emptyText(),
     });
     this.plot?.setCurrent(this.current);
+    // A region's mean, read, is what the map may wait for.
     this.syncMap();
     this.update?.();
   }
@@ -1283,21 +1279,29 @@ export class TimeSeries {
     const levels = mapLevels(info);
     if (levels.length === 0) return `Too large to map here: every voxel's curve, even at its coarsest level, takes ${bytesText(mapCost(info, info.levels.length - 1).memory)} of memory.`;
     const { compare, level, line } = this.mapChoice();
+    const at = level !== undefined && levels.includes(level) ? level : levels[0];
     const pin = typeof compare === "number" ? this.saved.pins.find((p) => p.id === compare) : undefined;
-    const read = pin === undefined ? this.here?.read : this.pinned.get(pin.id);
-    const reference = compare === "blocks" ? this.expectedCurve() : read?.coarse === undefined && read?.error === undefined ? read?.values : undefined;
-    const here = this.here?.voxel;
-    if (reference === undefined) return compare === "here" && this.hereVoxel() === undefined ? "The crosshair is outside the image." : undefined;
+    const here = this.hereVoxel();
+    const voxel = compare === "here" ? here : pin?.voxel;
+    // A voxel's curve is the level's own there; a region's mean and the blocks are curves of their own.
+    const reference = voxel !== undefined ? indexIn(info, at, voxel) : compare === "blocks" ? this.expectedCurve() : pin === undefined ? undefined : this.pinned.get(pin.id)?.values;
+    if (reference === undefined) return compare === "here" ? "The crosshair is outside the image." : undefined;
+    const size = at > 0 ? `${this.voxelText(at)} voxel` : "";
     return {
       layer,
       url,
       info,
-      level: level !== undefined && levels.includes(level) ? level : levels[0],
-      at: info.axes.map((_, a) => (a === info.timeAxis || info.spatial.includes(a) ? 0 : ((pin?.voxel ?? here)?.[a] ?? 0))),
+      level: at,
+      at: info.axes.map((_, a) => (a === info.timeAxis || info.spatial.includes(a) ? 0 : ((voxel ?? here)?.[a] ?? 0))),
       line,
       place: JSON.stringify(Array.from(t.matrix)),
       reference,
-      label: compare === "blocks" ? `the stimulus blocks${this.saved.blocks?.blood ? " (blood flow's response)" : ""}` : (pin?.label ?? `the crosshair (${voxelLabel(info, here!)})`),
+      label:
+        compare === "blocks"
+          ? `the stimulus blocks${this.saved.blocks?.blood ? " (blood flow's response)" : ""}`
+          : pin !== undefined
+            ? `${size && voxel ? `the ${size} at ` : ""}${pin.label}`
+            : `the ${size ? `${size} at the ` : ""}crosshair (${voxelLabel(info, here!)})`,
     };
   }
 
@@ -1322,9 +1326,8 @@ export class TimeSeries {
   private showMap(): void {
     // A map of another image makes way.
     if (this.curveMap.layers().length > 0 && !this.mapShown()) this.removeMap();
-    this.curveMap.error = undefined;
+    this.curveMap.again();
     this.mapAsked = true;
-    this.readHere();
     this.syncMap();
     this.update?.();
   }
@@ -1633,11 +1636,11 @@ export class TimeSeries {
       mapNote.update(
         typeof wanted === "string" ? wanted : shown && made.made !== undefined ? this.mapText() : cost === undefined || reading ? "" : `Reads every voxel at every time point: ${bytesText(cost.read)} before compression, at ${this.voxelText(level)}${level > 0 ? `, the finest level this browser can hold` : ""}.`,
       );
-      const text = made.error !== undefined ? `No map: ${made.error}` : made.reading !== undefined ? `Reading every curve: ${Math.floor(100 * made.reading)}%` : reading ? "Reading…" : "";
+      const text = made.error !== undefined ? `${shown ? "The map is as it was" : "No map"}: ${made.error}.` : made.reading !== undefined ? `Reading every curve: ${Math.floor(100 * made.reading)}%` : reading ? "Reading…" : "";
       if (text === shownMapStatus) return;
       shownMapStatus = text;
       if (!text) mapStatus.clear();
-      else if (made.error !== undefined) mapStatus.error(text);
+      else if (made.error !== undefined) mapStatus.error(text, shown && made.unread ? { label: "Retry", run: () => this.showMap() } : undefined);
       else mapStatus.progress(text);
     };
 
@@ -1743,6 +1746,12 @@ export class TimeSeries {
     }
     return keys;
   }
+}
+
+/** The place in a level's volume (the last axis of space fastest) of the voxel holding one of the finest level's. */
+function indexIn(info: SeriesInfo, level: number, voxel: number[]): number {
+  const at = levelVoxel(info.levels[level], voxel);
+  return info.spatial.reduce((n, a) => n * info.levels[level].shape[a] + at[a], 0);
 }
 
 /** The map's colours from −1 to 1, blank where the cut-off hides them. */

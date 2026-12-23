@@ -7,7 +7,7 @@
  *      { type: "mean", id, url, voxels: Int32Array, plan?: ReadPlan }
  *      { type: "cached", id, url, voxels: Int32Array }  (the finest level's mean if no chunk need be read)
  *      { type: "curves", id, url, level, at: number[], line }  (every voxel's curve, prepared and kept until the next)
- *      { type: "correlate", id, reference: Float32Array }  (r of the kept curves with this one)
+ *      { type: "correlate", id, reference: Float32Array | number }  (r of the kept curves with this one, or with a voxel's of theirs)
  *      { type: "forget", id }  (the kept curves)
  *      { type: "cancel", id }
  * Out: { type: "opened", id, info }
@@ -19,8 +19,8 @@
  */
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
-import { correlate, prepare, takenOff } from "./correlate.js";
-import { ChunkCache, type LevelCurves, SeriesReader } from "./reader.js";
+import { correlateWith, type LevelCurves } from "./correlate.js";
+import { ChunkCache, SeriesReader } from "./reader.js";
 
 // zstd, blosc and gzip decode in the platform's async-computation worker.
 setAsyncComputationWorkerFactory(() => asyncComputationWorker(["org.ngplatform.zarr-vectors"]));
@@ -30,16 +30,6 @@ const readers = new Map<string, Promise<SeriesReader>>();
 /** The curves a map is made from: one level of one image. */
 let kept: { curves: LevelCurves; line: boolean } | undefined;
 const controllers = new Map<number, AbortController>();
-
-function correlation(reference: Float32Array) {
-  if (kept === undefined) throw new Error("no curves are read");
-  const { curves, line } = kept;
-  if (reference.length !== curves.points) throw new Error(`the curve has ${reference.length} time points, the image ${curves.points}`);
-  const what = prepare(reference, 0, reference.length, takenOff(reference.length, line));
-  if (what === "flat") throw new Error(`the curve it is compared with is flat${line ? " (once its drift is taken off)" : ""}`);
-  if (what === "missing") throw new Error("the curve it is compared with has no value at some time points");
-  return correlate(curves.parts, reference, curves.voxels);
-}
 
 function readerOf(url: string): Promise<SeriesReader> {
   let reader = readers.get(url);
@@ -85,7 +75,8 @@ self.onmessage = (event: MessageEvent) => {
       });
   } else if (msg.type === "correlate") {
     work = Promise.resolve().then(() => {
-      const { r, strongest } = correlation(msg.reference);
+      if (kept === undefined) throw new Error("no curves are read");
+      const { r, strongest } = correlateWith(kept.curves, msg.reference, kept.line);
       postMessage({ type: "correlation", id: msg.id, r, strongest }, { transfer: [r.buffer] });
     });
   } else if (msg.type === "forget") {
