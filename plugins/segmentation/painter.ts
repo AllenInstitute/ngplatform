@@ -11,8 +11,10 @@
  * Tools draw in the 2-D views only: the 3-D view stays Neuroglancer's (the
  * left button rotates it).  The point under the pointer is found from the
  * view's own projection (exact, at once, at any zoom).  A ring shows the
- * brush's size, a dragged box is drawn for quick select, and the lasso's
- * outline as it is drawn.
+ * brush's size, in the colour it paints (dashed when it erases), with the
+ * size or the segment's name under it for a moment when either changes; a
+ * dragged box is drawn for quick select, and the lasso's outline as it is
+ * drawn.
  */
 import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { unprojector } from "../annotations/geometry.js";
@@ -34,6 +36,8 @@ export interface PainterHandler {
   up(): void;
   /** The brush ring's radius in pixels at a point of a 2-D view; undefined for no ring. */
   ring(p: ViewPoint): number | undefined;
+  /** The colour the brush paints; none when it erases. */
+  look(): { colour?: string };
   /** Dragging draws a box (quick select) rather than a stroke. */
   boxDrag(): boolean;
   /** Dragging draws an outline, closed back to its start (the lasso). */
@@ -42,12 +46,17 @@ export interface PainterHandler {
   wheel(notches: number): boolean;
 }
 
+/** How long the brush's size or the segment's name shows by the ring after it changes (ms). */
+const CAPTION_MS = 1200;
+
 export class Painter {
   private on = false;
   private space = false;
   private dragging: ViewPanelInfo | undefined;
   private readonly overlay: { element: HTMLElement; dispose(): void };
   private readonly ringElement: HTMLElement;
+  private readonly captionElement: HTMLElement;
+  private captionTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly boxElement: HTMLElement;
   private boxStart: [number, number] | undefined;
   private readonly pathElement: SVGSVGElement;
@@ -65,6 +74,10 @@ export class Painter {
     this.overlay = ctx.ui.overlay();
     this.ringElement = document.createElement("div");
     this.ringElement.className = "sg-ring";
+    this.captionElement = document.createElement("span");
+    this.captionElement.className = "sg-caption";
+    this.captionElement.hidden = true;
+    this.ringElement.append(this.captionElement);
     this.boxElement = document.createElement("div");
     this.boxElement.className = "sg-box";
     const NS = "http://www.w3.org/2000/svg";
@@ -118,13 +131,20 @@ export class Painter {
     }
   }
 
-  /** Draws the ring again where the pointer last was (after the brush or the tool changed). */
-  refresh(): void {
+  /** Draws the ring again where the pointer last was (after the brush or the tool changed), with `caption` under it for a moment. */
+  refresh(caption?: string): void {
+    if (caption !== undefined) {
+      this.captionElement.textContent = caption;
+      this.captionElement.hidden = false;
+      clearTimeout(this.captionTimer);
+      this.captionTimer = setTimeout(() => (this.captionElement.hidden = true), CAPTION_MS);
+    }
     if (this.lastMove !== undefined && this.dragging === undefined) this.onMove(this.lastMove);
   }
 
   dispose(): void {
     this.offs.forEach((off) => off());
+    clearTimeout(this.captionTimer);
     this.overlay.dispose();
   }
 
@@ -225,6 +245,9 @@ export class Painter {
     s.left = `${e.clientX - base.left}px`;
     s.top = `${e.clientY - base.top}px`;
     s.width = s.height = `${Math.max(2, 2 * radius)}px`;
+    const { colour } = this.handler.look();
+    s.borderColor = colour ?? "";
+    s.borderStyle = colour === undefined ? "dashed" : "solid";
     this.ringElement.hidden = false;
   }
 

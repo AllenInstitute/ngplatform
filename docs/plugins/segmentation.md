@@ -6,16 +6,41 @@
 Tools section and a tool bar over the views ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/segmentation)
 
-Label volumes drawn by hand, as in WebKnossos's volume annotation: a new
-segmentation layer on an image's grid (or a copy of a segmentation to
-edit, or a segmentation of any size edited in place), painted with a brush, fills and quick select, its segments named,
-coloured, hidden, merged and deleted, and saved as NIfTI or OME-Zarr. See
+Masks and labels made in the page: find a whole organ, pick out a structure
+from a box or a click, or paint by hand. They go into a new segmentation layer
+on the image's grid (or a copy of a segmentation, or a segmentation of any size
+edited in place), whose segments can be named, coloured, hidden, merged and
+deleted, and saved as NIfTI or OME-Zarr. See
 [the survey](segmentation-survey.md) for how it compares with WebKnossos.
 
-## A new segmentation layer
+## What do you want to do?
 
-In the Segmentation panel, under **New segmentation layer** (shown when no
-layer is being edited, or after **New…**):
+The panel asks, and each answer starts at once on the image shown (choose
+another under **In** when the scene has several):
+
+- **Find the whole organ**: a mask of everything that is not background, for
+  you to check. [See below](#find-the-whole-organ).
+- **Pick out a structure**: click it or drag a box round it, and its outline is
+  found. [See below](#pick-out-a-structure).
+- **Paint by hand**: brush, eraser, lasso and fill, on the finest level of the
+  image with up to 512 million voxels.
+- **Correct** a segmentation in the scene: paint on a copy of its labels (a
+  segmentation too large to copy is edited in place). The original is hidden
+  and not changed.
+
+You can go from one to another at any time, at the top of the panel or at the
+left of the tool bar: they all paint into the same layer. Under them the panel
+shows the segment being painted (its colour, name and volume), and only what
+the job in hand needs.
+
+The line under the layer's name always says whether your work is saved:
+nothing painted yet, not saved to a file, saved as which file and when, or how
+many changes were made since. **Save…** is beside it.
+
+## Choose the grid, or open a file
+
+This card (closed at first; also after **New…**) gives the choices that the
+answers above make for you:
 
 - **On the grid of**: an image or a segmentation in the scene, and a
   **Level** of it. The new layer has the same voxels and placement.
@@ -39,48 +64,54 @@ layer is being edited, or after **New…**):
 The new layer opens with the tool bar shown and the brush chosen. Each
 scene has its own segmentation layers; the panel shows the scene you are in.
 
-With no image or segmentation in the scene, the card says so, with
-**Open data…** beside it.
+## Find the whole organ
 
-## Mask the organ
+**Find the whole organ** makes a 3-D mask of the organ in an image. Nothing is
+drawn, and it all runs in this page.
 
-**Mask the organ**, the panel's first card, proposes a 3-D mask of the whole
-organ in an image. Nothing is drawn, and it all runs in this page.
-
-1. Choose the **Image** and the **Mask level** (the grid the mask is made on;
-   the one suggested suits most images), then **Mask the organ**. With a label
-   volume open, it works on that one, into the active segment.
-2. Look through the sections. **Click** a piece left out to add it;
-   ++shift++ + click one that does not belong to take it away. Either is
-   followed in 3-D, and nothing else changes. If the click takes too much or
-   too little, drag a box round the piece (with ++shift++ to take it away).
-   **Undo mark** takes back the last few.
+1. Choose **Find the whole organ**. (With a label volume open: **Whole organ**,
+   then **Find the organ**; the mask then goes into the segment being painted.)
+   The panel and the tool bar show how far it has got. **Stop** ends it and
+   leaves nothing behind.
+2. The mask shows as an outline over the image. Look through the sections.
+   **Click** a piece left out to add it; ++shift++ + click one that does not
+   belong to take it away. Either is followed in 3-D, and nothing else changes.
+   If the click takes too much or too little, drag a box round the piece (with
+   ++shift++ to take it away). **Stop** during a correction leaves the mask as
+   it was; **Undo mark** takes back the last few.
 3. **Accept** (++enter++) paints it as one stroke, which one undo takes back.
+   Then **Show … only inside it** hides the background of the image, in the
+   sections and in renders ([Use as a mask](#use-as-a-mask)).
 
-- **Edge**: **Keep tissue** leaves a little background (about 1 mm) rather
-  than cut tissue; **Extra margin** leaves about 3 mm; **Tight** is the mask
-  as the model made it, which can cut faint tissue.
-- If the card says that the three directions disagreed, part of the organ is
+- **Edge**, in the panel and on the tool bar: **Keep tissue** leaves a little
+  background (about 1 mm) rather than cut tissue; **Wider** leaves about 3 mm;
+  **Tighter** is the mask as the model made it, which can cut faint tissue.
+- If the panel says that the three directions disagreed, part of the organ is
   probably missing. Click on that part, or **Draw boxes…**: drag a tight box
   round the organ in about five sections of one view, from end to end.
 - It uses MobileSAM (44.7 MB, downloaded on first use; below). 72 sections of
   a coarse level are encoded once: about 1.5 minutes on 8 processor cores and
   3 on 4; less with WebGPU.
-- The mask is worked out at about 1/200 of the image's length. A finer Mask
-  level gives a smoother edge, not a more exact one.
-- Tissue must be brighter than what surrounds it.
+- The mask is worked out at about 1/200 of the image's length. A finer label
+  volume gives a smoother edge, not a more exact one; to choose its level,
+  make the layer under **Choose the grid, or open a file** first.
+- Tissue must be brighter than what surrounds it. Where the background was
+  taken away before (exactly 0 all round, as in a skull-stripped brain), every
+  value beside the organ counts as tissue, however dim. On the MNI152 T1 at
+  1 mm the mask leaves out 0.04 % of the brain's voxels and adds 4.6 %.
+- If the model cannot be downloaded, the panel says so, with **Try again**.
 
 ## Use as a mask
 
 **Use as a mask** shows an image only inside a segment, as FreeSurfer's
 Freeview does: in the sections, and in renders made in this browser.
 
-1. With the label volume open, choose the **Image** and what is **Inside**
-   (the active segment, or every segment), then **Apply**. The image need not
-   be the one the mask was drawn on, only lie in the same place.
+1. With something painted, choose what is **inside** (the segment being
+   painted, or any segment), then tick the image. It need not be the one the
+   mask was drawn on, only lie in the same place.
 2. The image keeps its name, colours and render settings. The labels are
    hidden, so that their colour does not cover it.
-3. **Remove** shows the whole image again.
+3. Untick it to see the whole image again.
 
 - The rest of the image is hidden, not deleted. It is not read either where a
   whole block of it is outside the mask.
@@ -99,7 +130,9 @@ Freeview does: in the sections, and in renders made in this browser.
 
 While a segmentation layer is edited, a tool bar shows at the top of the
 2-D views (in a layout with a 3-D view, such as xy-3d, it stays over the
-2-D view). Hover a button for its name and key. The drawing tools are on the left; **AI segment**, with its model, after them.
+2-D view). At its left is what you are doing (**Whole organ**, **Structure**
+or **Paint**), then that job's tools only; hover a button for its name and key.
+The keys work whichever is chosen, and go to their tool's job.
 
 | Tool | Key | What it does |
 |---|---|---|
@@ -108,13 +141,15 @@ While a segmentation layer is edited, a tool bar shows at the top of the
 | **Erase** | ++e++ | Paints 0: any segment, or only the active one |
 | **Lasso** | ++l++ | Hold the left button and draw round a structure in a 2-D view: when you let go, the outline closes and its inside is painted with the active segment in that section (as **Paint over** says, and within the image's range when that is on). **Erase** on the bar erases inside it instead |
 | **Fill** | ++f++, ++shift+f++ | Fills the region clicked with the active segment: **2-D** in its section (++f++), or **3-D** in a box round the click (++shift+f++) |
-| **Pick segment** | ++i++ | The segment clicked becomes the active one |
+| **Pick segment** | ++i++ | The segment clicked becomes the active one. ++alt++ + click does the same with any painting tool |
 | **Quick select** | ++q++ | Drag a box round a structure in a 2-D view, or click it: Otsu's threshold inside the box, or values near the one clicked. The mask shows first, tinted with its outline: ++enter++ (or ✓ on the bar) paints it with the active segment, ++escape++ (or ×) drops it; pressed while it is still being worked out, they apply as soon as it is |
-| **AI segment** | ++a++ | Segment with a model run in the page, chosen on the bar (**Model**): **SAM-Med3D** (3-D at once), **MedSAM2** (a section, then tracked through the volume) or **MobileSAM** (a section). A box or clicks in a 2-D view; ++shift++ + click or ++alt++ + click marks what is not wanted. The mask shows first, as with Quick select (see below) |
+| **AI segment** | ++a++ | Pick out a structure with a model run in the page ([see below](#pick-out-a-structure)). A box or clicks in a 2-D view; ++shift++ + click or ++alt++ + click marks what is not wanted. The mask shows first, as with Quick select (see below) |
 
 - **Brush size**: ++alt++ + wheel over a 2-D view, ++bracket-left++ and
-  ++bracket-right++, or **−** and **+** on the tool bar. The size is in
-  voxels by default (in mm or µm in the panel).
+  ++bracket-right++, or **−** and **+** on the tool bar. The ring is the
+  brush's size and has the segment's colour (dashed for **Erase**); the new
+  size shows beside it for a moment. The size is in voxels by default (in mm
+  or µm in the panel).
 - ++w++ and ++shift+w++ step through the tools.
 - Hold ++space++ to move the view with the left button while a drawing
   tool is on.
@@ -123,7 +158,7 @@ While a segmentation layer is edited, a tool bar shows at the top of the
   search box: type an id or part of a name to list the segments found,
   at most 50 at a time; ++enter++ takes the first, or the id typed) and
   **New segment** (++c++); **Undo** (++ctrl+z++) and
-  **Redo** (++ctrl+y++); **Interpolate** (++v++); **Save**; and **×**,
+  **Redo** (++ctrl+y++); **Save**; and **×**,
   which hides the bar. **Edit** in the panel shows it again.
 
 **Undo and redo** while the tool bar shows: ++ctrl+z++ undoes whichever
@@ -139,17 +174,35 @@ the workspace's state and leaves the painted voxels as they are.
 **Quick select** shows its mask before painting it, as WebKnossos does:
 check it, then ++enter++ paints it and ++escape++ drops it; a new box or
 click replaces it, and the active segment can be changed (++c++, or the
-list) before ++enter++. **Preview** / **At once** on the bar (or
-**Result** in the panel) switches to painting at once, as before; undo
-takes a mask painted at once back.
+list) before ++enter++. **Result**, under **More settings** in the panel,
+switches to painting at once; undo takes a mask painted at once back.
 
-### AI segment
+### Pick out a structure
 
-**AI segment** (++a++) runs a segmentation model in this page with ONNX
-Runtime Web; choose it on the bar or under **Model** in the panel. For a
-structure in a CT or MRI, start with **SAM-Med3D**.
+Choose **How** in the panel or on the tool bar:
 
-**AI 3-D (SAM-Med3D)** segments in 3-D at once with
+| How | What it does | Model |
+|---|---|---|
+| **Section by section** (first) | Drag a box round the structure in one section, then **Follow** carries it through the sections each way until it ends | MedSAM2, 86 MB |
+| **In 3-D at once** | Drag a box round it on a section through its middle, or click there | SAM-Med3D, 202 MB |
+| **One section** | A box or clicks, in that section | MobileSAM, 44.7 MB |
+| **By brightness** | A box or a click: what is about as bright | none |
+
+The models run in this page with ONNX Runtime Web; each is downloaded on first
+use. What each found from one box on a T1 brain at 1 mm, against
+FreeSurfer's labels (Dice, 1 is the same; following 15 sections each way):
+
+| | Thalamus | Putamen | Hippocampus |
+|---|---|---|---|
+| Section by section | 0.86 | 0.80 | 0.58 |
+| In 3-D at once | 0.40 | 0.54 | 0.06 |
+| One section, followed | 0.22 | 0.11 | not tried |
+
+**In 3-D at once** does better on the organs of the trunk in CT (a mean Dice of
+0.65 over 15 organs of one scan). One scan each: try another way when the first does badly, and check what is
+found before you accept it.
+
+**In 3-D at once** uses
 [SAM-Med3D](https://github.com/uni-medical/SAM-Med3D)-turbo (Apache-2.0),
 trained on CT and MRI of many organs and lesions.
 
@@ -177,16 +230,15 @@ trained on CT and MRI of many organs and lesions.
   structure on a 0.1 mm label volume) is refused: make a coarser label
   volume (0.25–0.5 mm) to segment with it.
 
-**AI (MobileSAM)**, chosen on the bar or under **Model** in the panel,
-segments with [MobileSAM](https://github.com/ChaoningZhang/MobileSAM), a
+**One section** uses [MobileSAM](https://github.com/ChaoningZhang/MobileSAM), a
 small Segment Anything model (Apache-2.0), run in this page with ONNX
 Runtime Web.
 
 - **First use**: the model (44.7 MB: an image encoder and a prompt
   decoder, from [Hugging Face](https://huggingface.co/Acly/MobileSAM)) is
-  downloaded with a progress bar and kept in this browser; the panel shows
-  the size kept and **Forget**, or **Download now** before the first
-  prompt. The runtime (ONNX Runtime Web 1.30.0, MIT, 14 MB, or 27 MB with
+  downloaded with a progress bar and kept in this browser; **More settings**
+  in the panel shows the size kept and **Forget**, or **Download now** before
+  the first prompt. The runtime (ONNX Runtime Web 1.30.0, MIT, 14 MB, or 27 MB with
   WebGPU) comes from jsDelivr.
 - **Click** what you want in a 2-D view; ++shift++ + click or ++alt++ +
   click what you do not; each click redraws the mask in that section
@@ -204,22 +256,21 @@ Runtime Web.
   CPU); the panel shows which, and the last timings.
 - ++escape++ drops the clicks and the mask; ++enter++ paints it.
 
-**Spread** (on the bar while a mask shows, or **Spread to sections** in
-the panel): the mask is proposed in the next sections each way too, each
+**Follow** (while the mask of one section shows): the mask is proposed in the
+next sections each way too (at most as many as **Sections each way** says; 15
+at first). **Stop** goes back to the one section. With **One section** and **By brightness**, each
 section prompted with the box round the mask in the one before; it stops
 where nothing is found or the size jumps. ++enter++ paints all the
-sections as one stroke, which one undo takes back. It works with
-Threshold too.
+sections as one stroke, which one undo takes back.
 
-**AI 3-D (MedSAM2)**, under **Model**, segments with
+**Section by section** uses
 [MedSAM2](https://github.com/bowang-lab/MedSAM2) (Apache-2.0), SAM 2 fine-tuned
 on CT, MRI and other medical images. Drag a box round an organ (or click it;
 ++shift++ + click excludes) in a 2-D view: its section is segmented as with
-MobileSAM. Then **Track** (on the bar, or **Track sections each way** in the
-panel) follows it through the sections each way, as MedSAM2 follows an organ
+MobileSAM. Then **Follow** carries it through the sections each way, as MedSAM2 follows an organ
 through a scan: each section is segmented from the memory of the ones before
-it, not from a box, until the object ends or the count (**Spread to
-sections**) is reached. ++enter++ paints it all as one stroke.
+it, not from a box, until the object ends or the count (**Sections each
+way**) is reached. ++enter++ paints it all as one stroke.
 
 - The model is four ONNX files (86 MB) from
   [Hugging Face](https://huggingface.co/akeenlyside/ngplatform-models), downloaded on first use and kept in this browser.
@@ -232,13 +283,13 @@ sections**) is reached. ++enter++ paints it all as one stroke.
   **Context** voxels across, twice the box): a larger context shows more of
   the anatomy, which MedSAM2 was trained on whole slices of.
 
-**Interpolate**: draw the active segment in two sections a few apart (in
+**Fill between sections** (++v++, or under **Tidy up**): draw the active segment in two sections a few apart (in
 the same 2-D view), then press ++v++: each section between gets a shape
 between the two drawn. Check the result, as with any interpolation.
 
-**A structure in 3-D from a few sections**: with AI segment's MobileSAM, box
-it in one section, **Spread** both ways, **Interpolate** any gaps, then
-**Smooth** it (under the segment list) by about an image voxel. The plan for
+**A structure in 3-D from a few sections**: box it in one section, **Follow**
+it, **Fill between sections** where there are gaps, then **Smooth** it (under
+**Tidy up**) by about an image voxel. The plan for
 doing better (`plans/ai-3d-segmentation.md`) is a protocol built on this and
 nnInteractive on the render computer.
 
@@ -262,7 +313,7 @@ first:
   it) and the copy is changed. Only changed chunks are kept: in the page
   (up to 512 MB), and in this browser's storage a moment after each stroke;
   past 512 MB the oldest are read back from the browser's storage when
-  needed. The **Save** card says how many chunks are changed and where they are.
+  needed.
 - The original layer is hidden and never written.
 - Every tool works. Before a tool paints, it reads the chunks it can reach,
   which can take a moment on a slow connection. A tool reads at most
@@ -292,7 +343,7 @@ in its row.
 - **Go to** moves the views to the segment (its voxel nearest its centre).
 - **Merge** gives a segment's voxels to the active segment; **Delete**
   erases them. Both can be undone.
-- **Grow**, **Shrink** and **Smooth**, under the list, change the active
+- **Grow**, **Shrink** and **Smooth**, under **Tidy up**, change the active
   segment by **By (mm)**, in **3-D** or in **This section** (the section in
   view, across the view last drawn in). Grow (dilate) adds every voxel within
   that distance of the segment, painting over what **Paint over** allows;
@@ -328,12 +379,13 @@ in its row.
 
 ## Tool settings and image values
 
-Under **Tool**, the active tool's settings: the brush's radius, unit and
-shape and whether it **paints over** other segments or only empty voxels;
+In the job's part of the panel, the tool's settings: the brush's radius, unit
+and shape and whether it **paints over** other segments or only empty voxels;
 what a fill follows (the segment clicked, or a range of the image's
 values) and a 3-D fill's reach; whether the lasso paints or erases
-inside, and over what; quick select's method, tolerance, result
-(preview first, or paint at once) and what it paints over.
+inside, and over what. For a structure, **More settings** has the result
+(shown first, or painted at once), what it paints over, the tolerance of **By
+brightness**, and the model.
 
 **Image values**: the image whose values limit the tools (by default the
 one the grid came from), a **range**, and whether the brush, eraser and
@@ -341,9 +393,9 @@ lasso keep to it. **Range from the cursor** sets it round the value under the po
 
 ## Saving
 
-The **Save** card, near the end of the panel, saves to your computer; so do
-the tool bar's save button and the command *Save the label volume*. Its title shows how many
-changes are not saved yet. Choose the **Format**: NIfTI (.nii.gz, marked
+**Save…**, near the top of the panel, saves to your computer; so do
+the tool bar's save button and the command *Save the label volume*. The line
+above it says what is not saved yet. Choose the format beside it: NIfTI (.nii.gz, marked
 as labels) or an OME-Zarr folder (in a zip where the browser cannot write
 folders). **Only the painted box** saves the box round what is painted,
 placed where it was. OME-Zarr writes only the painted chunks, so it suits
@@ -361,7 +413,7 @@ chosen, are built in memory, compressed.)
 
 While it saves, the panel's status line shows how far it has got. A save
 done is said in a message and in Activity. A save that fails says why in
-the status line, with **Save again**, opens the Save card, and is also
+the status line, with **Save again**, and is also
 said in a message and in Activity (so a save from the tool bar with
 the panel hidden is not missed).
 

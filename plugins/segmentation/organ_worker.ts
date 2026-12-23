@@ -19,6 +19,8 @@ export interface OrganCalls {
   /** Starts a mark; `answer` goes on with it, until it is done. */
   mark(mark: Mark): MarkStep;
   answer(answers: Float32Array[]): MarkStep;
+  /** Gives up the mark under way. */
+  stopMark(): void;
   undoMark(): boolean;
   mask(o: { keep: Keep; labels: Vec3; budget: number }): Mask;
 }
@@ -28,6 +30,8 @@ export type MarkStep = { next: Ask } | { done: MarkResult };
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 let run: OrganMask | undefined;
 let marking: ReturnType<OrganMask["mark"]> | undefined;
+/** The sections there were before the mark under way. */
+let before = 0;
 const stepped = (r: IteratorResult<Ask, MarkResult>): MarkStep => (r.done ? { done: r.value } : { next: r.value });
 
 const calls: OrganCalls = {
@@ -49,8 +53,15 @@ const calls: OrganCalls = {
   image: (section) => run!.modelImage(section),
   prompts: () => run!.prompts(),
   finish: (answers) => run!.finish(answers),
-  mark: (mark) => stepped((marking = run!.mark(mark)).next()),
+  mark: (mark) => {
+    before = run!.sections.length;
+    return stepped((marking = run!.mark(mark)).next());
+  },
   answer: (answers) => stepped(marking!.next(answers)),
+  stopMark: () => {
+    if (marking !== undefined) run!.stopMark(before);
+    marking = undefined;
+  },
   undoMark: () => run!.undoMark(),
   mask: ({ keep, labels, budget }) => run!.onLabels(keep, labels, budget),
 };

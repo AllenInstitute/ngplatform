@@ -50,7 +50,9 @@ import { maskCount, PreviewOverlay } from "./preview.js";
 import { type Mask, type Prompt, type QuickSelectMethod, type QuickSelectRequest, QuickSelectRegistry } from "./quick_select.js";
 import { layerWindow, sectionAxes, sectionBounds, stackMasks } from "./sam.js";
 import { SamModel, samMethod } from "./sam_model.js";
+import { modelProblem } from "./model_files.js";
 import { OrganFlow } from "./organ_flow.js";
+import { suggestedLevel } from "./organ_model.js";
 import { MedSam2Model, medsam2Method } from "./medsam2_model.js";
 import { SamMed3dModel, sammed3dMethod } from "./sammed3d_model.js";
 import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, pruneStore, readEdits, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
@@ -58,7 +60,7 @@ import { SaveWorker } from "./save_client.js";
 import { addGroup, assign, editGroup, groupOf, members, readGroups, removeGroup, type SegmentationSaved, type VolumeGroups } from "./segment_groups.js";
 import { LIST_MAX, nextSegment, type SegmentRow, segmentRows, type SegmentsState, visibility, withVisibility } from "./segments.js";
 import { PALETTE_SEGMENTS, type Reference, Session } from "./session.js";
-import { brushes, cycle, draws, selects, stepRadius, type Tool, TOOLS } from "./tools.js";
+import { brushes, cycle, draws, type Job, jobOf, selects, stepRadius, type Tool, TOOLS, WAYS } from "./tools.js";
 
 /** How long the model's worker stays after Quick select is left (ms). */
 export const SAM_RELEASE_WAIT = 30_000;
@@ -100,6 +102,12 @@ export function capBox(seed: Vec3, lo: Vec3, hi: Vec3, max: number, chunksIn: (l
     else b = m - 1;
   }
   return { ...box(a), capped: true };
+}
+
+/** The level a new label volume is made on unless another is chosen: the finest a NIfTI of it can be saved from (8 bits a voxel) and a copy can be made of, else the coarsest. */
+export function drawingLevel(levels: ImageLevel[]): number {
+  const i = levels.findIndex((l) => l.size[0] * l.size[1] * l.size[2] <= MAX_COPY);
+  return i >= 0 ? i : Math.max(0, levels.length - 1);
 }
 
 /** The label volumes this plugin has open, for other plugins (Annotations' Statistics). */
@@ -144,6 +152,15 @@ export class Editor implements LabelVolumes {
 
   // Tool settings (this visit).
   tool: Tool = "move";
+  /** What is being done: the panel shows its part, the tool bar its tools. */
+  job: Job = "paint";
+  /** A label volume being made for a job. */
+  starting = false;
+  /** A label volume made for finding the organ: taken away again if that is stopped with nothing in it. */
+  private organOwn: Session | undefined;
+  /** The way of picking out a structure and the painting tool last used, to go back to. */
+  private lastSelect: Tool = "ai";
+  private lastPaint: Tool = "brush";
   fill3d = false;
   /** The active segment. */
   value = 1;
@@ -162,8 +179,12 @@ export class Editor implements LabelVolumes {
   fillBy: "image" | "label" = "label";
   reach = 32;
   method = "threshold";
-  /** The model the AI segment tool uses (3-D at once by default). */
-  aiMethod = "sammed3d";
+  /**
+   * The model the AI segment tool uses.  Section by section at first: from
+   * one box on a T1 at 1 mm it found the thalamus and the putamen with a
+   * Dice of 0.86 and 0.80, 3-D at once with 0.40 and 0.54.
+   */
+  aiMethod = "medsam2";
   tolerance = 0.1;
   /** Quick select shows its mask first (Enter paints it, Escape drops it), or paints at once. */
   quickMode: "preview" | "paint" = "preview";
@@ -177,8 +198,8 @@ export class Editor implements LabelVolumes {
   quickStatus: { text: string; fraction?: number } | undefined;
   /** For a method that refines: the prompts given in one section so far (a box, clicks wanted or not). */
   quickPrompts: { session: Session; method: string; axis: number; index: number; box?: { lo: Vec3; hi: Vec3 }; points: { at: Vec3; positive: boolean }[] } | undefined;
-  /** Spread goes this many sections each way. */
-  spreadCount = 5;
+  /** Following a structure goes at most this many sections each way (it stops where the structure ends). */
+  spreadCount = 15;
   /** Grow, Shrink and Smooth: by this much (mm; σ for Smooth), in 3-D or in the section in view. */
   morphAmount = 1;
   morphScope: "3d" | "section" = "3d";
@@ -192,8 +213,6 @@ export class Editor implements LabelVolumes {
    * done is said in a toast and in Activity.
    */
   saveStatus: { kind: "progress" | "error"; text: string } | undefined;
-  /** Counts failed saves: the panel opens its Save card once for each. */
-  saveFailures = 0;
   /** Label volumes kept in this browser and not open now. */
   keptHere: KeptInfo[] = [];
   /** This browser's storage for the site: what it holds and allows, and whether it is kept for good. */
@@ -208,6 +227,8 @@ export class Editor implements LabelVolumes {
   private axis = 2;
   private quickStart: { voxel: Vec3; axis?: number; negative: boolean } | undefined;
   private quickAbort: AbortController | undefined;
+  /** The same, while a structure is followed through the sections. */
+  private following: AbortController | undefined;
   private quickEnd: Vec3 | undefined;
   /** The lasso's outline being drawn: the section (across `axis`, at `index`) and its points (u, w) in voxels. */
   private lasso: { session: Session; axis: number; index: number; points: [number, number][] } | undefined;
@@ -225,6 +246,7 @@ export class Editor implements LabelVolumes {
       drag: (p) => this.drag(p),
       up: () => this.up(),
       ring: (p) => this.ring(p),
+      look: () => ({ colour: this.tool === "erase" || this.current === undefined ? undefined : this.current.colour(this.value) }),
       boxDrag: () => selects(this.tool),
       pathDrag: () => this.tool === "lasso",
       wheel: (notches) => {
@@ -260,6 +282,10 @@ export class Editor implements LabelVolumes {
     c.register("segmentation.maskOrgan", () => {
       this.ctx.ui.showPanel(SEGMENTATION_PANEL);
       if (this.current !== undefined) void this.maskOrgan();
+      else {
+        const image = this.defaultImage();
+        if (image !== undefined) void this.start("organ", image);
+      }
     });
     c.register("segmentation.openNifti", () => this.pickNifti());
     c.register("segmentation.save", () => this.save());
@@ -298,7 +324,7 @@ export class Editor implements LabelVolumes {
         const scene = this.sceneId();
         for (const s of this.sessions) if (s.scene === scene && !here.includes(s)) void this.release(s);
         if (this.organ !== undefined && !here.includes(this.organ.session)) this.endOrgan();
-        if (this.pending !== undefined && !here.includes(this.pending.session)) this.cancelPreview();
+        if (this.pending !== undefined && !here.includes(this.pending.session)) this.dropPreview();
         if (this.current !== undefined && !here.includes(this.current)) {
           this.current = here[0];
           if (this.current) this.value = this.rows()[0]?.value ?? 1;
@@ -409,10 +435,74 @@ export class Editor implements LabelVolumes {
       return;
     }
     // The organ's mask stays while other tools are used: it took a while to make.
-    if (tool !== this.tool && this.organ === undefined) this.cancelPreview();
+    if (tool !== this.tool && this.organ === undefined) this.dropPreview();
     this.tool = tool;
+    this.job = jobOf(tool, this.job, this.organ !== undefined);
+    if (this.job === "structure" && selects(tool)) this.lastSelect = tool;
+    if (this.job === "paint" && draws(tool)) this.lastPaint = tool;
     if (draws(tool)) this.editing = true;
     this.apply();
+  }
+
+  /** Goes to a job, with the tool last used for it; the organ's mask waiting is asked about before another structure is picked out. */
+  async setJob(job: Job): Promise<void> {
+    if (this.current === undefined) return;
+    if (job === "structure" && this.organ !== undefined) {
+      this.organOwn = undefined;
+      await this.askEndOrgan();
+      if (this.organ !== undefined || this.current === undefined) return;
+    }
+    if (job === "organ") {
+      if (this.organ !== undefined && this.organ.state !== "running") return this.setTool("ai");
+      this.setTool("move");
+      this.job = "organ";
+      this.editing = true;
+      this.apply();
+    } else this.setTool(job === "structure" ? this.lastSelect : this.lastPaint);
+  }
+
+  /** The image a job starts on: the layer selected when it is one, else the first shown, else the first. */
+  defaultImage(): string | undefined {
+    const images = readableImages(this.ctx);
+    const selected = this.ctx.workspace.selectedLayer();
+    if (selected !== undefined && images.includes(selected)) return selected;
+    const shown = this.ctx.viewer.layers().filter((l) => l.visible).map((l) => l.name);
+    return images.find((n) => shown.includes(n)) ?? images[0];
+  }
+
+  /**
+   * Starts a job on a layer with nothing else to choose: a label volume on
+   * the level that suits it (an image's grid, empty; a segmentation's
+   * labels as a copy, or edited in place when too large to copy), and the
+   * job's tool.
+   */
+  async start(job: Job, layer: string): Promise<void> {
+    if (this.starting) return;
+    this.starting = true;
+    this.changed();
+    try {
+      const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(layer)), true)) ?? layerStore(this.ctx, layer);
+      if (store === undefined) throw new Error("this page cannot read it");
+      const levels = await this.voxels.levels(store);
+      const labels = this.ctx.viewer.layers().find((l) => l.name === layer)?.type === "segmentation";
+      if (job === "organ") {
+        if (!(await this.create({ layer, level: suggestedLevel(levels), type: "uint8", name: "Organ mask", copy: false }))) return;
+        // Running from here on: the rest is the flow's.
+        const running = this.maskOrgan();
+        this.organOwn = this.current;
+        void running;
+        return;
+      }
+      const inPlace = labels && levels[0].size[0] * levels[0].size[1] * levels[0].size[2] > MAX_COPY;
+      const name = labels ? `${layer} (edited)` : "Segmentation";
+      if (!(await this.create({ layer, level: labels ? 0 : drawingLevel(levels), type: "uint8", name, copy: labels && !inPlace, inPlace }))) return;
+      await this.setJob(job);
+    } catch (e) {
+      this.ctx.ui.toast(`Could not start on ${layer}: ${(e as Error).message}`, "error");
+    } finally {
+      this.starting = false;
+      this.changed();
+    }
   }
 
   /** Shows or hides the tool bar; hidden, the views are Neuroglancer's again. */
@@ -422,7 +512,7 @@ export class Editor implements LabelVolumes {
     if (!on) {
       this.tool = "move";
       this.endOrgan();
-      this.cancelPreview();
+      this.dropPreview();
     }
     else if (this.current) this.ctx.workspace.selectLayer(this.current.layer);
     this.apply();
@@ -464,7 +554,7 @@ export class Editor implements LabelVolumes {
   setRadius(radius: number): void {
     this.radius = radius;
     this.autoRadius = false;
-    this.painter.refresh();
+    this.painter.refresh(`${radius} ${this.unit === "voxels" && radius === 1 ? "voxel" : this.unit}`);
     this.changed();
   }
 
@@ -501,7 +591,7 @@ export class Editor implements LabelVolumes {
   setCurrent(session: Session): void {
     if (session !== this.current) {
       this.endOrgan();
-      this.cancelPreview();
+      this.dropPreview();
     }
     this.current = session;
     this.value = this.rows()[0]?.value ?? 1;
@@ -576,6 +666,7 @@ export class Editor implements LabelVolumes {
     if (s === undefined) return;
     this.value = Math.max(1, Math.min(LABEL_MAX[s.volume.type], Math.round(value)));
     s.applyColours([this.value]);
+    this.painter.refresh(s.labels.get(this.value)?.name || s.theirs.get(this.value)?.name || `Segment ${this.value}`);
     this.changed();
   }
 
@@ -595,6 +686,7 @@ export class Editor implements LabelVolumes {
     s.changed([]);
     this.value = v;
     s.applyColours([v]);
+    this.painter.refresh(`Segment ${v}`);
     this.show(s, v, true, true);
     this.changed();
   }
@@ -854,6 +946,7 @@ export class Editor implements LabelVolumes {
     session.palette = info.palette;
     for (const [value, label] of info.labels) session.labels.set(value, label);
     if (info.reference && this.ctx.viewer.layers().some((l) => l.name === info.reference)) await this.chooseReference(session, info.reference);
+    session.from = "brought back from this browser";
     this.adopt(session, replace === undefined);
     session.applyColours([...session.counts.keys(), ...session.labels.keys()]);
   }
@@ -866,6 +959,7 @@ export class Editor implements LabelVolumes {
     await restoreInto(volume, info);
     await this.theirLabels(info.original!.layer, session);
     if (info.reference && this.ctx.viewer.layers().some((l) => l.name === info.reference)) await this.chooseReference(session, info.reference);
+    session.from = "brought back from this browser";
     this.adopt(session, replace === undefined);
     session.applyColours([...session.labels.keys()]);
     session.refresh();
@@ -934,6 +1028,11 @@ export class Editor implements LabelVolumes {
 
   /** Makes a new segmentation layer: a label volume on a layer's grid, empty or a copy of its labels. */
   async create(spec: NewLayer): Promise<boolean> {
+    // An organ's mask waiting on another label volume is asked about first.
+    if (this.organ !== undefined) {
+      await this.askEndOrgan();
+      if (this.organ !== undefined) return false;
+    }
     const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), true)) ?? layerStore(this.ctx, spec.layer);
     if (store === undefined) return false;
     try {
@@ -1052,12 +1151,13 @@ export class Editor implements LabelVolumes {
     for (const v of session.counts.keys()) if (first === undefined || v < first) first = v;
     this.value = first ?? 1;
     session.applyColours([...session.counts.keys(), this.value]);
-    // A brush that shows at the scale of the whole grid: a two-hundredth of its largest side.
-    if (this.autoRadius && this.unit === "voxels") this.radius = Math.max(2, Math.round(Math.max(...session.volume.size) / 200));
+    // A brush that shows at the scale of the whole grid: a twenty-fifth of its largest side across.
+    if (this.autoRadius && this.unit === "voxels") this.radius = Math.max(2, Math.round(Math.max(...session.volume.size) / 50));
     if (edit) {
       // A new layer opens with the brush, as WebKnossos's volume layers do.
       this.editing = true;
       this.tool = "brush";
+      this.job = "paint";
       this.ctx.workspace.selectLayer(session.layer);
     }
     this.apply();
@@ -1087,6 +1187,7 @@ export class Editor implements LabelVolumes {
       await this.copyInto(volume, store, 0, `Opening ${file.name}`);
       const session = await Session.open(this.ctx, this.voxels, volume, name);
       await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
+      session.from = `opened from ${file.name}`;
       this.adopt(session);
       session.changed(volume.keys());
       this.ctx.log.info(`Opened ${file.name} to edit: ${level.size.join(" × ")} voxels, ${volume.type}.`);
@@ -1250,7 +1351,9 @@ export class Editor implements LabelVolumes {
     const where = session && this.locate(p);
     if (session === undefined || where === undefined) return;
     const { voxel, normal } = where;
-    switch (this.tool) {
+    // Alt+click with a painting tool takes the segment under the pointer, as a paint program's dropper.
+    const dropper = e?.altKey === true && !selects(this.tool);
+    switch (dropper ? "pick" : this.tool) {
       case "brush":
       case "erase": {
         const brushing = (this.brushing = this.begin(session));
@@ -1625,6 +1728,28 @@ export class Editor implements LabelVolumes {
     this.changed();
   }
 
+  /** Every way to pick out a structure: the models, then the others. */
+  ways(): QuickSelectMethod[] {
+    const order = Object.keys(WAYS);
+    const at = (m: QuickSelectMethod) => (order.includes(m.id) ? order.indexOf(m.id) : order.length);
+    return [...this.quickSelect.methods()].sort((a, b) => at(a) - at(b));
+  }
+
+  /** The way used (or, while another tool is on, gone back to). */
+  way(): QuickSelectMethod {
+    const want = this.lastSelect === "quick" ? this.method : this.aiMethod;
+    return this.ways().find((m) => m.id === want) ?? this.ways()[0];
+  }
+
+  chooseWay(id: string): void {
+    const m = this.ways().find((x) => x.id === id);
+    if (m === undefined) return;
+    this.dropPreview();
+    if (m.ai === true) this.aiMethod = id;
+    else this.method = id;
+    this.setTool(m.ai === true ? "ai" : "quick");
+  }
+
   /** What a method may know of the volume's image beyond the block it is handed. */
   private quickExtras(session: Session): Pick<QuickSelectRequest, "read" | "source" | "context" | "progress" | "grid"> {
     const r = session.reference;
@@ -1722,7 +1847,7 @@ export class Editor implements LabelVolumes {
       // Escape (or Stop) ends the wait at once, even while the model downloads: the strokes queued behind it go on.
       mask = await untilAborted(method.run({ prompt, image, axis: start.axis, tolerance: this.tolerance, prompts, ...this.quickExtras(session) }, abort.signal), abort.signal);
     } catch (e) {
-      if (!abort.signal.aborted) this.ctx.ui.toast(`${method.title}: ${e instanceof Error ? e.message : String(e)}`);
+      if (!abort.signal.aborted) this.methodFailed(method, e);
       this.quickPrompts = undefined;
       this.previewOverlay.draw();
       return;
@@ -1755,6 +1880,16 @@ export class Editor implements LabelVolumes {
     this.changed();
   }
 
+  /** Says why a method gave nothing: a model that could not be had in plain words (Activity has the whole), else what it said. */
+  private methodFailed(method: QuickSelectMethod, e: unknown): void {
+    const said = e instanceof Error ? e.message : String(e);
+    const model = [this.sam, this.medsam2, this.sammed3d].find((m) => m.state === "failed" && m.error === said);
+    if (model === undefined) return this.ctx.ui.toast(`${method.title}: ${said}`);
+    const text = modelProblem(method.title.replace(/^AI (3-D )?\((.*)\)$/, "$2"), said);
+    this.ctx.ui.toast(text, "error");
+    this.ctx.log.error(`${text} (${said})`);
+  }
+
   /** Whether the mask proposed lies in one section of a 2-D view, so it can be spread to the next. */
   canSpread(): boolean {
     if (this.organ !== undefined) return false;
@@ -1773,7 +1908,7 @@ export class Editor implements LabelVolumes {
   spread(n = this.spreadCount): void {
     const p = this.pending;
     if (p === undefined || !this.canSpread()) {
-      this.ctx.ui.toast("Spread takes a mask in one section: make one with quick select in a 2-D view first.");
+      this.ctx.ui.toast("Following starts from one section: pick it out in a 2-D view first.");
       return;
     }
     this.enqueue(() => this.runSpread(p, n));
@@ -1787,7 +1922,7 @@ export class Editor implements LabelVolumes {
     const size = session.volume.size;
     const base = p.mask.lo[axis];
     const masks: Mask[] = [p.mask];
-    const abort = (this.quickAbort = new AbortController());
+    const abort = (this.quickAbort = this.following = new AbortController());
     this.ctx.context.set(SELECTING, true);
     const extras = this.quickExtras(session);
     let done = 0;
@@ -1830,7 +1965,7 @@ export class Editor implements LabelVolumes {
             hi[ax] = Math.min(size[ax], bounds.hi[i] + pad);
           }
           ++done;
-          const step = `Spreading: section ${index} (${done} of up to ${2 * n})`;
+          const step = `Following: section ${index} (${done} of up to ${2 * n})`;
           this.quickStatus = { text: `${step}…`, fraction: done / (2 * n) };
           this.changed();
           const image = await session.imageBox(lo, hi, abort.signal);
@@ -1849,11 +1984,12 @@ export class Editor implements LabelVolumes {
         }
       }
     } catch (e) {
-      if (!abort.signal.aborted) this.ctx.ui.toast(`Spread: ${e instanceof Error ? e.message : String(e)}`);
+      if (!abort.signal.aborted) this.methodFailed(method, e);
       return;
     } finally {
       this.ctx.context.set(SELECTING, false);
       if (this.quickAbort === abort) this.quickAbort = undefined;
+      if (this.following === abort) this.following = undefined;
       this.quickStatus = undefined;
       this.changed();
     }
@@ -1865,8 +2001,8 @@ export class Editor implements LabelVolumes {
     const last = first + mask.size[axis] - 1;
     this.ctx.ui.toast(
       masks.length > 1
-        ? `Spread over ${masks.length} sections (${first} to ${last} along ${"xyz"[axis]}), ${voxels.toLocaleString()} voxels: Enter paints them as one stroke.`
-        : "Spread found nothing in the next sections.",
+        ? `Followed over ${masks.length} sections (${first} to ${last} along ${"xyz"[axis]}), ${voxels.toLocaleString()} voxels: Enter paints them as one stroke.`
+        : "Nothing was found in the next sections.",
     );
     this.previewOverlay.draw();
     this.changed();
@@ -1874,25 +2010,22 @@ export class Editor implements LabelVolumes {
 
   // ------------------------------------------------------------ the organ
 
-  /**
-   * Masks the organ the current label volume's image shows (with `spec`, a
-   * new label volume made for it first, on a level of an image).
-   */
-  async maskOrgan(spec?: { layer: string; level: number }): Promise<void> {
+  /** Masks the organ the current label volume's image shows. */
+  async maskOrgan(): Promise<void> {
     if (this.organ !== undefined) return;
-    if (spec !== undefined && !(await this.create({ ...spec, type: "uint8", name: "Organ mask", copy: false }))) return;
     const session = this.current;
     if (session === undefined) return;
     if (session.reference === undefined) {
-      this.ctx.ui.toast("Mask the organ reads an image: choose one under “Image values”.");
+      this.ctx.ui.toast("Finding the organ needs an image: choose one under “Image values”.");
       return;
     }
-    this.cancelPreview();
+    this.dropPreview();
     const organ = new OrganFlow(this.ctx, session, this.sam, {
       propose: (s, mask) => this.propose(s, mask),
       frame: (s, mask) => this.frame(s, mask),
       marking: () => {
         this.tool = "ai";
+        this.job = "organ";
         this.editing = true;
         this.apply();
       },
@@ -1902,8 +2035,32 @@ export class Editor implements LabelVolumes {
       },
     });
     this.organ = organ;
-    this.changed();
+    // Nothing to draw while it works: the views are the person's to look round.
+    this.tool = "move";
+    this.job = "organ";
+    this.editing = true;
+    this.apply();
     await this.runOrgan(organ);
+  }
+
+  /** Tries again after the model could not be had. */
+  async retryOrgan(): Promise<void> {
+    if (this.organ?.state === "failed") await this.runOrgan(this.organ, [...this.organ.boxes]);
+  }
+
+  /** Stops what the organ's mask is doing: a correction goes back to the mask as it was; before there is a mask, all of it ends. */
+  stopOrgan(): void {
+    const organ = this.organ;
+    if (organ === undefined) return;
+    if (organ.made && organ.state === "running") organ.stopStep();
+    else this.dropOrgan();
+  }
+
+  /** Ends the organ's mask, and takes away the label volume made for it if nothing is in it. */
+  private dropOrgan(): void {
+    const own = this.organOwn;
+    this.endOrgan();
+    if (own !== undefined && this.sessions.includes(own) && own.unsaved === 0 && own.volume.chunkCount === 0) void this.close(own);
   }
 
   /** Runs again from the boxes drawn. */
@@ -1916,8 +2073,8 @@ export class Editor implements LabelVolumes {
       await organ.run(boxes);
     } catch (e) {
       if (this.organ !== organ) return;
-      this.ctx.ui.toast(`Mask the organ: ${(e as Error).message}`, "error");
-      this.ctx.log.error(`Mask the organ: ${(e as Error).message}`);
+      this.ctx.ui.toast(`Finding the organ: ${(e as Error).message}`, "error");
+      this.ctx.log.error(`Finding the organ: ${(e as Error).message}`);
       // Nothing found to start from: boxes can still say where it is.
       organ.state = "boxes";
       organ.status = undefined;
@@ -1961,6 +2118,7 @@ export class Editor implements LabelVolumes {
     const organ = this.organ;
     if (organ === undefined) return;
     this.organ = undefined;
+    this.organOwn = undefined;
     organ.end();
     this.clearPreview();
     this.releaseSamLater();
@@ -1970,7 +2128,7 @@ export class Editor implements LabelVolumes {
     const organ = this.organ;
     if (organ === undefined) return;
     if (this.pending !== undefined && !(await this.ctx.ui.confirm("Drop the organ's mask? Making it again takes as long as before."))) return;
-    if (this.organ === organ) this.endOrgan();
+    if (this.organ === organ) this.dropOrgan();
   }
 
   private acceptOrgan(organ: OrganFlow): void {
@@ -1997,9 +2155,16 @@ export class Editor implements LabelVolumes {
     this.enqueue(() => this.paintMask(p.session, p.mask));
   }
 
-  /** Drops quick select's proposed mask (and stops what it is computing). */
+  /** Drops quick select's proposed mask (and stops what it is computing; while a structure is followed through the sections, only that is stopped). */
   cancelPreview(): void {
     if (this.organ !== undefined) return void this.askEndOrgan();
+    // The section it started from stays proposed.
+    if (this.following !== undefined) this.following.abort();
+    else this.dropPreview();
+  }
+
+  /** Drops the proposed mask and whatever is under way. */
+  private dropPreview(): void {
     this.quickAbort?.abort();
     if (this.pending !== undefined) this.clearPreview();
     else {
@@ -2160,8 +2325,9 @@ export class Editor implements LabelVolumes {
     }
   }
 
-  /** Changes counted as saved: those made before the save began (strokes made during it are still unsaved). */
-  private markSaved(session: Session, before: number): void {
+  /** Changes counted as saved: those made before the save began (strokes made during it are still unsaved); and where to. */
+  private markSaved(session: Session, before: number, where: string): void {
+    session.savedTo = { name: where, time: Date.now() };
     session.unsaved = Math.max(0, session.unsaved - before);
   }
 
@@ -2233,7 +2399,7 @@ export class Editor implements LabelVolumes {
           throw e;
         }
       }
-      this.markSaved(session, before);
+      this.markSaved(session, before, where);
       this.saved(`Saved ${session.layer} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.`);
     } catch (e) {
       this.saveFailed(`Could not save: ${(e as Error).message}`);
@@ -2287,7 +2453,7 @@ export class Editor implements LabelVolumes {
       try {
         const files = await editsZarr(volume, description, (done, total) => this.saveProgress(`Writing the edits: ${Math.round((100 * done) / total)}%`), labels);
         const where = await writeFolder(files, folder, name);
-        this.markSaved(session, before);
+        this.markSaved(session, before, where);
         this.saved(`Saved the edits of ${session.layer} as ${where}: ${volume.chunkCount} chunks of 64³ over ${original.layer} (${original.store}).`);
       } catch (e) {
         this.saveFailed(`Could not save: ${(e as Error).message}`);
@@ -2318,7 +2484,7 @@ export class Editor implements LabelVolumes {
         await pruneStore(root, written);
         return n;
       });
-      this.markSaved(session, before);
+      this.markSaved(session, before, where);
       this.saved(`Saved ${session.layer} (the whole volume) as ${where}: ${n.toLocaleString()} chunks.`);
     } catch (e) {
       this.saveFailed(`Could not save the whole volume: ${(e as Error).message}`);
@@ -2355,6 +2521,7 @@ export class Editor implements LabelVolumes {
       for (const l of saved.labels) if (l.name || l.colour) session.labels.set(l.value, { name: l.name ?? "", colour: l.colour ?? session.colour(l.value) });
       await this.theirLabels(saved.note.original.layer, session);
       await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
+      session.from = `opened from ${folder}`;
       this.adopt(session);
       session.changed(volume.keys());
       session.applyColours([...session.labels.keys()]);
@@ -2398,7 +2565,6 @@ export class Editor implements LabelVolumes {
    */
   private saveFailed(text: string): void {
     this.saveStatus = { kind: "error", text };
-    ++this.saveFailures;
     this.ctx.ui.toast(text, "error");
     this.ctx.log.error(text);
     this.changed();

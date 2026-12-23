@@ -58,6 +58,10 @@ export class Session {
   counts = new Map<number, number>();
   /** Strokes since the last save. */
   unsaved = 0;
+  /** Where it was last saved this visit. */
+  savedTo: { name: string; time: number } | undefined;
+  /** Where it came from with its labels, until it is saved: a file, or this browser's own copy. */
+  from: string | undefined;
   /** Activity has been told that undo let go of the oldest strokes. */
   undoLimitTold = false;
   /** What `Editor.applyHidden` last showed the layer (undefined: the layer shows its own list). */
@@ -214,6 +218,11 @@ export class Session {
 
   /** The last keep failed (said once until one succeeds). */
   private keepFailed = false;
+
+  /** Whether this browser's storage takes its changes (a reload brings them back). */
+  get keptHere(): boolean {
+    return !this.keepFailed;
+  }
 
   private unlisten(): void {
     window.removeEventListener("pagehide", this.onPageHide);

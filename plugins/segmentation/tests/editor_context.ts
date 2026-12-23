@@ -67,6 +67,7 @@ export function fakeContext() {
         return spec.name;
       }),
       selectLayer: vi.fn(),
+      selectedLayer: () => undefined as string | undefined,
       removeLayer: vi.fn(),
       undoSteps: () => ({}),
       onChanged: none,
