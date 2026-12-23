@@ -827,7 +827,7 @@ export class TrackGroups {
       }
     }
     this.watchGroupLayers();
-    this.writeAnnotations();
+    if (!this.held) this.writeAnnotations();
     if (this.waiting && this.props !== undefined && this.info !== undefined && this.dims() !== undefined) this.evaluateAll();
     this.sync();
   }
@@ -1155,7 +1155,10 @@ export class TrackGroups {
             : {
                 name: group.name,
                 type: "segmentation",
-                source: { url, subsources: { objects: false, meshes: false } },
+                // As Neuroglancer writes it back once it is read (a tractogram has no meshes to leave out, and the
+                // annotation colour is given), or that would be a change of the scene, and on a slow page an undo step.
+                source: { url, subsources: this.linesGeometry() ? { objects: false } : { objects: false, meshes: false } },
+                annotationColor: "#666666",
                 notSelectedAlpha: 0,
                 ignoreNullVisibleSet: false,
                 segmentDefaultColor: group.colour,
@@ -1522,6 +1525,8 @@ export class TrackGroups {
 
   /** The annotations the regions layer should hold: the shown groups' regions, in their colours. */
   private desiredAnnotations(): Json[] {
+    // As Neuroglancer keeps them, or its own rounding would be a change of the scene.
+    const single = (p: number[]) => p.map(Math.fround);
     const out: Json[] = [];
     for (const group of this.shownGroups()) {
       group.rois.forEach((roi, i) => {
@@ -1529,18 +1534,18 @@ export class TrackGroups {
         if (roi.shape === "mask") return;
         const description = `${group.name}: ${roi.op.toUpperCase()} ${roi.shape} ${i + 1}`;
         if (roi.shape === "sphere") {
-          out.push({ type: "ellipsoid", id: roi.id, center: [...roi.center], radii: [roi.radius, roi.radius, roi.radius], props: [group.colour], description });
+          out.push({ type: "ellipsoid", id: roi.id, center: single(roi.center), radii: single([roi.radius, roi.radius, roi.radius]), props: [group.colour], description });
         } else if (roi.shape === "disk") {
           // A flat ellipsoid: thin across its axis.
           const radii = [0, 1, 2].map((k) => (k === (roi.axis ?? 2) ? roi.radius * DISK_THICKNESS : roi.radius));
-          out.push({ type: "ellipsoid", id: roi.id, center: [...roi.center], radii, props: [group.colour], description });
+          out.push({ type: "ellipsoid", id: roi.id, center: single(roi.center), radii: single(radii), props: [group.colour], description });
         } else {
           const half = roi.size.map((s) => s / 2);
           out.push({
             type: "axis_aligned_bounding_box",
             id: roi.id,
-            pointA: roi.center.map((c, k) => c - half[k]),
-            pointB: roi.center.map((c, k) => c + half[k]),
+            pointA: single(roi.center.map((c, k) => c - half[k])),
+            pointB: single(roi.center.map((c, k) => c + half[k])),
             props: [group.colour],
             description,
           });
@@ -2168,10 +2173,10 @@ export class TrackGroups {
       const target = (ng.layers as Json[] | undefined)?.find((l) => l.name === layer);
       if (target === undefined) return;
       if (own !== undefined) {
-        target.source = [{ url: base, enableDefaultSubsources: false }, { url: own, subsources: { objects: false, meshes: false } }];
+        target.source = [{ url: base, enableDefaultSubsources: false }, { url: own, subsources: { objects: false } }];
         target.ignoreNullVisibleSet = true;
       } else {
-        target.source = { url: base, subsources: { objects: false, meshes: false } };
+        target.source = { url: base, subsources: { objects: false } };
         target.ignoreNullVisibleSet = false;
       }
       },
