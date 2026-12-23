@@ -58,13 +58,14 @@ export function ownShader(l: SegmentationUserLayer): boolean {
   return writtenLook(shaderOf(l).shader.value) === undefined;
 }
 
-/** The low and high of the colouring by a value, and whether what lies outside is hidden; undefined for another colouring. */
-export function valueWindow(l: SegmentationUserLayer): { name: string; low: number; high: number; hidden: boolean } | undefined {
+/** What the colouring hides, in words: what lies outside a value's low and high, or the groups not ticked; undefined when nothing. */
+export function hiddenByColour(l: SegmentationUserLayer): string | undefined {
   const s = shaderOf(l);
   const look = writtenLook(s.shader.value);
-  if (look?.by !== "attribute" || look.attribute === undefined) return undefined;
+  if (look?.by === "group" && look.group?.shown !== undefined) return `Only the groups of ${look.group.tier} ticked under Colour: the rest are hidden`;
+  if (look?.by !== "attribute" || !look.hideOutside) return undefined;
   const name = vectorsViewOf(l)?.choices.find((c) => c.id === look.attribute)?.name ?? look.attribute;
-  return { name, low: s.control("low")?.value ?? look.low ?? 0, high: s.control("high")?.value ?? look.high ?? 1, hidden: look.hideOutside === true };
+  return `Only where ${name} is ${figure(s.control("low")?.value ?? look.low ?? 0)} to ${figure(s.control("high")?.value ?? look.high ?? 1)}: the rest is hidden, under Colour`;
 }
 
 /** What changes when the colouring does (its shader, its low and high). */
@@ -546,15 +547,26 @@ function groupRows(scope: Scope, l: SegmentationUserLayer, view: VectorsView, wh
     const packed = storedColours.of.get(i);
     return packed === undefined ? undefined : unpackRgb(packed);
   };
-  const swatch = (rgb: Rgb | undefined) => {
-    const s = svgEl("svg", { class: "ins-group-colour", viewBox: "0 0 10 10", "aria-hidden": "true" });
-    if (rgb !== undefined) s.append(svgEl("rect", { width: 10, height: 10, fill: toHex(rgb) }));
-    return s;
+  const paintSwatch = (s: SVGElement, rgb: Rgb | undefined) => {
+    if (rgb !== undefined) s.replaceChildren(svgEl("rect", { width: 10, height: 10, fill: toHex(rgb) }));
+    return rgb !== undefined;
+  };
+  /** Squares whose colour the points drawn have not told yet: filled in as they come. */
+  let blank: { square: SVGElement; colour: () => Rgb | undefined }[] = [];
+  let later: ReturnType<typeof setTimeout> | undefined;
+  scope.add(() => clearTimeout(later));
+  const fillSwatches = (tries: number) => {
+    clearTimeout(later);
+    storedColours = undefined;
+    blank = blank.filter((b) => !paintSwatch(b.square, b.colour()));
+    if (blank.length > 0 && tries > 0) later = setTimeout(() => fillSwatches(tries - 1), 1000);
   };
   const drawList = () => {
     const k = look();
     const g = current();
     list.replaceChildren();
+    blank = [];
+    clearTimeout(later);
     fillWithin();
     if (k === undefined || g === undefined) return;
     const shown = k.group.shown === undefined ? undefined : new Set(k.group.shown);
@@ -568,8 +580,12 @@ function groupRows(scope: Scope, l: SegmentationUserLayer, view: VectorsView, wh
         else set.delete(i);
         setShown(set.size === g.count ? undefined : [...set]);
       });
-      list.append(el("label", { class: "ins-check-row" }, box, swatch(colourOf(g, i, k.group.colours)), el("span", { class: "ins-label" }, nameOf(g, i))));
+      const square = svgEl("svg", { class: "ins-group-colour", viewBox: "0 0 10 10", "aria-hidden": "true" });
+      const colour = () => colourOf(g, i, k.group.colours);
+      if (!paintSwatch(square, colour())) blank.push({ square, colour });
+      list.append(el("label", { class: "ins-check-row" }, box, square, el("span", { class: "ins-label" }, nameOf(g, i))));
     }
+    if (blank.length > 0) later = setTimeout(() => fillSwatches(30), 1000);
     shownNote.textContent =
       `${shown === undefined ? g.count : shown.size} of ${g.count} shown` +
       (found.length > LISTED ? `; the first ${LISTED} of ${found.length} listed (search for others)` : "") +

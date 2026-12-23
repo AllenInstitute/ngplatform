@@ -8,11 +8,11 @@
  */
 import type { SegmentationUserLayer } from "../neuroglancer.js";
 import { button, checkRow, el, enumSelect, note, row as plainRow, type Scope, section, showWhen, slider, type Watch } from "./ui.js";
-import { colourBySection, colouringChanged, ownShader, valueWindow } from "./colour_by.js";
+import { colourBySection, colouringChanged, hiddenByColour, ownShader } from "./colour_by.js";
 import { lookupTableControl } from "./lookup.js";
 import { derived, DOCS, linkedGroup, outlineToggle, renderScale, seedInput, signal } from "./render.js";
 import { shaderSection } from "./shader.js";
-import { figure, levelDrawn, valuesHeld, whatItIs, whatShows } from "./vector_facts.js";
+import { levelDrawn, valuesHeld, whatItIs, whatShows } from "./vector_facts.js";
 import { factsOf, objectCount, vectorState, vectorsViewOf } from "./vector_layer.js";
 
 /** No object has this id: what a plugin that draws the layer itself has it show meanwhile. */
@@ -158,9 +158,9 @@ function shownSection(scope: Scope, l: SegmentationUserLayer): HTMLElement {
     what.textContent = elsewhere ? "None here while a plugin draws them its own way" : whatShows(nouns, objectCount(l), picked, ds.ignoreNullVisibleSet.value);
     all.hidden = every || elsewhere;
     rest.hidden = picked === 0;
-    const w = valueWindow(l);
-    outside.hidden = w === undefined || !w.hidden;
-    outside.textContent = w === undefined ? "" : `Only where ${w.name} is ${figure(w.low)} to ${figure(w.high)}: the rest is hidden, under Colour`;
+    const hides = hiddenByColour(l);
+    outside.hidden = hides === undefined;
+    outside.textContent = hides ?? "";
   };
   // Linking the layer to another swaps its group: its picks are followed anew.
   scope.watch(ds.segmentationGroupState as Watch<unknown>, () => {
