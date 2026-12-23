@@ -14,6 +14,10 @@
  *
  * A placement found is not taken on trust: it is refused when the images hardly overlap there, when a second search from
  * elsewhere ends at another, or when a placement elsewhere matches nearly as well (`AlignFailure`).
+ *
+ * Where size or shear may change, the search is also finished without: images that show different parts (a brain and
+ * its white matter) can match better stretched to one outline, and wrongly.  When the two placements lie clearly apart
+ * both are given (`AlignResult.other`).
  */
 import { apply4, identity4, invert4, type Mat4, multiply4, type Vec3 } from "@ngplatform/sdk/mat4";
 
@@ -54,26 +58,40 @@ export type AlignFailure =
   /** Two placements far apart match about as well. */
   | "ambiguous";
 
-export interface AlignResult {
-  ok: boolean;
-  failure?: AlignFailure;
+/** A placement found. */
+export interface Placement {
   /** RAS mm to RAS mm, applied after the moving image's present placement. */
   move: Mat4;
-  /** How much one image's brightness says of the other's, 0 (nothing) to 1 (everything), at the start and at the end. */
-  before: number;
+  /** How much one image's brightness says of the other's there, 0 (nothing) to 1 (everything). */
   after: number;
-  /** The share of the points that fall in both images at the end. */
+  /** The share of the points that fall in both images. */
   overlap: number;
   /** How far apart (mm, root mean square over the moving image) the two last searches ended. */
   repeat: number;
-  /** The best placement elsewhere's match, as a share of this one's (0: none was found). */
-  rival: number;
-  /** The voxels (mm) the last searches were made at. */
-  spacing: number;
   /** What the move does: how far it takes the image's middle (mm), how much it turns it (degrees), and its size after as a multiple. */
   shifted: number;
   turned: number;
   scale: number;
+  /** Whether its size (or shear) was let change. */
+  resized: boolean;
+}
+
+/** The placement found to apply first, and the search's findings. */
+export interface AlignResult extends Placement {
+  ok: boolean;
+  failure?: AlignFailure;
+  /** The match (as `after`) at the start. */
+  before: number;
+  /** The best placement elsewhere's match, as a share of this one's (0: none was found). */
+  rival: number;
+  /** The voxels (mm) the last searches were made at. */
+  spacing: number;
+  /** Where size may change and that puts the image clearly elsewhere: the other placement (with its size changed, or without). */
+  other?: Placement;
+  /** How far apart (mm, root mean square over the box the moving image fills) the two are. */
+  apart?: number;
+  /** The match of each away from the images' outlines (`inside`); absent when too little of the images is. */
+  within?: { applied: number; other: number };
 }
 
 const BINS = 32;
@@ -160,10 +178,9 @@ export function atMost(v: AlignVolume, most: number): AlignVolume {
   return f === 1 ? v : boxed(v, v.size.map((n) => Math.min(n, f)));
 }
 
-/** The box of voxels (lower, upper, in voxel indices) that are not background: brighter or darker than the edge of the image is. */
-function occupied(v: Binned): { lo: Vec3; hi: Vec3 } {
+/** The background's value: what most of the image's outermost voxels are. */
+function background(v: Binned): number {
   const [nx, ny, nz] = v.size;
-  // The background is what most of the image's outermost voxels are.
   const edge: number[] = [];
   for (let z = 0; z < nz; ++z)
     for (let y = 0; y < ny; ++y)
@@ -171,13 +188,22 @@ function occupied(v: Binned): { lo: Vec3; hi: Vec3 } {
         if (x === 0 || y === 0 || z === 0 || x === nx - 1 || y === ny - 1 || z === nz - 1) edge.push(v.data[x + nx * (y + ny * z)]);
       }
   edge.sort((a, b) => a - b);
-  const background = edge[edge.length >> 1];
+  return edge[edge.length >> 1];
+}
+
+/** How far from the background's value (in bins) a voxel is of the image itself. */
+const APART_FROM_BACKGROUND = 0.1 * BINS;
+
+/** The box of voxels (lower, upper, in voxel indices) that are not background: brighter or darker than the edge of the image is. */
+function occupied(v: Binned): { lo: Vec3; hi: Vec3 } {
+  const [nx, ny, nz] = v.size;
+  const empty = background(v);
   const lo: Vec3 = [nx, ny, nz];
   const hi: Vec3 = [-1, -1, -1];
   for (let z = 0, i = 0; z < nz; ++z)
     for (let y = 0; y < ny; ++y)
       for (let x = 0; x < nx; ++x, ++i) {
-        if (Math.abs(v.data[i] - background) < 0.1 * BINS) continue;
+        if (Math.abs(v.data[i] - empty) < APART_FROM_BACKGROUND) continue;
         lo[0] = Math.min(lo[0], x);
         lo[1] = Math.min(lo[1], y);
         lo[2] = Math.min(lo[2], z);
@@ -226,6 +252,8 @@ interface Stage {
   points: Float64Array;
   bin: Uint8Array;
   part: Float32Array;
+  /** The image they were taken in, at this voxel size. */
+  own: Binned;
   other: Binned;
   toOther: Mat4;
   joint: Float64Array;
@@ -255,7 +283,7 @@ function makeStage(sampled: Binned, other: Binned, spacing: number, count: numbe
         bin[i] = Math.min(BINS - 2, Math.floor(v));
         part[i] = v - bin[i];
       }
-  return { spacing, points, bin, part, other: o, toOther: invert4(o.placed), joint: new Float64Array(BINS * BINS) };
+  return { spacing, points, bin, part, own: s, other: o, toOther: invert4(o.placed), joint: new Float64Array(BINS * BINS) };
 }
 
 /** Below this share of the points in both images a placement counts for less, to nothing at none. */
@@ -338,6 +366,67 @@ function match(stage: Stage, toOther: Mat4): { score: number; overlap: number } 
   hb = ln + hb / inside;
   const overlap = inside / n;
   return { score: ha + hb > 1e-9 ? Math.max(0, (2 * (ha + hb - hab)) / (ha + hb)) : 0, overlap };
+}
+
+/** The share of the voxels within `reach` mm (each way, along the axes) of each voxel that are not background. */
+function surrounded(v: Binned, reach: number): Float32Array {
+  const empty = background(v);
+  let from = Float32Array.from(v.data, (x) => (Math.abs(x - empty) < APART_FROM_BACKGROUND ? 0 : 1));
+  const s = spacings(v.placed);
+  let stride = 1;
+  for (let k = 0; k < 3; ++k) {
+    const n = v.size[k];
+    const h = Math.max(1, Math.round(reach / s[k]));
+    const to = new Float32Array(from.length);
+    for (let i = 0; i < from.length; ++i) {
+      if (Math.floor(i / stride) % n !== 0) continue;
+      let sum = 0;
+      for (let t = 0; t < Math.min(h, n); ++t) sum += from[i + t * stride];
+      for (let t = 0; t < n; ++t) {
+        if (t + h < n) sum += from[i + (t + h) * stride];
+        if (t > h) sum -= from[i + (t - h - 1) * stride];
+        to[i + t * stride] = sum / (2 * h + 1);
+      }
+    }
+    from = to;
+    stride *= n;
+  }
+  return from;
+}
+
+/** Fewer points than this inside both images say nothing. */
+const FEWEST = 500;
+
+/**
+ * How well each placement (sampled to other, RAS mm) matches away from the images' outlines: over the same points for
+ * all, those that lie at least about `reach` mm inside both images at every one.  An outline is a strong match
+ * whether or not the two images end at the same tissue; what lies inside tells a size that is right from one that
+ * only makes the outlines meet.  Undefined with too few such points.
+ */
+function inside(stage: Stage, moves: Mat4[], reach: number): number[] | undefined {
+  const at = (share: Float32Array, [nx, ny, nz]: number[], p: Vec3) => {
+    const [x, y, z] = p.map(Math.round);
+    return x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz ? 0 : share[x + nx * (y + ny * z)];
+  };
+  const { own, other, points } = stage;
+  const ownShare = surrounded(own, reach);
+  const otherShare = surrounded(other, reach);
+  const toOwn = invert4(own.placed);
+  const toOther = moves.map((m) => multiply4(stage.toOther, m));
+  const keep: number[] = [];
+  for (let i = 0; i < stage.bin.length; ++i) {
+    const p: Vec3 = [points[3 * i], points[3 * i + 1], points[3 * i + 2]];
+    // (Not all: a dark hollow in a bright image reads as background.)
+    if (at(ownShare, own.size, apply4(toOwn, p)) >= 0.8 && toOther.every((m) => at(otherShare, other.size, apply4(m, p)) >= 0.8)) keep.push(i);
+  }
+  if (keep.length < FEWEST) return undefined;
+  const some: Stage = {
+    ...stage,
+    points: Float64Array.from({ length: 3 * keep.length }, (_, j) => points[3 * keep[Math.floor(j / 3)] + (j % 3)]),
+    bin: Uint8Array.from(keep, (i) => stage.bin[i]),
+    part: Float32Array.from(keep, (i) => stage.part[i]),
+  };
+  return moves.map((m) => match(some, m).score);
 }
 
 // ------------------------------------------------------------- parameters
@@ -552,6 +641,14 @@ interface Candidate {
  */
 const RIVAL = 0.8;
 
+/**
+ * A changed size is applied first only when the images match this many times better with it away from their outlines
+ * (`inside`).  Measured on pairs of brains (T1, FA, MD, a T1 with its contrast inverted; whole, or with the outer 8 to
+ * 14 mm taken off one) whose true placement was known: at least 1.18 times where the placement with its size changed
+ * was the nearer to it, at most 0.9 times where the one without was.
+ */
+const INSIDE_GAIN = 1.1;
+
 /** How much of the images' information must be shared for a placement to be accepted at all. */
 const RELATED = 0.02;
 
@@ -576,7 +673,7 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
   };
   const f = binned(fixed);
   const m = binned(moving);
-  const failed = (failure: AlignFailure): AlignResult => ({ ok: false, failure, move: identity4(), before: 0, after: 0, overlap: 0, repeat: 0, rival: 0, spacing: 0, shifted: 0, turned: 0, scale: 1 });
+  const failed = (failure: AlignFailure): AlignResult => ({ ok: false, failure, move: identity4(), before: 0, after: 0, overlap: 0, repeat: 0, rival: 0, spacing: 0, shifted: 0, turned: 0, scale: 1, resized: false });
   if (f === undefined || m === undefined) return failed("blank");
 
   // The box of each image that is not background (in RAS mm), found on a coarse copy.
@@ -588,7 +685,10 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
     for (let i = 0; i < 8; ++i) corners.push(apply4(c.placed, [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]]));
     const s = spacings(c.placed);
     const across = Math.cbrt([0, 1, 2].reduce((a, k) => a * Math.max(s[k], (hi[k] - lo[k]) * s[k]), 1));
-    return { corners, centre: apply4(c.placed, lo.map((x, k) => (x + hi[k]) / 2)), across };
+    // The box's points that stand for all of it: a move's mean square distance over them is that over the whole box.
+    const middle = lo.map((x, k) => (x + hi[k]) / 2);
+    const spread = [...Array(8).keys()].map((i) => apply4(c.placed, middle.map((x, k) => x + (((i >> k) & 1 ? 1 : -1) * (hi[k] - lo[k])) / (2 * Math.sqrt(3))) as Vec3));
+    return { corners, spread, centre: apply4(c.placed, lo.map((x, k) => (x + hi[k]) / 2)), across };
   };
   const ef = extent(f);
   const em = extent(m);
@@ -661,11 +761,14 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
   let rival = 0;
   found = found.slice(0, 6);
   const from = Math.min(1, stages - 1);
+  /** The same place, turned and shifted only: refined beside the one whose size may change. */
+  let unsized: Candidate | undefined;
   for (let i = from; i < stages; ++i) {
     const stage = stageAt(i, 1 + i);
     const last = i === stages - 1;
+    const finer = (c: Candidate, free: number) => run(climb(scorer(stage, c.turn), c.p, free, spacing[i], (last ? 0.02 : 0.1) * spacing[i], last ? 6 : 4));
     const refine = async (free: number) => {
-      for (const c of found) c.score = await run(climb(scorer(stage, c.turn), c.p, free, spacing[i], (last ? 0.02 : 0.1) * spacing[i], last ? 6 : 4));
+      for (const c of found) c.score = await finer(c, free);
       found.sort((a, b) => b.score - a.score);
     };
     if (i === from) {
@@ -676,6 +779,13 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
       const elsewhere = found.find((c) => apart(moveFor(c), best, em.corners) > 0.08 * across);
       if (elsewhere !== undefined && found[0].score > 0) rival = elsewhere.score / found[0].score;
       found = [found[0]];
+      if (model !== "rigid") {
+        // (A size it started at is not one it may keep.)
+        unsized = { ...found[0], p: found[0].p.slice().fill(0, 6) };
+        if (found[0].p[6] !== 0) unsized.score = await finer(unsized, FREE.rigid);
+      }
+    } else if (unsized !== undefined) {
+      unsized.score = await finer(unsized, FREE.rigid);
     }
     if (model !== "rigid" || i !== from) await refine(FREE[model]);
     options.progress?.(0.6 + (0.25 * i) / Math.max(1, stages - 1));
@@ -683,26 +793,44 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
   const best = found[0];
 
   // ---- once more, from elsewhere and with other points
-  const again: Candidate = { p: best.p.slice(), turn: best.turn, score: 0 };
-  const away = random(77);
-  for (let k = 0; k < FREE[model]; ++k) again.p[k] += (away() < 0.5 ? -1 : 1) * (k < 6 ? 0.04 : 0.01) * across;
-  for (let i = Math.max(0, stages - 3); i < stages; ++i) {
-    // (Its turn and place first, as in the first search.)
-    again.score = await run(climb(scorer(stageAt(i, 101 + i), again.turn), again.p, i < stages - 2 ? 6 : FREE[model], spacing[i], (i === stages - 1 ? 0.02 : 0.1) * spacing[i], 5));
+  const check = stageAt(stages - 1, 1000);
+  const settled = async (c: Candidate, free: number): Promise<Placement> => {
+    const again: Candidate = { p: c.p.slice(), turn: c.turn, score: 0 };
+    const away = random(77);
+    for (let k = 0; k < free; ++k) again.p[k] += (away() < 0.5 ? -1 : 1) * (k < 6 ? 0.04 : 0.01) * across;
+    for (let i = Math.max(0, stages - 3); i < stages; ++i) {
+      // (Its turn and place first, as in the first search.)
+      await run(climb(scorer(stageAt(i, 101 + i), again.turn), again.p, i < stages - 2 ? 6 : free, spacing[i], (i === stages - 1 ? 0.02 : 0.1) * spacing[i], 5));
+    }
+    const move = moveFor(c);
+    const { score, overlap } = placed(check, move);
+    return { move, ...change(move, em.centre), after: score, overlap, repeat: apart(move, moveFor(again), em.corners), resized: free > FREE.rigid };
+  };
+  /** Farther apart than this, two placements are not one found twice. */
+  const same = 2 * finest + 0.005 * across;
+  let applied = await settled(best, FREE[model]);
+  options.progress?.(0.92);
+  let more: Pick<AlignResult, "other" | "apart" | "within"> = {};
+  // (Where two searches with the size free part, the place is not to be trusted with or without it: refused below.)
+  if (unsized !== undefined && applied.repeat <= same && apart(moveFor(unsized), applied.move, em.corners) > same) {
+    const plain = await settled(unsized, FREE.rigid);
+    const at = makeStage(inMoving ? m : f, inMoving ? f : m, spacing[Math.max(0, stages - 2)], 60000, 1001);
+    const [without, sized] = inside(at, [plain, applied].map((c) => (inMoving ? c.move : invert4(c.move))), 0.1 * across) ?? [];
+    const sizeFirst = without !== undefined && sized > INSIDE_GAIN * without;
+    if (!sizeFirst || plain.repeat <= same) {
+      more = { other: sizeFirst ? plain : applied, apart: apart(plain.move, applied.move, em.spread) };
+      if (without !== undefined) more.within = sizeFirst ? { applied: sized, other: without } : { applied: without, other: sized };
+    }
+    if (!sizeFirst) applied = plain;
   }
   options.progress?.(1);
-  const move = moveFor(best);
-  const check = stageAt(stages - 1, 1000);
-  const before = placed(check, identity4());
-  const after = placed(check, move);
-  const repeat = apart(move, moveFor(again), em.corners);
-  const result: AlignResult = { ok: true, move, ...change(move, em.centre), before: before.score, after: after.score, overlap: after.overlap, repeat, rival, spacing: finest };
+  const result: AlignResult = { ok: true, ...applied, ...more, before: placed(check, identity4()).score, rival, spacing: finest };
   const fail = (failure: AlignFailure): AlignResult => ({ ...result, ok: false, failure });
-  if (after.overlap < ENOUGH) return fail("little-overlap");
-  if (after.score < RELATED) return fail("unrelated");
-  if (repeat > 2 * finest + 0.005 * across) return fail("unsteady");
+  if (applied.overlap < ENOUGH) return fail("little-overlap");
+  if (applied.after < RELATED) return fail("unrelated");
+  if (applied.repeat > same) return fail("unsteady");
   if (rival > RIVAL) return fail("ambiguous");
-  if (after.score <= before.score && apart(move, identity4(), em.corners) > finest) return fail("no-better");
+  if (applied.after <= result.before && apart(applied.move, identity4(), em.corners) > finest) return fail("no-better");
   return result;
 }
 

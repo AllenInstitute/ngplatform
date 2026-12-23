@@ -607,7 +607,7 @@ describe("the Registration panel", () => {
 
   /** Two images open, and what the worker answers an alignment with: moved 7 mm along x (RAS), when it is let answer. */
   const answered = (result: Record<string, unknown> = {}) => ({
-    result: { ok: true, move: Float64Array.from([1, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), before: 0.21, after: 0.74, overlap: 0.9, repeat: 0.03, rival: 0.4, spacing: 1, shifted: 7, turned: 0, scale: 1, ...result },
+    result: { ok: true, move: Float64Array.from([1, 0, 0, 7, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), before: 0.21, after: 0.74, overlap: 0.9, repeat: 0.03, rival: 0.4, spacing: 1, shifted: 7, turned: 0, scale: 1, resized: true, ...result },
     levels: { fixed: { level: 1, of: 3, voxelSize: 1 }, moving: { level: 0, of: 1, voxelSize: 2 } },
   });
   const pressed = (host: HTMLElement, label: string) => button(host, label).getAttribute("aria-pressed") === "true";
@@ -642,6 +642,36 @@ describe("the Registration panel", () => {
     f.layer("brain").matrix = identity().map((v, i) => (i === 12 ? 3 : v));
     f.ctx.state.set({ ...before, layer: "brain" });
     expect(dom.text(host)).not.toContain("Match 0.21");
+  });
+
+  it("offers both placements when the one with its size changed lies apart from the one without", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain");
+    const grown = Float64Array.from([1.05, 0, 0, 9, 0, 1.05, 0, 0, 0, 0, 1.05, 0, 0, 0, 0, 1]);
+    const { worker } = fakeWorker(async () =>
+      answered({ resized: false, apart: 6.61, within: { applied: 0.149, other: 0.088 }, other: { move: grown, after: 0.82, overlap: 1, repeat: 0.7, shifted: 9, turned: 0, scale: 1.05, resized: true } }),
+    );
+    const { host } = await open(f, worker);
+    button(host, "Align").click();
+    await settle();
+    expect(f.matrix("brain")[12]).toBe(7);
+    expect(pressed(host, "Position, angle")).toBe(true);
+    expect(dom.text(host)).toContain("“Position, angle” and “With size” put the image 6.61 mm apart");
+    expect(dom.text(host)).toContain("(match 0.15 against 0.09)");
+    expect(dom.text(host)).toContain("they cannot say which is right");
+    button(host, "With size").click();
+    expect([f.matrix("brain")[0], f.matrix("brain")[12]]).toEqual([1.05, 9]);
+    expect(pressed(host, "With size")).toBe(true);
+    // The numbers are those of the placement shown.
+    expect(dom.text(host)).toContain("Match 0.21 → 0.82 of 1");
+    // Each switch is in the state, so that undo goes back over it.
+    expect(f.saved().at).toEqual(Array.from(f.matrix("brain")));
+    button(host, "Before").click();
+    expect(f.matrix("brain")).toEqual(identity());
+    expect(f.saved().at).toEqual(Array.from(identity()));
+    button(host, "Position, angle").click();
+    expect(f.matrix("brain")[12]).toBe(7);
   });
 
   it("moves nothing when an alignment is not to be trusted, fails, is cancelled, or the image was moved meanwhile", async () => {
@@ -757,6 +787,19 @@ describe("the Registration panel", () => {
     f.dispose();
     expect(f.layer("brain")).toMatchObject({ shader, opacity: 0.3 });
     expect(f.watching()).toBe(0);
+  });
+
+  it("draws the images as they were when the plugin is turned off, before the page goes", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain", { opacity: 0.3 });
+    const { registration, host } = await open(f);
+    button(host, "Wipe").click();
+    expect(f.layer("brain").shader).toContain("compare_line");
+    registration.endCompare();
+    expect(f.layer("brain")).toMatchObject({ shader: undefined, opacity: 0.3 });
+    expect(f.saved().compare).toBeUndefined();
+    expect(f.raw.viewer.setImageLook).toHaveBeenLastCalledWith("brain", { shader: null, opacity: 0.3 }, { quiet: true });
   });
 
   it("asks before saving an LTA without the volumes' geometry", async () => {

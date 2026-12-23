@@ -43,7 +43,7 @@ import {
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { storeOf } from "../volume-view/sources.js";
-import { ALIGN_MODELS, type AlignFailure, type AlignModel } from "./align.js";
+import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
 import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
 import { apply4, describe, fit, type Fit, identity4, invert4, type Mat4, MINIMUM, type Model, multiply4, type Vec3 } from "./fit.js";
 import { needsGeometry, readTransformFile, type VolumeGeometry, writeItk, writeLta, writePlain } from "./formats.js";
@@ -100,6 +100,11 @@ export interface Saved {
   /** What aligning by brightness may change, and whether it searches only near the present placement. */
   allow?: AlignModel;
   near?: boolean;
+  /**
+   * The transform last given by aligning, by going between its placements, by Apply or by a file.  A layer's transform alone is
+   * not an edit to the workspace's history (Neuroglancer rewrites it as it loads); this makes each an undo step.
+   */
+  at?: number[];
   /** The two images compared in the views: how, on which layer (the upper of the two), and that layer's opacity before (null: the default). */
   compare?: { mode: CompareMode; layer: string; opacity: number | null };
 }
@@ -126,6 +131,7 @@ export function readSaved(raw: unknown): Saved {
     stays: typeof s.stays === "string" ? s.stays : undefined,
     allow: ALIGN_MODELS.includes(s.allow as AlignModel) ? s.allow : undefined,
     near: s.near === true ? true : undefined,
+    at: Array.isArray(s.at) && s.at.length === 16 && s.at.every(Number.isFinite) ? s.at : undefined,
     compare: readCompare(s.compare),
   };
 }
@@ -202,12 +208,17 @@ type Part = "align" | "straighten" | "warp" | "file" | "image";
 /** At most this much memory a save in memory uses (it takes the image's finest level that fits). */
 const MAX_BYTES = 512 * 2 ** 20;
 
-/** What an alignment did, kept while the panel's session lasts: the placements before and after, to go between. */
+/** Where an alignment can put the layer: "plain" turned and shifted only, "sized" with its size (or shear) changed. */
+type Shown = "before" | "plain" | "sized";
+
+/** What an alignment did, kept while the panel's session lasts: the placements before and after (two when they differ), to go between. */
 interface Aligned {
   layer: string;
   stays: string;
   before: { matrix: Float64Array; manual: Manual; start?: number[] };
-  after: Float64Array;
+  /** What the placement with its size changed is called. */
+  sized: string;
+  after: { shows: Shown; matrix: Float64Array; found: Placement }[];
   answer: AlignAnswer;
 }
 
@@ -233,6 +244,18 @@ function whyNot(failure: AlignFailure | undefined, { result }: AlignAnswer): str
     default:
       return "no better place was found than where it is";
   }
+}
+
+/** Two placements that differ: how far apart they are, why the one applied was, and what the images cannot say. */
+function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: string): string {
+  const [first, second] = resized ? [sized, "Position, angle"] : ["Position, angle", sized];
+  const numbers = within && `(match ${within.applied.toFixed(2)} against ${within.other.toFixed(2)})`;
+  const why = resized
+    ? `it matches better inside the images, away from their outlines ${numbers}`
+    : within === undefined
+      ? "too little of the images overlaps inside their outlines to say that the size changed"
+      : `changing the size does not match better inside the images, away from their outlines ${numbers}`;
+  return `“${first}” and “${second}” put the image ${fmt(apart!)} mm apart (root mean square over the box it fills). “${first}” was applied: ${why}. When the images show different parts, they cannot say which is right: look at both.`;
 }
 
 /** What Registration asks of its worker (a fake one in the tests). */
@@ -337,8 +360,7 @@ export class Registration {
         clearTimeout(readBack);
         this.saving?.abort();
         this.aligning?.abort();
-        // The images are left as they were drawn: nothing would be there to take the comparison off.
-        this.setCompare(undefined);
+        this.endCompare();
         this.wipe?.dispose();
         this.client?.dispose();
         this.placing?.();
@@ -511,8 +533,9 @@ export class Registration {
     const name = this.layer();
     const t = name && this.ctx.viewer.layerTransform(name);
     if (!name || !t || this.result === undefined || "error" in this.result) return;
-    if (this.saved.base === undefined) this.save({ base: Array.from(t.matrix) });
-    this.placed(name, neuroglancer(t, this.result.matrix));
+    const matrix = neuroglancer(t, this.result.matrix);
+    this.save({ base: this.saved.base ?? Array.from(t.matrix), at: Array.from(matrix) });
+    this.placed(name, matrix);
     this.showLandmarks();
   }
 
@@ -598,12 +621,16 @@ export class Registration {
         this.problem("align", "Not applied: the images, or where they are, changed meanwhile. Align again from where they are.");
       } else {
         const before = { matrix: Float64Array.from(now.matrix), manual: this.saved.manual, start: this.saved.start };
-        const after = neuroglancer(now, multiply4(permute(Float64Array.from(result.move), axisOrder(now.output.names)), physical(now)!));
+        const after = [result, ...(result.other ? [result.other] : [])].map((found) => ({
+          shows: found.resized ? ("sized" as const) : ("plain" as const),
+          matrix: neuroglancer(now, multiply4(permute(Float64Array.from(found.move), axisOrder(now.output.names)), physical(now)!)),
+          found,
+        }));
         this.settle("align");
-        this.save({ base: this.saved.base ?? Array.from(now.matrix) });
-        this.placed(name, after);
+        this.save({ base: this.saved.base ?? Array.from(now.matrix), at: Array.from(after[0].matrix) });
+        this.placed(name, after[0].matrix);
         this.showLandmarks();
-        this.aligned = { layer: name, stays, before, after, answer };
+        this.aligned = { layer: name, stays, before, after, answer, sized: request.model === "affine" ? "With size, shear" : "With size" };
         this.ctx.log.info(`Aligned ${name} to ${stays}: match ${result.before.toFixed(2)} to ${result.after.toFixed(2)}.`);
       }
     } catch (e) {
@@ -617,20 +644,23 @@ export class Registration {
   }
 
   /** The last alignment, while the layer is where it was before it or where it put it. */
-  private alignment(): { aligned: Aligned; shows: "before" | "after" } | undefined {
+  private alignment(): { aligned: Aligned; shows: Shown } | undefined {
     const a = this.aligned;
     if (a === undefined || a.layer !== this.layer() || a.stays !== this.stays()) return undefined;
     const t = this.ctx.viewer.layerTransform(a.layer);
     if (t === undefined) return undefined;
-    return samePlace(t.matrix, a.after) ? { aligned: a, shows: "after" } : samePlace(t.matrix, a.before.matrix) ? { aligned: a, shows: "before" } : undefined;
+    const shows = a.after.find((p) => samePlace(t.matrix, p.matrix))?.shows ?? (samePlace(t.matrix, a.before.matrix) ? "before" : undefined);
+    return shows && { aligned: a, shows };
   }
 
-  /** Puts the layer back where it was before the last alignment, or where that put it. */
-  private showAligned(which: "before" | "after"): void {
+  /** Puts the layer back where it was before the last alignment, or at a place that found. */
+  private showAligned(which: Shown): void {
     const now = this.alignment();
     if (now === undefined || now.shows === which) return;
     const { layer, before, after } = now.aligned;
-    this.placed(layer, which === "after" ? after : before.matrix);
+    const matrix = after.find((p) => p.shows === which)?.matrix ?? before.matrix;
+    this.save({ at: Array.from(matrix) });
+    this.placed(layer, matrix);
     if (which === "before") this.save({ manual: before.manual, start: before.start });
     this.showLandmarks();
     this.panelUpdate?.();
@@ -668,12 +698,17 @@ export class Registration {
     this.ctx.viewer.setImageLook?.(c.layer, look, { quiet: true });
   }
 
+  /** Draws the images as they were as the plugin goes (nothing would be there to do it later): not an undo step of its own. */
+  endCompare(): void {
+    if (this.saved.compare !== undefined) this.setCompare(undefined, { quiet: true });
+  }
+
   /** Compares the moving image with the one that stays, or (undefined) draws them as they were. */
-  setCompare(mode: CompareMode | undefined): void {
+  setCompare(mode: CompareMode | undefined, options: { quiet?: boolean } = {}): void {
     const was = this.saved.compare;
     if (was !== undefined) {
       const spec = this.ctx.viewer.layerSpec(was.layer) as { shader?: string } | undefined;
-      if (spec !== undefined) this.ctx.viewer.setImageLook?.(was.layer, { shader: uncompared(spec.shader), opacity: was.opacity });
+      if (spec !== undefined) this.ctx.viewer.setImageLook?.(was.layer, { shader: uncompared(spec.shader), opacity: was.opacity }, options);
     }
     let compare: Saved["compare"];
     const moving = this.layer();
@@ -937,8 +972,9 @@ export class Registration {
         if (!geometry.moving || !geometry.fixed) throw new Error("the images' voxel grids could not be read");
       }
       const r = permute(readTransformFile(file.name, bytes, geometry), axisOrder(t.output.names));
-      if (this.saved.base === undefined) this.save({ base: Array.from(t.matrix) });
-      this.placed(name, neuroglancer(t, multiply4(r, d)));
+      const matrix = neuroglancer(t, multiply4(r, d));
+      this.save({ base: this.saved.base ?? Array.from(t.matrix), at: Array.from(matrix) });
+      this.placed(name, matrix);
       this.ctx.log.info(`Placed ${name} with ${file.name}.`);
       this.showLandmarks();
       this.settle("file");
@@ -1512,26 +1548,27 @@ export class Registration {
     const align = button("Align", () => void this.align(), undefined, "btn primary small");
     const stopAlign = button("Cancel", () => this.aligning?.abort());
     const cannot = el("p", { class: "hint" });
-    const which = (["before", "after"] as const).map((w) => el("button", { type: "button", "data-shows": w, onclick: () => this.showAligned(w) }, w === "before" ? "Before" : "Aligned"));
-    const outcome = region((answer: AlignAnswer | null) => {
-      if (answer === null) return null;
-      const { result, levels } = answer;
+    const which = (["before", "plain", "sized"] as const).map((w) => el("button", { type: "button", "data-shows": w, onclick: () => this.showAligned(w) }));
+    const whichRow = el("div", { class: "segmented", role: "group", "aria-label": "Show the layer before or after aligning" }, ...which);
+    const outcome = region((key: { answer: AlignAnswer; found: Placement; sized: string } | null) => {
+      if (key === null) return null;
+      const { result, levels } = key.answer;
+      const { found } = key;
       const level = ({ level, of, voxelSize }: AlignAnswer["levels"]["fixed"]) => readout(fmt(voxelSize), of > 1 ? `mm, level ${level + 1} of ${of}` : "mm");
       const row = (label: string, ...values: HTMLElement[]) => [el("span", { class: "rg-label" }, label), el("span", { class: "rg-values" }, ...values)];
       return el(
         "div",
         { class: "stack" },
-        el("div", { class: "segmented", role: "group", "aria-label": "Show the layer before or after aligning" }, ...which),
+        result.other && result.apart !== undefined ? el("p", { class: "rg-two", role: "status" }, whichRight(result, key.sized)) : null,
         el(
           "div",
           { class: "rg-lead" },
-          ...row("Moved", readout(fmt(result.shifted), "mm"), readout(result.turned.toFixed(1), "°"), readout(result.scale.toFixed(3), "× size")),
-          ...row("Match", readout(`${result.before.toFixed(2)} → ${result.after.toFixed(2)}`, "of 1")),
-          ...row("Two searches", readout(fmt(result.repeat), "mm apart")),
+          ...row("Moved", readout(fmt(found.shifted), "mm"), readout(found.turned.toFixed(1), "°"), readout(found.scale.toFixed(3), "× size")),
+          ...row("Match", readout(`${result.before.toFixed(2)} → ${found.after.toFixed(2)}`, "of 1")),
+          ...row("Two searches", readout(fmt(found.repeat), "mm apart")),
           ...(JSON.stringify(levels.moving) === JSON.stringify(levels.fixed) ? row("Voxels read", level(levels.fixed)) : [...row("Voxels, moves", level(levels.moving)), ...row("Voxels, stays", level(levels.fixed))]),
         ),
         el("p", { class: "hint" }, "A better match is not proof of the right place, and gives no error in mm. Check it in the views."),
-        Math.abs(result.scale - 1) > 0.02 ? el("p", { class: "hint" }, "The size changed too. If the images show different parts, align again with position and angle only.") : null,
       );
     });
 
@@ -1811,6 +1848,7 @@ export class Registration {
         el("div", { class: "row" }, align, stopAlign),
         cannot,
         lines.align,
+        whichRow,
         outcome,
       ),
       part("Check", "Draws the two images together in the sections. Look along edges both show: the brain's outline, the ventricles. Off draws them as before.", modeRow, amounts),
@@ -1912,8 +1950,16 @@ export class Registration {
       allow.disabled = near.disabled = running;
       stopAlign.hidden = !running;
       const done = this.alignment();
-      outcome.update(done?.aligned.answer ?? null);
-      for (const b of which) b.setAttribute("aria-pressed", String(b.getAttribute("data-shows") === done?.shows));
+      const after = done?.aligned.after ?? [];
+      const sized = done?.aligned.sized ?? "";
+      outcome.update(done === undefined ? null : { answer: done.aligned.answer, found: (after.find((p) => p.shows === done.shows) ?? after[0]).found, sized });
+      whichRow.hidden = done === undefined;
+      for (const b of which) {
+        const w = b.getAttribute("data-shows") as Shown;
+        b.hidden = w !== "before" && !after.some((p) => p.shows === w);
+        b.textContent = w === "before" ? "Before" : after.length < 2 ? "Aligned" : w === "plain" ? "Position, angle" : sized;
+        b.setAttribute("aria-pressed", String(w === done?.shows));
+      }
 
       // Check.
       const comparing = this.comparing();
@@ -2053,6 +2099,7 @@ function setOptions(s: Settable<HTMLSelectElement, string>, options: [string, st
 const STYLE = `
 .rg { display: grid; gap: var(--sp-6); }
 .rg .section-title { margin: 0; }
+.rg-two { margin: 0; }
 .rg-values { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
 .rg-amount { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
 .rg-amount > span:first-child { color: var(--muted); white-space: nowrap; }
@@ -2083,14 +2130,20 @@ const STYLE = `
 .rg-actions { white-space: nowrap; text-align: right; }
 `;
 
+let instance: Registration | undefined;
+
 export const plugin: PluginModule = {
   activate(ctx: PlatformContext) {
     const style = el("style", {}, STYLE);
     document.head.append(style);
     ctx.subscriptions.push(() => style.remove());
-    const registration = new Registration(ctx);
+    const registration = (instance = new Registration(ctx));
+    ctx.subscriptions.push(() => {
+      if (instance === registration) instance = undefined;
+    });
     ctx.ui.panel(REGISTRATION_PANEL, (host) => registration.render(host));
     ctx.commands.register("registration.fixedHere", () => registration.mark("fixed"));
     ctx.commands.register("registration.movingHere", () => registration.mark("moving"));
   },
+  turnedOff: () => instance?.endCompare(),
 };

@@ -57,15 +57,30 @@ const POINTS: Vec3[] = [-30, 0, 30].flatMap((x) => [-40, 0, 40].flatMap((y) => [
 
 describe("aligning by brightness", () => {
   it("finds a moved, turned and shrunk image of another contrast, to a fraction of a voxel", async () => {
-    const truth = placement(14, -9, 1.06, [9, -6, 5]);
+    const truth = placement(14, -9, 1.14, [9, -6, 5]);
     const progress: number[] = [];
     const r = await align(volume(T1), volume(OTHER, truth), { model: "similarity", progress: (f) => progress.push(f) });
     expect(r.failure).toBeUndefined();
     expect(apart(r.move, truth, POINTS)).toBeLessThan(0.7);
     expect(r.after).toBeGreaterThan(r.before);
-    expect(r.scale).toBeCloseTo(1.06, 1);
+    expect(r.scale).toBeCloseTo(1.14, 1);
+    // Its size had changed: that is applied first, and the place without is given too, farther from the truth.
+    expect(r.resized).toBe(true);
+    expect(r.other).toMatchObject({ resized: false });
+    expect(r.other!.scale).toBeCloseTo(1, 6);
+    expect(apart(r.other!.move, truth, POINTS)).toBeGreaterThan(1.5);
+    expect(r.within!.applied).toBeGreaterThan(r.within!.other);
     expect(progress.at(-1)).toBe(1);
     expect(progress.every((v, i) => i === 0 || v >= progress[i - 1])).toBe(true);
+  }, 60_000);
+
+  it("does not stretch an image that shows less of the head to the whole head's outline", async () => {
+    const truth = placement(14, -9, 1, [9, -6, 5]);
+    // The outer tissue is as dark as what is round the head: only what lies inside shows.
+    const r = await align(volume(T1), volume([5, 5, 30, 60], truth), { model: "similarity", near: true });
+    expect(r.ok).toBe(true);
+    expect(apart(r.move, truth, POINTS)).toBeLessThan(1);
+    if (r.other) expect(r.resized).toBe(false);
   }, 60_000);
 
   it("finds an image that lies the wrong way round", async () => {
