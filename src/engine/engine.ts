@@ -505,6 +505,23 @@ export class Engine {
     opacity.value = 0;
   }
 
+  /**
+   * Changes how an image layer is drawn in place, as its own controls do
+   * (setState makes a layer whose specification changed afresh, which
+   * reads and draws it again from nothing): see the SDK's
+   * ViewerApi.setImageLook.
+   */
+  setImageLook(name: string, look: { shader?: string | null; opacity?: number | null; controls?: Json }): boolean {
+    const layer = this.managed(name)?.layer;
+    if (!(layer instanceof ImageUserLayer)) return false;
+    if (look.shader === null) layer.fragmentMain.reset();
+    else if (look.shader !== undefined) layer.fragmentMain.value = look.shader;
+    if (look.opacity === null) layer.opacity.reset();
+    else if (look.opacity !== undefined) layer.opacity.value = look.opacity;
+    if (look.controls !== undefined) layer.shaderControlState.restoreState({ ...((layer.shaderControlState.toJSON() as Json | undefined) ?? {}), ...look.controls });
+    return true;
+  }
+
   private opacityOf(name: string): { value: number; changed: { add(f: () => void): () => void } } | undefined {
     const layer = this.managed(name)?.layer as unknown as { opacity?: { value: number; changed: { add(f: () => void): () => void } } } | null | undefined;
     return typeof layer?.opacity?.value === "number" ? layer.opacity : undefined;

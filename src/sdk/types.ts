@@ -412,6 +412,15 @@ export interface ViewerApi {
    * temporary set made meanwhile included, and its notSelectedAlpha).
    */
   hideLayerDrawing(layer: string, hidden: boolean): void;
+  /**
+   * Changes how an image layer is drawn, in place and in the link, as its
+   * own Display controls do: its shader and opacity (null: the default)
+   * and values of its shader's controls; what is not given stays.  Unlike
+   * `patchState`, the layer is not made afresh, so nothing is read or
+   * blinks: fit for a value that is dragged.  One undo step; with `quiet`,
+   * as for setPosition.  False when the layer is not an image.
+   */
+  setImageLook?(layer: string, look: { shader?: string | null; opacity?: number | null; controls?: Json }, options?: { quiet?: boolean }): boolean;
   /** Shows a surface map (an attribute of a surface layer's store) as its overlay, as Display → Surface's Overlay does; false when the layer is not a surface. */
   setSurfaceOverlay(layer: string, map: string): boolean;
   /** Whether an annotation is being drawn in steps (a polyline, a line, a box): a plugin's edits to annotation layers wait for it. */
