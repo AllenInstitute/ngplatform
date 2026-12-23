@@ -26,7 +26,7 @@ it on in the Plugins panel.
 | Plugin | Kind | Offered when you open | What it does |
 |---|---|---|---|
 | [Zarr Vectors](zarr-vectors.md) | data type | (on by default) | Points, streamlines, skeletons, graphs and meshes from Zarr Vectors stores, and local tractograms, meshes, neurons and point tables as virtual stores. |
-| [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: an orientation cube, labels with leader lines for point annotations, Hide graphics, and camera bookmarks. |
+| [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels with leader lines for point annotations, and one switch for a clean view. |
 | [Scale navigator](scale-navigator.md) | tool | (on by default) | For image layers nested in space (a HiP-CT overview and its zooms): a breadcrumb and the pyramid level drawn in the status line, zoom boxes in the views, Alt+↑ and Alt+↓ to step coarser and finer. |
 | [Track filtering](track-filtering.md) | tool | a tractogram or Zarr Vectors store | TrackVis-style groups of the objects that pass through regions. |
 | [Annotations](annotations.md) | tool | an annotation layer | Labels on the views for figures, measurements, and statistics in a region. |

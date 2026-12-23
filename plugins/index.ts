@@ -64,7 +64,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: VIEW_AIDS_MANIFEST,
     load: async () => (await import("./view-aids/plugin.js")).plugin,
-    summary: "An orientation cube, labels with leader lines, Hide graphics and bookmarks in the 3-D view.",
+    summary: "In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels for points, and one switch for a clean view.",
     group: "views",
     offer: offer(VIEW_AIDS_MANIFEST.id),
   },

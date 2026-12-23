@@ -352,8 +352,13 @@ export class Engine {
     );
     // Segmentations drawn as outlines keep their outline layers' colours in step.
     this.disposers.push(watchOutlines(this));
-    // On a narrow 3-D panel the plugins' switches fold into one View menu beside Sections.
-    this.disposers.push(watchSwitchGroups(host, () => this.toggles.map((t) => ({ label: t.label, title: t.title, get: () => t.value.value, set: (v: boolean) => (t.value.value = v) }))));
+    // The plugins' switches fold into one View menu beside Sections.
+    this.switchGroups = watchSwitchGroups(
+      host,
+      () => this.toggles.map((t) => ({ label: t.label, title: t.title, get: () => t.value.value, set: (v: boolean) => (t.value.value = v) })),
+      () => this.panels().filter((p) => p.kind === "3d").map((p) => p.element),
+    );
+    this.disposers.push(() => this.switchGroups?.dispose());
     // Segmentation layers whose drawing a plugin hides stay hidden when made afresh.
     const lm = this.viewer.layerManager;
     for (const signal of [lm.layersChanged, lm.readyStateChanged, lm.specificationChanged]) {
@@ -580,7 +585,13 @@ export class Engine {
         if (key === "layers") child.restoreState([]);
         else child.reset();
       }
-      state.restoreState(ng);
+      // Restoring the dimensions or the layout makes every panel anew, whatever they say (the dimensions are
+      // unsettled for a moment): only when they differ, or a camera move, written frame by frame, would rebuild
+      // the views at each frame.  The layout last, once the layers it may name are there.
+      const { dimensions, layout, ...rest } = ng;
+      const differs = (key: string, value: unknown) => value !== undefined && JSON.stringify(state.children.get(key)?.toJSON()) !== JSON.stringify(value);
+      state.restoreState(differs("dimensions", dimensions) ? { dimensions, ...rest } : rest);
+      if (differs("layout", layout)) state.restoreState({ layout });
     });
     // Layers whose drawing a plugin hides stay hidden (their layer objects may be new).
     for (const [name, hidden] of [...this.hiddenDrawing]) {
@@ -1678,9 +1689,11 @@ export class Engine {
 
   private readonly toggles: { label: string; title?: string; value: TrackableBoolean; order: number; seq: number; remove?: () => void }[] = [];
   private toggleSeq = 0;
+  private switchGroups: ReturnType<typeof watchSwitchGroups> | undefined;
 
   /**
-   * A switch beside "Sections" in the 3-D panels, in `order` (lower first,
+   * A switch in the 3-D panels' View menu, beside "Sections" (or, the only
+   * one, in the row itself), in `order` (lower first,
    * 100 when not given): Neuroglancer keeps them in the order added, so
    * all are added again in order whenever one comes or goes.
    */
@@ -1700,6 +1713,7 @@ export class Engine {
         if (i === -1) return;
         this.toggles.splice(i, 1);
         toggle.remove?.();
+        this.switchGroups?.sync();
       },
     };
   }
@@ -1708,6 +1722,7 @@ export class Engine {
     for (const t of this.toggles) t.remove?.();
     this.toggles.sort((a, b) => a.order - b.order || a.seq - b.seq);
     for (const t of this.toggles) t.remove = addPerspectivePanelToggle({ label: t.label, title: t.title, value: t.value });
+    this.switchGroups?.sync();
   }
 
   /** Settings › View: the viewer's settings, as the app's fields. */

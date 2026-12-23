@@ -983,8 +983,9 @@ export interface PlatformContext {
     view(render: (host: HTMLElement) => Disposer | void): Disposer;
     toast(message: string, kind?: "info" | "error"): void;
     /**
-     * A switch beside "Sections" in the 3-D panel, for something the plugin
-     * draws there; until the disposer is called.  Switches sit in `order`
+     * A switch in the 3-D panel's View menu, beside "Sections" (or, the only
+     * one, in the row itself), for something the plugin draws there; until
+     * the disposer is called.  Switches sit in `order`
      * (lower first, 100 when not given), so one plugin's stay together.
      */
     viewToggle(spec: { label: string; title?: string; value: boolean; order?: number; onChange(value: boolean): void }): { set(value: boolean): void; dispose(): void };
