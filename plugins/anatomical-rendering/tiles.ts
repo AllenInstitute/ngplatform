@@ -12,8 +12,10 @@ export interface Tiles {
   readonly element: HTMLElement;
   /** Shows these tiles (those kept keep their pictures), the ones in `on` pressed. */
   set(tiles: readonly Tile[], on: readonly string[]): void;
-  /** The tiles shown, with their canvases. */
+  /** The tiles shown (none while the card they are in is folded), with their canvases. */
   shown(): { id: string; canvas: HTMLCanvasElement }[];
+  /** With pictures, or (nothing to draw them from) as names alone. */
+  pictured(on: boolean): void;
   dispose(): void;
 }
 
@@ -48,7 +50,8 @@ export function tiles(label: string, columns: 3 | 4, choose: (id: string) => voi
       element.replaceChildren(...buttons());
       keys.sync();
     },
-    shown: () => order.map((id) => ({ id, canvas: made.get(id)!.canvas })),
+    shown: () => ((element.getClientRects?.().length ?? 0) > 0 ? order.map((id) => ({ id, canvas: made.get(id)!.canvas })) : []),
+    pictured: (on) => void element.classList.toggle("plain", !on),
     dispose: () => keys.dispose(),
   };
 }

@@ -163,6 +163,7 @@ export class QuickPictures {
   /** The copy the worker holds. */
   private sent = "";
   private disposed = false;
+  /** Why they could not be drawn ("" when they can); cleared to try again. */
   problem = "";
 
   constructor(private readonly changed: () => void) {}
@@ -170,7 +171,8 @@ export class QuickPictures {
   /** The pictures wanted now, first first: those no longer among them are not drawn. */
   want(list: Wanted[]): void {
     this.wanted = list.filter((w) => this.shown.get(w.canvas) !== w.key);
-    if (!this.running && this.wanted.length > 0 && typeof Worker !== "undefined") void this.run();
+    // (After a failure, not again until it is asked for: `problem` cleared.)
+    if (!this.running && this.problem === "" && this.wanted.length > 0 && typeof Worker !== "undefined") void this.run();
   }
 
   get busy(): boolean {
@@ -179,13 +181,16 @@ export class QuickPictures {
 
   private async run(): Promise<void> {
     this.running = true;
-    this.problem = "";
     try {
       while (this.wanted.length > 0 && !this.disposed) {
         const w = this.wanted.shift()!;
         // (Asked for again while it was being drawn.)
-        const spec = this.shown.get(w.canvas) === w.key ? undefined : w.spec();
-        if (spec === undefined) continue;
+        if (this.shown.get(w.canvas) === w.key) continue;
+        const spec = w.spec();
+        if (spec === undefined) {
+          this.shown.set(w.canvas, w.key);
+          continue;
+        }
         if (this.sent !== w.copy.key) {
           const { data, size } = w.copy.level;
           await this.rpc.request({ type: "volume", volume: { data, size } satisfies QuickVolume });

@@ -498,6 +498,9 @@ const STYLE = `
 .ar-tile:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .ar-tile[aria-pressed="true"] { color: var(--text-strong); font-weight: 600; }
 .ar-tile[aria-pressed="true"] > .ar-tile-picture { outline: 1px solid var(--text); border-color: var(--text); }
+.ar-tiles.plain .ar-tile-picture { display: none; }
+.ar-tiles.plain > .ar-tile { padding: var(--sp-2); border: 1px solid var(--line); }
+.ar-tiles.plain > .ar-tile[aria-pressed="true"] { border-color: var(--text); }
 .ar-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-more > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); padding: var(--sp-3) 0; }
 .ar-more > summary:hover { color: var(--text); }
@@ -508,6 +511,7 @@ const STYLE = `
 .ar-layer-name { flex: 1; min-width: 0; height: var(--ctl-h); padding: 0 var(--sp-3); border: 1px solid transparent; background: none; color: var(--muted); font-size: var(--fs-body); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .ar-layer-name:hover { color: var(--text); background: var(--hover); }
 .ar-layer-name[aria-pressed="true"] { color: var(--text-strong); border-color: var(--text); }
+.ar-head ~ .hint { margin: 0 0 var(--sp-3); }
 .ar-ball-row { display: flex; align-items: flex-start; gap: var(--sp-5); }
 .ar-ball-row > .stack { flex: 1; min-width: 0; }
 .ar-ball { width: 72px; height: 72px; flex: none; cursor: crosshair; touch-action: none; border-radius: 50%; }
@@ -1165,8 +1169,7 @@ class AnatomicalRendering {
     const view = this.viewNow();
     if (copy === undefined || view === undefined) return undefined;
     const level = copy.level;
-    let box = this.tissueBoxes.get(level);
-    if (box === undefined) this.tissueBoxes.set(level, (box = tissueBox({ data: level.data, size: level.size }, level.pct.get(0) ?? 1)));
+    const box = this.tissueIn(level);
     const fractions = { lo: box.lo.map((v, a) => (v + 0.5) / level.size[a]) as V3, hi: box.hi.map((v, a) => (v + 0.5) / level.size[a]) as V3 };
     const p = this.placementOf(layer);
     const mm = fractionsToMm(fractions, { m: p ? mul(rowMajor(p), level.voxelToRas) : level.voxelToRas, size: level.size });
@@ -2818,6 +2821,18 @@ class AnatomicalRendering {
     return { direction: s.lightFrom === "back" ? [d[0], d[1], -d[2]] : d, camera_space: true, rgb };
   }
 
+  /** The key light fixed in the scene turns with the camera again, from where it is now. */
+  private freeLight(): void {
+    const view = this.viewNow(), d = this.lightSpec().direction;
+    this.save((x) => {
+      x.lightFrom = "front";
+      if (view === undefined) return;
+      const [a, b, c] = [view.right, view.up, view.back].map((v) => v[0] * d[0] + v[1] * d[1] + v[2] * d[2]);
+      x.lightAzimuth = Math.round((Math.atan2(a, c) * 180) / Math.PI);
+      x.lightElevation = Math.round((Math.asin(Math.max(-1, Math.min(1, b))) * 180) / Math.PI);
+    });
+  }
+
   /** The key light from the camera now, fixed in the scene where it is (Light from › Scene). */
   private fixLight(): void {
     const f = this.lastFrame;
@@ -2992,12 +3007,17 @@ class AnatomicalRendering {
 
   /** The tissue's box in a small copy (worked out once): what its pictures are framed on. */
   private readonly tissueBoxes = new WeakMap<Level8, { lo: number[]; hi: number[] }>();
+  private tissueIn(level: Level8): { lo: number[]; hi: number[] } {
+    let box = this.tissueBoxes.get(level);
+    if (box === undefined) this.tissueBoxes.set(level, (box = tissueBox({ data: level.data, size: level.size }, level.pct.get(0) ?? 1)));
+    return box;
+  }
 
   /**
    * What a small picture of an image is drawn with: as the live view draws it, from its small copy, turned as the 3-D
    * view is and framed on the tissue; `as` a look, a lighting style or cuts other than those set.
    */
-  private quickSpec(layer: LayerInfo, copy: SmallCopy, as: { look?: string; light?: string; cuts?: Partial<CropSet> }, width: number, height: number): QuickSpec | undefined {
+  private quickSpec(layer: LayerInfo, copy: SmallCopy, as: { look?: string; light?: string; cuts?: CropSet }, width: number, height: number): QuickSpec | undefined {
     const view = this.viewNow();
     const src = this.sourceOf(layer);
     if (view === undefined || src === undefined) return undefined;
@@ -3016,7 +3036,7 @@ class AnatomicalRendering {
     const light = this.lightSpec(key);
     let dir = (light.camera_space === false ? light.direction : [0, 1, 2].map((a) => light.direction[0] * view.right[a] + light.direction[1] * view.up[a] + light.direction[2] * view.back[a])) as V3;
     dir = dir.map((x) => x / (Math.hypot(...dir) || 1)) as V3;
-    const own = { ...cropsOf(s, layer.name), ...(as.cuts ?? {}) }, all = cropsOf(s, null);
+    const own = as.cuts ?? cropsOf(s, layer.name), all = cropsOf(s, null);
     // Planes are kept in the view's units; here in millimetres.
     const unit = view.scales.map((x, i) => x * (view.units[i] === "m" ? 1e3 : 1));
     const planes = [...all.planes, ...own.planes].filter((p) => p.on && p.normal.some((x) => x !== 0));
@@ -3028,8 +3048,7 @@ class AnatomicalRendering {
     const boxes = [...own.boxes.map((b) => ({ b, f: b as { lo: number[]; hi: number[] } })), ...all.boxes.map((b) => ({ b, f: b.mm ? mmToFractions(b, at) : b }))]
       .filter(({ b }) => b.on && (b.keep || s.where === "host"))
       .map(({ b, f }) => ({ keep: b.keep, lo: f.lo.map((x, a) => x * level.size[a] - 0.5), hi: f.hi.map((x, a) => x * level.size[a] - 0.5) }));
-    let box = this.tissueBoxes.get(level);
-    if (box === undefined) this.tissueBoxes.set(level, (box = tissueBox({ data: level.data, size: level.size }, level.pct.get(0) ?? 1)));
+    const box = this.tissueIn(level);
     // The live view's gradient is a voxel of its level's: the same edge across these larger voxels rises more.
     const drawn = level.levels?.find((l) => l.size[0] * l.size[1] * l.size[2] <= s.objectVoxels)?.voxelMm;
     const side = Math.cbrt(Math.abs(mm[0] * (mm[5] * mm[10] - mm[6] * mm[9]) - mm[1] * (mm[4] * mm[10] - mm[6] * mm[8]) + mm[2] * (mm[4] * mm[9] - mm[5] * mm[8])));
@@ -3264,6 +3283,7 @@ class AnatomicalRendering {
       else this.setOn(true);
       if (!this.saved.on) return;
     }
+    this.ensure3d();
     this.stillRunning = true;
     let stop = false;
     this.setShot({ state: "running", text: "Getting ready", name: "", cancel: () => (stop = true) });
@@ -4155,12 +4175,13 @@ class AnatomicalRendering {
       surfaceMapText,
       el("div", { class: "row" }, compositeButton, compositeClose, info("The image as Multiscale sees this view, as an OME-Zarr any viewer reads (served by this tab): its levels from the finest down to the one drawn, each part the store's own detail where the camera's rays saw it, elsewhere the coarser level scaled up (nothing read). Made from what the rays saw when you press it: Composite again after moving the camera. Two layers: the composite, and which level each brick of the finest truly holds (red the finest to blue the level drawn; hidden at first).", "About the composite")),
       compositeText);
-    const lookGallery = el("div", { class: "stack" }, groupBar, lookTiles.element, lookAbout, el("div", { class: "row" }, picturesNote, picturesRetry));
+    const lookGallery = el("div", { class: "stack" }, groupBar, lookTiles.element, lookAbout);
     const coloursPart = more("anatomical.colours", "Colours and values", references, windowPart, editorPart, loadLook);
     const look = card("anatomical.look", "Look", { open: true },
       imageNote,
       volumePart,
       lookGallery,
+      el("div", { class: "row" }, picturesNote, picturesRetry),
       densityField,
       geometrySizeField,
       surfacePart,
@@ -4307,9 +4328,9 @@ class AnatomicalRendering {
       }
     };
     const ball = lightBall(() => ({ azimuth: this.saved.lightAzimuth, elevation: this.saved.lightElevation }), setLight);
-    const showBall = () => ball.set(lightDirection(this.saved.lightAzimuth, this.saved.lightElevation));
+    const showBall = () => ball.set(this.lightSpec().direction);
     const behind = checkbox("From behind", false, (v) => this.save((x) => (x.lightFrom = v ? "back" : "front")), { info: "Lights the object from its far side, as the camera sees it: a bright rim, and light through what is thin." });
-    const withCamera = button("Turn it with the camera", () => this.save((x) => (x.lightFrom = "front")));
+    const withCamera = button("Turn it with the camera", () => this.freeLight());
     const ballWords = el("p", { class: "hint" });
     const ballRow = el("div", { class: "ar-ball-row" }, ball.element, el("div", { class: "stack" }, ballWords, behind, el("div", { class: "row" }, fix, withCamera)));
     const lighting = card("anatomical.lighting", "Light", { open: true },
@@ -4929,12 +4950,15 @@ class AnatomicalRendering {
     this.pictures = pictures;
     /** The pictures shown now, and what each shows: drawn (or drawn again) where that has changed. */
     const drawPictures = () => {
-      const layer = this.edited();
-      const src = layer && !this.isVectors(layer) && this.axesOf(layer).problem === undefined ? this.sourceOf(layer) : undefined;
+      // (A geometry layer's cuts and light are shown on the scene's first image.)
+      const drawable = (l: LayerInfo | undefined) => l !== undefined && !this.isVectors(l) && this.axesOf(l).problem === undefined && this.sourceOf(l) !== undefined;
+      const edited = this.edited();
+      const layer = drawable(edited) ? edited : edited && this.isVectors(edited) ? this.switchable().find(drawable) : undefined;
+      const src = layer && this.sourceOf(layer);
+      for (const t of [lookTiles, cutTiles, lightTiles]) t.pictured(src !== undefined && this.copies.failure(src) === undefined);
       picturesNote.textContent = "";
       picturesRetry.hidden = true;
-      const visible = (c: HTMLElement) => (c.getClientRects?.().length ?? 0) > 0;
-      const all = [...lookTiles.shown(), ...cutTiles.shown(), ...lightTiles.shown()].filter((t) => visible(t.canvas));
+      const all = [...lookTiles.shown(), ...cutTiles.shown(), ...lightTiles.shown()];
       if (layer === undefined || src === undefined || all.length === 0) return void (picturesNote.hidden = true);
       picturesNote.hidden = false;
       // (While the live view reads its own level, that one is waited for rather than read twice.)
@@ -4950,7 +4974,7 @@ class AnatomicalRendering {
       if (view === undefined) return void (picturesNote.textContent = "No pictures: the 3-D view does not show x, y and z.");
       const s = this.saved, id = imageKey(src);
       const n = (v: readonly number[]) => v.map((x) => x.toFixed(3)).join();
-      const own = cropsOf(s, layer.name), shared = cropsOf(s, null);
+      const own = cropsOf(s, edited!.name), shared = cropsOf(s, null);
       const lightKey = [s.lightFrom, s.lightAzimuth, s.lightElevation], strength = [s.lightStyle, s.envScale, s.lightKey];
       const cutting = (c: Pick<CropSet, "cuts" | "planes">) => (c.cuts.some((q) => q.on) ? n(view.position) : "");
       const base = [copy.key, (this.live.levelOf(src) ?? copy.level).path, n(view.right), n(view.up), this.densityOf(layer), s.exposure, s.windows[id], this.placementOf(layer) && n([...this.placementOf(layer)!]), s.where, lightKey];
@@ -4961,20 +4985,20 @@ class AnatomicalRendering {
       const W = 160, H = 120;
       const wanted: Wanted[] = [];
       const add = (canvas: HTMLCanvasElement, key: unknown[], as: Parameters<AnatomicalRendering["quickSpec"]>[2]) => {
-        if (visible(canvas)) wanted.push({ canvas, copy, key: JSON.stringify([base, key]), spec: () => this.quickSpec(layer, copy, as, W, H) });
+        wanted.push({ canvas, copy, key: JSON.stringify([base, key]), spec: () => this.quickSpec(layer, copy, as, W, H) });
       };
       // The look now first, then the rest as they are shown.
-      for (const { id: name, canvas } of [...lookTiles.shown()].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen))) add(canvas, name === chosen ? [now, strength, cuts] : [name, custom(name), strength, cuts], { look: name });
+      for (const { id: name, canvas } of [...lookTiles.shown()].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen))) add(canvas, name === chosen ? [now, strength, cuts] : [name, custom(name), strength, cuts], { look: name, cuts: own });
       const whole = { cuts: DEFAULT_CUTS, planes: [], boxes: [] };
       for (const { id: name, canvas } of cutTiles.shown()) {
         const cut: CropSet = name === "whole" ? whole : name === "box" ? { ...whole, boxes: [{ name: "", on: true, keep: true, ...(own.boxes[0] && !own.boxes[0].mm ? { lo: own.boxes[0].lo, hi: own.boxes[0].hi } : this.tileBox(layer)) }] } : { ...whole, ...this.tileCut(name, layer) };
         add(canvas, [now, strength, cut, cutting(cut), shared, cutting(shared)], { cuts: cut });
       }
-      for (const { id: name, canvas } of lightTiles.shown()) add(canvas, [now, name, cuts], { light: name === "own" ? "" : name });
+      for (const { id: name, canvas } of lightTiles.shown()) add(canvas, [now, name, cuts], { light: name === "own" ? "" : name, cuts: own });
       pictures.want(wanted);
       const voxel = copy.level.levels?.find((l) => l.path === copy.level.path)?.voxelMm;
       const by = Math.cbrt(copy.level.size.reduce((a, b) => a / b, (copy.level.levels?.find((l) => l.path === copy.level.path)?.size ?? copy.level.size).reduce((a, b) => a * b, 1)));
-      picturesNote.textContent = pictures.problem ? `${pictures.problem}. The looks work without them.` : `Quick drawings of ${layer.name}${voxel ? ` at ${lengthText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
+      picturesNote.textContent = pictures.problem ? `${pictures.problem}. The looks work without them.` : `${layer === edited ? "Quick drawings of" : "Cuts and light are shown on"} ${layer.name}${voxel ? ` at ${lengthText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
       picturesRetry.hidden = pictures.problem === "";
     };
     let picturesTimer: ReturnType<typeof setTimeout> | undefined;
