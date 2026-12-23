@@ -29,6 +29,7 @@ import { GlyphRenderer } from "./render.js";
 import type { ShBasis } from "./sh.js";
 import { describeReading, readSaved, resolveBasis, resolveFrame, resolveKind, resolveTensorOrder, type Saved } from "./settings.js";
 import { readVoxel } from "./readout.js";
+import { gatherLayers, isOneOfMany } from "./split.js";
 import { type Background, backgroundOf, backgroundShader } from "./shader.js";
 import { TENSOR_ORDERS, type TensorOrder } from "./tensor.js";
 import { type Box, chooseLevel, layerMove, type SectionPlan, contains, invert4, planesAround, planSection, type Section, sectionOf, type Vec3, applyAffine, type PlanLevel, thinned } from "./view.js";
@@ -230,9 +231,15 @@ export class Orientations {
    */
   private move: number[] | undefined;
 
-  /** Image layers it can read: OME-Zarr (a NIfTI read in place is one). */
+  /** Image layers it can read: OME-Zarr (a NIfTI read in place is one); of an image opened as one layer per value, the first. */
   candidates(): LayerInfo[] {
-    return this.ctx.viewer.layers().filter((l) => l.type === "image" && omeZarrUrl(l.sources[0]) !== undefined);
+    const split = new Set<string>();
+    return this.ctx.viewer.layers().filter((l) => {
+      const url = l.type === "image" ? omeZarrUrl(l.sources[0]) : undefined;
+      if (url === undefined) return false;
+      if (!isOneOfMany(this.ctx.viewer.layerSpec(l.name))) return true;
+      return !split.has(url) && split.add(url) !== undefined;
+    });
   }
 
   /** An image's metadata, read once; undefined while it is being read, null when it has no axis of values. */
@@ -581,6 +588,7 @@ export class Orientations {
   private frame(force = false): void {
     const opened = this.opened;
     this.stats.frames++;
+    this.gatherByItself();
     if (this.mapDue !== undefined) this.applyDueMap();
     if (!this.isOn() || opened === undefined || this.glyphOverlay === undefined) {
       if (this.drawn !== "") this.glyphOverlay?.draw([], 1);
@@ -883,6 +891,38 @@ export class Orientations {
     context.drawImage(glyphs, (base.left - canvasRect.left) * scale, (base.top - canvasRect.top) * scale, base.width * scale, base.height * scale);
   }
 
+  // ------------------------------------------------------------- one image, not one per value
+
+  /**
+   * The layers of the image read that Neuroglancer made of it, one per
+   * value: it opens an image with channels as a coloured layer for each,
+   * as for dyes, which says nothing of directions.  None when it is one.
+   */
+  private split(): string[] {
+    const url = this.store;
+    if (url === undefined || this.opened === undefined) return [];
+    const names = this.ctx.viewer.layers().filter((l) => l.type === "image" && omeZarrUrl(l.sources[0]) === url && isOneOfMany(this.ctx.viewer.layerSpec(l.name))).map((l) => l.name);
+    return names.length > 1 ? names : [];
+  }
+
+  /** Makes those layers one again: its own undo step when asked for, else part of the opening. */
+  gather(quiet = false): void {
+    const { store } = this;
+    const names = this.split();
+    if (store === undefined || names.length === 0) return;
+    this.ctx.viewer.patchState((ng) => gatherLayers(ng, names), { quiet });
+    this.update();
+    this.given.delete(store);
+    void this.backgroundByItself(true);
+  }
+
+  /** While glyphs are on: also when an undo passes through the layers on its way back, so that it can go on. */
+  private gatherByItself(): void {
+    const { opened, store } = this;
+    if (opened === undefined || store === undefined || !this.isOn() || !this.saved.autoBackground) return;
+    if (this.probed.get(store)?.directions && this.split().length === opened.levels[0].components) this.gather(true);
+  }
+
   // ------------------------------------------------------------- behind the glyphs
 
   /** What the image's layer shows (its shader); undefined with no layer. */
@@ -976,9 +1016,9 @@ export class Orientations {
    * in colour when that is the same everywhere (unit vectors); or nothing
    * where another image is there to be seen beneath the glyphs.
    */
-  private async backgroundByItself(): Promise<void> {
+  private async backgroundByItself(asked = false): Promise<void> {
     const { opened, store, layerName } = this;
-    if (opened === undefined || store === undefined || layerName === undefined || !this.saved.autoBackground || this.given.has(store)) return;
+    if (opened === undefined || store === undefined || layerName === undefined || !(this.saved.autoBackground || asked) || this.given.has(store)) return;
     if (this.ctx.viewer.layerSpec(layerName)?.shader !== undefined) return;
     const options = this.options(2)!;
     let background: Background = "none";
@@ -1177,6 +1217,7 @@ export class Orientations {
       kind: opened === undefined ? undefined : resolveKind(saved, opened, components),
       reading: opened === undefined ? undefined : describeReading(saved, opened, components),
       summary: this.summary(),
+      split: this.split().length,
       background: opened === undefined ? undefined : this.background(),
       noMap: this.noMap(),
       check: this.checked,
@@ -1193,6 +1234,7 @@ export class Orientations {
       model: () => this.model(),
       set: (patch) => this.set(patch),
       setBackground: (b) => void this.setBackground(b),
+      gather: () => this.gather(),
       check: () => void this.check(),
       readAsChecked: (r) => this.readAsChecked(r),
       addData: () => void this.ctx.commands.invoke("dataset.add"),

@@ -42,6 +42,8 @@ export interface PanelModel {
   kind?: OrientationKind;
   reading?: { what: string; how: string; assumed: string[] };
   summary?: string;
+  /** How many layers Neuroglancer opened the image as, one per value; 0 when it is one. */
+  split: number;
   background?: Background | "own";
   /** Why the image cannot be shown as a map of its directions. */
   noMap?: string;
@@ -58,6 +60,7 @@ export interface PanelActions {
   model(): PanelModel;
   set(patch: Partial<Saved>): void;
   setBackground(background: Background): void;
+  gather(): void;
   check(): void;
   readAsChecked(result: CheckResult): void;
   addData(): void;
@@ -73,7 +76,9 @@ const STYLE = `
 .or-picture span { position: absolute; color: var(--muted); font-size: var(--fs-caption); line-height: 1.2; }
 .or-picture .or-top { top: 2px; left: 0; right: 0; text-align: center; }
 .or-picture .or-right { right: 2px; top: 0; bottom: 0; writing-mode: vertical-rl; text-align: center; }
-.or-where { display: flex; align-items: center; gap: var(--sp-2); margin-top: calc(-1 * var(--sp-3)); }
+.or-main p { margin: 0; }
+.or-offer { padding-bottom: var(--sp-4); }
+.or-where { display: flex; align-items: center; gap: var(--sp-2); }
 .or-says { display: grid; gap: var(--sp-3); min-height: ${PICTURE}px; align-content: start; }
 .or-dir { display: grid; gap: 1px; color: var(--text); font-size: var(--fs-body); line-height: 1.3; }
 .or-size { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-3); align-items: center; }
@@ -105,7 +110,7 @@ export function checkWords(result: CheckResult, voxelSize: number): { text: stri
   const said: string[] = [];
   const mend: string[] = [];
   if (better !== undefined && reading !== undefined) {
-    const things = (better in { fsl: 1, dipy: 1, mrtrix: 1 }) ? "of the tensors have a negative axis, which cannot be" : "of the shapes is negative, which cannot be";
+    const things = better in { fsl: 1, dipy: 1, mrtrix: 1 } ? "of the tensors have a negative axis, which cannot be" : "of the average shape is negative, which it should not be";
     said.push(`Read in ${readingWords(reading)}, ${share(reading)} ${things}; in ${readingWords(better)}, ${share(better)}.`);
     mend.push(`Read in ${readingWords(better)}`);
   }
@@ -167,12 +172,23 @@ export function renderPanel(host: HTMLElement, act: PanelActions): { sync(): voi
   );
   const notes = region((lines: string[]) => lines.map((l) => el("p", { class: "hint" }, l)), { class: "stack" });
 
+  const split = region(
+    (count: number) =>
+      count === 0
+        ? []
+        : [
+            el("p", { class: "hint" }, `Neuroglancer opened this image as ${count} layers, one for each value, in colours that say nothing of directions.`),
+            el("div", { class: "row" }, button("Make them one image", act.gather)),
+          ],
+    { class: "stack" },
+  );
+
   // ---- A better way to read the file, when there is one.
   type Offered = { text: string; mend: string } | null;
   let found: CheckResult | undefined;
   const offered = region(
     (o: Offered) => (o === null ? [] : [el("p", { class: "readout" }, `This looks read the wrong way. ${o.text}`), el("div", { class: "row" }, button(o.mend, () => found !== undefined && act.readAsChecked(found)))]),
-    { class: "stack", role: "status" },
+    { class: "stack or-offer", role: "status" },
   );
 
   // ---- One voxel.
@@ -250,16 +266,19 @@ export function renderPanel(host: HTMLElement, act: PanelActions): { sync(): voi
   const check = button("Check against the data", act.check);
   const checkText = el("p", { class: "readout", role: "status" });
 
+  const behindField = field("Behind the glyphs", behind, {
+    info: "Made from the same image. How directional: a tensor's FA, or the size of an ODF's directional part, white for the image's strongest. Direction: the main direction as colour, brighter where more directional; for an ODF its overall lean, which between crossing fibres is neither fibre's. Its brightness is in the image's Display tab.",
+  });
+
   const main = el(
     "div",
-    { class: "stack" },
+    { class: "stack or-main" },
     imageField,
     el("div", { class: "row" }, on),
     what,
     offered,
-    field("Behind the glyphs", behind, {
-      info: "Made from the same image. How directional: a tensor's FA, or the size of an ODF's directional part, white for the image's strongest. Direction: the main direction as colour, brighter where more directional. Its brightness is in the image's Display tab.",
-    }),
+    split,
+    behindField,
     noMap,
     key,
     notes,
@@ -329,8 +348,10 @@ export function renderPanel(host: HTMLElement, act: PanelActions): { sync(): voi
     const choices = BEHIND.filter(([b]) => m.noMap === undefined || b === m.background || (b !== "strength" && b !== "direction"));
     setOptions(behind, m.background === "own" ? [...choices, ["own", "Its own colours"]] : choices, m.background ?? "stored");
     behind.disabled = m.background === undefined;
+    split.update(m.split);
+    behindField.hidden = key.hidden = m.split > 0;
     noMap.textContent = m.noMap ?? "";
-    noMap.hidden = m.noMap === undefined;
+    noMap.hidden = m.noMap === undefined || m.split > 0;
     key.update(m.sides);
     notes.update(m.on ? m.notes : []);
 

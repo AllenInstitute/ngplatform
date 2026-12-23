@@ -96,8 +96,12 @@ function fakeContext() {
       getState: () => ng,
       patchState: (edit: (state: typeof ng) => void, o?: { quiet?: boolean }) => {
         patches.push({ quiet: o?.quiet === true });
+        const names = ng.layers.map((l) => l.name).join();
         edit(ng);
         fire(listeners.ng);
+        if (ng.layers.map((l) => l.name).join() === names) return;
+        layers.splice(0, layers.length, ...ng.layers.map((l) => ({ name: l.name as string, url: (l.source as { url?: string }).url ?? (l.source as string) })));
+        fire(listeners.layers);
       },
       reloadData: vi.fn(),
       panels: () => views,
@@ -139,11 +143,12 @@ function fakeContext() {
     sets,
     patches,
     layer: (name: string) => ng.layers.find((l) => l.name === name)!,
+    names: () => ng.layers.map((l) => l.name),
     setState: (v: unknown) => ((state = v), fire(listeners.state)),
     saved: () => readSaved(state),
-    add(name: string, url: string) {
+    add(name: string, url: string, more: Record<string, unknown> = {}) {
       layers.push({ name, url });
-      ng.layers.push({ name, type: "image", source: url });
+      ng.layers.push({ name, type: "image", source: url, ...more });
       fire(listeners.layers);
     },
     /** The mouse over the views at this global position (mm), or off them. */
@@ -279,6 +284,45 @@ describe("the Orientations panel", () => {
     await draw();
     expect(g.patches).toEqual([]);
     expect(host.querySelector<HTMLSelectElement>('select[aria-label="Behind the glyphs"]')!.value).toBe("own");
+    p.dispose();
+  });
+
+  /** An image as Neuroglancer opens one with channels added by its address: a coloured layer for each. */
+  const addSplit = (f: ReturnType<typeof fakeContext>, count: number) => {
+    const shader = "#uicontrol invlerp contrast\n#uicontrol vec3 color color\nvoid main() {}\n";
+    for (let c = 0; c < count; ++c) f.add(`dti.ome c${c}`, "zarr://https://example.test/tensor.ome.zarr/", { shader, opacity: 1, blend: "additive", localPosition: [c + 0.5] });
+  };
+
+  it("makes one image again of one opened as a layer for each value, as part of opening it", async () => {
+    const f = fakeContext();
+    addSplit(f, 6);
+    const { host, o } = open(f);
+    await settle();
+    await draw();
+    expect(f.names()).toEqual(["dti.ome"]);
+    expect(f.layer("dti.ome").shader).toMatch(/^\/\/ How directional/);
+    expect(f.layer("dti.ome")).not.toHaveProperty("blend");
+    expect(f.layer("dti.ome")).not.toHaveProperty("localPosition");
+    expect(f.patches.every((p) => p.quiet)).toBe(true);
+    expect(dom.text(host)).not.toContain("layers, one for each value");
+    o.dispose();
+
+    // Not while glyphs are off: offered, and an undo step of its own.
+    const g = fakeContext();
+    g.setState({ on: false });
+    addSplit(g, 6);
+    const { host: other, o: p } = open(g);
+    await settle();
+    await draw();
+    expect(g.patches).toEqual([]);
+    expect(other.querySelector('select[aria-label="Image"]')!.children).toHaveLength(1);
+    expect(dom.text(other)).toContain("Neuroglancer opened this image as 6 layers, one for each value");
+    dom.find(other, "button", "Make them one image").click();
+    await settle();
+    await draw();
+    expect(g.names()).toEqual(["dti.ome"]);
+    expect(g.patches[0]).toEqual({ quiet: false });
+    expect(g.layer("dti.ome").shader).toMatch(/^\/\/ How directional/);
     p.dispose();
   });
 
