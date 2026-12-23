@@ -10,6 +10,7 @@ import { Editor, RELEASE_WAIT, SAM_RELEASE_WAIT } from "../editor.js";
 import { History, Stroke } from "../history.js";
 import { forgetPersist } from "../keep.js";
 import { LabelVolume } from "../label_volume.js";
+import { BRUSHING, DRAWING, EDITING } from "../manifest.js";
 import { Session } from "../session.js";
 import type { Voxels } from "../../annotations/voxels.js";
 import { fakeContext, memoryStorage } from "./editor_context.js";
@@ -119,6 +120,18 @@ describe("undo past its budget", () => {
     const told = w.log.info.mock.calls.map((c) => c[0]).filter((m) => m.includes("can no longer be undone"));
     expect(told).toEqual(["“Labels”: undo keeps the last 256 KB of strokes; the oldest can no longer be undone. Save to keep a copy."]);
     w.editor.dispose();
+  });
+});
+
+describe("switched off while painting", () => {
+  it("gives the keys that depend on painting back to other plugins", async () => {
+    const w = await withVolume();
+    const set = vi.spyOn(w.ctx.context, "set");
+    const now = (key: string) => set.mock.calls.filter((c) => c[0] === key).at(-1)?.[1];
+    w.editor.setTool("brush");
+    expect([now(EDITING), now(DRAWING), now(BRUSHING)]).toEqual([true, true, true]);
+    w.editor.dispose();
+    expect([now(EDITING), now(DRAWING), now(BRUSHING)]).toEqual([false, false, false]);
   });
 });
 

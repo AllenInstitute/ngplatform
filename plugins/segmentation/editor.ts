@@ -413,6 +413,8 @@ export class Editor implements LabelVolumes {
 
   dispose(): void {
     this.offs.forEach((off) => off());
+    // The keys that depend on painting are other plugins' again.
+    for (const key of [EDITING, DRAWING, BRUSHING]) this.ctx.context.set(key, false);
     this.painter.dispose();
     this.previewOverlay.dispose();
     this.organ?.end();
