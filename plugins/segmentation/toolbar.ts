@@ -30,7 +30,7 @@ export class Toolbar {
     private readonly editor: Editor,
   ) {
     this.overlay = ctx.ui.overlay();
-    this.bar = el("div", { class: "sg-bar", role: "toolbar", "aria-label": "Segmentation tools" });
+    this.bar = el("div", { class: "sg-bar over-3d", role: "toolbar", "aria-label": "Segmentation tools" });
     this.overlay.element.append(this.bar);
     // Clicks on the bar are its own, not the views' under it.
     for (const type of ["mousedown", "dblclick", "wheel"]) this.bar.addEventListener(type, (e) => e.stopPropagation());
