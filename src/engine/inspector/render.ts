@@ -22,6 +22,8 @@ import { shaderSection } from "./shader.js";
 import { ANNOTATION_SIZES, type AnnotationSize, hasSize, sizeDefault, withSize } from "../annotation_sizes.js";
 import { colourBySection } from "./colour_by.js";
 import { surfaceSection } from "./surface.js";
+import { vectorState, vectorsViewOf } from "./vector_layer.js";
+import { vectorsRender } from "./vectors.js";
 import {
   button,
   checkRow,
@@ -39,7 +41,7 @@ import {
   type Watch,
 } from "./ui.js";
 
-const DOCS = "https://github.com/google/neuroglancer/blob/master/src";
+export const DOCS = "https://github.com/google/neuroglancer/blob/master/src";
 
 /** A watchable computed from others. */
 export function derived<T>(sources: Watch<unknown>[], f: () => T): Watch<T> {
@@ -64,7 +66,7 @@ export function signal(s: { add(listener: () => void): () => void }): Watch<unde
   return { value: undefined, changed: s };
 }
 
-function renderScale(scope: Scope, histogram: unknown, target: unknown, Widget: typeof RenderScaleWidget = RenderScaleWidget): HTMLElement {
+export function renderScale(scope: Scope, histogram: unknown, target: unknown, Widget: typeof RenderScaleWidget = RenderScaleWidget): HTMLElement {
   const widget = scope.ng.registerDisposer(new Widget(histogram as never, target as never));
   const host = embed(widget.element, "ins-render-scale");
   // Not drawn now: marked, so the stylesheet can say so in the theme's words (Neuroglancer writes them in white on its canvas).
@@ -75,7 +77,7 @@ function renderScale(scope: Scope, histogram: unknown, target: unknown, Widget: 
 
 export function renderTab(scope: Scope, layer: UserLayer): HTMLElement[] {
   if (layer instanceof ImageUserLayer) return imageRender(scope, layer);
-  if (layer instanceof SegmentationUserLayer) return segmentationRender(scope, layer);
+  if (layer instanceof SegmentationUserLayer) return [labelsOrVectors(scope, layer)];
   if (layer instanceof AnnotationUserLayer) return annotationRender(scope, layer);
   if (layer instanceof SingleMeshUserLayer) return meshRender(scope, layer);
   return [note("This layer type has no rendering settings.")];
@@ -123,7 +125,7 @@ function imageRender(scope: Scope, l: ImageUserLayer): HTMLElement[] {
 // ----------------------------------------------------------- segmentation
 
 /** Link this layer's segments (or colours) to another layer's, or unlink. */
-function linkedGroup(scope: Scope, group: any): HTMLElement {
+export function linkedGroup(scope: Scope, group: any): HTMLElement {
   const host = el("div", { class: "ins-linked" });
   const watches = [signal(group.changed), signal(group.linkedLayersChanged), signal(group.layerManager.layersChanged)];
   scope.watchSoon(watches, () => {
@@ -155,7 +157,7 @@ function linkedGroup(scope: Scope, group: any): HTMLElement {
 }
 
 /** Filled or outlined in the 2-D views (see ../outlines.ts). */
-function outlineToggle(scope: Scope, l: SegmentationUserLayer): HTMLElement {
+export function outlineToggle(scope: Scope, l: SegmentationUserLayer): HTMLElement {
   const name = () => l.managedLayer.name;
   const note = el("span", { class: "ins-faint" });
   const set = (on: boolean) => {
@@ -181,18 +183,52 @@ function outlineToggle(scope: Scope, l: SegmentationUserLayer): HTMLElement {
   return el("div", { class: "ins-inline" }, group, note);
 }
 
-function segmentationRender(scope: Scope, l: SegmentationUserLayer): HTMLElement[] {
-  const ds = l.displayState as any;
-  const fixed = ds.segmentDefaultColor as Watch<Float32Array | undefined>;
-  const byFixed = derived([fixed], () => fixed.value !== undefined);
-  const byHash = derived([fixed], () => fixed.value === undefined);
-  const seed = ds.segmentColorHash as Watch<number>;
+/** The number the segments' own colours are made from. */
+export function seedInput(scope: Scope, seed: Watch<number>): HTMLInputElement {
   const seedBox = el("input", { type: "number", class: "text-input num-input wide", step: 1, min: 0 }) as HTMLInputElement;
   seedBox.addEventListener("change", () => {
     const v = Number(seedBox.value);
     if (Number.isInteger(v) && v >= 0) seed.value = v >>> 0;
   });
   scope.watch(seed, () => (seedBox.value = String(seed.value)));
+  return seedBox;
+}
+
+/** A layer of vectors (streamlines, neurons, points, meshes) has a card of its own (vectors.ts); every other kind the labels' one below. */
+function labelsOrVectors(scope: Scope, l: SegmentationUserLayer): HTMLElement {
+  const host = el("div", { class: "ins-kind" });
+  let shown: string | undefined;
+  let inner: Scope | undefined;
+  // (The properties too: only they tell whether each point is an object of its own.)
+  scope.watchSoon([signal(l.dataSourcesChanged), signal((l as any).layersChanged), (l.displayState as any).segmentPropertyMap], () => {
+    const state = vectorState(l);
+    // A layer of vectors reading its source again (a value was asked for) keeps its card meanwhile.
+    if (state === "reading" && shown?.startsWith("vectors")) return;
+    const view = state === "vectors" ? vectorsViewOf(l)! : undefined;
+    const key = view === undefined ? state : `${state} ${view.kind} ${view.nouns.many} ${view.storeUrl}`;
+    if (key === shown) return;
+    shown = key;
+    host.classList.toggle("ins-vectors", state === "vectors");
+    inner?.dispose();
+    inner = scope.child();
+    host.replaceChildren(
+      ...(state === "vectors"
+        ? vectorsRender(inner, l)
+        : state === "other"
+          ? segmentationRender(inner, l)
+          : [note(state === "reading" ? "Its settings show here once the store is read." : "The store could not be opened, so there is nothing to set. The reason is under Data source, above.")]),
+    );
+  });
+  return host;
+}
+
+function segmentationRender(scope: Scope, l: SegmentationUserLayer): HTMLElement[] {
+  const ds = l.displayState as any;
+  const fixed = ds.segmentDefaultColor as Watch<Float32Array | undefined>;
+  const byFixed = derived([fixed], () => fixed.value !== undefined);
+  const byHash = derived([fixed], () => fixed.value === undefined);
+  const seed = ds.segmentColorHash as Watch<number>;
+  const seedBox = seedInput(scope, seed);
   const mode = el(
     "div",
     { class: "segmented" },
@@ -264,7 +300,7 @@ function segmentationRender(scope: Scope, l: SegmentationUserLayer): HTMLElement
       has3d,
     ),
     surfaceSection(scope, l),
-    colourBySection(scope, l),
+    colourBySection(scope, l, "Vertex colour"),
     section(
       "Segments",
       checkRow(scope, "Hide segment id 0", ds.hideSegmentZero, "Neither show nor select segment id 0"),
