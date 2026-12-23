@@ -22,6 +22,24 @@ export interface PanelDraw {
   height: number;
   section: Section;
   sets: { set: GlyphSet; scale: number; depthRange: number }[];
+  /** Rectangles of the overlay left without glyphs (the view's buttons, its axes and scale bar, under this canvas), CSS pixels. */
+  clear?: Rect[];
+}
+
+export interface Rect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where Neuroglancer draws a view's scale bar, in the overlay: 10 px from
+ * the view's left and bottom, at most 100 px or a quarter of the view, in a
+ * box 4 px larger, 26 px high (as styled in the app's engine).
+ */
+export function scaleBarBox(view: Rect): Rect {
+  return { left: view.left + 10, top: view.top + view.height - 36, width: Math.min(100, view.width / 4) + 8, height: 26 };
 }
 
 /**
@@ -119,6 +137,12 @@ export class GlyphOverlay {
           lineWidth: lineWidth * dpr,
           lift: 0,
         });
+      }
+      for (const r of p.clear ?? []) {
+        const left = Math.floor(r.left * dpr);
+        const bottom = Math.floor(height - (r.top + r.height) * dpr);
+        gl.scissor(left, bottom, Math.ceil(r.width * dpr), Math.ceil(r.height * dpr));
+        gl.clear(gl.COLOR_BUFFER_BIT);
       }
     }
     gl.disable(gl.SCISSOR_TEST);

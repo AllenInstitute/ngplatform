@@ -7,116 +7,33 @@
  * only the voxels on each section and in view, and turns them into glyphs
  * there (./glyphs.ts).  Zooming in brings the next finer level's glyphs;
  * the coarser stay until they arrive.
+ *
+ * Glyphs come by themselves for an image whose metadata says or suggests
+ * that it holds directions (./probe.ts), with a map made from the same data
+ * behind them (./shader.ts); a file that does not say how it is to be read
+ * is checked against its own voxels (./check.ts).  The panel is ./panel.ts.
  */
 import type { Disposer, Frame3d, LayerInfo, PlatformContext, PluginModule, ViewPanelInfo } from "@ngplatform/sdk";
-import { button, card, checkbox, el, emptyState, field, info, region, select, type Settable, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { mmText } from "@ngplatform/sdk/format";
 import { omeZarrUrl } from "../volume-view/sources.js";
+import type { CheckResult } from "./check.js";
 import { OrientationClient } from "./client.js";
-import { type GlyphOptions, type GlyphSet, type Normalise, type OrientationKind, voxelFrame, withFlips } from "./glyphs.js";
+import { computeGlyphs, type GlyphOptions, type GlyphSet, voxelFrame, withFlips } from "./glyphs.js";
 import { ORIENTATIONS_PANEL } from "./manifest.js";
-import { CONTEXT_LOST, GlyphOverlay, type PanelDraw } from "./overlay.js";
+import { CONTEXT_LOST, GlyphOverlay, scaleBarBox, type PanelDraw, type Rect } from "./overlay.js";
+import { type PanelModel, renderPanel, type VoxelView } from "./panel.js";
+import type { Look } from "./picture.js";
+import { type Probe, probeImage } from "./probe.js";
 import type { Opened, OrientationLevel } from "./reader.js";
 import { GlyphRenderer } from "./render.js";
-import { lmaxOf, SH_BASES, type ShBasis } from "./sh.js";
-import { describeVoxel } from "./readout.js";
-import { directionShader } from "./shader.js";
+import type { ShBasis } from "./sh.js";
+import { describeReading, readSaved, resolveBasis, resolveFrame, resolveKind, resolveTensorOrder, type Saved } from "./settings.js";
+import { readVoxel } from "./readout.js";
+import { gatherLayers, isOneOfMany } from "./split.js";
+import { type Background, backgroundOf, backgroundShader } from "./shader.js";
 import { TENSOR_ORDERS, type TensorOrder } from "./tensor.js";
-import { type Box, chooseLevel, layerMove, type SectionPlan, contains, invert4, planesAround, planSection, type Section, sectionOf, type Vec3, applyAffine } from "./view.js";
-import { gcsReadable } from "@ngplatform/sdk/sources";
-
-export interface Saved {
-  on: boolean;
-  /** The image layer read; the first that has orientations when unset or gone. */
-  layer?: string;
-  kind: "auto" | OrientationKind;
-  basis: "auto" | ShBasis;
-  tensorOrder: "auto" | TensorOrder;
-  frame: "auto" | "voxel" | "world";
-  flips: [boolean, boolean, boolean];
-  normalise: Normalise;
-  tensorGlyph: "ellipsoid" | "line";
-  /** Spherical harmonics as ODF shapes, or as lines along their peaks. */
-  shGlyph: "odf" | "peaks";
-  /** A glyph's size: 1 fills its voxel. */
-  size: number;
-  /** Glyphs at least this many pixels apart: the level is the finest that keeps them so. */
-  spacing: number;
-  /** At most this many glyphs in a view (a coarser level, or none, beyond). */
-  maxGlyphs: number;
-  /** Glyphs less anisotropic than this (GFA, FA) are left out. */
-  minAnisotropy: number;
-  show2d: boolean;
-  show3d: boolean;
-}
-
-const KINDS: OrientationKind[] = ["sh", "tensor", "vector", "peaks"];
-
-export function readSaved(raw: unknown): Saved {
-  const s = (raw ?? {}) as Partial<Saved>;
-  const pick = <T extends string>(v: unknown, options: readonly T[], fallback: T): T => (options.includes(v as T) ? (v as T) : fallback);
-  const flips = Array.isArray(s.flips) && s.flips.length === 3 ? (s.flips.map((f) => f === true) as [boolean, boolean, boolean]) : [false, false, false];
-  const num = (v: unknown, lo: number, hi: number, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
-  return {
-    on: s.on === true,
-    layer: typeof s.layer === "string" ? s.layer : undefined,
-    kind: pick(s.kind, ["auto", ...KINDS], "auto"),
-    basis: pick(s.basis, ["auto", ...SH_BASES.map(([b]) => b)], "auto"),
-    tensorOrder: pick(s.tensorOrder, ["auto", ...TENSOR_ORDERS.map(([o]) => o)], "auto"),
-    frame: pick(s.frame, ["auto", "voxel", "world"], "auto"),
-    flips: flips as [boolean, boolean, boolean],
-    normalise: pick(s.normalise, ["minmax", "max", "none"], "minmax"),
-    tensorGlyph: pick(s.tensorGlyph, ["ellipsoid", "line"], "ellipsoid"),
-    shGlyph: pick(s.shGlyph, ["odf", "peaks"], "odf"),
-    size: num(s.size, 0.2, 3, 1),
-    spacing: num(s.spacing, 4, 200, 24),
-    maxGlyphs: num(s.maxGlyphs, 100, 50000, 8000),
-    minAnisotropy: num(s.minAnisotropy, 0, 1, 0),
-    show2d: s.show2d !== false,
-    show3d: s.show3d !== false,
-  };
-}
-
-/** What the data is, from the settings, the store's own attributes and the number of components. */
-export function resolveKind(saved: Pick<Saved, "kind">, opened: Pick<Opened, "metadata">, components: number): OrientationKind {
-  if (saved.kind !== "auto") return saved.kind;
-  const said = opened.metadata?.type;
-  if (said !== undefined && KINDS.includes(said)) return said;
-  if (components === 3) return "vector";
-  if (components === 6) return "tensor";
-  if (lmaxOf(components) !== undefined) return "sh";
-  return "peaks";
-}
-
-export function resolveBasis(saved: Pick<Saved, "basis">, opened: Pick<Opened, "metadata">): ShBasis {
-  if (saved.basis !== "auto") return saved.basis;
-  const m = opened.metadata;
-  const said = String(m?.basis ?? "").toLowerCase();
-  if (said.startsWith("tournier") || said === "mrtrix" || said === "mrtrix3") return m?.legacy === true ? "tournier07-legacy" : "tournier07";
-  if (said.startsWith("descoteaux") || said === "dipy") return m?.legacy === false ? "descoteaux07" : "descoteaux07-legacy";
-  return "descoteaux07-legacy";
-}
-
-/**
- * The tensors' component order: the setting, else the store's own
- * attributes, else DIPY's for a NIfTI whose intent says symmetric matrix
- * (NIfTI stores its lower triangle by rows), else FSL's.
- */
-export function resolveTensorOrder(saved: Pick<Saved, "tensorOrder">, opened: Pick<Opened, "metadata" | "nifti">): TensorOrder {
-  if (saved.tensorOrder !== "auto") return saved.tensorOrder;
-  const said = String(opened.metadata?.order ?? "");
-  if (said === "dipy" || said === "mrtrix" || said === "fsl") return said;
-  if (opened.nifti?.intent === 1005) return "dipy";
-  return "fsl";
-}
-
-export function resolveFrame(saved: Pick<Saved, "frame">, opened: Pick<Opened, "metadata">, basis: ShBasis, kind: OrientationKind): "voxel" | "world" {
-  if (saved.frame !== "auto") return saved.frame;
-  const said = opened.metadata?.frame;
-  if (said === "voxel" || said === "world") return said;
-  // MRtrix writes directions in world (scanner) space; DIPY and FSL along the voxel axes.
-  return kind === "sh" && basis.startsWith("tournier") ? "world" : "voxel";
-}
+import { type Box, chooseLevel, layerMove, type SectionPlan, contains, invert4, planesAround, planSection, type Section, sectionOf, type Vec3, applyAffine, type PlanLevel, thinned } from "./view.js";
+import { RAS_SIDES } from "./words.js";
 
 /** A glyph set drawn, and what it was read for. */
 interface Shown {
@@ -124,6 +41,8 @@ interface Shown {
   level: number;
   box: Box;
   key: string;
+  /** One glyph every so many voxels, drawn that much larger. */
+  every: number;
 }
 
 /** One view's glyphs: what is shown, and what is being read for it. */
@@ -137,11 +56,15 @@ interface Slot {
 }
 
 /** The reading the plugin does, in a worker (./client.ts); a test gives its own. */
-export type Client = Pick<OrientationClient, "open" | "glyphs" | "values" | "dispose">;
+export type Client = Pick<OrientationClient, "open" | "glyphs" | "values" | "strength" | "check" | "dispose">;
 
 /** Opening an image is tried this many times, waiting twice as long each time from the first wait, before Retry is offered. */
 export const OPEN_ATTEMPTS = 3;
 export const OPEN_WAIT_MS = 2000;
+
+/** A file that does not say how it is read is checked by itself when that decodes no more than this; when asked, more. */
+const CHECK_ITSELF_BYTES = 64 * 1024 * 1024;
+const CHECK_ASKED_BYTES = 512 * 1024 * 1024;
 
 type Want = SectionPlan;
 
@@ -159,6 +82,8 @@ export class Orientations {
   private client: Client | undefined;
   private store: string | undefined;
   private opened: Opened | undefined;
+  /** The open image's levels, as planning a view's read needs them. */
+  private levels: PlanLevel[] = [];
   private openError: string | undefined;
   /** An image that failed to open, not asked for again until then (for ever once the attempts are spent: Retry); and how often it failed. */
   private failed: { url: string; until: number; attempts: number } | undefined;
@@ -174,43 +99,36 @@ export class Orientations {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private queued = false;
   private panelUpdate: (() => void) | undefined;
-  /** The panel's line for the voxel under the cursor: its text alone changes. */
-  private cursorText: HTMLElement | undefined;
-  private readonly toggle: { set(value: boolean): void; dispose(): void };
+  /** The panel's readout of one voxel, while the panel shows. */
+  private voxelUpdate: (() => void) | undefined;
+  private toggle: { set(value: boolean): void; dispose(): void } | undefined;
   private readonly offs: Disposer[] = [];
-  /** Image layers looked at for a component axis, by URL: whether they have one. */
-  private readonly probed = new Map<string, Promise<boolean>>();
+  /** Image layers' metadata looked at, by URL (undefined: being read; null: no axis of values). */
+  private readonly probed = new Map<string, Probe | null | undefined>();
 
   constructor(
     private readonly ctx: PlatformContext,
     private readonly makeClient: () => Client = () => new OrientationClient(),
   ) {
     this.saved = readSaved(ctx.state.get());
-    this.toggle = ctx.ui.viewToggle({
-      label: "Glyphs",
-      title: "Orientation glyphs (ODFs, tensors, peaks) over the image; the Orientations panel has their settings",
-      value: this.saved.on,
-      onChange: (on) => this.set({ on }),
-    });
     this.offs.push(
       ctx.state.onChanged(() => {
         const next = readSaved(ctx.state.get());
         if (JSON.stringify(next) === JSON.stringify(this.saved)) return;
+        const read = this.readKey();
         this.saved = next;
-        this.toggle.set(next.on);
         this.settingsChanged();
+        if (this.readKey() !== read) this.checkAgain();
       }),
       ctx.viewer.onLayersChanged(() => this.update()),
       ctx.viewer.onStateChanged(() => {
+        const before = JSON.stringify(this.space?.position);
         this.readSpace();
         this.schedule();
+        if (JSON.stringify(this.space?.position) !== before) this.readVoxelSoon();
       }),
       ctx.viewer.onRendered(() => this.schedule()),
-      ctx.viewer.onCursorChanged(() => {
-        clearTimeout(this.cursorTimer);
-        this.cursorTimer = setTimeout(() => this.readCursor(), 120);
-      }),
-      () => clearTimeout(this.cursorTimer),
+      ctx.viewer.onCursorChanged(() => this.readVoxelSoon()),
       ctx.ui.screenshotOverlay((context, canvas) => this.paintScreenshot(context, canvas)),
       () => clearTimeout(this.timer),
       () => clearTimeout(this.retryTimer),
@@ -219,11 +137,31 @@ export class Orientations {
     this.update();
   }
 
-  private set(patch: Partial<Saved>): void {
+  set(patch: Partial<Saved>): void {
+    const read = this.readKey();
     this.saved = { ...this.saved, ...patch };
     this.ctx.state.set(this.saved);
-    if (patch.on !== undefined) this.toggle.set(patch.on);
     this.settingsChanged();
+    if (this.readKey() === read) return;
+    // The map behind the glyphs is written for how the image is read: it follows, in the same undo step.
+    void this.followBackground();
+    this.checkAgain();
+  }
+
+  /** What the person set about how the image is read: when it changes, its map and its check are of another reading. */
+  private readKey(): string {
+    const s = this.saved;
+    return JSON.stringify([s.kind, s.basis, s.tensorOrder, s.frame, s.flips]);
+  }
+
+  /** Whether glyphs are drawn now, kept from the last update: frames are many. */
+  private drawing = false;
+  /** The layers or settings changed: the next frame looks whether the image is several layers. */
+  private lookForSplit = false;
+
+  /** Whether glyphs are drawn: as set, else where an image plausibly holds directions. */
+  private isOn(): boolean {
+    return this.saved.on ?? this.target() !== undefined;
   }
 
   /** Settings that change the glyphs: read again (and the store's coarser levels made anew, when they should be). */
@@ -234,6 +172,7 @@ export class Orientations {
       if (slot.shown) slot.shown.key = "";
     }
     this.update();
+    this.readVoxelSoon();
     if (tell) void this.retellStore().catch((e: Error) => {
       if (this.disposed) return;
       this.openError = `Could not remake the image's coarser levels: ${e.message}`;
@@ -252,7 +191,7 @@ export class Orientations {
       position: state.position ?? names.map(() => 0),
       projectionScale: state.projectionScale,
     };
-    const t = this.handleLayer === undefined ? undefined : this.ctx.viewer.layerTransform(this.handleLayer);
+    const t = this.layerName === undefined ? undefined : this.ctx.viewer.layerTransform(this.layerName);
     const move = t === undefined ? undefined : layerMove(t);
     if (JSON.stringify(move) !== JSON.stringify(this.move)) {
       this.move = move;
@@ -297,51 +236,65 @@ export class Orientations {
    */
   private move: number[] | undefined;
 
-  /** Image layers it can read: OME-Zarr (a NIfTI read in place is one). */
+  /** Image layers it can read: OME-Zarr (a NIfTI read in place is one); of an image opened as one layer per value, the first. */
   candidates(): LayerInfo[] {
-    return this.ctx.viewer.layers().filter((l) => l.type === "image" && omeZarrUrl(l.sources[0]) !== undefined);
+    const split = new Set<string>();
+    return this.ctx.viewer.layers().filter((l) => {
+      const url = l.type === "image" ? omeZarrUrl(l.sources[0]) : undefined;
+      if (url === undefined) return false;
+      if (!isOneOfMany(this.ctx.viewer.layerSpec(l.name))) return true;
+      return !split.has(url) && split.add(url) !== undefined;
+    });
   }
 
-  /** Whether an image has an axis of components (looking at its metadata only). */
-  private probe(url: string): Promise<boolean> {
-    let p = this.probed.get(url);
-    if (p === undefined) {
-      p = (async () => {
-        // Zarr v3's group metadata, else v2's attributes (OME-Zarr 0.4).
-        let response = await fetch(gcsReadable(`${url}zarr.json`));
-        if (!response.ok) response = await fetch(gcsReadable(`${url}.zattrs`));
-        if (!response.ok) return false;
-        const { spatialGroup } = await import("./ome4.js");
-        spatialGroup(await response.json());
-        return true;
-      })().catch(() => false);
-      this.probed.set(url, p);
+  /** An image's metadata, read once; undefined while it is being read, null when it has no axis of values. */
+  private probe(url: string): Probe | null | undefined {
+    if (!this.probed.has(url)) {
+      this.probed.set(url, undefined);
+      void this.lookAt(url, 1);
     }
-    return p;
+    return this.probed.get(url);
   }
+
+  private async lookAt(url: string, attempt: number): Promise<void> {
+    let found: Probe | null;
+    try {
+      found = (await probeImage(url)) ?? null;
+    } catch {
+      // The network failed (not "no such file"): taken as a plain image, and looked at again a little later.
+      found = null;
+      if (attempt < OPEN_ATTEMPTS && !this.disposed) {
+        const timer = setTimeout(() => {
+          this.probeTimers.delete(timer);
+          void this.lookAt(url, attempt + 1);
+        }, OPEN_WAIT_MS * attempt);
+        this.probeTimers.add(timer);
+      }
+    }
+    if (this.disposed) return;
+    this.probed.set(url, found);
+    this.update();
+  }
+  private readonly probeTimers = new Set<ReturnType<typeof setTimeout>>();
 
   private chosen: string | undefined;
 
-  /** The layer drawn: the one chosen, else the first whose image has components. */
+  /**
+   * The layer drawn: the one chosen in the panel, else the first whose
+   * image plausibly holds directions; and when glyphs were switched on by
+   * hand, failing that, the first with an axis of values at all.
+   */
   private target(): LayerInfo | undefined {
     const candidates = this.candidates();
     const named = candidates.find((l) => l.name === this.saved.layer);
     if (named !== undefined) return named;
-    const auto = candidates.find((l) => l.name === this.chosen);
-    if (auto !== undefined) return auto;
-    // Look at each, and take the first with components (asynchronously).
-    void (async () => {
-      for (const l of candidates) {
-        if (await this.probe(omeZarrUrl(l.sources[0])!)) {
-          if (this.chosen !== l.name) {
-            this.chosen = l.name;
-            this.update();
-          }
-          return;
-        }
-      }
-    })();
-    return undefined;
+    const kept = candidates.find((l) => l.name === this.chosen);
+    if (kept !== undefined && (this.saved.on === true || this.probe(omeZarrUrl(kept.sources[0])!)?.directions)) return kept;
+    const probes = candidates.map((l) => this.probe(omeZarrUrl(l.sources[0])!));
+    let k = probes.findIndex((p) => p?.directions);
+    if (k === -1 && this.saved.on === true && !probes.includes(undefined)) k = probes.findIndex((p) => p !== null);
+    this.chosen = candidates[k]?.name;
+    return candidates[k];
   }
 
   private updating = false;
@@ -358,18 +311,40 @@ export class Orientations {
   }
 
   private updateNow(): void {
-    const target = this.saved.on ? this.target() : undefined;
-    if (!this.saved.on || target === undefined) {
+    const target = this.target();
+    const on = target !== undefined && this.isOn();
+    this.drawing = on;
+    this.lookForSplit = on;
+    // The switch beside Sections, while there is something for it to switch.
+    if (target === undefined) {
+      this.toggle?.dispose();
+      this.toggle = undefined;
+    } else if (this.toggle === undefined) {
+      this.toggle = this.ctx.ui.viewToggle({
+        label: "Glyphs",
+        title: "Direction glyphs over the image; the Orientations panel has their settings",
+        value: on,
+        onChange: (v) => this.set({ on: v }),
+      });
+    } else this.toggle.set(on);
+    if (!on) {
       this.handle?.dispose();
       this.handle = undefined;
       this.handleLayer = undefined;
       this.clearSlots();
       this.glyphOverlay?.draw([], 1);
       this.drawn = "";
+    }
+    if (target === undefined) {
+      this.store = undefined;
+      this.opened = undefined;
+      this.failed = undefined;
+      this.openError = undefined;
+      this.setVoxel(undefined);
       this.panelUpdate?.();
       return;
     }
-    if (this.overlay === undefined) {
+    if (on && this.overlay === undefined) {
       this.overlay = this.ctx.ui.overlay();
       this.newGlyphOverlay();
     }
@@ -381,10 +356,14 @@ export class Orientations {
         this.openError = undefined;
       }
       this.opened = undefined;
+      this.checked = undefined;
+      this.mapDue = undefined;
       this.clearSlots();
+      this.setVoxel(undefined);
       void this.open(url);
     }
-    if (this.handleLayer !== target.name) {
+    this.layerName = target.name;
+    if (on && this.handleLayer !== target.name) {
       this.handle?.dispose();
       this.handleLayer = target.name;
       this.handle = this.ctx.viewer.draw3d(target.name, {
@@ -398,6 +377,9 @@ export class Orientations {
     this.schedule();
     this.panelUpdate?.();
   }
+
+  /** The layer of the image read, its glyphs drawn or not. */
+  private layerName: string | undefined;
 
   /** The 2-D views' glyph canvas (anew: a new canvas asks for a new context); drawn again when its context is lost or given back. */
   private newGlyphOverlay(): void {
@@ -433,7 +415,17 @@ export class Orientations {
       this.opened = opened;
       this.failed = undefined;
       this.openError = undefined;
+      this.levels = opened.levels.map((l) => ({
+        voxelSize: l.voxelSize,
+        voxelToRas: l.voxelToRas,
+        size: l.size,
+        chunk: [0, 1, 2].map((k) => l.chunk[l.axes.indexOf("xyz"[k])]) as Vec3,
+        voxelBytes: 4 * l.components,
+      }));
       this.schedule();
+      this.readVoxelSoon();
+      void this.backgroundByItself();
+      if (describeReading(this.saved, opened, opened.levels[0].components).assumed.length > 0) void this.check(CHECK_ITSELF_BYTES);
     } catch (e) {
       if (this.store === url && !this.disposed) {
         // Not kept as open (a network blip need not stick): opened afresh a few
@@ -468,7 +460,7 @@ export class Orientations {
   /** Whether the image is being read again after failing, or has been given up on until Retry. */
   private openState(): "reading" | "retrying" | "failed" | undefined {
     if (this.failed !== undefined) return Number.isFinite(this.failed.until) ? "retrying" : "failed";
-    if (this.saved.on && this.store !== undefined && this.opened === undefined) return "reading";
+    if (this.store !== undefined && this.opened === undefined) return "reading";
     return undefined;
   }
 
@@ -568,7 +560,7 @@ export class Orientations {
 
   /** What a 2-D view wants read. */
   private want2d(section: Section): Want | { note: string } {
-    return planSection(this.opened!.levels, section, this.saved);
+    return planSection(this.levels, section, this.saved);
   }
 
   /** What the 3-D view wants read when there are no 2-D views: three planes through the position. */
@@ -591,16 +583,21 @@ export class Orientations {
     while (level < levels.length - 1 && 2 * half * levels[level].voxelSize * pxPerMm < 0.6 * panel.element.clientHeight) ++level;
     const info = levels[level];
     const voxel = applyAffine(invert4(info.voxelToRas), origin);
-    const planes = planesAround(voxel, info.size, half);
+    // With no coarser level, every second, third … voxel, as in the 2-D views.
+    const every = Math.max(1, Math.ceil((this.saved.spacing * 0.98) / (info.voxelSize * pxPerMm)));
+    const planes = planesAround(voxel, info.size, half * every);
     if (planes === undefined) return { note: "" };
-    const key = `3d|${level}|${planes.slabs.map((s) => s.d).join(",")}|${planes.box.lo.join(",")}`;
-    return { level, box: planes.box, visible: planes.box, slabs: planes.slabs, key, subdivisions: 2 };
+    const slabs = planes.slabs.map((s) => thinned(s, every));
+    const key = `3d|${level}|${slabs.map((s) => s.d).join(",")}|${planes.box.lo.join(",")}|${every}`;
+    return { level, box: planes.box, visible: planes.box, slabs, key, subdivisions: 2, every };
   }
 
   private frame(force = false): void {
     const opened = this.opened;
     this.stats.frames++;
-    if (!this.saved.on || opened === undefined || this.glyphOverlay === undefined) {
+    if (this.lookForSplit && this.opened !== undefined) this.gatherByItself();
+    if (this.mapDue !== undefined) this.applyDueMap();
+    if (!this.drawing || opened === undefined || this.glyphOverlay === undefined) {
       if (this.drawn !== "") this.glyphOverlay?.draw([], 1);
       this.drawn = "";
       return;
@@ -619,13 +616,12 @@ export class Orientations {
       this.follow(slot, want);
       if (this.saved.show2d && layerShown && slot.shown !== undefined) {
         const rect = panel.element.getBoundingClientRect();
-        const voxel = opened.levels[slot.shown.level].voxelSize;
+        const voxel = opened.levels[slot.shown.level].voxelSize * slot.shown.every;
+        const view = { left: rect.left - base.left, top: rect.top - base.top, width: rect.width, height: rect.height };
         draws.push({
-          left: rect.left - base.left,
-          top: rect.top - base.top,
-          width: rect.width,
-          height: rect.height,
+          ...view,
           section,
+          clear: this.furniture(panel.element, view, base, draws.length === 0),
           sets: [{ set: slot.shown.set, scale: (voxel * this.saved.size) / 2, depthRange: 4 * voxel * Math.max(1, this.saved.size) }],
         });
       }
@@ -644,7 +640,7 @@ export class Orientations {
     // Only when something moved or arrived: Neuroglancer draws many frames
     // while chunks load, and glyphs are many triangles.
     const signature = draws
-      .map((d) => [d.left, d.top, d.width, d.height, ...d.section.toScreen.map((v) => v.toPrecision(7)), ...d.sets.map((s) => `${this.idOf(s.set)}:${s.scale}`)].join(","))
+      .map((d) => [d.left, d.top, d.width, d.height, ...(d.clear ?? []).flatMap((r) => [r.left, r.top, r.width, r.height]), ...d.section.toScreen.map((v) => v.toPrecision(7)), ...d.sets.map((s) => `${this.idOf(s.set)}:${s.scale}`)].join(","))
       .join("|");
     if (!force && signature === this.drawn) return;
     this.drawn = signature;
@@ -652,6 +648,17 @@ export class Orientations {
     this.glyphOverlay.draw(draws, 2);
     this.stats.draws++;
     this.stats.drawMs += performance.now() - started;
+  }
+
+  /** What of a view stays readable over the glyphs: its layout buttons and axes, and the scale bar (Neuroglancer draws it in the first section only). */
+  private furniture(panel: HTMLElement, view: Rect, base: DOMRect, first: boolean): Rect[] {
+    const out: Rect[] = [];
+    for (const e of panel.querySelectorAll?.(".neuroglancer-data-panel-layout-controls > button, .neuroglancer-display-dimensions-widget") ?? []) {
+      const r = e.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) out.push({ left: r.left - base.left, top: r.top - base.top, width: r.width, height: r.height });
+    }
+    if (first && this.ctx.viewer.statePart?.("showScaleBar") !== false) out.push(scaleBarBox(view));
+    return out;
   }
 
   private drawn = "";
@@ -715,17 +722,22 @@ export class Orientations {
     slot.pending?.controller.abort();
     const controller = new AbortController();
     slot.pending = { key: want.key, box: want.box, level: want.level, controller };
+    // The panel says so while a view has none to show yet.
+    const first = slot.shown === undefined;
+    if (first) this.panelUpdate?.();
     const started = performance.now();
     client.glyphs(want.level, { lo: want.box.lo, hi: want.box.hi, slabs: want.slabs }, options, controller.signal).then(
       ({ set }) => {
         if (slot.pending?.controller !== controller) return;
         slot.pending = undefined;
-        slot.shown = { set, level: want.level, box: want.box, key: want.key };
+        const level = this.shownLevel();
+        slot.shown = { set, level: want.level, box: want.box, key: want.key, every: want.every };
+        if (this.shownLevel() !== level) this.readVoxelSoon();
         this.stats.reads++;
         this.stats.readMs += performance.now() - started;
         this.schedule();
         this.handle?.redraw();
-        if (slot.error !== undefined) {
+        if (first || slot.error !== undefined) {
           slot.error = undefined;
           this.panelUpdate?.();
         }
@@ -739,20 +751,34 @@ export class Orientations {
     );
   }
 
-  // ------------------------------------------------------------- under the cursor
+  // ------------------------------------------------------------- one voxel
 
-  private cursorTimer: ReturnType<typeof setTimeout> | undefined;
-  private cursorRead: AbortController | undefined;
-  /** What the voxel under the cursor holds, in words. */
-  private cursorLine: string | undefined;
+  private voxelTimer: ReturnType<typeof setTimeout> | undefined;
+  private voxelRead: AbortController | undefined;
+  private voxel: VoxelView | undefined;
 
-  /** Reads the finest level's voxel under the cursor, for the panel. */
-  private readCursor(): void {
-    const opened = this.opened;
-    const client = this.client;
+  private readVoxelSoon(): void {
+    if (this.voxelUpdate === undefined || this.disposed) return;
+    clearTimeout(this.voxelTimer);
+    this.voxelTimer = setTimeout(() => this.readVoxel(), 80);
+  }
+
+  private setVoxel(voxel: VoxelView | undefined): void {
+    this.voxel = voxel;
+    this.voxelUpdate?.();
+  }
+
+  /** The finest level glyphs are drawn from now; the finest there is when none are. */
+  private shownLevel(): number {
+    const levels = [...this.slots.values()].flatMap((slot) => (slot.shown === undefined ? [] : [slot.shown.level]));
+    return levels.length === 0 ? 0 : Math.min(...levels);
+  }
+
+  /** The pointer's place in the views, RAS mm where the store puts it; undefined when it is not over them. */
+  private pointerRas(): Vec3 | undefined {
     const cursor = this.ctx.viewer.cursor();
     const space = this.space;
-    if (!this.saved.on || opened === undefined || client === undefined || space === undefined || !cursor.active) return;
+    if (!cursor.active || space === undefined) return undefined;
     const ras: number[] = [NaN, NaN, NaN];
     cursor.names.forEach((name, i) => {
       const axis = ["x", "y", "z"].indexOf(name);
@@ -760,32 +786,46 @@ export class Orientations {
       if (axis === -1 || k === -1) return;
       ras[axis] = space.units[k] === "m" ? cursor.position[i] * space.scales[k] * 1e3 : cursor.position[i] * space.scales[k];
     });
-    if (!ras.every(Number.isFinite)) return;
-    const at = this.move === undefined ? ras : applyAffine(invert4(this.move), ras);
-    const level = opened.levels[0];
-    const voxel = applyAffine(invert4(level.voxelToRas), at).map(Math.round) as Vec3;
-    const inside = voxel.every((v, k) => v >= 0 && v < level.size[k]);
-    this.cursorRead?.abort();
-    if (!inside) {
-      this.setCursorLine(undefined);
-      return;
-    }
-    const controller = (this.cursorRead = new AbortController());
-    const options = this.options(2)!;
-    client.values(0, { lo: voxel, hi: voxel.map((v) => v + 1) as Vec3 }, controller.signal).then(
-      (voxels) => {
-        if (controller.signal.aborted || voxels.count === 0) return;
-        this.setCursorLine(`Voxel ${voxel.join(", ")} (${mmText(level.voxelSize)}): ${describeVoxel(voxels.values, level.components, options)}`);
-      },
-      () => {},
-    );
+    if (!ras.every(Number.isFinite)) return undefined;
+    return this.move === undefined ? (ras as Vec3) : applyAffine(invert4(this.move), ras);
   }
 
-  /** Only the voxel line's text changes: the panel is not brought up to date for it. */
-  private setCursorLine(line: string | undefined): void {
-    if (line === this.cursorLine) return;
-    this.cursorLine = line;
-    if (this.cursorText !== undefined) this.cursorText.textContent = line ?? NO_VOXEL;
+  /** How the view under the pointer is looked at (the first section otherwise; from above with none), for a glyph drawn as it looks there. */
+  private look(): Look {
+    const sections = this.sections();
+    const s = (sections.find(({ panel }) => panel.element.matches?.(":hover")) ?? sections[0])?.section;
+    if (s === undefined) return { right: [1, 0, 0], down: [0, -1, 0], into: [0, 0, -1] };
+    const unit = (v: number[]) => v.map((x) => x / (Math.hypot(...v) || 1));
+    return { right: unit(s.toScreen.slice(0, 3)), down: unit(s.toScreen.slice(4, 7)), into: s.normal };
+  }
+
+  /** Reads the voxel under the pointer, else at the crosshair, for the panel; at the level the glyphs come from. */
+  private readVoxel(): void {
+    const { opened, client } = this;
+    if (opened === undefined || client === undefined || this.voxelUpdate === undefined) return;
+    const pointer = this.pointerRas();
+    const at = pointer ?? this.originRas();
+    if (at === undefined) return;
+    const index = this.shownLevel();
+    const level = opened.levels[index];
+    const voxel = applyAffine(invert4(level.voxelToRas), at).map(Math.round) as Vec3;
+    this.voxelRead?.abort();
+    const base = { where: pointer === undefined ? ("crosshair" as const) : ("pointer" as const), voxel, voxelSize: level.voxelSize };
+    if (!voxel.every((v, k) => v >= 0 && v < level.size[k])) return this.setVoxel({ ...base, outside: true });
+    const controller = (this.voxelRead = new AbortController());
+    const options: GlyphOptions = { ...this.options(2)!, minAnisotropy: 0 };
+    client.values(index, { lo: voxel, hi: voxel.map((v) => v + 1) as Vec3 }, controller.signal).then(
+      (voxels) => {
+        if (controller.signal.aborted || voxels.count === 0) return;
+        const values = voxels.values.subarray(0, level.components);
+        const reading = readVoxel(values, level.components, options);
+        const set = reading === undefined ? undefined : computeGlyphs(voxels.indices.subarray(0, 3), values, level.components, level.voxelToRas, options);
+        this.setVoxel({ ...base, reading, set, look: this.look() });
+      },
+      (e: Error) => {
+        if (!controller.signal.aborted) this.setVoxel({ ...base, error: e.message });
+      },
+    );
   }
 
   /** Reads again what failed for each view. */
@@ -799,7 +839,7 @@ export class Orientations {
   // ------------------------------------------------------------- 3-D view
 
   private draw3d(frame: Frame3d): void {
-    if (!this.saved.on || !this.saved.show3d || this.opened === undefined) return;
+    if (!this.drawing || !this.saved.show3d || this.opened === undefined) return;
     const toDisplay = displayOfRasMatrix(frame.dimensions);
     if (toDisplay === undefined) return;
     const { gl } = frame;
@@ -850,7 +890,7 @@ export class Orientations {
     for (const slot of this.slots.values()) {
       const shown = slot.shown;
       if (shown === undefined) continue;
-      const voxel = this.opened.levels[shown.level].voxelSize;
+      const voxel = this.opened.levels[shown.level].voxelSize * shown.every;
       const scale = (voxel * this.saved.size) / 2;
       used.push(shown.set);
       this.renderer3d.draw(shown.set, { matrix, viewDir, scale, viewport: [frame.width, frame.height], lineWidth: 2, lift: scale * 1.05 });
@@ -861,7 +901,7 @@ export class Orientations {
   // ------------------------------------------------------------- screenshots
 
   private paintScreenshot(context: CanvasRenderingContext2D, canvas: HTMLCanvasElement): void {
-    if (!this.saved.on || !this.saved.show2d || this.glyphOverlay === undefined || this.overlay === undefined) return;
+    if (!this.drawing || !this.saved.show2d || this.glyphOverlay === undefined || this.overlay === undefined) return;
     // Drawn again now, so the canvas holds this frame when it is copied.
     this.frame(true);
     const glyphs = this.glyphOverlay.canvas;
@@ -871,39 +911,210 @@ export class Orientations {
     context.drawImage(glyphs, (base.left - canvasRect.left) * scale, (base.top - canvasRect.top) * scale, base.width * scale, base.height * scale);
   }
 
-  // ------------------------------------------------------------- direction colour
+  // ------------------------------------------------------------- one image, not one per value
 
-  /** Sets the image layer's shader to direction colour (see ./shader.ts). */
-  applyDirectionColour(): void {
-    const opened = this.opened;
-    const target = this.target();
-    if (opened === undefined || target === undefined) {
-      this.ctx.ui.toast("Open an image with orientations first.");
-      return;
+  /**
+   * The layers of the image read that Neuroglancer made of it, one per
+   * value: it opens an image with channels as a coloured layer for each,
+   * as for dyes, which says nothing of directions.  None when it is one.
+   */
+  private split(): string[] {
+    const url = this.store;
+    if (url === undefined || this.opened === undefined) return [];
+    const names = this.ctx.viewer.layers().filter((l) => l.type === "image" && omeZarrUrl(l.sources[0]) === url && isOneOfMany(this.ctx.viewer.layerSpec(l.name))).map((l) => l.name);
+    return names.length > 1 ? names : [];
+  }
+
+  /** Makes those layers one again: its own undo step when asked for, else part of the opening. */
+  gather(quiet = false): void {
+    const { store } = this;
+    const names = this.split();
+    if (store === undefined || names.length === 0) return;
+    this.ctx.viewer.patchState((ng) => gatherLayers(ng, names), { quiet });
+    this.update();
+    this.given.delete(store);
+    void this.backgroundByItself(true);
+  }
+
+  /** While glyphs are on: also when an undo passes through the layers on its way back, so that it can go on. */
+  private gatherByItself(): void {
+    this.lookForSplit = false;
+    const { opened, store } = this;
+    if (opened === undefined || store === undefined || !this.saved.autoBackground) return;
+    const probe = this.probed.get(store);
+    // Six or nine values could also be dyes, when the file does not say: the panel offers it instead.
+    if (!probe?.directions || !(probe.said || probe.components >= 15)) return;
+    if (this.split().length === opened.levels[0].components) this.gather(true);
+  }
+
+  // ------------------------------------------------------------- behind the glyphs
+
+  /** What the image's layer shows (its shader); undefined with no layer. */
+  private background(): Background | "own" | undefined {
+    const spec = this.layerName === undefined ? undefined : this.ctx.viewer.layerSpec(this.layerName);
+    return spec === undefined ? undefined : backgroundOf(spec.shader);
+  }
+
+  /** Why the image cannot be shown as a map of its directions, if it cannot. */
+  private noMap(): string | undefined {
+    const level0 = this.opened?.levels[0];
+    if (level0 === undefined || level0.componentChunk >= level0.components) return undefined;
+    // Neuroglancer's shaders see a channel dimension only whole in one chunk.
+    return `The file keeps each voxel's ${level0.components} values in separate chunks (${level0.componentChunk} in each), so Neuroglancer cannot make a map from them.`;
+  }
+
+  /** The strongest value of the open image as it is read now, for its map: asked of the worker once a reading. */
+  private strengths = new Map<string, Promise<{ low: number; high: number }>>();
+  private strength(options: GlyphOptions): Promise<{ low: number; high: number }> {
+    // A tensor's FA is 0 to 1 by itself.
+    if (options.kind === "tensor") return Promise.resolve({ low: 0, high: 1 });
+    const key = `${this.store}|${options.kind}|${options.basis}`;
+    let known = this.strengths.get(key);
+    if (known === undefined) {
+      known = this.client!.strength(options).then(({ low, high }) => ({ low, high: high > 0 ? high : 1 }));
+      known.catch(() => this.strengths.delete(key));
+      this.strengths.set(key, known);
     }
+    return known;
+  }
+
+  /** Whether the image is the only one in view, so that it need not let another through. */
+  private alone(name: string): boolean {
+    return !this.ctx.viewer.layers().some((l) => l.name !== name && l.visible !== false && (l.type === "image" || l.type === "segmentation"));
+  }
+
+  /** Writes a background into the image's layer; false while the layer has not loaded (its axis cannot be renamed yet). */
+  private writeBackground(shader: string, map: boolean, quiet: boolean): boolean {
+    const name = this.layerName;
+    if (name === undefined) return false;
+    const edit = map ? this.channelEdit(name, "^") : undefined;
+    if (edit === "loading") return false;
+    const alone = this.alone(name);
+    this.ctx.viewer.patchState(
+      (ng) => {
+        const layer = ((ng.layers ?? []) as Record<string, unknown>[]).find((l) => l.name === name);
+        if (layer === undefined) return;
+        layer.shader = shader;
+        // Neuroglancer's half opacity is for one image over another.
+        if (map && alone && layer.opacity === undefined) layer.opacity = 1;
+        edit?.(layer);
+      },
+      { quiet },
+    );
+    this.panelUpdate?.();
+    return true;
+  }
+
+  /** Shows the image as `background` behind the glyphs, as one undo step. */
+  async setBackground(background: Background, quiet = false): Promise<void> {
+    const { opened, store } = this;
+    if (opened === undefined) return;
+    const map = background === "strength" || background === "direction";
+    try {
+      const options = this.options(2)!;
+      const { high } = map ? await this.strength(options) : { high: 1 };
+      if (this.store !== store || this.disposed) return;
+      const shader = backgroundShader(background, options, opened.levels[0].components, high);
+      if (shader === undefined) return;
+      this.mapDue = undefined;
+      if (!this.writeBackground(shader, map, quiet)) this.ctx.ui.toast("The image has not loaded yet; try again in a moment.");
+    } catch (e) {
+      this.ctx.ui.toast(`Could not measure the image: ${(e as Error).message}`, "error");
+    }
+    this.panelUpdate?.();
+  }
+
+  /** A map of the image written for how it was read before: written again for how it is read now. */
+  private async followBackground(): Promise<void> {
+    const background = this.background();
+    if (background === "strength" || background === "direction") await this.setBackground(background, true);
+  }
+
+  /** The map waiting for the image's layer to load, and the images given one by themselves (once each: undone, it stays undone). */
+  private mapDue: { store: string; shader: string; map: boolean } | undefined;
+  private readonly given = new Set<string>();
+
+  /**
+   * An image with no colours of its own shows its first component, which
+   * says little: it is given a map of how directional it is; its directions
+   * in colour when that is the same everywhere (unit vectors); or nothing
+   * where another image is there to be seen beneath the glyphs.
+   */
+  private async backgroundByItself(asked = false): Promise<void> {
+    const { opened, store, layerName } = this;
+    if (opened === undefined || store === undefined || layerName === undefined || !(this.saved.autoBackground || asked) || this.given.has(store)) return;
+    if (this.ctx.viewer.layerSpec(layerName)?.shader !== undefined) return;
     const options = this.options(2)!;
-    const shader = directionShader(options, opened.levels[0].components);
-    if (shader === undefined) {
-      this.ctx.ui.toast("Direction colour needs vectors, tensors or spherical harmonics.");
-      return;
+    let background: Background = "none";
+    let high = 1;
+    if (this.alone(layerName)) {
+      if (this.noMap() !== undefined) return;
+      try {
+        const s = await this.strength(options);
+        high = s.high;
+        background = options.kind !== "tensor" && options.kind !== "sh" && s.low > 0.9 * s.high ? "direction" : "strength";
+      } catch {
+        // The glyphs' own read says what is wrong.
+        return;
+      }
+      if (this.store !== store || this.disposed) return;
     }
-    const level0 = opened.levels[0];
-    if (level0.componentChunk < level0.components) {
-      // Neuroglancer's shaders see a channel dimension only whole in one chunk.
-      this.ctx.ui.toast(`Can't colour by direction: this image splits each voxel's ${level0.components} components over chunks of ${level0.componentChunk}. Write it as OME-Zarr with whole channel chunks (see the README).`, "error");
-      return;
+    const shader = backgroundShader(background, options, opened.levels[0].components, high);
+    if (shader === undefined) return;
+    this.mapDue = { store, shader, map: background !== "none" };
+    this.schedule();
+  }
+
+  private applyDueMap(): void {
+    const due = this.mapDue;
+    if (due === undefined || due.store !== this.store || this.layerName === undefined) return void (this.mapDue = undefined);
+    // Coloured meanwhile (by hand, or with the workspace): left as it is.
+    if (this.ctx.viewer.layerSpec(this.layerName)?.shader !== undefined) return void (this.mapDue = undefined);
+    this.mapDue = undefined;
+    if (this.writeBackground(due.shader, due.map, true)) this.given.add(due.store);
+    else this.mapDue = due;
+  }
+
+  // ------------------------------------------------------------- is it read the right way
+
+  private checked: PanelModel["check"];
+  private checkRun: AbortController | undefined;
+
+  /** Looks at a block of the image about the position for whether it is read the right way (./check.ts), decoding at most `most` bytes. */
+  async check(most = CHECK_ASKED_BYTES): Promise<void> {
+    const { store, client } = this;
+    const options = this.options(2);
+    if (client === undefined || options === undefined) return;
+    this.checkRun?.abort();
+    const controller = (this.checkRun = new AbortController());
+    this.checked = { state: "running" };
+    this.panelUpdate?.();
+    try {
+      const { result, voxelSize, bytes } = await client.check(options, this.originRas(), most, controller.signal);
+      if (controller.signal.aborted || this.store !== store) return;
+      this.checked = result === null ? { state: "large", bytes } : { state: "done", result, voxelSize };
+    } catch (e) {
+      if (controller.signal.aborted || this.store !== store) return;
+      this.checked = { state: "failed", message: (e as Error).message };
     }
-    const edit = this.channelEdit(target.name, "^");
-    if (edit === "loading") {
-      this.ctx.ui.toast("The image's layer has not loaded yet; try again in a moment.");
-      return;
+    this.panelUpdate?.();
+  }
+
+  /** After a change to how the image is read: a check that was made is made again. */
+  private checkAgain(): void {
+    if (this.checked !== undefined && this.checked.state !== "large") void this.check();
+  }
+
+  /** Reads the image the way the check found better. */
+  readAsChecked(result: CheckResult): void {
+    const patch: Partial<Saved> = {};
+    if (result.better !== undefined) {
+      if (TENSOR_ORDERS.some(([o]) => o === result.better)) patch.tensorOrder = result.better as TensorOrder;
+      else patch.basis = result.better as ShBasis;
     }
-    this.ctx.viewer.patchState((ng) => {
-      const layer = ((ng.layers ?? []) as Record<string, unknown>[]).find((l) => l.name === target.name);
-      if (layer === undefined) return;
-      layer.shader = shader;
-      edit?.(layer);
-    });
+    // Another basis may bring other axes with it (MRtrix's are the scanner's): the check that follows says which way they lie.
+    if (result.mirror !== undefined && patch.basis === undefined) patch.flips = this.saved.flips.map((v, k) => (k === "xyz".indexOf(result.mirror!) ? !v : v)) as Saved["flips"];
+    this.set(patch);
   }
 
   /**
@@ -964,20 +1175,11 @@ export class Orientations {
 
   // ------------------------------------------------------------- panel
 
-  /** What the open image holds and how its levels were made, in words: the panel's quiet line under the image. */
+  /** What the open image holds, its levels and how they were made, in words. */
   summary(): string | undefined {
     const opened = this.opened;
     if (opened === undefined) return undefined;
-    const level0 = opened.levels[0];
-    const options = this.options(2)!;
-    const what =
-      options.kind === "sh"
-        ? `Spherical harmonics, order ${lmaxOf(level0.components)}, ${options.basis.replace("-", " ")}`
-        : options.kind === "tensor"
-          ? `Tensors in ${{ fsl: "FSL", dipy: "DIPY", mrtrix: "MRtrix" }[options.tensorOrder]} order`
-          : options.kind === "vector"
-            ? "Vectors"
-            : `Peaks, ${Math.floor(level0.components / 3)} per voxel`;
+    const { what, how } = describeReading(this.saved, opened, opened.levels[0].components);
     const levels = `${opened.levels.length} level${opened.levels.length === 1 ? "" : "s"}, ${opened.levels.map((l) => mmText(l.voxelSize)).join(", ")}`;
     const coarsened = this.coarsened;
     const made =
@@ -986,7 +1188,7 @@ export class Orientations {
           ? "; coarser levels: log-Euclidean means"
           : "; coarser levels: means"
         : "";
-    return `${what} · ${levels}${made}`;
+    return `${what}, ${how} · ${levels}${made}`;
   }
 
   /** What the image is and what each view shows, in lines: for the `orientations.status` service, not the panel. */
@@ -1010,227 +1212,82 @@ export class Orientations {
     return lines;
   }
 
-  /**
-   * Draws the panel once into `host` and keeps it up to date in place
-   * (plugins/README.md, "Building a panel"): the controls are set from the
-   * state with `set()`, the fields for one kind of data hidden or shown,
-   * and the voxel under the cursor changes one line's text only; so a
-   * cursor move or a glyph read never closes a select or ends a drag.
-   */
-  render(host: HTMLElement): Disposer {
-    const ctx = this.ctx;
-    const empty = emptyState("No image in this scene.", { label: "Open data…", run: () => void ctx.commands.invoke("dataset.add") });
-    const status = statusLine();
-    const s = this.saved;
-
-    const on = toggle("Orientation glyphs", s.on, (v) => this.set({ on: v }), {
-      info: "ODFs, tensors and peaks over an image with an axis of components (c). Also Glyphs beside Sections in the 3-D view.",
-    });
-
-    // ---- Image: which image, what its voxels hold and how to read them.
-    const image = select([], "", (v) => this.set({ layer: v }), "Image");
-    const noComponents = el("p", { class: "hint" }, "None of these images has an axis of components (c).");
-    const kind = select(
-      [
-        ["auto", "Automatic"],
-        ["sh", "Spherical harmonics (ODFs)"],
-        ["tensor", "Diffusion tensors"],
-        ["vector", "Vectors"],
-        ["peaks", "Peaks"],
-      ],
-      s.kind,
-      (v) => this.set({ kind: v as Saved["kind"] }),
-      "Voxels hold",
-    );
-    const basis = select([["auto", "Automatic"], ...SH_BASES], s.basis, (v) => this.set({ basis: v as Saved["basis"] }), "SH basis");
-    const basisField = field("SH basis", basis, { info: "Automatic: the store's own word, else DIPY's legacy descoteaux07. MRtrix3 writes tournier07. A wrong basis scrambles the glyphs." });
-    const order = select([["auto", "Automatic"], ...TENSOR_ORDERS], s.tensorOrder, (v) => this.set({ tensorOrder: v as Saved["tensorOrder"] }), "Tensor order");
-    const orderField = field("Tensor order", order, { info: "Automatic: the store's own word, DIPY's for a NIfTI whose header says symmetric matrix, else FSL's." });
-    const frame = select(
-      [
-        ["auto", "Automatic"],
-        ["voxel", "Voxel axes (DIPY, FSL)"],
-        ["world", "World x, y, z (MRtrix)"],
-      ],
-      s.frame,
-      (v) => this.set({ frame: v as Saved["frame"] }),
-      "Frame",
-    );
-    const flips = [0, 1, 2].map((k) =>
-      checkbox(`Flip ${"xyz"[k]}`, s.flips[k], (v) => {
-        const f = [...this.saved.flips] as [boolean, boolean, boolean];
-        f[k] = v;
-        this.set({ flips: f });
-      }),
-    );
-    const about = el("p", { class: "hint" });
-
-    // ---- Glyphs: their shape and size, and which are drawn.
-    const shGlyph = select(
-      [
-        ["odf", "ODF shape"],
-        ["peaks", "Peaks (up to 3)"],
-      ],
-      s.shGlyph,
-      (v) => this.set({ shGlyph: v as Saved["shGlyph"] }),
-      "ODF glyph",
-    );
-    const shGlyphField = field("ODF glyph", shGlyph);
-    const tensorGlyph = select(
-      [
-        ["ellipsoid", "Ellipsoid"],
-        ["line", "Principal direction"],
-      ],
-      s.tensorGlyph,
-      (v) => this.set({ tensorGlyph: v as Saved["tensorGlyph"] }),
-      "Tensor glyph",
-    );
-    const tensorGlyphField = field("Tensor glyph", tensorGlyph);
-    const normalise = select(
-      [
-        ["minmax", "Each voxel's range"],
-        ["max", "Each voxel's maximum"],
-        ["none", "The view's largest"],
-      ],
-      s.normalise,
-      (v) => this.set({ normalise: v as Normalise }),
-      "Scale glyphs to",
-    );
-    const size = slider(s.size, { min: 0.2, max: 3, step: 0.05, unit: "voxel", label: "Size", onchange: (v) => this.set({ size: v }) });
-    const spacing = slider(s.spacing, { min: 4, max: 80, step: 1, unit: "px", label: "Spacing", onchange: (v) => this.set({ spacing: v }) });
-    const anisotropy = slider(s.minAnisotropy, { min: 0, max: 0.9, step: 0.01, label: "Hide below anisotropy", onchange: (v) => this.set({ minAnisotropy: v }) });
-    const anisotropyField = field("Hide below anisotropy", anisotropy, { info: "Leaves out glyphs whose GFA (spherical harmonics) or FA (tensors) is lower: outside the white matter, say. 0 hides none." });
-    const limit = slider(s.maxGlyphs, { min: 500, max: 30000, step: 500, label: "Glyph limit per view", onchange: (v) => this.set({ maxGlyphs: v }) });
-
-    // ---- Views: where glyphs are drawn, and the image's colours.
-    const show2d = checkbox("2-D views", s.show2d, (v) => this.set({ show2d: v }));
-    const show3d = checkbox("3-D view", s.show3d, (v) => this.set({ show3d: v }), { info: "On the 2-D views' sections; with only a 3-D view, on three planes through the position." });
-    const notes = region((lines: string[]) => lines.map((l) => el("p", { class: "hint" }, l)), { class: "stack" });
-    const colour = button("Colour image by direction", () => this.applyDirectionColour());
-
-    // ---- Voxel: what the voxel under the cursor holds (its text set alone, by setCursorLine).
-    const cursorText = el("p", { class: "readout" }, this.cursorLine ?? NO_VOXEL);
-    this.cursorText = cursorText;
-
-    const main = el(
-      "div",
-      { class: "stack" },
-      on,
-      card(
-        "orientations.image",
-        "Image",
-        { open: true },
-        field("Image", image),
-        noComponents,
-        field("Voxels hold", kind, { info: "Automatic reads the store's orientations attributes, else goes by the number of components: 3 a vector, 6 a tensor, 15, 28, 45… spherical harmonics, other multiples of 3 peaks. Six can also be order-2 harmonics: choose them here." }),
-        basisField,
-        orderField,
-        field("Frame", frame, { info: "Directions along the voxel axes (DIPY, FSL) or along the world's x, y, z (MRtrix). Automatic: the store's word, else world for tournier07 and voxel otherwise." }),
-        el("div", { class: "row" }, ...flips, info("Flip an axis when glyphs point the wrong way (a common bvec problem), as in mrview or DSI Studio.", "About Flip")),
-        about,
-      ),
-      card(
-        "orientations.glyphs",
-        "Glyphs",
-        {},
-        shGlyphField,
-        tensorGlyphField,
-        field("Scale glyphs to", normalise, { info: "Each voxel's range (min to max, as FURY), each voxel's maximum, or the largest in the view, so that sizes compare." }),
-        field("Size", size, { info: "1 fills a voxel." }),
-        field("Spacing", spacing, { info: "Glyphs at least this many pixels apart: each view shows the finest level that keeps them so." }),
-        anisotropyField,
-        field("Glyph limit per view", limit, { info: "At most this many glyphs in a view: beyond it a coarser level, and beyond the coarsest none until you zoom in." }),
-      ),
-      card(
-        "orientations.views",
-        "Views",
-        {},
-        el("div", { class: "row" }, show2d, show3d),
-        notes,
-        el(
-          "div",
-          { class: "row" },
-          colour,
-          info("Sets the image layer's colours to the principal direction (red left-right, green front-back, blue up-down), weighted by the anisotropy, as Freeview's -dti display. Its Display tab has a brightness slider.", "About Colour image by direction"),
-        ),
-      ),
-      card("orientations.voxel", "Voxel", { info: "What the voxel under the mouse holds: a tensor's FA, MD, eigenvalues and principal direction; an ODF's GFA and peaks; a vector's direction and length." }, cursorText),
-    );
-    host.append(el("div", { class: "stack" }, empty, main, status));
-
-    /** Brings the panel up to date with the state, the layers and what was read. */
-    const sync = () => {
-      const saved = this.saved;
-      const candidates = this.candidates();
-      empty.hidden = candidates.length > 0;
-      main.hidden = candidates.length === 0;
-      on.set(saved.on);
-      // The image drawn; else (off, or none with components found) the one that would be.
-      const target = saved.on ? this.target() : undefined;
-      const shown = target ?? candidates.find((l) => l.name === saved.layer) ?? candidates.find((l) => l.name === this.chosen) ?? candidates[0];
-      setOptions(
-        image,
-        candidates.map((c): [string, string] => [c.name, c.name]),
-        shown?.name ?? "",
-      );
-      image.disabled = candidates.length < 2;
-      noComponents.hidden = !(saved.on && candidates.length > 0 && target === undefined);
-      const resolved = this.opened ? resolveKind(saved, this.opened, this.opened.levels[0].components) : undefined;
-      kind.set(saved.kind);
-      basis.set(saved.basis);
-      basisField.hidden = resolved !== "sh";
-      order.set(saved.tensorOrder);
-      orderField.hidden = resolved !== "tensor";
-      frame.set(saved.frame);
-      flips.forEach((f, k) => f.set(saved.flips[k]));
-      const summary = this.summary();
-      about.textContent = summary ?? "";
-      about.hidden = summary === undefined;
-
-      shGlyph.set(saved.shGlyph);
-      shGlyphField.hidden = resolved !== "sh";
-      tensorGlyph.set(saved.tensorGlyph);
-      tensorGlyphField.hidden = resolved !== "tensor";
-      normalise.set(saved.normalise);
-      size.set(saved.size);
-      spacing.set(saved.spacing);
-      anisotropy.set(saved.minAnisotropy);
-      anisotropyField.hidden = resolved !== "sh" && resolved !== "tensor";
-      limit.set(saved.maxGlyphs);
-
-      show2d.set(saved.show2d);
-      show3d.set(saved.show3d);
-      notes.update([...new Set([...this.slots.values()].flatMap((slot) => (slot.note ? [slot.note] : [])))]);
-      colour.disabled = this.opened === undefined;
-
-      // Errors first, then what is being read.
-      const slotError = [...this.slots.values()].find((slot) => slot.error !== undefined)?.error;
-      const problem = this.glyphOverlay?.problem;
-      const open = this.openState();
-      if (problem !== undefined) status.error(problem, problem === CONTEXT_LOST ? { label: "Retry", run: () => this.newGlyphOverlay() } : undefined);
-      else if (open === "failed") status.error(this.openError ?? "Could not read the image.", { label: "Retry", run: () => this.retryOpen() });
-      else if (open === "retrying") status.progress(`${this.openError ?? "Could not read the image"}. Trying again…`);
-      else if (this.openError !== undefined && saved.on) status.error(this.openError);
-      else if (slotError !== undefined) status.error(`Could not read glyphs: ${slotError.message}`, { label: "Retry", run: () => this.retryGlyphs() });
-      else if (open === "reading") status.progress("Reading the image…");
-      else status.clear();
+  /** What the panel shows (./panel.ts). */
+  model(): PanelModel {
+    const { opened, saved } = this;
+    const candidates = this.candidates();
+    const target = this.target();
+    const probes = candidates.map((l) => this.probe(omeZarrUrl(l.sources[0])!));
+    const other = candidates.findIndex((_, k) => probes[k] !== undefined && probes[k] !== null);
+    const components = opened?.levels[0].components ?? 0;
+    // Errors first, then what is being read.
+    const slotError = [...this.slots.values()].find((slot) => slot.error !== undefined)?.error;
+    const problem = this.glyphOverlay?.problem;
+    const open = this.openState();
+    let status: PanelModel["status"];
+    if (problem !== undefined) status = { error: problem, retry: problem === CONTEXT_LOST ? () => this.newGlyphOverlay() : undefined };
+    else if (open === "failed") status = { error: this.openError ?? "Could not read the image.", retry: () => this.retryOpen() };
+    else if (open === "retrying") status = { progress: `${this.openError ?? "Could not read the image"}. Trying again…` };
+    else if (this.openError !== undefined) status = { error: this.openError };
+    else if (slotError !== undefined) status = { error: `Could not read glyphs: ${slotError.message}`, retry: () => this.retryGlyphs() };
+    else if (open === "reading") status = { progress: "Reading the image…" };
+    else if ([...this.slots.values()].some((slot) => slot.pending !== undefined && slot.shown === undefined)) status = { progress: "Reading the directions…" };
+    return {
+      saved,
+      on: target !== undefined && this.isOn(),
+      images: candidates.map((l) => l.name),
+      image: target?.name,
+      looking: target === undefined && probes.includes(undefined),
+      other: target === undefined && other !== -1 ? { name: candidates[other].name, components: probes[other]!.components } : undefined,
+      kind: opened === undefined ? undefined : resolveKind(saved, opened, components),
+      reading: opened === undefined ? undefined : describeReading(saved, opened, components),
+      summary: this.summary(),
+      split: this.split().length,
+      background: opened === undefined ? undefined : this.background(),
+      noMap: this.noMap(),
+      check: this.checked,
+      notes: [...new Set([...this.slots.values()].flatMap((slot) => (slot.note ? [slot.note] : [])))],
+      sides: opened?.sides ?? RAS_SIDES,
+      sidesSaid: opened?.sides !== undefined,
+      voxel: this.voxel,
+      status,
     };
+  }
+
+  render(host: HTMLElement): Disposer {
+    const { sync, syncVoxel } = renderPanel(host, {
+      model: () => this.model(),
+      set: (patch) => this.set(patch),
+      setBackground: (b) => void this.setBackground(b),
+      gather: () => this.gather(),
+      check: () => void this.check(),
+      readAsChecked: (r) => this.readAsChecked(r),
+      addData: () => void this.ctx.commands.invoke("dataset.add"),
+    });
     this.panelUpdate = sync;
-    sync();
+    this.voxelUpdate = syncVoxel;
+    this.readVoxelSoon();
     return () => {
       if (this.panelUpdate === sync) this.panelUpdate = undefined;
-      if (this.cursorText === cursorText) this.cursorText = undefined;
+      if (this.voxelUpdate === syncVoxel) {
+        this.voxelUpdate = undefined;
+        clearTimeout(this.voxelTimer);
+        this.voxelRead?.abort();
+      }
     };
   }
 
   dispose(): void {
     this.disposed = true;
-    this.cursorRead?.abort();
+    this.voxelRead?.abort();
+    this.checkRun?.abort();
+    clearTimeout(this.voxelTimer);
+    for (const timer of this.probeTimers) clearTimeout(timer);
     clearTimeout(this.retryTimer);
     this.offs.forEach((off) => off());
     this.clearSlots();
     this.handle?.dispose();
-    this.toggle.dispose();
+    this.toggle?.dispose();
     this.glyphOverlay?.dispose();
     this.overlay?.dispose();
     this.client?.dispose();
@@ -1253,20 +1310,6 @@ function displayOfRasMatrix(dimensions: Frame3d["dimensions"]): Float32Array | u
   return m;
 }
 
-/** The Voxel card's line with nothing under the mouse. */
-const NO_VOXEL = "No voxel under the mouse.";
-
-/** A select's options set anew only when they change (so an open select stays open); its value shown. */
-function setOptions(s: Settable<HTMLSelectElement, string>, options: [string, string][], value: string): void {
-  const key = JSON.stringify(options);
-  if (s.getAttribute("data-options") !== key) {
-    s.setAttribute("data-options", key);
-    s.replaceChildren(...options.map(([v, text]) => el("option", { value: v }, text)));
-    s.value = value;
-  }
-  s.set(value);
-}
-
 let instance: Orientations | undefined;
 
 export const plugin: PluginModule = {
@@ -1280,10 +1323,7 @@ export const plugin: PluginModule = {
     ctx.ui.panel(ORIENTATIONS_PANEL, (host) => own.render(host));
     // What is shown, for other plugins and for checking the plugin in a browser.
     ctx.services.provide("orientations.status", { lines: () => own.describe(), stats: own.stats });
-    ctx.commands.register("orientations.toggle", () => {
-      const saved = readSaved(ctx.state.get());
-      ctx.state.set({ ...saved, on: !saved.on });
-    });
+    ctx.commands.register("orientations.toggle", () => own.set({ on: !own.model().on }));
   },
 };
 
