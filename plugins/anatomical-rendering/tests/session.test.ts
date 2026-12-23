@@ -212,8 +212,8 @@ describe("refused on the render computer, in the panel", () => {
     const a = f.services.get("workstation")!;
     a.refusals.push({ method: "POST", path: /\/stills$/, status: 429, body: { error: "…", reason: "queue-full", waiting: 8 }, retryAfter: 30 });
     f.drawers.at(-1)!.draw(frame3d());
-    dom.find(host, "button", "Save still (PNG)").click();
-    await vi.waitFor(() => expect(dom.text(statusOf(host))).toContain("Still: Too many jobs waiting on the render computer."));
+    dom.find(host, "button", "Take a picture").click();
+    await vi.waitFor(() => expect(dom.text(statusOf(host))).toContain("Picture: Too many jobs waiting on the render computer."));
     dom.find(statusOf(host), "button", "Retry").click();
     await vi.waitFor(() => expect(a.asked("POST", /\/stills$/)).toHaveLength(2));
     expect(statusOf(host).hidden).toBe(true);
@@ -236,8 +236,8 @@ describe("refused on the render computer, in the panel", () => {
     const a = f.services.get("workstation")!;
     a.refusals.push({ method: "POST", path: /\/stills$/, status: 400, body: { error: "This still needs about 60 GB of GPU memory, more than the render computer's budget of 38 GB: make it smaller" } });
     f.drawers.at(-1)!.draw(frame3d());
-    dom.find(host, "button", "Save still (PNG)").click();
-    await vi.waitFor(() => expect(f.toasts).toEqual(["Still: This still needs about 60 GB of GPU memory, more than the render computer's budget of 38 GB: make it smaller"]));
+    dom.find(host, "button", "Take a picture").click();
+    await vi.waitFor(() => expect(f.toasts).toEqual(["Picture: This still needs about 60 GB of GPU memory, more than the render computer's budget of 38 GB: make it smaller"]));
     expect(statusOf(host).hidden).toBe(true);
   });
 });

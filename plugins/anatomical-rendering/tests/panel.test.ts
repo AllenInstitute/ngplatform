@@ -29,8 +29,10 @@ async function open(dom: FakeDom, f: ReturnType<typeof fakeContext>) {
   return { host, dispose: dispose as () => void };
 }
 
-/** The card titled `title`. */
-const cardOf = (dom: FakeDom, host: HTMLElement, title: string) => [...host.querySelectorAll("details")].find((d) => dom.text(d.querySelector(".card-title")!) === title)!;
+/** The cards (the parts folded inside them are not cards). */
+const cards = (host: HTMLElement) => [...host.querySelectorAll("details")].filter((d) => d.querySelector(".card-title") !== null);
+/** The card titled `title`, or the part folded in one. */
+const cardOf = (dom: FakeDom, host: HTMLElement, title: string) => [...host.querySelectorAll("details")].find((d) => dom.text(d.querySelector(".card-title") ?? d.querySelector("summary")!) === title)!;
 
 describe("the Anatomical panel", () => {
   let dom: FakeDom;
@@ -42,7 +44,7 @@ describe("the Anatomical panel", () => {
     dom.restore();
   });
 
-  it("offers to open data while the scene has no image it can render, and shows only Remote", async () => {
+  it("offers to open data while the scene has no image it can render, and shows only where it renders", async () => {
     const f = fakeContext();
     await activate(f);
     const host = dom.host();
@@ -52,16 +54,16 @@ describe("the Anatomical panel", () => {
     empty.querySelector("button")!.click();
     expect(f.invoked).toEqual(["dataset.add"]);
     expect(host.querySelector<HTMLInputElement>("input.switch")!.disabled).toBe(true);
-    const shown = [...host.querySelectorAll("details")].filter((d) => !d.hidden).map((d) => dom.text(d.querySelector(".card-title")!));
-    expect(shown).toEqual(["Remote"]);
+    const shown = cards(host).filter((d) => !d.hidden).map((d) => dom.text(d.querySelector(".card-title")!));
+    expect(shown).toEqual(["Where it renders"]);
   });
 
-  it("is cards of SDK parts: every on/off control a toggle or a checkbox, Regions and Quality, Movie and Splat their own", async () => {
+  it("is cards of SDK parts: every on/off control a toggle or a checkbox, what a person chooses first, where it renders last", async () => {
     const f = fakeContext({ layers: [IMAGE], axes: { brain: XYZ } });
     const { host } = await open(dom, f);
-    const titles = [...host.querySelectorAll("details")].map((d) => dom.text(d.querySelector(".card-title")!));
-    // Remote last: this browser renders unless a computer is chosen there.
-    expect(titles).toEqual(["Rendering", "Regions", "Objects", "Quality", "Lighting", "Crops", "Output", "Movie", "Splat", "Remote"]);
+    const titles = cards(host).map((d) => dom.text(d.querySelector(".card-title")!));
+    // Last, where it renders: this browser renders unless a computer is chosen there.
+    expect(titles).toEqual(["Look", "Cut", "Light", "Picture", "Regions", "Objects", "Detail", "Where it renders"]);
     const boxes = host.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
     expect(boxes.length).toBeGreaterThan(5);
     for (const b of boxes) {
@@ -71,7 +73,7 @@ describe("the Anatomical panel", () => {
     }
     // Nothing styled inline, and the splats no longer marked as in progress (a real fit has run end to end).
     expect(host.querySelectorAll("[style]")).toHaveLength(0);
-    expect(cardOf(dom, host, "Splat").querySelector(".chip")).toBeNull();
+    expect(cardOf(dom, host, "3-D copy for the web (splat)").querySelector(".chip")).toBeNull();
     // The status line says nothing while all is well and Render is off (no "off", no GPU: Remote shows it).
     expect(host.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
   });
@@ -111,14 +113,14 @@ describe("the Anatomical panel", () => {
     expect(cardOf(dom, host, "Regions").hidden).toBe(true);
     expect(dom.text(host)).not.toContain("Hide the jar");
     expect(dom.text(host)).not.toContain("Finer detail");
-    expect(dom.text(cardOf(dom, host, "Remote"))).not.toContain("Computer");
+    expect(dom.text(cardOf(dom, host, "Where it renders"))).not.toContain("Computer");
   });
 
   it("checks the image's axes first: a 2-D image is not rendered, and says why", async () => {
     const flat = { names: ["y", "x"], units: ["m", "m"] };
     const f = fakeContext({ layers: [IMAGE], axes: { brain: flat } });
     const { host } = await open(dom, f);
-    expect(dom.text(cardOf(dom, host, "Rendering"))).toContain("This image has 2 spatial axes: rendering needs x, y and z.");
+    expect(dom.text(cardOf(dom, host, "Look"))).toContain("This image has 2 spatial axes: rendering needs x, y and z.");
     dom.check(host.querySelector<HTMLInputElement>("input.switch")!, true);
     expect(f.toasts.at(-1)).toMatch(/rendering needs x, y and z/);
     expect(readSaved(f.state()).on).toBe(false);
@@ -133,7 +135,7 @@ describe("the Anatomical panel", () => {
     const set = vi.spyOn(f.ctx.state, "set");
     const { host } = await open(dom, f);
     await vi.waitFor(() => expect(service.asked("POST", /^render\/sessions$/)).toHaveLength(1));
-    const rendering = cardOf(dom, host, "Rendering");
+    const rendering = cardOf(dom, host, "Look");
     // The controls in place of a note that only the first is rendered.
     expect(dom.text(rendering)).not.toContain("is rendered");
     const channel = rendering.querySelector<HTMLSelectElement>("select[aria-label=Channel]")!;
@@ -176,8 +178,8 @@ describe("the Anatomical panel", () => {
       splats: { python: "/x/python", ready: true, gsplat: "1.5.0", pinned: "1.4.0", warning: "gsplat 1.5.0: the fit is written for 1.4.0 (pip install gsplat==1.4.0)" },
     };
     const { host } = await open(dom, f);
-    expect(dom.text(cardOf(dom, host, "Remote"))).toContain("Test GPU · GPU: 12.3 of 38 GB in use · 1 job running, 1 waiting");
-    expect(dom.text(cardOf(dom, host, "Splat"))).toContain("gsplat 1.5.0: the fit is written for 1.4.0");
+    expect(dom.text(cardOf(dom, host, "Where it renders"))).toContain("Test GPU · GPU: 12.3 of 38 GB in use · 1 job running, 1 waiting");
+    expect(dom.text(cardOf(dom, host, "3-D copy for the web (splat)"))).toContain("gsplat 1.5.0: the fit is written for 1.4.0");
   });
 
   it("lists a job waiting its turn with its place", async () => {
@@ -187,23 +189,24 @@ describe("the Anatomical panel", () => {
     const { host } = await open(dom, f);
     await vi.waitFor(() => expect(service.asked("POST", /^render\/sessions$/)).toHaveLength(1));
     f.drawers.at(-1)!.draw(frame3d());
-    dom.find(host, "button", "Save still (PNG)").click();
-    await vi.waitFor(() => expect(dom.text(cardOf(dom, host, "Output"))).toContain("waiting, 2 jobs ahead"));
+    dom.find(host, "button", "Take a picture").click();
+    await vi.waitFor(() => expect(dom.text(cardOf(dom, host, "Picture"))).toContain("waiting, 2 jobs ahead"));
   });
 
   it("renders each image by its own switch: the one selected in Layers, with its own preset", async () => {
     const VOI = { ...IMAGE, name: "voi", sources: ["zarr://https://example.org/voi.ome.zarr"] };
     const f = fakeContext({ layers: [IMAGE, VOI], axes: { brain: XYZ, voi: XYZ } });
+    f.services.get("workstation")!.presets = ["HiP-CT brain", "Translucent tissue"].map((name) => ({ name, modality: "", description: "", density: 40 }));
     const { host } = await open(dom, f);
     const words = () => host.querySelector("label.choice")!.querySelector("span")!.textContent;
     const flip = () => {
       const sw = host.querySelector<HTMLInputElement>("input.switch")!;
       dom.check(sw, !sw.checked);
     };
-    // No Images list: the switch is the selected image's.
-    expect(dom.text(host).includes("Images")).toBe(false);
+    // Each image in the list, with whether it is rendered, and the one whose settings show pressed.
+    const list = () => [...host.querySelector(".ar-layers")!.querySelectorAll("li")].map((l) => [l.querySelector("input")!.checked, l.querySelector("button")!.textContent, l.querySelector("button")!.getAttribute("aria-pressed")]);
     f.select("voi");
-    await vi.waitFor(() => expect(dom.text(host)).toContain("voi; 1 other image is rendered."));
+    await vi.waitFor(() => expect(list()).toEqual([[false, "brain", "false"], [false, "voi", "true"]]));
     expect(words()).toBe("Render off");
     // Switched on: rendered beside the first image (on by default, as a scene of before had it), which stays first.
     flip();
@@ -211,21 +214,19 @@ describe("the Anatomical panel", () => {
     expect(saved.looks).toEqual({ brain: { on: true }, voi: { on: true } });
     expect(saved.on).toBe(true);
     expect(words()).toBe("Render on");
-    expect(dom.text(host)).toContain("voi, rendered with 1 other image.");
+    expect(list()).toEqual([[true, "brain", "false"], [true, "voi", "true"]]);
     // Its preset is its own: the other image keeps the default.
-    const preset = host.querySelector<HTMLSelectElement>("select[aria-label=Preset]")!;
-    preset.value = "Custom look";
-    dom.fire(preset, "change");
-    expect(readSaved(f.state()).looks.voi.preset).toBe("Custom look");
+    host.querySelector<HTMLElement>('button[data-tile="Translucent tissue"]')!.click();
+    expect(readSaved(f.state()).looks.voi.preset).toBe("Translucent tissue");
     expect(readSaved(f.state()).looks.brain.preset).toBeUndefined();
-    expect(readSaved(f.state()).preset).not.toBe("Custom look");
+    expect(readSaved(f.state()).preset).not.toBe("Translucent tissue");
     // The first one selected and switched off: the other stays rendered, and is now the one the crops are of.
     f.select("brain");
-    await vi.waitFor(() => expect(dom.text(host)).toContain("brain, rendered with"));
+    await vi.waitFor(() => expect(list()[0][2]).toBe("true"));
     expect(words()).toBe("Render on");
     flip();
     saved = readSaved(f.state());
-    expect(saved.looks).toEqual({ brain: { on: false }, voi: { on: true, preset: "Custom look" } });
+    expect(saved.looks).toEqual({ brain: { on: false }, voi: { on: true, preset: "Translucent tissue" } });
     expect(saved.layer).toBe("voi");
     expect(saved.on).toBe(true);
     expect(words()).toBe("Render off");
@@ -257,7 +258,7 @@ describe("the Anatomical panel", () => {
     const f = fakeContext({ layers: [IMAGE, CELLS], axes: { brain: XYZ, cells: XYZ }, state: { on: true, layer: "brain" } });
     const { host } = await open(dom, f);
     f.select("cells");
-    await vi.waitFor(() => expect(dom.text(host)).toContain("cells; 1 other image is rendered."));
+    await vi.waitFor(() => expect(host.querySelectorAll(".ar-layer-name")[1].getAttribute("aria-pressed")).toBe("true"));
     expect(words(host)).toBe("Render off");
     flip(host);
     expect(readSaved(f.state()).looks).toEqual({ brain: { on: true }, cells: { on: true } });
@@ -296,8 +297,8 @@ describe("the Anatomical panel", () => {
     await vi.waitFor(() => expect(service.asked("POST", /^render\/sessions$/)).toHaveLength(1));
     // A still asked for: the job is listed with its progress.
     f.drawers.at(-1)!.draw(frame3d());
-    dom.find(host, "button", "Save still (PNG)").click();
-    await vi.waitFor(() => expect(dom.text(cardOf(dom, host, "Output"))).toContain("25%, frame 1"));
+    dom.find(host, "button", "Take a picture").click();
+    await vi.waitFor(() => expect(dom.text(cardOf(dom, host, "Picture"))).toContain("25%, frame 1"));
     expect((settings.get("jobs") as { id: string }[])[0].id).toBe("stills-1");
     dispose();
     for (const off of f.ctx.subscriptions.splice(0)) off();
@@ -306,9 +307,9 @@ describe("the Anatomical panel", () => {
     const g = fakeContext({ layers: [IMAGE], axes: { brain: XYZ }, settings });
     g.services.get("workstation")!.jobs.set("stills-1", { id: "stills-1", status: "running", progress: 0.5, message: "", error: null });
     const again = await open(dom, g);
-    await vi.waitFor(() => expect(dom.text(cardOf(dom, again.host, "Output"))).toContain("50%"));
-    dom.find(cardOf(dom, again.host, "Output"), "button", "Cancel").click();
-    await vi.waitFor(() => expect(dom.text(cardOf(dom, again.host, "Output"))).toContain("cancelled"));
+    await vi.waitFor(() => expect(dom.text(cardOf(dom, again.host, "Picture"))).toContain("50%"));
+    dom.find(cardOf(dom, again.host, "Picture"), "button", "Cancel").click();
+    await vi.waitFor(() => expect(dom.text(cardOf(dom, again.host, "Picture"))).toContain("cancelled"));
     expect(g.services.get("workstation")!.asked("DELETE", /^render\/stills\/stills-1$/)).toHaveLength(1);
   });
 

@@ -555,14 +555,16 @@ export function readerUrl(url: string): string {
 
 /**
  * The finest level of the image within `budget` voxels and `maxDim` a side (else the coarsest), read at 8 bits.
- * `url` is the store as the host takes it (gs:// and s3:// kept): read here at its http(s) address.
+ * `url` is the store as the host takes it (gs:// and s3:// kept): read here at its http(s) address. An image whose
+ * chosen level is more than `most` voxels is refused rather than read.
  */
-export async function readLevel(client: VolumeClient, url: string, budget: number, maxDim: number, progress?: (msg: string) => void): Promise<Level8> {
+export async function readLevel(client: VolumeClient, url: string, budget: number, maxDim: number, progress?: (msg: string) => void, most = Infinity): Promise<Level8> {
   // All of the image's values read as 0..255, as the host holds them: the densest tissue not cut off.
   const { levels, window: range, masked } = await client.open([readerUrl(url)], undefined, { full: true });
   const fits = levels.filter((l) => l.size[0] * l.size[1] * l.size[2] <= budget && Math.max(...l.size) <= maxDim);
   const levelIndex = fits.length ? levels.indexOf(fits[0]) : levels.length - 1;
   const level = levels[levelIndex];
+  if (level.size[0] * level.size[1] * level.size[2] > most) throw new Error(`its smallest level is ${level.size.join(" × ")}`);
   progress?.(`reading level ${level.path} (${level.size.join(" × ")})`);
   const { data, size } = await client.volume(levelIndex, (d, t) => progress?.(`reading level ${level.path}: ${d}/${t} chunks`));
   const span = range ?? [0, 255];

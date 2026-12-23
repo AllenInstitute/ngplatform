@@ -12,16 +12,40 @@ scatters, so surfaces get soft shadows and depth and translucent tissue
 glows, in the manner of "cinematic rendering". The image is read straight
 from its OME-Zarr store; nothing is converted.
 
-It renders in one of two places, chosen in the **Remote** card:
+## A picture in three steps
+
+1. Open an image, and the **Anatomical** panel in the Tools section.
+   **Look** shows your own image in every look, as small pictures: press
+   one. **Cut** and **Light** are chosen the same way.
+2. Turn and zoom the 3-D view as the picture should be (with **Render**
+   on, it shows the look at once).
+3. **Take a picture**, at the top of the panel. It is path-traced at the
+   size and quality set under **Picture**, with how far it is, about how
+   long is left and **Cancel**; then it is saved as a PNG (clear where
+   there is no tissue) and shown in the panel, to save again or copy.
+   With Render off, it is switched on first.
+
+The small pictures are quick drawings, not path-traced: made in the page
+from a small copy of the image (at most 2 million voxels; the panel says
+at what voxel size), turned as the 3-D view is and framed on the tissue.
+To place the colours as the view will, the level the view reads is read
+too when it has at most 16 million voxels, else the nearest one below
+that; the colours can then differ a little from the view's.
+
+Without a graphics card (or where the browser may not use it), the view
+is drawn simply, with no light followed through the tissue, and a picture
+can take many minutes: the panel says so. Try **Quick** first, small.
+
+It renders in one of two places, chosen in the **Where it renders** card:
 
 - **In this browser** (the default): on this computer's own GPU, through
   WebGPU (and WebGL for the object in the 3-D view, so it renders without
   WebGPU too). It holds a coarser level of the image (64 million voxels by
-  default; **Quality › Object**) and has no region colours.
+  default; **Detail › Object**) and has no region colours.
 - **On a host**: the runner's **render** service, on a computer with an
   NVIDIA GPU (CUDA): this computer, a workstation or a cluster node reached
   over SSH (see [Jobs on this computer](../guide/local-jobs.md)), chosen in
-  **Remote** with its computer. It holds the image at full detail, and
+  **Where it renders** with its computer. It holds the image at full detail, and
   renders stills, movies and splats.
 
 ## Starting it
@@ -46,29 +70,32 @@ Organ Atlas serves most of its scans; on a host).
    refused, not drawn empty.
 2. Pair the app with that runner: its link, or **Settings › Compute**
    (**This computer**, or **Add a computer (SSH)…**; **Pair a computer…** in
-   the panel's **Remote** card opens it). Addresses and tokens are kept
+   the panel's **Where it renders** card opens it). Addresses and tokens are kept
    there, for every function, not per image.
 3. Turn the plugin on and open the **Anatomical** panel in the Tools section. Switch on
    **Render** at the top (also beside **Sections** in the 3-D view); the
    line under it shows work under way (the image loading), or the
-   error when something has gone wrong, with **Retry**. **Remote** picks the **Computer**:
+   error when something has gone wrong, with **Retry**. **Where it renders** picks the **Computer**:
    **Automatic** (Compute's choice, else the first computer with the render
    service ready) or one of the paired computers whose runner has the
    render service.
 
-The panel's cards: **Remote** (where it renders), **Rendering** (image,
-preset, colours, density, exposure), **Regions** (on a computer), **Quality**
-(how much of the image the GPU holds, detail, samples, and what is rendered
-now), **Lighting**, **Crops** (a clip facing the camera, clips across x, y
-and z, and boxes), **Output** (the size of stills and movies, and stills),
-**Movie** (keyframes and rotations) and **Splat**. Each
-stays open or closed as you leave it. The row under the switch turns the
-view: **Centre** on the tissue, or from each side of the image (see
-**View** below).
+With more than one image or surface in the scene, a list at the top of the
+panel says which are rendered; press a name for its own look and cuts.
+
+The panel's cards: **Look** (the looks as pictures, density, exposure;
+**Colours and values** has the window, the colourmap and looks from
+files), **Cut** (the usual cuts as pictures; **More planes and boxes**),
+**Light** (styles as pictures, a ball to drag the light over; **Exact
+light** has the numbers), **Picture** (size and quality; **Exact size and
+samples**, **Movie** and **3-D copy for the web (splat)**), **Regions** and
+**Objects** (on a computer), **Detail** (how much of the image the GPU
+holds, what is rendered now, **Multiscale**) and **Where it renders**.
+Each stays open or closed as you leave it.
 
 Before it opens an image, the panel checks its axes. A 2-D image is not
-rendered (it says so under **Image**). On a computer, an image with several
-channels or time points renders one of each: **Rendering** then has a
+rendered (it says so under **Look**). On a computer, an image with several
+channels or time points renders one of each: **Look** then has a
 **Channel** choice and a **Time point** slider (numbered from 0, as
 Neuroglancer numbers them). Choosing another opens a new session on the
 computer, kept with the scene as one undo step. This browser's renderer
@@ -76,8 +103,8 @@ takes images with one of each only.
 
 ## What you can set
 
-- **Preset**, in groups:
-  - **General**, for any scan, over the window guessed from it:
+- **Looks** (presets), in groups:
+  - **Any scan**: the general ones, over the window guessed from it:
     **Greyscale** (black to white as the values rise, as a CT slice),
     **Greyscale, inverted** (white to black), **Anatomy** (dark red-brown
     through pink to ivory), **Thermal** (black, red, yellow, white: the
@@ -86,8 +113,8 @@ takes images with one of each only.
     (translucent red soft tissue, opaque ivory dense structure) and
     **Glass** (a faint bulk with the denser structure inside showing
     through).
-  - **HiP-CT organs**: one for each organ (below).
-  - **By modality**: MR T1, HiP-CT brain, histology (BigBrain), a
+  - **Organs** (HiP-CT): one for each organ (below).
+  - By modality, under **Any scan** and **Other**: MR T1, HiP-CT brain, histology (BigBrain), a
     translucent one for any image, and **Regions** (each label in its
     colour); their values are percentiles of the tissue, so one preset
     suits scans of different scaling. On a specimen in a mounting medium
@@ -102,9 +129,13 @@ takes images with one of each only.
     sides are 0), an MR head (air, at 0 with noise as wide as its value:
     2.5) or BigBrain with its background 0. Without a medium the
     percentiles are as before.
-  - **From a file**: those loaded with **Load…**.
+  - **From files**: those loaded with **Load a look from a file…**.
 
-  A preset is a transfer function (colour and opacity from the image's
+  Pressing a look takes its own colours: a colourmap tuned over the look
+  before is let go (undo brings it back). A window or density set by hand
+  stays; **Look's own** beside Density goes back to the look's.
+
+  A look, or preset, is a transfer function (colour and opacity from the image's
   values) with material and light.
 - **HiP-CT organs** (on a host and in this browser): a preset for each organ in the Human Organ Atlas (brain,
   heart, lung, kidney, liver, spleen, colon, eye, placenta, prostate, testis,
@@ -168,10 +199,12 @@ takes images with one of each only.
   overview with its volumes of interest, placed by their transforms);
   where they overlap both are there, their opacities adding, so cutting
   one away leaves the others whole.
-- **Lighting**: a style, **Soft** (light from all round, faint shadows),
+- **Light**: a style, the look's own, **Soft** (light from all round, faint shadows),
   **Strong** (one strong key light, deep shadows) or **Studio** (a key
-  light under a bright ceiling over a dark floor), or Custom once the key
-  light or surroundings are moved. **Light from**: **Front** (from the
+  light under a bright ceiling over a dark floor), or none of them once the key
+  light or surroundings are moved. Drag over the ball to move the light (or
+  use the arrow keys on it); **From behind** puts it on the far side.
+  Under **Exact light**, **Light from**: **Front** (from the
   camera's side) or **Back** (from behind the image as the camera sees it,
   a rim of light), both turning with the camera, **Around** and **Up**
   from it; or **A direction in the scene**, fixed to the image as you turn
@@ -182,24 +215,24 @@ takes images with one of each only.
   (studio, photo studio, sky; CC0 images from [Poly Haven](https://polyhaven.com),
   reduced to 256 × 128), turned about the view's vertical; or the preset's
   sky colours.
-- **View** (the row under the switch): turn the 3-D view to look from
-  each side of the image. When its OME-Zarr metadata gives each axis an
-  anatomical orientation (`"orientation": {"type": "anatomical", "value":
-  "left-to-right"}`), the buttons are named by side (L, R, A, P, S, I, and
-  D, V and the like for other anatomy) and keep superior up; otherwise they
-  are named by axis (**+x**, **−x**, …: from +x looks towards −x; in RAS,
-  +x is right, +y anterior and +z superior).
-- **Crops of each image**: the Crops card shows the selected image's own
+- **Cuts by picture** (Cut): **Whole**; **Facing you**, across the view as
+  it is now, through the tissue's middle; **Across x**, **y** or **z**
+  through the position, taking away the side toward you; **Block**, a box
+  about the tissue's middle. Several can be on; pressing one again
+  switches it off. Drag a cut's handles in the views to move it.
+  The sections in the 3-D view can cover a cut: **Hide them** switches
+  them off there. They are never in the picture.
+- **Crops of each image**: the Cut card shows the selected image's own
   boxes and planes, which cut it alone, and those for all layers. **All
   layers** beside one moves it to every image switched on (pressed), or
   back to this image alone.
-- **Boxes** (Crops): as many as eight, each with a name, a switch, keeping
+- **Boxes** (Cut): as many as eight, each with a name, a switch, keeping
   its inside or cutting it out (fractions of the volume along x, y and z,
   sliders; a box for all layers is kept in millimetres and shown as
   fractions of the image selected): what shows is inside any crop that
   keeps and in none that cuts out (in this browser's renderer, the box
   about those that keep).
-- **Camera planes** (Crops): **Add a camera plane** cuts across the view as
+- **Camera planes** (Cut): **Add a camera plane** cuts across the view as
   it is now, through the tissue's centre, keeping what lies beyond it, and
   selects it so it can be dragged at once. The plane stays where it was
   set as the camera moves; its camera button sets it again from the view
@@ -208,7 +241,7 @@ takes images with one of each only.
   moves the planes (and axis planes) that are on to the point the cursor
   was last over in the 3-D view. At most six cuts apply to an image at
   once (its own camera and axis planes and all layers' that are on).
-- **Axis planes** (Crops): clips through the current position across x, y or z, keeping
+- **Axis planes** (Cut): clips through the current position across x, y or z, keeping
   either side, with an offset in mm (a slider or a number). Regions listed under **Kept whole** (Regions)
   stay whole (vessels through a cut brain, say).
 - **In the views**: while rendering, the boxes and planes that are on are
@@ -255,14 +288,14 @@ takes images with one of each only.
   the view at once, and meshes, tracts and sections go behind and in front
   of it as they should. It is one level of the image (**Object**, below),
   with its light path-traced into it in this browser over a few seconds
-  after the light, preset or cuts change (**Quality** says how far: "light
+  after the light, preset or cuts change (**Detail** says how far: "light
   12 of 47 passes"); until then it is lit more simply. Turning the view
   does not light it again: the light is the object's. When the camera
   rests, the object is path-traced where it is, as the render computer
   does, a sample a pixel at a time ("path-traced, 24 samples"): it sharpens
   into the path tracer's look within a second or two, up to **Samples per
   pixel**, and is drawn quickly again as soon as the camera moves.
-- **Object** (Quality; 64 million voxels by default, up to 512): how much
+- **Object** (Detail; 64 million voxels by default, up to 512): how much
   of the image this browser holds for the object, the finest level within
   it. More is sharper, and takes longer to read and more of this
   computer's GPU memory.
@@ -319,24 +352,25 @@ takes images with one of each only.
     time the depth doubles), and each region's depth (hidden at first).
     **Hide** removes them. Multiscale itself reads by what the rays see,
     not by this map.
-- **Path-traced picture when still** (Quality; off by default): once the
+- **Path-traced picture when still** (Detail; off by default): once the
   camera rests, the host's path-traced picture of the view, at the image's
   full detail, comes in over the object, and goes as soon as the camera
   moves. Off, the host renders only stills, movies and splats (lit as the
   object is), and **Finer detail** (which follows the views sent) is not used.
 - **Samples per pixel**: when a still view stops refining. Under it, the
   level held and the last frame's samples, size and time a pass.
-- **Load…** (beside Preset): a preset (or a list) as JSON, in the form of
+- **Load a look from a file…** (Look › Colours and values): a preset (or a list) as JSON, in the form of
   `runner/ngplatform_render/presets/*.json`; it is kept with the scene.
-- **Save still (PNG)** (Output): the view now, path-traced on the host at the
-  output's size and twice its samples, as a job: its progress in the Output
-  card (with **Cancel**) and in Activity; it downloads when done. Width × height × samples is
+- **Take a picture**, on a host: the view now, path-traced there at the
+  Picture card's size and twice a movie's samples (**Quick** 32 light
+  paths a pixel, **Good** 256, **Fine** 1024), as a job: its progress in the
+  panel (with **Cancel**) and in Activity; it downloads when done. Width × height × samples is
   kept within 8192² × 256.
-- **Movie**: **Add keyframe** as you move, set each one's time (**Go to**
+- **Movie** (Picture): **Add keyframe** as you move, set each one's time (**Go to**
   moves the view back to a keyframe, **Replace** puts the view now in its
   place, the arrows move it earlier or later), then **Preview movie…**: a small, quick version (about 384 pixels, 8
   samples, 12 frames a second) plays in a window. From there **Render the
-  movie** starts the movie itself as a job, its progress in the Movie card (with
+  movie** starts the movie itself as a job, its progress under Movie (with
   **Cancel**) and in Activity; the view stays live while it
   renders (its passes go to the GPU one at a time beside the view's). Every
   frame is path-traced to the sample count and encoded as an MP4 (H.264)
@@ -362,12 +396,12 @@ takes images with one of each only.
   in this browser: after a reload the list comes back, those still running
   on the computer are followed again (in Activity too), and finished ones
   can be downloaded while the computer keeps them.
-- **Splat** (for the web, phones and VR): **Make splat**
+- **3-D copy for the web (splat)** (Picture; for the web, phones and VR): **Make splat**
   path-traces the look now from all round the position (**views**, each
   **size** pixels along its longer side at **samples**; **from** every side,
   this half, or near this side; a quarter of them closer in), then fits
   3-D Gaussians to them (**fit steps**; 0 makes the views only). It shows
-  as a job in the Splat card; **View** opens the result in a sheet (drag to
+  as a job listed there; **View** opens the result in a sheet (drag to
   turn, right or shift drag to move, wheel to come closer) with downloads
   of the `.splat` and `.ply`, and **Open file…** opens one from
   this device. What would differ from view to view is held still: the
@@ -404,7 +438,7 @@ as cells or axons of the MICrONS segmentation:
 - **Segment colour**: tints the image within each segment.
 - **Loading**: a coarse version shows first (within 16 M voxels) while
   the whole budget's is read; choosing other segments opens them again.
-- **Preset**: the preset is placed on the values inside the objects, not
+- **Look**: the preset is placed on the values inside the objects, not
   the whole image's. **EM: membranes** suits electron microscopy:
   membranes dark and opaque, cytoplasm nearly clear.
 
@@ -465,7 +499,7 @@ second for 2 million triangles) and traced with the images:
   shadow each other and the tissue, and light bounces off them;
 - a branch thinner than a pixel shows by how much of the pixel it covers.
 
-**A geometry layer's settings** (Rendering card, the layer selected in
+**A geometry layer's settings** (Look card, the layer selected in
 Layers):
 
 | Setting | What it does |
@@ -479,7 +513,7 @@ Layers):
 
 A material change redraws at once; only Size builds the geometry again.
 
-**Quality › Geometry** is the budget: the triangles, spheres and tubes
+**Detail › Geometry** is the budget: the triangles, spheres and tubes
 read and traced, 2 million unless set (0.25–8 million), shared equally by
 the geometry layers switched on. A segmentation's chosen segments are
 read one by one, each at the finest level the layer's share leaves room
@@ -498,11 +532,11 @@ the boundary can be drawn twice. Points and lines are read at one level,
 since mixing levels would change their density, and so their size, across
 the view.
 
-**Stills and movies here.** Save still (Output card) in this browser
-path-traces the view at the output's size and twice its samples, the
+**Pictures and movies here.** Take a picture in this browser
+path-traces the view at the Picture card's size and twice its samples, the
 geometry read at four times its budget meanwhile, and saves a PNG,
-transparent where nothing is met. Render movie and Render rotation (Movie
-card) path-trace every frame the same way, at the Output card's size and
+transparent where nothing is met. Render movie and Render rotation (Picture ›
+Movie) path-trace every frame the same way, at the Picture card's size and
 samples, and save an MP4 (H.264, over black). This needs a browser with
 WebCodecs, such as Chrome or Edge. There is no preview, since each frame
 costs as much as a still. The camera moves between keyframes as it does
@@ -804,7 +838,7 @@ refined, without the picture jumping:
   nothing has asked about for 3 minutes is closed on the host all the same,
   and the page opens a new one if it is still there.
 - The render computer shares one GPU budget between every session and job
-  (all its tabs and users). **Remote** shows it, with the queue, as
+  (all its tabs and users). **Where it renders** shows it, with the queue, as
   "GPU: 12.3 of 38 GB in use · 1 job running". When a new session (or a
   larger view) would not fit, the line says "The render computer's GPU is
   busy (needs 900 MB, 300 MB free). Retry, or close another view."; close
@@ -925,7 +959,7 @@ than 6 GB holds and drew some areas from coarser levels.
   (as the volume view does); a layer's own transform in the viewer is not
   applied yet.
 - One image (and one segmentation) at a time, and one channel and time
-  point of it (chosen in **Rendering**, on a computer).
+  point of it (chosen in **Look**, on a computer).
 - Rendering is for looking, teaching and figures, not for reading values.
 - Finer detail comes only from a host: the browser's renderer holds one
   level. Box reads one stored level at a time. Streamed reads several, but

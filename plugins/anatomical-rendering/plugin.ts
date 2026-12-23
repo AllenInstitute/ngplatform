@@ -8,7 +8,7 @@
  * back as they refine (./draw.ts).
  */
 import type { Disposer, Frame3d, JobControl, LayerInfo, PlatformContext, PluginModule, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
-import { button, card, checkbox, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
+import { button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { type ColourByLook, colormapSamples, layerColourLook, lookAttributes } from "@ngplatform/sdk/colour_by";
 import { type Distance, hostLink, type Link, type MovieInfo, type ObjectsSpec, type PresetInfo, refusal, RenderService, ServiceError, type ServiceInfo, serviceText, type SessionInfo, type ViewSpec, type VolumeMeta } from "./client.js";
 import { invert4, PictureDrawer } from "./draw.js";
@@ -17,9 +17,9 @@ import { clampInt, evenSide, LIMITS, movieSettings, retryDelay, stillProblem, wi
 import { parsePly, parseSplat, showSplats, type SplatCamera } from "./splatview.js";
 import { cropToDisplay, cutOffset, cutShape, displayToCrop, levelAxes, planeFromShape, planeShape } from "./handles.js";
 import { ColourmapEditor, type DataStop, histogramHandles, shifted, type Tuning, type WarpPoint, warpInverse } from "./editor.js";
-import { LIVE_VOXELS, type LiveLook, LiveVolume, type LivePreset, MAX_CLIPS, MAX_VOLUMES } from "./live.js";
+import { ENV, LIVE_VOXELS, type LiveLook, LiveVolume, type LivePreset, MAX_CLIPS, MAX_VOLUMES } from "./live.js";
 import { placementMm } from "../luxar/view_math.js";
-import { cameraAxes, type Level8, type LevelPreset, levelHistogram, invert, levelResolved, LocalRenderer, mul, PRESETS as LOCAL_PRESETS, rowMajor } from "./local/local.js";
+import { cameraAxes, type Level8, type LevelPreset, levelHistogram, levelTable, invert, levelResolved, LocalRenderer, mul, PRESETS as LOCAL_PRESETS, rowMajor } from "./local/local.js";
 import { RENDER_PANEL } from "./manifest.js";
 import { lengthText, type LevelRow, type ResolutionUse, resolutionShares, resolutionUse } from "./resolution.js";
 import { MAX_POOL_LAYERS, multiscale, POOL_LAYER_BYTES, poolLayersFor } from "./adaptive_bricks.js";
@@ -40,6 +40,12 @@ import { DEFAULT_SURFACE, GEO_LAYERS, GEO_MAX, geoBytes, type SurfaceMaterial } 
 import { storeUrlOfSource } from "neuroglancer-zarr-vectors/source-url";
 import { meshSourceOf } from "@ngplatform/sdk/sources";
 import { meshStoreUrl, parseMeshStoreUrl } from "../luxar/mesh_layers.js";
+import { frameBox, type QuickSpec, tissueBox } from "./quick/picture.js";
+import { QuickPictures, type SmallCopy, SmallCopies, type Wanted } from "./quick/pictures.js";
+import { type LookGroup, lookGroups } from "./looks.js";
+import { type Tile, tiles } from "./tiles.js";
+import { lightBall } from "./light_ball.js";
+import { duration, QUALITIES, qualityOf, SIZES, sizeOf, stillSamples, timeLeft } from "./shot.js";
 import { axesCheck, type CameraPlane, clipPlanes, type Cut, displayFromPhysical, LIGHTING, lightDirection, omeZarrSource, sceneDirection, sceneAngles, renderSource, planeClip, planeFromView, safeHref, unitMm, viewForward, viewKey } from "./view.js";
 
 /** Where Neuroglancer's 3-D camera was when a keyframe was added: to go back to it. */
@@ -256,6 +262,8 @@ const imageKey = (src: string): string => renderSource(originalSource(src)) ?? s
 /** What "Hide the jar" keeps: a cylinder of this fraction of the scan's half width (a HiP-CT jar's wall is at about 0.95). */
 const JAR_FRACTION = 0.9;
 
+type V3 = [number, number, number];
+
 const DEFAULT_CUTS: Cut[] = [
   { axis: "x", keep: -1, offset: 0, on: false },
   { axis: "y", keep: -1, offset: 0, on: false },
@@ -442,21 +450,6 @@ function choices(onchange: (value: string) => void, label: string): Choices {
   return s;
 }
 
-/** The Preset box's options: General (any scan), HiP-CT organs, by modality, from a file; within a group, the name without its prefix. */
-export function presetChoices(list: { name: string; modality: string }[]): [string, string, string][] {
-  const GROUPS: [string, string][] = [["General: ", "General"], ["HiP-CT organ: ", "HiP-CT organs"]];
-  const ORDER = ["General", "HiP-CT organs", "By modality", "From a file"];
-  const one = (p: { name: string; modality: string }): [string, string, string] => {
-    const g = GROUPS.find(([prefix]) => p.name.startsWith(prefix));
-    if (g !== undefined) {
-      const rest = p.name.slice(g[0].length);
-      return [p.name, rest.charAt(0).toUpperCase() + rest.slice(1), g[1]];
-    }
-    return [p.name, p.modality && p.modality !== "from a file" ? `${p.name} (${p.modality})` : p.name, p.modality === "from a file" ? "From a file" : "By modality"];
-  };
-  return list.map(one).sort((a, b) => ORDER.indexOf(a[2]) - ORDER.indexOf(b[2]));
-}
-
 /** A number box kept within bounds (`fix`): it shows the value as kept. */
 function bounded(value: number, fix: (v: number) => number, on: (v: number) => void, attrs: Record<string, string>): Settable<HTMLInputElement, number> {
   const input = numberInput(fix(value), (v) => {
@@ -477,8 +470,8 @@ const STYLE = `
 .ar-res-bar { width: 100%; background: var(--line-strong); }
 .ar-res-bar.on { background: var(--accent); }
 .ar-res-label { font: var(--fs-caption)/1.2 var(--mono); color: var(--faint); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ar-cut { display: grid; grid-template-columns: 5.5em auto minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
-.ar-cut > .ar-all { grid-column: 3; justify-self: end; }
+.ar-cut { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--sp-3); }
+.ar-cut > .slider { grid-column: 1 / -1; }
 .ar-all[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .ar-cut > select { width: auto; }
 .ar-editor-box { display: grid; gap: var(--sp-2); min-width: 0; }
@@ -494,6 +487,39 @@ const STYLE = `
 .ar-splat { height: min(64vh, 640px); background: var(--ink-0); }
 .ar-splat-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .ar-splat-canvas.grabbing { cursor: grabbing; }
+/* The head stays in reach while the settings scroll, under the dock's own bar (Collapse all, 33 pixels). */
+.ar-head { position: sticky; top: 33px; z-index: 2; margin: 0 calc(-1 * var(--sp-5)); padding: var(--sp-3) var(--sp-5); background: var(--ink-2); }
+.ar-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3) var(--sp-2); }
+.ar-tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ar-tile { display: grid; gap: var(--sp-1); padding: 0; border: 0; background: none; color: var(--muted); font: var(--fs-caption)/1.3 var(--ui); text-align: center; cursor: pointer; min-width: 0; }
+.ar-tile-picture { display: block; box-sizing: border-box; width: 100%; aspect-ratio: 4 / 3; background: var(--ink-0); border: 1px solid var(--line); }
+.ar-tile:hover { color: var(--text); }
+.ar-tile:hover > .ar-tile-picture { border-color: var(--line-hover); }
+.ar-tile:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
+.ar-tile[aria-pressed="true"] { color: var(--text-strong); font-weight: 600; }
+.ar-tile[aria-pressed="true"] > .ar-tile-picture { outline: 1px solid var(--text); border-color: var(--text); }
+.ar-tiles.plain .ar-tile-picture { display: none; }
+.ar-tiles.plain > .ar-tile { padding: var(--sp-2); border: 1px solid var(--line); }
+.ar-tiles.plain > .ar-tile[aria-pressed="true"] { border-color: var(--text); }
+.ar-tile-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-more > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); padding: var(--sp-3) 0; }
+.ar-more > summary:hover { color: var(--text); }
+.ar-more > .stack { padding: var(--sp-2) 0 var(--sp-4); }
+.ar-density > .slider { flex: 1 1 160px; }
+.ar-layers { display: grid; margin: 0 0 var(--sp-3); padding: 0; list-style: none; }
+.ar-layers > li { display: flex; align-items: center; gap: var(--sp-3); }
+.ar-layer-name { flex: 1; min-width: 0; height: var(--ctl-h); padding: 0 var(--sp-3); border: 1px solid transparent; background: none; color: var(--muted); font-size: var(--fs-body); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.ar-layer-name:hover { color: var(--text); background: var(--hover); }
+.ar-layer-name[aria-pressed="true"] { color: var(--text-strong); border-color: var(--text); }
+.ar-head ~ .hint { margin: 0 0 var(--sp-3); }
+.ar-ball-row { display: flex; align-items: flex-start; gap: var(--sp-5); }
+.ar-ball-row > .stack { flex: 1; min-width: 0; }
+.ar-ball { width: 72px; height: 72px; flex: none; cursor: crosshair; touch-action: none; border-radius: 50%; }
+.ar-ball[hidden] { display: none; }
+.ar-shot { display: grid; gap: var(--sp-3); margin: 0 0 var(--sp-4); }
+.ar-shot > progress { width: 100%; }
+.ar-shot .status-text { flex: 1; min-width: 0; color: var(--muted); }
+.ar-shot > img { display: block; width: 100%; max-height: 240px; object-fit: contain; background: var(--ink-0); border: 1px solid var(--line); }
 .ar-job { display: flex; align-items: center; gap: var(--sp-3); }
 .ar-job > .readout { flex: 1; min-width: 0; }
 `;
@@ -1077,6 +1103,158 @@ class AnatomicalRendering {
     this.toggle.set(this.saved.on);
     if (on) this.ensure3d();
     this.update();
+  }
+
+  /** Switches the image shown in the panel on for rendering (within an edit, so with what else it does: one undo step), where it is not. */
+  private switchOn(x: Saved, layer: LayerInfo): void {
+    if (x.on && this.isOn(layer)) return;
+    const looks = { ...x.looks };
+    for (const l of this.switchable()) if (looks[l.name]?.on === undefined) looks[l.name] = { ...looks[l.name], on: x.on && this.isOn(l) };
+    looks[layer.name] = { ...looks[layer.name], on: true };
+    x.looks = looks;
+    if (!this.switchable().some((l) => l.name === x.layer && looks[l.name]?.on)) x.layer = layer.name;
+    x.on = true;
+  }
+
+  /** A choice made from its picture: kept, and shown at once (Render switched on where it was off), as one undo step. */
+  private choose(edit: (s: Saved, layer: LayerInfo) => void): void {
+    const layer = this.edited();
+    if (layer === undefined) return;
+    const problem = this.axesOf(layer).problem;
+    if (problem !== undefined) return this.ctx.ui.toast(problem, "error");
+    const was = this.saved.on;
+    this.save((x) => {
+      this.switchOn(x, layer);
+      edit(x, layer);
+    });
+    this.toggle.set(true);
+    if (!was) this.ensure3d();
+    this.update();
+  }
+
+  /**
+   * Gives the image a look: its preset, as its own colourmap (one tuned over the look before is let go: undo brings it
+   * back). A density or a window set by hand stays, as it did when looks were chosen by name.
+   */
+  private chooseLook(preset: string): void {
+    this.choose((x, layer) => {
+      x.looks = { ...x.looks, [layer.name]: { ...x.looks[layer.name], preset } };
+      const src = this.sourceOf(layer);
+      if (src === undefined || x.tunings[imageKey(src)] === undefined) return;
+      x.tunings = { ...x.tunings };
+      delete x.tunings[imageKey(src)];
+    });
+  }
+
+  /** A lighting style with its key light, surroundings and light map; "": the look's own light. */
+  private chooseLight(style: string): void {
+    this.choose((x) => {
+      const l = LIGHTING[style];
+      x.lightStyle = l ? style : "";
+      [x.lightMap, x.envScale, x.lightKey] = l ? [l.map, l.envScale, l.key] : ["", 1, 1];
+    });
+  }
+
+  /** The lighting tile that is on: a style, "own" (the look's own light, nothing moved), or "" (set by hand). */
+  private lightNow(): string {
+    const s = this.saved;
+    if (s.lightStyle) return s.lightStyle;
+    return s.lightMap === "" && s.envScale === 1 && s.lightKey === 1 ? "own" : "";
+  }
+
+  /** The tissue's middle and box (display coordinates), from the image's small copy; undefined until it is read. */
+  private tissueNow(layer: LayerInfo): { centre: V3; lo: V3; hi: V3; fractions: { lo: V3; hi: V3 } } | undefined {
+    const src = this.sourceOf(layer);
+    const copy = src === undefined ? undefined : this.copies.get(src);
+    const view = this.viewNow();
+    if (copy === undefined || view === undefined) return undefined;
+    const level = copy.level;
+    const box = this.tissueIn(level);
+    const fractions = { lo: box.lo.map((v, a) => (v + 0.5) / level.size[a]) as V3, hi: box.hi.map((v, a) => (v + 0.5) / level.size[a]) as V3 };
+    const p = this.placementOf(layer);
+    const mm = fractionsToMm(fractions, { m: p ? mul(rowMajor(p), level.voxelToRas) : level.voxelToRas, size: level.size });
+    const at = (v: number[]) => view.names.map((n, i) => v["xyz".indexOf(n)] / (view.scales[i] * (view.units[i] === "m" ? 1e3 : 1))) as V3;
+    const lo = at(mm.lo), hi = at(mm.hi);
+    return { centre: lo.map((v, i) => (v + hi[i]) / 2) as V3, lo, hi, fractions };
+  }
+
+  /**
+   * The cuts a tile makes: across an axis through the position (through the tissue's middle where the position is off
+   * the tissue), the side toward the camera cut away so the cut face shows; or facing the camera, through the middle.
+   */
+  private tileCut(id: string, layer: LayerInfo): Pick<CropSet, "cuts" | "planes"> {
+    const view = this.viewNow(), tissue = this.tissueNow(layer);
+    const cuts = DEFAULT_CUTS.map((c) => ({ ...c }));
+    const c = cuts.find((q) => q.axis === id);
+    if (c !== undefined) c.on = true;
+    if (view === undefined) return { cuts, planes: [] };
+    if (id === "camera") {
+      const at = tissue?.centre ?? view.position;
+      return { cuts, planes: [{ name: "Plane 1", on: true, normal: view.back.map((v) => -v + 0) as V3, point: at, offset: 0 }] };
+    }
+    const i = view.names.indexOf(id);
+    if (c !== undefined && i >= 0) {
+      const off = tissue !== undefined && !(view.position[i] > tissue.lo[i] && view.position[i] < tissue.hi[i]);
+      c.keep = view.back[i] > 0 ? -1 : 1;
+      c.offset = off ? Math.round((tissue.centre[i] - view.position[i]) * unitMm(view) * 10) / 10 || 0 : 0;
+    }
+    return { cuts, planes: [] };
+  }
+
+  /** What cuts the image now, its own and all layers', as the cut tiles name them; none: "whole". */
+  private cutsNow(): string[] {
+    const sets = [cropsOf(this.saved, null), ...(this.ownScope() === null ? [] : [cropsOf(this.saved, this.ownScope())])];
+    const on = sets.flatMap((c) => [...(c.planes.some((p) => p.on) ? ["camera"] : []), ...c.cuts.filter((q) => q.on).map((q) => q.axis as string), ...(c.boxes.some((b) => b.on) ? ["box"] : [])]);
+    return on.length > 0 ? [...new Set(on)] : ["whole"];
+  }
+
+  /** A cut tile pressed: switches that cut on, or off again; "whole" switches every cut off (they are kept, and can be switched on again). */
+  private chooseCut(id: string): void {
+    const own = this.ownScope();
+    const scopes = own === null ? [null] : [own, null];
+    const kinds = { camera: "planes", box: "boxes" } as const;
+    const off = this.cutsNow().includes(id);
+    if (id === "whole" && off) return;
+    let made: string | undefined;
+    this.choose((x, layer) => {
+      if (id === "whole" || off) {
+        for (const scope of scopes) {
+          editCrops(x, scope, (c) => {
+            for (const q of c.cuts) if (id === "whole" || q.axis === id) q.on = false;
+            for (const kind of ["camera", "box"] as const) if (id === "whole" || id === kind) for (const q of c[kinds[kind]]) q.on = false;
+          });
+        }
+        return;
+      }
+      const wanted = this.tileCut(id, layer);
+      editCrops(x, own, (c) => {
+        if (id === "camera") {
+          // The first of the image's own, set to the view now; else a new one.
+          const p = wanted.planes[0];
+          if (c.planes.length > 0) c.planes[0] = { ...p, name: c.planes[0].name };
+          else c.planes.push(p);
+          made = shapeId("plane", own, 0);
+        } else if (id === "box") {
+          if (c.boxes.length > 0) c.boxes[0].on = true;
+          else c.boxes.push({ name: "Box 1", on: true, keep: true, ...this.tileBox(layer) });
+          made = shapeId("box", own, 0);
+        } else {
+          const i = c.cuts.findIndex((q) => q.axis === id);
+          if (i >= 0) c.cuts[i] = wanted.cuts[i];
+        }
+      });
+    });
+    if (made !== undefined) {
+      this.syncShapes();
+      this.ctx.views.select(made);
+    }
+  }
+
+  /** The block a new box keeps: the middle half of the tissue along each axis (fractions of the volume). */
+  private tileBox(layer: LayerInfo): { lo: V3; hi: V3 } {
+    const f = this.tissueNow(layer)?.fractions ?? { lo: [0, 0, 0], hi: [1, 1, 1] };
+    const at = (t: number) => f.lo.map((v, a) => Math.round((v + t * (f.hi[a] - v)) * 200) / 200) as V3;
+    return { lo: at(0.25), hi: at(0.75) };
   }
 
   /** An image's preset: its own, else the default. */
@@ -2635,12 +2813,24 @@ class AnatomicalRendering {
   }
 
   /** The key light: from the camera (in front, or behind the object as the camera sees it), turning with it; or fixed in the scene. */
-  private lightSpec(): NonNullable<ViewSpec["light"]> {
+  private lightSpec(key = this.saved.lightKey): NonNullable<ViewSpec["light"]> & { rgb: [number, number, number] } {
     const s = this.saved;
-    const rgb: [number, number, number] = [3.2 * s.lightKey, 3.0 * s.lightKey, 2.8 * s.lightKey];
+    const rgb: [number, number, number] = [3.2 * key, 3.0 * key, 2.8 * key];
     if (s.lightFrom === "scene") return { direction: sceneDirection(s.lightAzimuth, s.lightElevation), camera_space: false, rgb };
     const d = lightDirection(s.lightAzimuth, s.lightElevation);
     return { direction: s.lightFrom === "back" ? [d[0], d[1], -d[2]] : d, camera_space: true, rgb };
+  }
+
+  /** The key light fixed in the scene turns with the camera again, from where it is now. */
+  private freeLight(): void {
+    const view = this.viewNow(), d = this.lightSpec().direction;
+    this.save((x) => {
+      x.lightFrom = "front";
+      if (view === undefined) return;
+      const [a, b, c] = [view.right, view.up, view.back].map((v) => v[0] * d[0] + v[1] * d[1] + v[2] * d[2]);
+      x.lightAzimuth = Math.round((Math.atan2(a, c) * 180) / Math.PI);
+      x.lightElevation = Math.round((Math.asin(Math.max(-1, Math.min(1, b))) * 180) / Math.PI);
+    });
   }
 
   /** The key light from the camera now, fixed in the scene where it is (Light from › Scene). */
@@ -2754,26 +2944,140 @@ class AnatomicalRendering {
   /**
    * An image's look in this browser, whole: its preset (its own, else the default) placed on its level's values,
    * with its window, tuned as its colourmap was, at its density and the exposure. Undefined until its level is read.
+   * For the small pictures: placed on `level` (a small copy), as `look` (another preset) would draw it.
    */
-  private layerPreset(layer: LayerInfo, src: string): LivePreset | undefined {
-    const level = this.live.levelOf(src);
+  private layerPreset(layer: LayerInfo, src: string, level = this.live.levelOf(src), look?: string): LivePreset | undefined {
     if (level === undefined) return undefined;
     const s = this.saved;
-    const name = this.presetName(layer) || "HiP-CT brain";
+    const name = (look ?? this.presetName(layer)) || "HiP-CT brain";
     const custom = s.customPresets.find((p) => p.name === name) as unknown as LevelPreset | undefined;
-    const base = custom ?? LOCAL_PRESETS.find((p) => p.name === name) ?? LOCAL_PRESETS[0];
+    const given = s.where === "host" ? (this.presets.find((p) => p.name === name && Array.isArray(p.stops)) as unknown as LevelPreset | undefined) : undefined;
+    const base = custom ?? given ?? LOCAL_PRESETS.find((p) => p.name === name) ?? LOCAL_PRESETS[0];
     const overrides = s.windows[imageKey(src)] && base.domain === "window" ? { window: s.windows[imageKey(src)] } : {};
     const key = JSON.stringify([src, level.path, level.size, name, overrides, custom ?? null]);
     let resolved = this.placed.get(key);
     if (resolved === undefined) {
-      if (this.placed.size > 32) this.placed.clear();
+      if (this.placed.size > 128) this.placed.clear();
       resolved = levelResolved({ ...base, ...overrides } as LevelPreset, level);
       this.placed.set(key, resolved);
     }
-    const t = s.tunings[imageKey(src)];
+    // (Another look, to choose by: its own colourmap, not the one tuned from the look now.)
+    const t = look === undefined || look === this.presetName(layer) ? s.tunings[imageKey(src)] : undefined;
     const tuned: LevelPreset = isTuned(t) ? { ...resolved, stops: tuneStops(resolved.stops as DataStop[], t, this.histogramOf(level)).data, domain: "data", window: null, histogram: null } : resolved;
     const density = this.densityOf(layer);
     return { ...tuned, exposure: s.exposure, ...(density !== undefined ? { density } : {}) } as LivePreset;
+  }
+
+  // ------------------------------------------------------- small pictures to choose by
+
+  private readonly copies = new SmallCopies(() => this.picturesUpdate?.());
+  private pictures: QuickPictures | undefined;
+  /** Draws the panel's small pictures again where what they show has changed. */
+  private picturesUpdate: (() => void) | undefined;
+
+  /**
+   * How the 3-D view looks at the scene now: its axes (display coordinates, a millimetre in each: `mm` a unit), the
+   * position, and the camera's right, up and back. From the scene's state, so it is known with Render off.
+   */
+  private viewNow(): { names: string[]; scales: number[]; units: string[]; position: [number, number, number]; right: V3; up: V3; back: V3 } | undefined {
+    const part = <T>(key: string) => (this.ctx.viewer.statePart ? this.ctx.viewer.statePart(key) : (this.ctx.viewer.getState() as Record<string, unknown> | undefined)?.[key]) as T | undefined;
+    const dims = part<Record<string, [number, string]>>("dimensions");
+    const all = dims ? Object.keys(dims) : [];
+    const shown = part<string[]>("displayDimensions") ?? all;
+    const names = shown.slice(0, 3);
+    if (names.length < 3 || names.some((n) => !["x", "y", "z"].includes(n) || dims?.[n] === undefined)) return undefined;
+    const at = part<number[]>("position");
+    const q = part<number[]>("projectionOrientation") ?? [0, 0, 0, 1];
+    const axis = (v: V3): V3 => {
+      const [x, y, z, w] = q, [a, b, c] = v;
+      const t = [2 * (y * c - z * b), 2 * (z * a - x * c), 2 * (x * b - y * a)];
+      return [a + w * t[0] + y * t[2] - z * t[1], b + w * t[1] + z * t[0] - x * t[2], c + w * t[2] + x * t[1] - y * t[0]];
+    };
+    const down = axis([0, 1, 0]), forward = axis([0, 0, 1]);
+    return {
+      names,
+      scales: names.map((n) => dims![n][0]),
+      units: names.map((n) => dims![n][1]),
+      position: names.map((n) => at?.[all.indexOf(n)] ?? this.lastFrame?.position[names.indexOf(n)] ?? NaN) as V3,
+      right: axis([1, 0, 0]),
+      up: down.map((v) => -v) as V3,
+      back: forward.map((v) => -v) as V3,
+    };
+  }
+
+  /** The tissue's box in a small copy (worked out once): what its pictures are framed on. */
+  private readonly tissueBoxes = new WeakMap<Level8, { lo: number[]; hi: number[] }>();
+  private tissueIn(level: Level8): { lo: number[]; hi: number[] } {
+    let box = this.tissueBoxes.get(level);
+    if (box === undefined) this.tissueBoxes.set(level, (box = tissueBox({ data: level.data, size: level.size }, level.pct.get(0) ?? 1)));
+    return box;
+  }
+
+  /**
+   * What a small picture of an image is drawn with: as the live view draws it, from its small copy, turned as the 3-D
+   * view is and framed on the tissue; `as` a look, a lighting style or cuts other than those set.
+   */
+  private quickSpec(layer: LayerInfo, copy: SmallCopy, as: { look?: string; light?: string; cuts?: CropSet }, width: number, height: number): QuickSpec | undefined {
+    const view = this.viewNow();
+    const src = this.sourceOf(layer);
+    if (view === undefined || src === undefined) return undefined;
+    // Placed on the level the live view holds when there is one, so both have the same colours.
+    const preset = this.layerPreset(layer, src, this.live.levelOf(src) ?? copy.level, as.look);
+    if (preset === undefined) return undefined;
+    const s = this.saved, level = copy.level;
+    // The world here: millimetres along the view's axes.
+    const placement = this.placementOf(layer);
+    const mm = placement ? mul(rowMajor(placement), level.voxelToRas) : level.voxelToRas;
+    const worldFromVox = [0, 1, 2].flatMap((i) => mm.slice(4 * "xyz".indexOf(view.names[i]), 4 * "xyz".indexOf(view.names[i]) + 4)).concat([0, 0, 0, 1]);
+    // (The first image's preset gives the light, as in the live view; alone here, its own does.)
+    const style = as.light === undefined ? undefined : LIGHTING[as.light];
+    const key = as.light === undefined ? s.lightKey : (style?.key ?? 1);
+    const env = { ...ENV, ...(preset.environment ?? {}), ...((as.light === undefined ? LIGHTING[s.lightStyle] : style)?.env ?? {}), scale: as.light === undefined ? s.envScale : (style?.envScale ?? 1) };
+    const light = this.lightSpec(key);
+    let dir = (light.camera_space === false ? light.direction : [0, 1, 2].map((a) => light.direction[0] * view.right[a] + light.direction[1] * view.up[a] + light.direction[2] * view.back[a])) as V3;
+    dir = dir.map((x) => x / (Math.hypot(...dir) || 1)) as V3;
+    const own = as.cuts ?? cropsOf(s, layer.name), all = cropsOf(s, null);
+    // Planes are kept in the view's units; here in millimetres.
+    const unit = view.scales.map((x, i) => x * (view.units[i] === "m" ? 1e3 : 1));
+    const planes = [...all.planes, ...own.planes].filter((p) => p.on && p.normal.some((x) => x !== 0));
+    const clips = [...clipPlanes([...all.cuts, ...own.cuts], view.position, view), ...planes.map((p) => planeClip(p, view))]
+      .slice(0, MAX_CLIPS)
+      .filter((c) => c.every(Number.isFinite))
+      .map((c) => [c[0] / unit[0], c[1] / unit[1], c[2] / unit[2], c[3]] as [number, number, number, number]);
+    const at = { m: mm, size: level.size };
+    const boxes = [...own.boxes.map((b) => ({ b, f: b as { lo: number[]; hi: number[] } })), ...all.boxes.map((b) => ({ b, f: b.mm ? mmToFractions(b, at) : b }))]
+      .filter(({ b }) => b.on && (b.keep || s.where === "host"))
+      .map(({ b, f }) => ({ keep: b.keep, lo: f.lo.map((x, a) => x * level.size[a] - 0.5), hi: f.hi.map((x, a) => x * level.size[a] - 0.5) }));
+    const box = this.tissueIn(level);
+    // The live view's gradient is a voxel of its level's: the same edge across these larger voxels rises more.
+    const drawn = level.levels?.find((l) => l.size[0] * l.size[1] * l.size[2] <= s.objectVoxels)?.voxelMm;
+    const side = Math.cbrt(Math.abs(mm[0] * (mm[5] * mm[10] - mm[6] * mm[9]) - mm[1] * (mm[4] * mm[10] - mm[6] * mm[8]) + mm[2] * (mm[4] * mm[9] - mm[5] * mm[8])));
+    return {
+      width,
+      height,
+      worldFromVox,
+      right: view.right,
+      up: view.up,
+      back: view.back,
+      ...frameBox(box, worldFromVox, view.right, view.up, width / height),
+      table: levelTable(preset, level),
+      density: preset.density,
+      shadeMix: preset.shade_mix ?? 0.8,
+      gradScale: (preset.gradient_scale ?? 40) * (drawn && side > 0 ? Math.min(1, drawn / side) : 1),
+      roughness: preset.roughness ?? 0.45,
+      specular: preset.specular ?? 0.15,
+      phaseG: preset.phase_g ?? 0,
+      albedo: preset.albedo ?? 0.9,
+      exposure: preset.exposure ?? 1,
+      lightDir: dir,
+      lightRgb: light.rgb.map((x) => x * (preset.light_scale ?? 1)) as V3,
+      envTop: env.top as V3,
+      envHorizon: env.horizon as V3,
+      envBottom: env.bottom as V3,
+      envScale: env.scale,
+      clips,
+      boxes,
+    };
   }
 
   /** One request at a time; the latest view waits for it. `look`: what the picture of it is drawn for. */
@@ -2903,42 +3207,111 @@ class AnatomicalRendering {
     return true;
   }
 
+  /** The picture being taken, or the last one taken (until it is closed). */
+  private shot: Shot | undefined;
+  private shotUpdate: (() => void) | undefined;
+  /** Shows the shot's progress in the parts already there; false when they are not (it is drawn whole). */
+  private shotProgress: (() => boolean) | undefined;
+
+  private setShot(shot: Shot | undefined): void {
+    if (this.shot?.url && this.shot.url !== shot?.url) URL.revokeObjectURL(this.shot.url);
+    this.shot = shot;
+    this.shotUpdate?.();
+  }
+
+  private forgetShot(): void {
+    if (this.shot?.url) URL.revokeObjectURL(this.shot.url);
+    this.shot = undefined;
+  }
+
+  /** The picture being taken as a bar, what it is doing and Cancel; once taken, the picture, and what can be done with it. */
+  private shotElement(shot: Shot): HTMLElement {
+    this.shotProgress = undefined;
+    if (shot.state === "running") {
+      const bar = el("progress", { max: "1", "aria-label": "Taking the picture" });
+      const words = el("span", { class: "status-text", role: "status" });
+      const show = () => {
+        const now = this.shot;
+        if (now?.state !== "running" || !bar.isConnected) return false;
+        if (now.fraction === undefined) bar.removeAttribute("value");
+        else bar.value = now.fraction;
+        if (words.textContent !== now.text) words.textContent = now.text;
+        return true;
+      };
+      words.textContent = shot.text;
+      if (shot.fraction !== undefined) bar.value = shot.fraction;
+      this.shotProgress = show;
+      return el("div", { class: "ar-shot" }, bar, el("div", { class: "row" }, words, button("Cancel", () => this.shot?.cancel?.())));
+    }
+    return el("figure", { class: "ar-shot" },
+      el("img", { src: shot.url, alt: `The picture taken: ${shot.name}` }),
+      el("figcaption", { class: "hint" }, shot.text),
+      el("div", { class: "row" },
+        button("Save again", () => shot.blob && downloadBlob(shot.blob, shot.name)),
+        button("Copy", () => void this.copyShot(shot)),
+        button("Close", () => this.setShot(undefined))));
+  }
+
+  private async copyShot(shot: Shot): Promise<void> {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": shot.blob! })]);
+      this.ctx.ui.toast("Picture copied.");
+    } catch (e) {
+      this.ctx.ui.toast(`The picture could not be copied: ${(e as Error).message}`, "error");
+    }
+  }
+
+  /** The file a picture is saved as: what it is of, and its look. */
+  private pictureName(): string {
+    const l = this.target();
+    return `${safeFileName([l?.name, l && !this.isVectors(l) ? this.presetName(l).replace(/^General: /, "") : undefined].filter(Boolean).join(" "), "anatomical-rendering")}.png`;
+  }
+
   /**
-   * A still of the view made in this browser: the geometry read at four times its budget (at most what can be
-   * traced), then the view path-traced at the output's size and twice its samples, as a job; saved as a PNG.
+   * The 3-D view as it is, path-traced at the Picture card's size and quality, shown in the panel and saved: made in
+   * this browser or on the render computer. With Render off it is switched on first, and the image waited for.
    */
-  private async saveStillHere(): Promise<void> {
-    const frame = this.lastFrame;
-    if (frame === undefined || !this.live.ready()) return this.ctx.ui.toast("Nothing is drawn here yet.", "error");
-    if (this.stillRunning) return this.ctx.ui.toast("A still is already rendering.", "error");
+  private async takePicture(): Promise<void> {
+    if (this.stillRunning) return this.ctx.ui.toast("A picture is already being taken.", "error");
     const m = movieSettings(this.saved.movie);
-    const samples = Math.min(LIMITS.maxSamples, m.samples * 2);
+    const samples = stillSamples(m.samples);
     const tooLarge = stillProblem(m.width, m.height, samples);
     if (tooLarge) return this.ctx.ui.toast(tooLarge, "error");
+    const edited = this.edited();
+    if (!this.saved.on || this.target() === undefined) {
+      if (edited !== undefined && !this.isOn(edited)) this.setLayerOn(edited, true);
+      else this.setOn(true);
+      if (!this.saved.on) return;
+    }
+    this.ensure3d();
     this.stillRunning = true;
+    let stop = false;
+    this.setShot({ state: "running", text: "Getting ready", name: "", cancel: () => (stop = true) });
     this.panelUpdate?.();
-    const name = `Still ${m.width} × ${m.height}, ${samples} samples (this browser)`;
+    const host = this.saved.where === "host";
+    const started = performance.now();
     try {
-      await this.ctx.jobs.run(name, async (job) => {
-        await this.finerGeometry(job);
-        // The camera now, at the still's shape (its height's view kept).
-        const a = frame.width / frame.height / (m.width / m.height);
-        const viewProjection = Float32Array.from(frame.viewProjection, (x, i) => (i % 4 === 0 ? x * a : x));
-        const invViewProjection = Float32Array.from(frame.invViewProjection, (x, i) => (i < 4 ? x / a : x));
-        const image = await this.live.still({ invViewProjection, viewProjection, width: m.width, height: m.height, samples }, (f) => {
-          if (job.cancelled) this.live.cancelStill();
-          job.progress(f, f < 0.2 ? "holding the light" : "path-tracing");
-        });
-        const canvas = document.createElement("canvas");
-        canvas.width = image.width;
-        canvas.height = image.height;
-        canvas.getContext("2d")!.putImageData(new ImageData(image.rgba, image.width, image.height), 0, 0);
-        const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
-        if (blob === null) throw new Error("the picture could not be saved");
-        downloadBlob(blob, "anatomical-rendering.png");
+      await this.ctx.jobs.run(`Picture ${m.width} × ${m.height}, ${samples} samples${host ? "" : " (this browser)"}`, async (job) => {
+        const control: JobControl = {
+          get cancelled() {
+            return stop || job.cancelled;
+          },
+          progress: (fraction, text = "") => {
+            job.progress(fraction, text);
+            if (this.shot?.state !== "running") return;
+            this.shot = { ...this.shot, fraction, text: text.charAt(0).toUpperCase() + text.slice(1) };
+            this.shotUpdate?.();
+          },
+        };
+        await this.readyForPicture(control);
+        const blob = host ? await this.stillOnHost(control, m, samples) : await this.stillHere(control, m, samples);
+        const name = this.pictureName();
+        downloadBlob(blob, name);
+        this.setShot({ state: "done", name, blob, url: URL.createObjectURL(blob), text: `${m.width} × ${m.height}, ${samples} light paths a pixel, taken in ${duration((performance.now() - started) / 1000)}. Saved as ${name}.` });
       });
     } catch (e) {
-      if ((e as Error).message !== "cancelled") this.jobFailed("Still", e, () => void this.saveStillHere());
+      this.setShot(undefined);
+      if ((e as Error).message !== "cancelled") this.jobFailed("Picture", e, () => void this.takePicture());
     } finally {
       this.stillRunning = false;
       if (this.stillBudget !== undefined) {
@@ -2946,6 +3319,56 @@ class AnatomicalRendering {
         this.update();
       }
       this.panelUpdate?.();
+    }
+  }
+
+  /** Waits until the image is read and the 3-D view has drawn it (or the render computer has it open). */
+  private async readyForPicture(job: JobControl): Promise<void> {
+    const host = this.saved.where === "host";
+    const ready = () => (host ? this.session?.status === "ready" && this.opened !== undefined : this.live.ready() && this.live.drawn) && this.currentSpec() !== undefined;
+    while (!ready()) {
+      if (job.cancelled) throw new Error("cancelled");
+      const now = this.status();
+      if (now.error !== undefined) throw new Error(now.error);
+      if (!host && this.live.failure) throw new Error(this.live.failure);
+      if (!this.saved.on || this.target() === undefined) throw new Error("cancelled");
+      job.progress(undefined, now.progress ?? "waiting for the 3-D view");
+      await sleep(200);
+    }
+  }
+
+  /**
+   * A still of the view made in this browser: the geometry read at four times its budget (at most what can be
+   * traced), then the view path-traced at the picture's size.
+   */
+  private async stillHere(job: JobControl, m: { width: number; height: number }, samples: number): Promise<Blob> {
+    await this.finerGeometry(job);
+    const frame = this.lastFrame!;
+    // The camera now, at the still's shape (its height's view kept).
+    const a = frame.width / frame.height / (m.width / m.height);
+    const viewProjection = Float32Array.from(frame.viewProjection, (x, i) => (i % 4 === 0 ? x * a : x));
+    const invViewProjection = Float32Array.from(frame.invViewProjection, (x, i) => (i < 4 ? x / a : x));
+    // The light is held first (a fifth of the bar); the time left is told by the path tracing alone, which takes most of it.
+    let since: number | undefined;
+    // Looked at as often as frames are drawn, and between them: a slow frame does not hold a cancel back.
+    const watch = setInterval(() => job.cancelled && this.live.cancelStill(), 200);
+    try {
+      const image = await this.live.still({ invViewProjection, viewProjection, width: m.width, height: m.height, samples }, (f) => {
+        if (f <= 0.2) return job.progress(f, "working out the light");
+        since ??= performance.now();
+        const done = (f - 0.2) / 0.8;
+        const left = timeLeft(done, (performance.now() - since) / 1000);
+        job.progress(f, `path-tracing, ${Math.floor(done * 100)} %${left ? `, ${left}` : ""}`);
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.getContext("2d")!.putImageData(new ImageData(image.rgba, image.width, image.height), 0, 0);
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
+      if (blob === null) throw new Error("the picture could not be saved");
+      return blob;
+    } finally {
+      clearInterval(watch);
     }
   }
 
@@ -2965,7 +3388,7 @@ class AnatomicalRendering {
 
   /**
    * A movie made in this browser (the keyframes', or the view now turned as `rotation` says): each frame path-traced
-   * as a still is, at the Output card's size and samples, the geometry read finer for it; encoded as H.264 in an MP4
+   * as a still is, at the Picture card's size and samples, the geometry read finer for it; encoded as H.264 in an MP4
    * (WebCodecs), as a job; saved as a download. The camera moves as the render computer's would (movie_camera.ts);
    * the look is the view's now throughout (the keyframes' looks are not changed between, as the computer does).
    */
@@ -3035,34 +3458,14 @@ class AnatomicalRendering {
     return f ? this.viewSpec(f, 1) : this.lastSpec;
   }
 
-  /** The view now at the output's size and twice its samples, as a job on the host (progress and cancel in the panel and in Activity); saved as a download. */
-  private async saveStill(): Promise<void> {
-    if (this.saved.where === "browser") return this.saveStillHere();
-    const sid = this.session?.status === "ready" ? this.session.id : undefined;
-    const service = this.opened?.service;
-    const view = this.currentSpec();
-    if (sid === undefined || service === undefined || view === undefined) return this.ctx.ui.toast("Render a view on a computer first.", "error");
-    if (this.stillRunning) return this.ctx.ui.toast("A still is already rendering.", "error");
-    const m = movieSettings(this.saved.movie);
-    const samples = Math.min(LIMITS.maxSamples, m.samples * 2);
-    const tooLarge = stillProblem(m.width, m.height, samples);
-    if (tooLarge) return this.ctx.ui.toast(tooLarge, "error");
-    this.stillRunning = true;
-    this.panelUpdate?.();
-    const name = `Still ${m.width} × ${m.height}, ${samples} samples`;
-    try {
-      await this.ctx.jobs.run(name, async (job) => {
-        const info = await service.still(sid, { view, width: m.width, height: m.height, samples, name: "anatomical-rendering" });
-        const done = await this.follow("still", service, info, name, job);
-        if (done.status !== "done") throw new Error(done.error ?? done.status);
-        downloadBlob(await service.stillFile(info.id), "anatomical-rendering.png");
-      });
-    } catch (e) {
-      this.jobFailed("Still", e, () => void this.saveStill());
-    } finally {
-      this.stillRunning = false;
-      this.panelUpdate?.();
-    }
+  /** The view now path-traced on the render computer (listed with its jobs, so a reload can still fetch it). */
+  private async stillOnHost(job: JobControl, m: { width: number; height: number }, samples: number): Promise<Blob> {
+    const service = this.opened!.service, view = this.currentSpec()!;
+    const info = await service.still(this.session!.id, { view, width: m.width, height: m.height, samples, name: "anatomical-rendering" });
+    const done = await this.follow("still", service, info, `Still ${m.width} × ${m.height}, ${samples} samples`, job);
+    if (done.status === "cancelled") throw new Error("cancelled");
+    if (done.status !== "done") throw new Error(done.error ?? done.status);
+    return service.stillFile(info.id);
   }
 
   // ------------------------------------------------------------------ jobs
@@ -3319,7 +3722,7 @@ class AnatomicalRendering {
         close();
         void this.movieJob(sid, this.movieSpec(extra, false));
       }, undefined, "btn primary");
-      body.append(stage, el("div", { class: "row" }, go, info("It renders in the background, its progress in the Movie card and in Activity; the view stays live.", "About rendering the movie")));
+      body.append(stage, el("div", { class: "row" }, go, info("It renders in the background, its progress under Movie and in Activity; the view stays live.", "About rendering the movie")));
       let open = true;
       void (async () => {
         try {
@@ -3502,8 +3905,33 @@ class AnatomicalRendering {
     const multiscale = toggle("Multiscale", this.saved.multiscale, (v) => {
       this.save((x) => (x.multiscale = v));
       this.update();
+    }, { info: "Each part of the image drawn at the level its size on screen calls for: finer near the camera, coarser far away. In this browser only (a render computer has Finer detail)." });
+    // The one main action, always in reach; what it is doing, and the picture it made, under it.
+    const take = button("Take a picture", () => void this.takePicture(), "Path-trace the 3-D view as it is now, at the size and quality set under Picture, and save it as a PNG", "btn primary");
+    const shotPart = region((shot: Shot | undefined) => (shot === undefined ? null : this.shotElement(shot)));
+    this.shotUpdate = () => {
+      if (!this.shotProgress?.()) shotPart.update(this.shot && { ...this.shot });
+    };
+    // What the picture is made of, where there is a choice: each layer that can be rendered, switched on or off here,
+    // its name shows its own settings.
+    let layerRows: { name: string; on: ReturnType<typeof checkbox>; pick: HTMLButtonElement }[] = [];
+    const layerList = region((names: string[]) => {
+      layerRows = names.map((name) => ({
+        name,
+        on: checkbox(`Render ${name}`, false, (v) => {
+          const l = this.switchable().find((q) => q.name === name);
+          if (l) this.setLayerOn(l, v);
+        }, { hideLabel: true }),
+        pick: el("button", { class: "ar-layer-name", type: "button", title: `Show ${name}'s own look and cuts`, onclick: () => {
+          this.editing = name;
+          this.ctx.workspace.selectLayer?.(name);
+          this.update();
+        } }, name),
+      }));
+      return names.length < 2 ? null : el("ul", { class: "ar-layers", "aria-label": "What is rendered" }, ...layerRows.map((q) => el("li", {}, q.on, q.pick)));
     });
     const status = statusLine();
+    const simpleNote = el("p", { class: "hint", hidden: true }, "No graphics card is used here (or the browser may not use it), so the view is drawn simply and a picture can take many minutes. Try Quick first.");
     const empty = emptyState("No OME-Zarr or N5 image in this scene.", openData);
 
     // -------------------------------------------------------------- Remote
@@ -3519,7 +3947,7 @@ class AnatomicalRendering {
     const gpu = onHost(el("p", { class: "readout" }));
     const reconnect = button("Reconnect", () => void this.connect());
     // Last: this browser (WebGPU) renders unless a render computer is chosen here.
-    const remote = card("anatomical.remote", "Remote", {},
+    const remote = card("anatomical.remote", "Where it renders", {},
       field("Where", where),
       onHost(field("Computer", computer)),
       gpu,
@@ -3554,11 +3982,37 @@ class AnatomicalRendering {
         timeChoice && field("Time point", timeChoice, { info: `This image has ${n.times} time points, numbered from 0: one is rendered at a time.` }),
       ];
     }, { class: "stack" });
-    const preset = choices((v) => {
-      const l = this.edited();
-      if (l !== undefined && this.isImage(l)) this.setLook(l, { preset: v });
-      else this.save((x) => (x.preset = v));
-    }, "Preset");
+    // The looks as pictures of this image: a press applies one. In groups, one shown at a time.
+    let groups: LookGroup[] = [];
+    let groupShown: string | undefined;
+    const lookTiles = tiles("Looks", 3, (name) => this.chooseLook(name));
+    const groupBar = region((list: [string, string][]) =>
+      list.length < 2 ? null : el("div", { class: "segmented", role: "group", "aria-label": "Which looks" }, ...list.map(([id, title]) => el("button", { type: "button", "data-group": id, onclick: () => {
+        groupShown = id;
+        showLooks();
+        this.picturesUpdate?.();
+      } }, title))),
+    );
+    const showLooks = () => {
+      const chosen = this.presetName() || "HiP-CT brain";
+      if (groupShown === undefined || !groups.some((g) => g.id === groupShown)) groupShown = (groups.find((g) => g.looks.some((l) => l.preset === chosen)) ?? groups[0])?.id;
+      groupBar.update(groups.map((g): [string, string] => [g.id, g.title]));
+      for (const b of groupBar.querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-pressed", String(b.getAttribute("data-group") === groupShown));
+      const looks = groups.find((g) => g.id === groupShown)?.looks ?? [];
+      lookTiles.set(looks.map((l): Tile => ({ id: l.preset, name: l.name, about: l.about })), [chosen]);
+      const now = groups.flatMap((g) => g.looks).find((l) => l.preset === chosen);
+      lookAbout.textContent = now === undefined ? "" : `${now.name}${now.about ? `: ${now.about}` : ""}`;
+      lookAbout.hidden = lookAbout.textContent === "";
+    };
+    const lookAbout = el("p", { class: "hint" });
+    const picturesNote = el("p", { class: "hint" });
+    /** The image the pictures are drawn from. */
+    let picturesOf: string | undefined;
+    const picturesRetry = button("Try again", () => {
+      if (picturesOf !== undefined) this.copies.retry(picturesOf);
+      if (this.pictures) this.pictures.problem = "";
+      this.picturesUpdate?.();
+    });
     const references = region((refs: ReturnType<AnatomicalRendering["references"]>) =>
       refs.length === 0
         ? null
@@ -3617,9 +4071,16 @@ class AnatomicalRendering {
       this.update();
     }, { info: "Renders only a cylinder about the scan's axis, leaving out the jar's wall (HiP-CT organs in their jars)." }));
     // A Zarr Vectors layer alone has no image to choose, nor its density.
-    // Whose settings follow: the image selected in the Layers panel.
-    const editingNote = el("p", { class: "hint" });
-    const densityField = field("Density", density, { info: "How opaque the tissue is: higher gives crisper surfaces, lower more translucent ones." });
+    const ownDensity = button("Look's own", () => {
+      const l = this.edited();
+      this.save((x) => {
+        // Its own; else the one a scene of before set for every image.
+        if (l === undefined || x.looks[l.name]?.density === undefined) return void (x.density = undefined);
+        const { density: _d, ...rest } = x.looks[l.name];
+        x.looks = { ...x.looks, [l.name]: rest };
+      });
+    }, "Go back to the density the look comes with");
+    const densityField = field("Density", el("div", { class: "row ar-density" }, density, ownDensity), { info: "How opaque the tissue is: higher gives crisper surfaces, lower more translucent ones." });
     // Points' and lines' size here: times their natural radius (a quarter of the points' spacing; a sixth of a segment).
     const setSize = (v: number) => {
       const l = this.edited();
@@ -3653,9 +4114,9 @@ class AnatomicalRendering {
       field("Specular", surfaceSliders.specular, { info: "The share of the light reflected as a highlight rather than in their colour." }),
       field("Emission", surfaceSliders.emission, { info: "Light they give off in their own colour, as if lit from within (the key light is 1)." }),
     );
-    const presetRow = el("div", { class: "row" },
-      field("Preset", preset, { info: "A look per modality or organ. Load… reads a preset (or a list of them) from a JSON file: a name, a domain, stops of value, colour and opacity, and the material." }),
-      button("Load…", () => this.loadPresetFile()));
+    const loadLook = el("div", { class: "row" },
+      button("Load a look from a file…", () => this.loadPresetFile()),
+      info("A preset (or a list of them) as JSON: a name, a domain, stops of value, colour and opacity, and the material. It is kept with the scene.", "About looks from a file"));
     // Which levels are drawn (resolutionUses), drawn again when they change.
     const resolution = el("div", { class: "stack ar-resolution" });
     let resolutionKey = "";
@@ -3713,20 +4174,19 @@ class AnatomicalRendering {
       surfaceMapText,
       el("div", { class: "row" }, compositeButton, compositeClose, info("The image as Multiscale sees this view, as an OME-Zarr any viewer reads (served by this tab): its levels from the finest down to the one drawn, each part the store's own detail where the camera's rays saw it, elsewhere the coarser level scaled up (nothing read). Made from what the rays saw when you press it: Composite again after moving the camera. Two layers: the composite, and which level each brick of the finest truly holds (red the finest to blue the level drawn; hidden at first).", "About the composite")),
       compositeText);
-    const rendering = card("anatomical.rendering", "Rendering", { open: true },
+    const lookGallery = el("div", { class: "stack" }, groupBar, lookTiles.element, lookAbout);
+    const coloursPart = more("anatomical.colours", "Colours and values", references, windowPart, editorPart, loadLook);
+    const look = card("anatomical.look", "Look", { open: true },
       imageNote,
       volumePart,
-      resolution,
-      surfaceMapPart,
-      presetRow,
-      references,
-      windowPart,
-      editorPart,
+      lookGallery,
+      el("div", { class: "row" }, picturesNote, picturesRetry),
       densityField,
       geometrySizeField,
       surfacePart,
-      field("Exposure", exposure),
+      field("Exposure", exposure, { info: "How bright the picture is: 1 is as the look was made." }),
       jar,
+      coloursPart,
     );
 
     // ------------------------------------------------------------- Regions
@@ -3820,7 +4280,11 @@ class AnatomicalRendering {
     }, { info: "Over the object, the path-traced picture of the view (at the image's full detail) once the camera rests. Off, the view shows the object alone, and the render computer renders only stills, movies and splats." });
     const samples = slider(512, { min: 16, max: 4096, step: 16, label: "Samples per pixel", onchange: (v) => this.save((x) => (x.maxSamples = Math.max(1, Math.round(v)))) });
     const frameReadout = el("p", { class: "readout" });
-    const quality = card("anatomical.quality", "Quality", {},
+    const multiscalePart = more("anatomical.multiscale", "Multiscale's settings and checks", surfaceMapPart);
+    const quality = card("anatomical.quality", "Detail", {},
+      resolution,
+      el("div", { class: "row" }, multiscale),
+      multiscalePart,
       field("Whole volume", budget, { info: "One level of the whole image on the GPU: the finest stored level within this, or one made from a finer level." }),
       detailChoice,
       detailField,
@@ -3835,13 +4299,8 @@ class AnatomicalRendering {
     );
 
     // ------------------------------------------------------------ Lighting
-    const lightStyle = choices((v) =>
-      this.save((x) => {
-        x.lightStyle = v;
-        const l = LIGHTING[v];
-        if (l) [x.lightMap, x.envScale, x.lightKey] = [l.map, l.envScale, l.key];
-      }), "Style");
-    lightStyle.update([...Object.entries(LIGHTING).map(([k, l]): [string, string] => [k, l.name]), ["", "Custom"]], saved().lightStyle);
+    const lightTiles = tiles("Lighting", 4, (id) => this.chooseLight(id === "own" ? "" : id));
+    const LIGHT_TILES: Tile[] = [{ id: "own", name: "Look's own", about: "The light the look was made with." }, ...Object.entries(LIGHTING).map(([id, l]) => ({ id, name: l.name, about: l.info }))];
     const styleInfo = el("p", { class: "hint" });
     const lightFrom = choices((v) => this.save((x) => (x.lightFrom = v as Saved["lightFrom"])), "Light from");
     lightFrom.update([["front", "Front (from the camera)"], ["back", "Back (behind the object)"], ["scene", "A direction in the scene"]], saved().lightFrom);
@@ -3858,16 +4317,32 @@ class AnatomicalRendering {
     const lightMap = choices((v) => this.save((x) => (x.lightMap = v)), "Light map");
     const mapTurn = slider(0, { min: -180, max: 180, step: 5, unit: "°", label: "Turn the light map", oninput: (v) => this.preview((x) => (x.lightMapRotation = v)), onchange: (v) => this.save((x) => (x.lightMapRotation = v)) });
     const mapPart = el("div", { class: "stack" }, field("Light map", lightMap, { info: "HDR panoramas (CC0, Poly Haven), or the preset's sky colours." }), field("Turn", mapTurn));
-    const lighting = card("anatomical.lighting", "Lighting", {},
-      field("Style", lightStyle, { info: "Soft: even light from all round. Strong: one hard key light, deep shadows. Studio: a key light under a bright ceiling over a dark floor. Moving Key light or Surroundings makes it Custom." }),
+    // The light by hand: from the camera's side or behind, dragged on a ball; fixed in the scene, its angles are below.
+    const setLight = (a: { azimuth: number; elevation: number }, done: boolean) => {
+      const edit = (x: Saved) => void ([x.lightAzimuth, x.lightElevation] = [a.azimuth, a.elevation]);
+      if (done) this.save(edit);
+      else {
+        this.preview(edit);
+        showBall();
+      }
+    };
+    const ball = lightBall(() => ({ azimuth: this.saved.lightAzimuth, elevation: this.saved.lightElevation }), setLight);
+    const showBall = () => ball.set(this.lightSpec().direction);
+    const behind = checkbox("From behind", false, (v) => this.save((x) => (x.lightFrom = v ? "back" : "front")), { info: "Lights the object from its far side, as the camera sees it: a bright rim, and light through what is thin." });
+    const withCamera = button("Turn it with the camera", () => this.freeLight());
+    const ballWords = el("p", { class: "hint" });
+    const ballRow = el("div", { class: "ar-ball-row" }, ball.element, el("div", { class: "stack" }, ballWords, behind, el("div", { class: "row" }, fix, withCamera)));
+    const lighting = card("anatomical.lighting", "Light", { open: true },
+      lightTiles.element,
       styleInfo,
+      ballRow,
+      more("anatomical.light", "Exact light",
       field("Light from", lightFrom, { info: "Front: the key light comes from the camera's side and turns with it. Back: from behind the object as the camera sees it (a rim of light), turning with the camera. A direction in the scene: fixed to the object as the camera turns." }),
       aroundField,
       upField,
-      el("div", { class: "row" }, fix),
       field("Key light", key, { info: "The light that makes shadows." }),
       field("Surroundings", surroundings, { info: "Light from all round: the style's colours, or the light map on a render computer." }),
-      mapPart,
+      mapPart),
     );
 
     // --------------------------------------------------------------- Crops
@@ -3933,7 +4408,7 @@ class AnatomicalRendering {
       const side = select([["-1", "keep −"], ["1", "keep +"]], String(c0.keep), (v) => this.save(edit((q) => (q.keep = Number(v) as 1 | -1))), `Side kept across ${c0.axis}`);
       const offset = slider(c0.offset, { min: -100, max: 100, step: 0.5, unit: "mm", label: `Offset across ${c0.axis}`, unbounded: true, oninput: (v) => this.preview(edit((q) => (q.offset = v))), onchange: (v) => this.save(edit((q) => (q.offset = v))) });
       const all = this.allButton(false, `The plane across ${c0.axis}`, () => this.shareCut(i, this.cutScope(i) !== null));
-      return { on, side, offset, all, row: el("div", { class: "ar-cut" }, on, side, offset, all) };
+      return { on, side, offset, all, row: el("div", { class: "ar-cut" }, on, side, all, offset) };
     });
     let boxControls: (Row & { on: ReturnType<typeof toggle>; name: Settable<HTMLInputElement, string>; keep: Settable<HTMLSelectElement, string>; ends: [Slider, Slider][] })[] = [];
     const boxes = region((rows: Row[]) => {
@@ -3979,18 +4454,31 @@ class AnatomicalRendering {
       this.syncShapes();
       this.ctx.views.select(shapeId("box", scope, list.length));
     });
-    const crops = card("anatomical.crops", "Crops", { info: `The image selected in Layers: its own camera planes, axis planes and boxes, and those for all layers (All layers pressed), which cut every image rendered. Each image is cut by its own and all layers': where one is cut away, the others are still there. A camera plane is a cut across the view as it is when the plane is added, through the point the cursor was last over in the 3-D view, keeping what lies beyond; it stays fixed as the camera moves, and the camera button sets it again from the view then. An axis plane turned on starts through the point the cursor was last over; Move to the cursor moves the planes that are on there. Boxes (up to ${LIMITS.maxBoxes}) are fractions of the volume along x, y and z; what shows is inside any box that keeps and in none that cuts out.` },
-      cropsNote,
-      el("div", { class: "row" }, toCursor),
-      el("h4", { class: "section-title" }, "Camera planes"),
-      planes,
-      el("div", { class: "row" }, addPlane),
-      clipNote,
-      el("h4", { class: "section-title" }, "Axis planes"),
+    const cutTiles = tiles("Cuts", 3, (id) => this.chooseCut(id));
+    const cutHow = el("p", { class: "hint" });
+    // A cut through the position lies on a section, which covers it: said, with the way to see it.
+    const hideSections = button("Hide them", () => {
+      ctx.viewer.patchState((ng) => void ((ng as Record<string, unknown>).showSlices = false));
+      sync();
+    }, "Switches Sections off in the 3-D view");
+    const sectionsNote = el("div", { class: "row", hidden: true }, el("p", { class: "hint" }, "The sections in the 3-D view can cover a cut. They are never in the picture."), hideSections);
+    const sectionsShown = () => {
+      const v = ctx.viewer.statePart ? ctx.viewer.statePart("showSlices") : (ctx.viewer.getState() as Record<string, unknown> | undefined)?.showSlices;
+      return v !== false;
+    };
+    const maskNote = el("p", { class: "hint" });
+    const crops = card("anatomical.crops", "Cut", { open: true, info: `The image selected in Layers: its own camera planes, axis planes and boxes, and those for all layers (All layers pressed), which cut every image rendered. Each image is cut by its own and all layers': where one is cut away, the others are still there. A camera plane is a cut across the view as it is when the plane is added, through the point the cursor was last over in the 3-D view, keeping what lies beyond; it stays fixed as the camera moves, and the camera button sets it again from the view then. An axis plane turned on starts through the point the cursor was last over; Move to the cursor moves the planes that are on there. Boxes (up to ${LIMITS.maxBoxes}) are fractions of the volume along x, y and z; what shows is inside any box that keeps and in none that cuts out.` },
+      cutTiles.element,
+      cutHow,
+      sectionsNote,
       ...cutControls.map((c) => c.row),
-      el("h4", { class: "section-title" }, "Boxes"),
+      planes,
       boxes,
-      el("div", { class: "row" }, addBox),
+      clipNote,
+      maskNote,
+      more("anatomical.cuts", "More planes and boxes",
+        cropsNote,
+        el("div", { class: "row" }, addPlane, addBox, toCursor)),
     );
 
     // -------------------------------------------------------------- Output
@@ -4001,7 +4489,18 @@ class AnatomicalRendering {
     const width = sizeField("Width", (m) => m.width, evenSide, (m, v) => (m.width = v), { min: "8", max: "8192", step: "2" });
     const height = sizeField("Height", (m) => m.height, evenSide, (m, v) => (m.height = v), { min: "8", max: "8192", step: "2" });
     const outSamples = sizeField("Samples", (m) => m.samples, (v) => clampInt(v, 1, LIMITS.maxSamples), (m, v) => (m.samples = v), { min: "1", max: String(LIMITS.maxSamples) });
-    const still = button("Save still (PNG)", () => void this.saveStill());
+    const size = select([...SIZES.map((q): [string, string] => [q.id, q.name]), ["view", "The 3-D view's shape"], ["", "Set by number"]], "", (id) => {
+      const f = this.lastFrame;
+      const q = id === "view" && f ? viewShape(f.width, f.height) : SIZES.find((z) => z.id === id);
+      if (q) this.save((x) => (x.movie = { ...x.movie, width: q.width, height: q.height }));
+      else {
+        if (id === "view") ctx.ui.toast("Render the view first: its shape is taken from it.", "error");
+        else exactPart.open = true;
+        sync();
+      }
+    }, "Size");
+    const qualityBar = el("div", { class: "segmented", role: "group", "aria-label": "Quality" }, ...QUALITIES.map((q) => el("button", { type: "button", title: q.about, "data-quality": q.id, onclick: () => this.save((x) => (x.movie = { ...x.movie, samples: q.samples })) }, q.name)));
+    const qualityWords = el("p", { class: "hint" });
     const noFfmpeg = el("p", { class: "hint" }, NO_FFMPEG);
     const jobList = (_kind: JobKind) =>
       region((jobs: JobRecord[]) =>
@@ -4016,12 +4515,9 @@ class AnatomicalRendering {
         }),
       { class: "list" });
     const stills = jobList("still");
-    const output = card("anatomical.output", "Output", { info: "The size and samples of stills and movies. A still is path-traced to twice the samples, as a job: its progress here and in Activity, and it downloads when done. On a computer, by its renderer; in this browser, by this browser's, the geometry read at four times its budget for it (Quality › Geometry)." },
+    const exactPart = more("anatomical.size", "Exact size and samples",
       el("div", { class: "row" }, width.field, height.field, outSamples.field),
-      el("div", { class: "row" }, still),
-      onHost(noFfmpeg),
-      stills,
-    );
+      el("p", { class: "hint" }, "Of a picture and of a movie's frames; a picture has twice these samples a pixel."));
 
     // --------------------------------------------------------------- Movie
     let keyframeTimes: Settable<HTMLInputElement, number>[] = [];
@@ -4050,10 +4546,12 @@ class AnatomicalRendering {
     // On a computer a quick preview first; here the movie itself (no preview: each frame is the cost).
     const movieButton = button("Preview movie…", () => this.renderMovie());
     const rotationButton = button("Preview rotation…", () => void this.renderRotation());
-    const movie = card("anatomical.movie", "Movie", { info: "Add keyframes as you move, set each one's time, then preview: a small, quick version plays in a window, and from there the movie renders in the background at the Output card's size and samples. Go to moves the view back to a keyframe; Replace puts the view now in its place. In this browser there is no preview: Render movie path-traces every frame here, as a still is, and saves an MP4; the camera moves as on a computer, the look stays as it is now." },
+    const movieInfo = info( "Add keyframes as you move, set each one's time, then preview: a small, quick version plays in a window, and from there the movie renders in the background at the Picture card's size and samples. Go to moves the view back to a keyframe; Replace puts the view now in its place. In this browser there is no preview: Render movie path-traces every frame here, as a still is, and saves an MP4; the camera moves as on a computer, the look stays as it is now.", "About movies");
+    const movie = more("anatomical.movie", "Movie",
+      onHost(noFfmpeg),
       keyframes,
       el("div", { class: "row" },
-        button("Add keyframe", () => this.addKeyframe()),
+        button("Add keyframe", () => this.addKeyframe()), movieInfo,
         field("fps", fps),
         field("Camera", easing)),
       el("div", { class: "row" }, field("Layers", blend, { info: "How a layer switched on or off between two keyframes (the image, the labels or a region of them, the objects) changes on the way to the next keyframe, with its tint and surfaces: fading (eased, or evenly), or switching halfway or at the next keyframe. On a render computer; a movie made in this browser keeps the look as it is now." })),
@@ -4076,7 +4574,8 @@ class AnatomicalRendering {
     const splatSteps = splatField("Fit steps", (p) => p.steps, 0, 200000, (p, v) => (p.steps = v), "0 renders the views only.");
     const splatCover = select([["180", "every side"], ["90", "this half"], ["50", "near this side"]], String(saved().splat.cover), (v) => this.save((x) => (x.splat.cover = Number(v))), "From");
     const splats = jobList("splat");
-    const splat = card("anatomical.splat", "Splat", { info: "The look now, path-traced from all round and fitted with 3-D Gaussians that any browser, phone or headset draws at full speed." },
+    const splat = more("anatomical.splat", "3-D copy for the web (splat)",
+      el("p", { class: "hint" }, "The look now, path-traced from all round and fitted with 3-D Gaussians that any browser, phone or headset draws at full speed."),
       cannotFit,
       el("div", { class: "row" }, splatViews.field, splatSize.field, splatSamples.field, field("From", splatCover), splatSteps.field),
       el("div", { class: "row" },
@@ -4086,13 +4585,25 @@ class AnatomicalRendering {
       splats,
     );
 
+    const output = card("anatomical.output", "Picture", { open: true, info: "What Take a picture makes: the 3-D view's camera as it is, path-traced at this size, saved as a PNG that is clear where there is no tissue. It holds what is rendered here, not the sections or what other layers draw." },
+      field("Size", size),
+      el("div", { class: "field" }, el("span", {}, "Quality"), qualityBar),
+      qualityWords,
+      stills,
+      exactPart,
+      movie,
+      splat,
+    );
+
     host.append(
-      el("div", { class: "row" }, onSwitch, multiscale, info(`Each image is rendered by its own switch: select it in Layers, and its Render switch, preset, window, colourmap and density show here. The images switched on are rendered together as one volume (up to ${MAX_VOLUMES}), each placed by its layer's transform; where they overlap, the finest shows. On a render computer, only the first is rendered.`, "About rendering per image")),
-      editingNote,
+      el("div", { class: "row ar-head" }, onSwitch, info(`Each image is rendered by its own switch, with its own look and cuts. The images switched on are rendered together as one volume (up to ${MAX_VOLUMES}), each placed by its layer's transform; where they overlap, the finest shows. On a render computer, only the first is rendered.`, "About rendering per image"), el("span", { class: "spacer" }), take),
+      layerList,
       layersNote,
       empty,
       status,
-      rendering, regions, objectsCard, quality, lighting, crops, output, movie, splat, remote,
+      simpleNote,
+      shotPart,
+      look, crops, lighting, output, regions, objectsCard, quality, remote,
     );
 
     // --------------------------------------------------------------- sync
@@ -4130,6 +4641,7 @@ class AnatomicalRendering {
       compositeText.hidden = this.compositeText === "";
       surfaceMapText.textContent = this.surfaceMapText;
       surfaceMapText.hidden = this.surfaceMapText === "";
+      simpleNote.hidden = !(this.saved.on && this.saved.where === "browser" && this.live.simple);
       const text = this.readout();
       if (frameReadout.textContent !== text) frameReadout.textContent = text;
       frameReadout.hidden = text === "";
@@ -4169,7 +4681,14 @@ class AnatomicalRendering {
       onSwitch.set(layerOn());
       multiscale.set(this.saved.multiscale);
       multiscale.input.disabled = this.saved.where !== "browser";
-      multiscale.title = this.saved.where === "browser" ? "Each part of an image drawn at the level its size on screen calls for: finer near the camera, coarser far away (see Resolution)" : "In this browser only (a render computer has Finer detail)";
+      multiscalePart.hidden = !(s.on && s.multiscale && s.where === "browser") && this.surfaceMapShown === undefined && this.composite === undefined;
+      take.disabled = !scene || this.stillRunning;
+      layerList.update(this.switchable().map((l) => l.name));
+      for (const q of layerRows) {
+        const l = this.switchable().find((w) => w.name === q.name);
+        q.on.set(l !== undefined && s.on && this.isOn(l));
+        q.pick.setAttribute("aria-pressed", String(q.name === edited?.name));
+      }
       switchWords(layerOn());
       onSwitch.input.disabled = !scene;
       empty.hidden = scene;
@@ -4191,7 +4710,7 @@ class AnatomicalRendering {
       reconnect.hidden = hosts.length === 0;
 
       // Rendering.
-      rendering.hidden = !scene;
+      look.hidden = !scene;
       const rendered = this.renderedLayers();
       const over = imgs.filter((l) => this.isOn(l)).length - rendered.length;
       layersNote.textContent = imgs.length > 0 && rendered.length === 0
@@ -4200,11 +4719,6 @@ class AnatomicalRendering {
         : onHost_ && rendered.length > 1 ? `A render computer renders ${rendered[0].name} alone; the others are drawn in this browser's object.`
         : "";
       layersNote.hidden = layersNote.textContent === "";
-      const others = rendered.filter((l) => l.name !== edited?.name).length;
-      editingNote.textContent = edited
-        ? `${edited.name}${others === 0 ? "" : this.isOn(edited) ? `, rendered with ${others} other image${others === 1 ? "" : "s"}` : `; ${others} other image${others === 1 ? " is" : "s are"} rendered`}. Select another image in Layers for its own settings.`
-        : "";
-      editingNote.hidden = editingNote.textContent === "";
       const editedAxes = edited ? this.axesOf(edited) : {};
       imageNote.textContent = editedAxes.problem ?? axes.problem ?? "";
       const counts = target && axes.problem === undefined ? this.volumeCounts(target) : undefined;
@@ -4217,12 +4731,8 @@ class AnatomicalRendering {
       }
       imageNote.hidden = imageNote.textContent === "";
       imageNote.className = imageNote.textContent ? "hint error" : "hint";
-      const presetList = s.where === "browser" ? LOCAL_PRESETS.map((p) => ({ name: p.name, modality: p.modality ?? "" })) : this.presets;
-      const allPresets = [...presetList, ...s.customPresets.map((p) => ({ name: String(p.name), modality: "from a file" }))];
-      // No preset chosen yet is the default one, shown as such. Grouped: the general looks, the organs, the rest
-      // by modality, those from files.
-      preset.update(presetChoices(allPresets), this.presetName(edited) || "HiP-CT brain");
-      preset.disabled = allPresets.length === 0;
+      groups = lookGroups(s.where === "browser" || this.presets.length === 0 ? LOCAL_PRESETS : this.presets, s.customPresets.map((p) => ({ name: String(p.name), description: p.description })));
+      showLooks();
       references.update(this.references());
       const w = alone ? undefined : this.windowRange();
       windowPart.update(w);
@@ -4261,7 +4771,8 @@ class AnatomicalRendering {
         capCuts.set(this.saved.looks[edited.name]?.capCuts ?? true);
       }
       // Geometry drawn here has no preset: it is coloured as the layer colours it.
-      presetRow.hidden = alone && this.saved.where === "browser";
+      lookGallery.hidden = coloursPart.hidden = alone && this.saved.where === "browser";
+      ownDensity.hidden = this.densityOf(edited) === undefined;
       regionsEmpty.hidden = segs.length > 0;
       regionsBody.hidden = segs.length === 0;
       segmentation.update(segs.map((l) => [l.name, l.name]), segs.find((x) => x.name === s.labels)?.name ?? segs[0]?.name ?? "");
@@ -4315,8 +4826,10 @@ class AnatomicalRendering {
 
       // Lighting.
       lighting.hidden = !scene;
-      lightStyle.set(s.lightStyle);
-      styleInfo.textContent = LIGHTING[s.lightStyle]?.info ?? "Key light and surroundings as set.";
+      const lit = this.lightNow();
+      lightTiles.set(LIGHT_TILES, [lit]);
+      styleInfo.textContent = LIGHT_TILES.find((t) => t.id === lit)?.about ?? "The key light and surroundings as set by hand.";
+      showBall();
       lightFrom.set(s.lightFrom);
       around.set(s.lightAzimuth);
       up.set(s.lightElevation);
@@ -4326,6 +4839,10 @@ class AnatomicalRendering {
       around.title = inScene ? "Degrees around the scene's z axis, from +x toward +y" : "0 lights from straight ahead, 90 from the right, -90 from the left";
       up.title = inScene ? "90 lights from +z, -90 from -z" : "90 lights from above, -90 from below";
       fix.hidden = inScene;
+      ball.element.hidden = behind.hidden = inScene;
+      behind.set(s.lightFrom === "back");
+      withCamera.hidden = !inScene;
+      ballWords.textContent = inScene ? "The light is fixed in the scene: it stays where it is as the camera turns." : "Drag the light over the ball. It turns with the camera.";
       key.set(s.lightKey);
       surroundings.set(s.envScale);
       const maps = this.serviceInfo?.lightmaps ?? [];
@@ -4337,6 +4854,21 @@ class AnatomicalRendering {
       crops.hidden = !scene;
       const cropName = this.cropLayer()?.name;
       cropsNote.textContent = cropName ? `${cropName}'s own crops and cuts, and those for all layers.` : "Crops and cuts for all layers.";
+      const cutNow = this.cutsNow();
+      cutTiles.set([
+        { id: "whole", name: "Whole" },
+        { id: "camera", name: "Facing you", about: "Cut across the view as it is now, through the tissue's middle: what is nearer than that is taken away." },
+        ...(["x", "y", "z"] as const).map((a) => ({ id: a, name: `Across ${a}`, about: `Cut across ${a} through the position (the crosshair), and with it as it moves; the side toward you is taken away.` })),
+        { id: "box", name: "Block", about: "Only what is inside a box, which you shape by its handles in the views." },
+      ], cutNow);
+      cutHow.textContent = cutNow.includes("whole") ? "" : "Drag a cut's handles in the views to move it.";
+      cutHow.hidden = cutHow.textContent === "";
+      sectionsNote.hidden = !s.on || cutNow.includes("whole") || !sectionsShown();
+      const shownSource = edited && edited.sources[0];
+      maskNote.textContent = originalSource(shownSource) !== undefined
+        ? `${edited!.name} is shown through a mask: only what is inside it is rendered.`
+        : "To show only one organ or region: Segmentation, Use as a mask.";
+      maskNote.hidden = alone;
       const ownScope = this.ownScope();
       const planeRows = this.cropRows("planes");
       planes.update(planeRows);
@@ -4353,6 +4885,7 @@ class AnatomicalRendering {
       cutControls.forEach((c, i) => {
         const scope = this.cutScope(i);
         const q = cropsOf(s, scope).cuts[i];
+        c.row.hidden = !q.on;
         c.on.set(q.on);
         c.side.set(String(q.keep));
         c.offset.set(q.offset);
@@ -4373,12 +4906,16 @@ class AnatomicalRendering {
       addBox.disabled = cropsOf(s, ownScope).boxes.length >= LIMITS.maxBoxes;
 
       // Output, Movie and Splat.
-      output.hidden = movie.hidden = splat.hidden = !scene;
+      output.hidden = !scene;
       width.input.set(evenSide(s.movie.width));
       height.input.set(evenSide(s.movie.height));
       outSamples.input.set(clampInt(s.movie.samples, 1, LIMITS.maxSamples));
-      still.disabled = this.stillRunning;
-      still.textContent = this.stillRunning ? "Rendering…" : "Save still (PNG)";
+      const [w0, h0] = [evenSide(s.movie.width), evenSide(s.movie.height)];
+      const viewSize = this.lastFrame && viewShape(this.lastFrame.width, this.lastFrame.height);
+      size.set(sizeOf(w0, h0) || (viewSize && viewSize.width === w0 && viewSize.height === h0 ? "view" : ""));
+      const quality_ = qualityOf(s.movie.samples);
+      for (const b of qualityBar.querySelectorAll<HTMLElement>("button")) b.setAttribute("aria-pressed", String(b.getAttribute("data-quality") === quality_));
+      qualityWords.textContent = `${QUALITIES.find((q) => q.id === quality_)?.about ?? "Set by number."} ${stillSamples(clampInt(s.movie.samples, 1, LIMITS.maxSamples))} light paths a pixel, ${w0} × ${h0}.`;
       const here = this.saved.where === "browser";
       movieButton.textContent = here ? "Render movie (MP4)" : "Preview movie…";
       rotationButton.textContent = here ? "Render rotation (MP4)" : "Preview rotation…";
@@ -4403,7 +4940,84 @@ class AnatomicalRendering {
 
       this.jobsUpdate?.();
       this.statusUpdate?.();
+      this.shotUpdate?.();
+      this.picturesUpdate?.();
     };
+
+    // ------------------------------------------------------ small pictures
+    const pictures = new QuickPictures(() => this.picturesUpdate?.());
+    this.pictures = pictures;
+    /** The pictures shown now, and what each shows: drawn (or drawn again) where that has changed. */
+    const drawPictures = () => {
+      // (A geometry layer's cuts and light are shown on the scene's first image.)
+      const drawable = (l: LayerInfo | undefined) => l !== undefined && !this.isVectors(l) && this.axesOf(l).problem === undefined && this.sourceOf(l) !== undefined;
+      const edited = this.edited();
+      const layer = drawable(edited) ? edited : edited && this.isVectors(edited) ? this.switchable().find(drawable) : undefined;
+      const src = (picturesOf = layer && this.sourceOf(layer));
+      for (const t of [lookTiles, cutTiles, lightTiles]) t.pictured(src !== undefined && this.copies.failure(src) === undefined);
+      picturesNote.textContent = "";
+      picturesRetry.hidden = true;
+      const all = [...lookTiles.shown(), ...cutTiles.shown(), ...lightTiles.shown()];
+      if (layer === undefined || src === undefined || all.length === 0) return void (picturesNote.hidden = true);
+      picturesNote.hidden = false;
+      // (While the live view reads its own level, that one is waited for rather than read twice.)
+      this.copies.want(src, this.live.levelOf(src), this.saved.on && this.saved.where === "browser" && this.isOn(layer) ? 0 : this.saved.objectVoxels);
+      const copy = this.copies.get(src);
+      const failed = this.copies.failure(src);
+      const view = this.viewNow();
+      if (copy === undefined) {
+        picturesNote.textContent = failed !== undefined ? `No pictures yet: a small copy of ${layer.name} could not be read (${failed}). The looks work without them.` : `Reading a small copy of ${layer.name} for these pictures…`;
+        picturesRetry.hidden = failed === undefined;
+        return;
+      }
+      if (view === undefined) return void (picturesNote.textContent = "No pictures: the 3-D view does not show x, y and z.");
+      const s = this.saved, id = imageKey(src);
+      const n = (v: readonly number[]) => v.map((x) => x.toFixed(3)).join();
+      const own = cropsOf(s, edited!.name), shared = cropsOf(s, null);
+      const lightKey = [s.lightFrom, s.lightAzimuth, s.lightElevation], strength = [s.lightStyle, s.envScale, s.lightKey];
+      const cutting = (c: Pick<CropSet, "cuts" | "planes">) => (c.cuts.some((q) => q.on) ? n(view.position) : "");
+      const base = [copy.key, (this.live.levelOf(src) ?? copy.level).path, n(view.right), n(view.up), this.densityOf(layer), s.exposure, s.windows[id], this.placementOf(layer) && n([...this.placementOf(layer)!]), s.where, lightKey];
+      const custom = (name: string) => s.customPresets.findIndex((p) => p.name === name) + (s.where === "host" ? this.presets.length : 0);
+      const chosen = this.presetName(layer);
+      const now = [chosen, custom(chosen), s.tunings[id]];
+      const cuts = [own, shared, cutting(own), cutting(shared)];
+      const W = 160, H = 120;
+      const wanted: Wanted[] = [];
+      const add = (canvas: HTMLCanvasElement, key: unknown[], as: Parameters<AnatomicalRendering["quickSpec"]>[2]) => {
+        wanted.push({ canvas, copy, key: JSON.stringify([base, key]), spec: () => this.quickSpec(layer, copy, as, W, H) });
+      };
+      // The look now first, then the rest as they are shown.
+      for (const { id: name, canvas } of [...lookTiles.shown()].sort((a, b) => Number(b.id === chosen) - Number(a.id === chosen))) add(canvas, name === chosen ? [now, strength, cuts] : [name, custom(name), strength, cuts], { look: name, cuts: own });
+      const whole = { cuts: DEFAULT_CUTS, planes: [], boxes: [] };
+      for (const { id: name, canvas } of cutTiles.shown()) {
+        const cut: CropSet = name === "whole" ? whole : name === "box" ? { ...whole, boxes: [{ name: "", on: true, keep: true, ...(own.boxes[0] && !own.boxes[0].mm ? { lo: own.boxes[0].lo, hi: own.boxes[0].hi } : this.tileBox(layer)) }] } : { ...whole, ...this.tileCut(name, layer) };
+        add(canvas, [now, strength, cut, cutting(cut), shared, cutting(shared)], { cuts: cut });
+      }
+      for (const { id: name, canvas } of lightTiles.shown()) add(canvas, [now, name, cuts], { light: name === "own" ? "" : name, cuts: own });
+      pictures.want(wanted);
+      const voxel = copy.level.levels?.find((l) => l.path === copy.level.path)?.voxelMm;
+      const by = Math.cbrt(copy.level.size.reduce((a, b) => a / b, (copy.level.levels?.find((l) => l.path === copy.level.path)?.size ?? copy.level.size).reduce((a, b) => a * b, 1)));
+      picturesNote.textContent = pictures.problem ? `${pictures.problem}. The looks work without them.` : `${layer === edited ? "Quick drawings of" : "Cuts and light are shown on"} ${layer.name}${voxel ? ` at ${lengthText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
+      picturesRetry.hidden = pictures.problem === "";
+    };
+    let picturesTimer: ReturnType<typeof setTimeout> | undefined;
+    const soon = (ms: number) => {
+      clearTimeout(picturesTimer);
+      picturesTimer = setTimeout(drawPictures, ms);
+    };
+    this.picturesUpdate = () => soon(60);
+    // The camera turned, or the position moved under a cut: again once it rests.
+    let cameraWas = "";
+    const offCamera = ctx.viewer.onStateChanged(() => {
+      const covered = !this.saved.on || this.cutsNow().includes("whole") || !sectionsShown();
+      if (sectionsNote.hidden !== covered) sectionsNote.hidden = covered;
+      const v = this.viewNow();
+      const camera = JSON.stringify([v?.right, v?.up, v?.position]);
+      if (camera === cameraWas) return;
+      cameraWas = camera;
+      soon(300);
+    });
+    for (const c of [look, crops, lighting]) c.addEventListener("toggle", () => soon(0));
     this.panelUpdate = sync;
     sync();
     // While the panel is open: the computer's budget and queue now and then, for Remote (not while the page is hidden).
@@ -4417,6 +5031,15 @@ class AnatomicalRendering {
       this.statusUpdate = undefined;
       this.jobsUpdate = undefined;
       this.editorUpdate = undefined;
+      this.picturesUpdate = undefined;
+      this.shotUpdate = undefined;
+      this.shotProgress = undefined;
+      clearTimeout(picturesTimer);
+      offCamera();
+      pictures.dispose();
+      this.pictures = undefined;
+      this.copies.stop();
+      for (const t of [lookTiles, cutTiles, lightTiles]) t.dispose();
     };
   }
 
@@ -4429,7 +5052,9 @@ class AnatomicalRendering {
     this.hideSurfaceMap();
     this.closeComposite();
     this.objectsWatch?.off();
-    this.panelUpdate = this.statusUpdate = this.jobsUpdate = this.editorUpdate = undefined;
+    this.panelUpdate = this.statusUpdate = this.jobsUpdate = this.editorUpdate = this.picturesUpdate = this.shotUpdate = undefined;
+    this.copies.stop();
+    this.forgetShot();
     this.closeSession();
     this.closeLocal();
     clearTimeout(this.settle);
@@ -4474,6 +5099,44 @@ interface Part {
   /** The block being built (its key), and the last built: its primitives' objects' segments or colours. */
   building?: string;
   done?: { key: string; block: Block; serial: number; ids?: bigint[]; colours?: Float32Array; groups?: { group: number; stored?: number }[] };
+}
+
+/** The picture being taken (how far, what it is doing), or the last one taken. */
+interface Shot {
+  state: "running" | "done";
+  /** 0 to 1; undefined while it cannot be said. */
+  fraction?: number;
+  text: string;
+  /** The file it is saved as. */
+  name: string;
+  cancel?: () => void;
+  blob?: Blob;
+  url?: string;
+}
+
+/** A part of a card that is folded away until it is wanted; whether it is open is kept, as a card's is. */
+function more(id: string, title: string, ...children: Child[]): HTMLDetailsElement {
+  const key = `ngplatform.card.${id}`;
+  const d = el("details", { class: "ar-more", "data-card": id }, el("summary", {}, title), el("div", { class: "stack" }, ...children));
+  try {
+    d.open = localStorage.getItem(key) === "1";
+  } catch {
+    // Storage refused: closed.
+  }
+  d.addEventListener("toggle", () => {
+    try {
+      localStorage.setItem(key, d.open ? "1" : "0");
+    } catch {
+      // Not kept.
+    }
+  });
+  return d;
+}
+
+/** A picture of the 3-D view's own shape: 1920 pixels along its longer side. */
+function viewShape(width: number, height: number): { width: number; height: number } {
+  const k = 1920 / Math.max(width, height, 1);
+  return { width: evenSide(width * k), height: evenSide(height * k) };
 }
 
 let geometrySerial = 0;
