@@ -688,6 +688,10 @@ describe("changing it in the panel", () => {
     await settle();
     expect(dom.text(panel)).not.toContain("could not be read");
     expect(w.layer("A").visible).toBe(true);
+    // Another address to Neuroglancer, which keeps that a file was not there; the same to a server, and here.
+    expect(w.layer("A").source).toBe(`zarr3://${h}/./a.zarr/`);
+    await c.edit({ op: "rename", name: "d" });
+    expect(w.added).toHaveLength(2);
   });
 
   it("saves the JSON with the shared download, its addresses in full", async () => {

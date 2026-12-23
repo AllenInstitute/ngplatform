@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { LayerTransform } from "@ngplatform/sdk";
 import { IDENTITY } from "../collection.js";
-import { matrixFor, placementIn, samePlace } from "../placing.js";
+import { homeOf, matrixFor, placementIn, samePlace } from "../placing.js";
 
 /** A layer with outputs c, z, y, x (z, y, x of 0.5, 0.25 and 0.1 mm), its own file moving it 3 mm along z. */
 function layer(): LayerTransform {
@@ -32,6 +32,16 @@ describe("placing a layer", () => {
     back.forEach((v, i) => expect(v).toBeCloseTo(p[i], 9));
     expect(samePlace(t, m, m)).toBe(true);
     expect(samePlace(t, m, t.matrix)).toBe(false);
+  });
+
+  it("matches a link's outputs to the file's axes by name, whatever their order", () => {
+    // A z, y, x image whose link has outputs x, y, z: 1 mm voxels, moved 5 mm along x, its axes kept.
+    const mm = { scales: [1e-3, 1e-3, 1e-3], units: ["m", "m", "m"] };
+    const identity = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const t = { rank: 3, input: { names: ["z", "y", "x"], ...mm }, output: { names: ["x", "y", "z"], ...mm }, defaultMatrix: identity, matrix: Float64Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 5, 0, 0, 1]) } as LayerTransform;
+    expect(placementIn(t)).toEqual([1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    expect(matrixFor(t, placementIn(t) as number[])).toEqual(t.matrix);
+    expect(Array.from(homeOf(t))).toEqual([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]);
   });
 
   it("says why a layer cannot be placed, and leaves one where its file puts it all the same", () => {

@@ -52,7 +52,7 @@ import example from "./examples/srb_gallery.json";
 import { ADD_COLLECTION, COLLECTION_KIND, COLLECTIONS_PANEL } from "./manifest.js";
 import { renderPanel, STYLE } from "./panel.js";
 import { Pictures } from "./pictures.js";
-import { matrixFor, placementIn, samePlace } from "./placing.js";
+import { homeOf, matrixFor, placementIn, samePlace } from "./placing.js";
 import { showAddSheet } from "./sheet.js";
 import { type Box, boxOf, extentOf, middleOf, moveWords, relations, sizeText, type Vec3, voxelOf } from "./words.js";
 
@@ -304,6 +304,8 @@ export class Collections {
   /** Members shown warped through a displacement field in the space viewed; members not shown, by layer, with why. */
   private warped = new Set<string>();
   private hidden = new Map<string, Hidden>();
+  /** How often each image that could not be read has been asked for again. */
+  private readonly tries = new Map<string, number>();
   /** Members being placed now, by layer: a later placing of one takes over from the one before. */
   private placing = new Map<string, object>();
   /** The views are to be fitted to what is shown once it is placed: for which open, and until when (ms), after which the person may have moved them. */
@@ -604,6 +606,16 @@ export class Collections {
 
   // ------------------------------------------------------------- placing
 
+  /**
+   * An image's address as given to the viewer.  Neuroglancer keeps for the
+   * visit that a file was not there; asked for again, the address has a "./"
+   * more for each time, which is the same address to a server and another
+   * to it.
+   */
+  private askedAnew(url: string): string {
+    return url.replace(/[^/]*$/, (name) => "./".repeat(this.tries.get(url) ?? 0) + name);
+  }
+
   /** The image a layer shows: its source's address. */
   private sourceOf(layer: string): string | undefined {
     const source = this.ctx.viewer.layerSpec(layer)?.source as unknown;
@@ -647,10 +659,10 @@ export class Collections {
   }
 
   /** A new image layer's contrast: what its metadata asks for (Neuroglancer applies that), else the range its values mostly lie in. */
-  private async setContrast(layer: string, url: string, still: () => boolean): Promise<void> {
+  private async setContrast(layer: string, url: string, generation: number): Promise<void> {
     if (omeroWindow(await groupOf(url)) !== undefined) return;
     const { range } = await this.pictures.of(url);
-    if (range === undefined || !still()) return;
+    if (range === undefined || !this.current(generation)) return;
     const spec = this.ctx.viewer.layerSpec(layer);
     // Not one the person has set meanwhile.
     if (spec?.type !== "image" || spec.shaderControls !== undefined || spec.shader !== undefined) return;
@@ -697,7 +709,7 @@ export class Collections {
         const layer = this.layerOf(node);
         const still = () => this.current(generation) && this.placing.get(layer) === tokens[i];
         try {
-          await this.placeMember(root, node, system, still, unseen, turn, added[i].done);
+          await this.placeMember(root, node, system, generation, still, unseen, turn, added[i].done);
         } catch (e) {
           if (!still()) return;
           this.hidden.set(layer, { why: `Not shown: ${(e as Error).message}`, failed: true });
@@ -719,7 +731,7 @@ export class Collections {
    * says so: `turn` settles when its layer may be added, and `addedNow` is
    * called once it is.
    */
-  private async placeMember(root: CollectionNode, node: CollectionNode, system: string | undefined, still: () => boolean, unseen: ReadonlySet<string>, turn: () => Promise<void>, addedNow: () => void): Promise<void> {
+  private async placeMember(root: CollectionNode, node: CollectionNode, system: string | undefined, generation: number, still: () => boolean, unseen: ReadonlySet<string>, turn: () => Promise<void>, addedNow: () => void): Promise<void> {
     const layer = this.layerOf(node);
     const { url } = node.location!;
     const space = sceneSystems(root).find((s) => s.id === system);
@@ -728,7 +740,7 @@ export class Collections {
     // Named by the Zarr version its metadata (read already) was found in: Neuroglancer then looks for no other's.
     await groupOf(url);
     const version = versions.get(url);
-    const plain = `${version === undefined ? "zarr" : `zarr${version}`}://${url}/`;
+    const plain = `${version === undefined ? "zarr" : `zarr${version}`}://${this.askedAnew(url)}/`;
     if (!still()) return;
     let placement = system === undefined ? IDENTITY : placeInto(root, node, system);
     let source = plain;
@@ -767,7 +779,7 @@ export class Collections {
     if (placement === undefined) this.setVisible(layer, false);
     else {
       if (fresh || unseen.has(layer)) this.setVisible(layer, true);
-      if (fresh && !warped && kind === "image") void this.setContrast(layer, url, still);
+      if (fresh && !warped && kind === "image") void this.setContrast(layer, url, generation);
       // What cannot be read is said at once; Neuroglancer may know a way to it yet.
       const reason = unread.get(url);
       if (reason !== undefined) {
@@ -844,6 +856,7 @@ export class Collections {
     const layer = this.layerOf(node);
     const url = node.location?.url;
     if (url === undefined) return;
+    if (this.hidden.get(layer)?.failed || this.ctx.viewer.layers().find((l) => l.name === layer)?.error !== undefined) this.tries.set(url, (this.tries.get(url) ?? 0) + 1);
     letGo(url);
     this.pictures.forget(url);
     if (this.ctx.viewer.layerSpec(layer) !== undefined) {
@@ -956,7 +969,7 @@ export class Collections {
       const layer = this.layerOf(node);
       const info = layers.get(layer);
       const { t, box } = at[i];
-      const home = t && boxOf(t, t.defaultMatrix);
+      const home = t && boxOf(t, homeOf(t));
       const wanted = this.wanted(node);
       const moved = this.warped.has(layer)
         ? "warped by a displacement field as it is viewed"
@@ -1076,7 +1089,7 @@ export class Collections {
   /** The box of a member's image where its own file puts it. */
   private boxAtHome(node: CollectionNode): Box | undefined {
     const t = this.ctx.viewer.layerTransform(this.layerOf(node));
-    return boxOf(t, t?.defaultMatrix);
+    return boxOf(t, t && homeOf(t));
   }
 
   // ------------------------------------------------------------- changing it
@@ -1219,12 +1232,12 @@ export class Collections {
         const t = viewer.layerTransform(l.name);
         const box = boxOf(t);
         const placement = t && placementIn(t);
-        const home = t && boxOf(t, t.defaultMatrix);
+        const home = t && boxOf(t, homeOf(t));
         const moved =
           t === undefined || placement === undefined
             ? ""
             : typeof placement === "string"
-              ? samePlace(t, t.matrix, t.defaultMatrix)
+              ? samePlace(t, t.matrix, homeOf(t))
                 ? ""
                 : `moved, which cannot be kept: ${placement}`
               : moveWords(placement, home && middleOf(home)).join(", ");

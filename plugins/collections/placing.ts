@@ -8,6 +8,24 @@ import type { LayerTransform } from "@ngplatform/sdk";
 import { apply4, invert4, multiply4 } from "@ngplatform/sdk/mat4";
 import { IDENTITY, type Mat4 } from "./collection.js";
 
+/**
+ * The matrix that puts a layer where its own file does.  Neuroglancer's
+ * default goes by the outputs' order, so for a layer whose link names them in
+ * another order than its file (x, y, z for z, y, x) it would swap the axes:
+ * each is matched to the file's by name here.
+ */
+export function homeOf(t: LayerTransform): Float64Array {
+  const at = t.input.names.map((name) => t.output.names.indexOf(name));
+  if (at.every((o, k) => o === k) || new Set(at).size !== t.rank || at.includes(-1)) return t.defaultMatrix;
+  const n = t.rank + 1;
+  const m = Float64Array.from(t.defaultMatrix);
+  at.forEach((o, k) => {
+    for (let i = 0; i < t.rank; ++i) m[n * i + o] = t.defaultMatrix[n * i + k];
+    m[n * t.rank + o] = (t.defaultMatrix[n * t.rank + k] * t.output.scales[k]) / t.output.scales[o];
+  });
+  return m;
+}
+
 /** The outputs that are x, y and z, and their scales in mm; or why the layer cannot be placed. */
 function spaceOf(t: LayerTransform): { out: number[]; mm: number[] } | string {
   const out = ["x", "y", "z"].map((n) => t.output.names.indexOf(n));
@@ -37,23 +55,25 @@ const movers = (t: LayerTransform, matrix: Float64Array, out: number[]): number[
 export function placementIn(t: LayerTransform): Mat4 | string {
   const space = spaceOf(t);
   if (typeof space === "string") return space;
-  const inputs = movers(t, t.defaultMatrix, space.out);
+  const home = homeOf(t);
+  const inputs = movers(t, home, space.out);
   if (inputs.length !== 3 || movers(t, t.matrix, space.out).some((i) => !inputs.includes(i))) return "its x, y and z are mixed with its other axes";
-  const own = xyz(t, t.defaultMatrix, inputs, space);
+  const own = xyz(t, home, inputs, space);
   return Array.from(multiply4(xyz(t, t.matrix, inputs, space), invert4(own)), (v) => v + 0);
 }
 
 /** A layer's matrix (Neuroglancer's form) with `placement` (mm) after what its own file says; or why it cannot be placed. */
 export function matrixFor(t: LayerTransform, placement: Mat4): Float64Array | string {
   const space = spaceOf(t);
+  const home = homeOf(t);
   // Where its file puts it: nothing to work out.
-  if (placement.every((v, i) => v === IDENTITY[i])) return Float64Array.from(t.defaultMatrix);
+  if (placement.every((v, i) => v === IDENTITY[i])) return Float64Array.from(home);
   if (typeof space === "string") return space;
   const { out, mm } = space;
   const n = t.rank + 1;
-  const m = Float64Array.from(t.defaultMatrix);
-  for (let i = 0; i < t.rank; ++i) out.forEach((o, r) => (m[n * i + o] = out.reduce((s, p, c) => s + placement[4 * r + c] * t.defaultMatrix[n * i + p], 0)));
-  const to = apply4(Float64Array.from(placement), out.map((o, r) => t.defaultMatrix[n * t.rank + o] * mm[r]) as [number, number, number]);
+  const m = Float64Array.from(home);
+  for (let i = 0; i < t.rank; ++i) out.forEach((o, r) => (m[n * i + o] = out.reduce((s, p, c) => s + placement[4 * r + c] * home[n * i + p], 0)));
+  const to = apply4(Float64Array.from(placement), out.map((o, r) => home[n * t.rank + o] * mm[r]) as [number, number, number]);
   out.forEach((o, r) => (m[n * t.rank + o] = to[r] / mm[r]));
   return m;
 }

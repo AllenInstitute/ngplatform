@@ -678,6 +678,8 @@ export function zarrGroupUrl(source: unknown): string | undefined {
   if (!zarr) return undefined;
   const clean = text
     .replace(/\|.*$/, "")
+    // "./" is no other address (see askedAnew in ./plugin.ts).
+    .replace(/\/(\.\/)+/g, "/")
     .replace(/^(zarr3?|zarr2|ome-zarr):\/\//, "")
     .replace(/\/+$/, "")
     .replace(/^gs:\/\/([^/]+)/, "https://storage.googleapis.com/$1")
