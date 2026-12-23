@@ -1267,6 +1267,8 @@ export class Shell {
     const { choices: next, also } = togglePlugin(manifests, choices, id, false, thisTab);
     const message = `Turn ${nameOf(id)} off${also.length ? `, and with it ${listNames(also.map(nameOf))}` : ""}? The page reloads with the same link.`;
     if (!(await confirmDialog(message, "Turn off and reload"))) return;
+    // Those that need it first, while it still runs.
+    for (const off of [...also, id]) this.wb.plugins.turnedOff(off);
     saveChoices(next);
     this.wb.store.settle();
     location.reload();

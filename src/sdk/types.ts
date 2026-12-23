@@ -1117,4 +1117,12 @@ export interface SourceSignIn {
 export interface PluginModule {
   activate(context: PlatformContext): void | Promise<void>;
   deactivate?(): void | Promise<void>;
+  /**
+   * The person turns the plugin off: called while it still runs, before its
+   * workspace is kept in the link and the page reloads without it
+   * (`deactivate` is not: the page goes).  Take out here what the plugin put
+   * in the workspace only for looking (two images compared, say), with
+   * `quiet` where a change offers it; what it made or saved stays.
+   */
+  turnedOff?(): void;
 }
