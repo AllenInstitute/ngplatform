@@ -22,23 +22,39 @@ so objects can be searched, shown, hidden and coloured like any segments.
   file…** or **Folder…**, or drop it on the window. A file becomes a
   virtual Zarr Vectors store, made on the fly as the views ask for it:
   nothing is converted or uploaded.
-- Object properties (length, orientation, a neuron's cable length…) appear
-  in the layer's **Segments** tab, where they can be searched (`length>50`).
-- **Vertex colour**, in the Display tab, colours the vertices by:
-  - **Segments**.
-  - **A group they belong to**: a tier of the store's taxonomy, such as
-    class or cluster in an ABC atlas store, or the objects' own groups.
-    Each group is drawn in the store's colour or a palette's. The groups
-    shown are picked from a searchable list, and **Within** narrows it
-    to the groups under one group of a coarser tier.
-  - **Any attribute**, vertex or object: type to search, and one the
-    layer does not show yet is loaded. The colour map runs from a low to
-    a high value, and values outside that range can be hidden (a
-    threshold).
+- The layer's card begins with what it holds: how many streamlines,
+  neurons, points or meshes, the values they carry, and the level of
+  detail drawn now ("3,900 streamlines, 273,000 points").
+- **Colour by** colours them by:
+  - **Direction** (lines only): along x red, along y green, along z blue,
+    a mix between them.
+  - **Each streamline** (neuron, mesh…) in a colour of its own, or **One
+    colour** for all.
+  - **A group**: a tier of the store's taxonomy, such as class or cluster
+    in an ABC atlas store, or the objects' own groups. Each group is drawn
+    in the store's colour or a palette's. The groups shown are ticked in a
+    searchable list, and **Within** narrows it to the groups under one
+    group of a coarser tier.
+  - **Any value**, of each point or of each object, through a colour map
+    drawn as a bar with the values at its ends: click the bar to choose
+    another map. **Low** and **High** set the ends, **Fit** sets them to
+    where most values lie, and **Hide what lies outside** makes them a
+    threshold. In a store with many values, type to search them; one the
+    layer does not hold yet is read when chosen.
 
-  A store with a taxonomy opens coloured by its coarsest tier. The
-  choices are written as the layer's shader, which can also be edited by
-  hand with `prop_<name>()`.
+  Lines and points open coloured by direction or each in its own colour;
+  a store with a taxonomy opens coloured by its coarsest tier. The choice
+  is written as the layer's shader. A shader written by hand (with
+  `prop_<name>()`) is kept until you choose another colouring, and Undo
+  brings it back.
+- **Lines** (or **Points**, **Meshes**) sets how thick and how opaque they
+  are, in the sections and in 3-D.
+- **Shown** says which are drawn. **Find streamlines…** opens the list of
+  them, where they can be searched by a property (`length>50`) and ticked;
+  **Show all** brings the rest back.
+- **More settings** holds the rest: the level of detail, lookup tables,
+  links to other layers, the shader, and what only concerns images of
+  labels.
 - Coarser levels load first and finer ones as you zoom in; click an object
   to load it whole.
 
@@ -67,7 +83,9 @@ The data on this computer, and how large files are handled, is in
 [zarr-vectors-tools](https://github.com/AllenInstitute/zarr-vectors-tools)
 (`zvtools convert`) writes stores from tractograms, meshes, SWC, point
 tables, LAS/LAZ point clouds, GraphML and more, with the levels and
-attributes this plugin reads.
+attributes this plugin reads. Convert a `.trk` with `--apply-affine`: it
+keeps the points where the file places them (without it they lie in the
+file's own voxel space, half a voxel or more away).
 
 ## Troubleshooting
 
@@ -90,8 +108,8 @@ attributes this plugin reads.
   [Jobs on this computer](../guide/local-jobs.md)), or raise the limit.
 - **Missing chunks or objects.** A chunk the server answers with 404 (or
   403) is taken as empty, so a store copied in part shows gaps rather than
-  an error: check the copy is whole. Objects, properties and the Segments
-  tab need the store's object index; without it only the overview is
+  an error: check the copy is whole. Objects, properties and the list of
+  them need the store's object index; without it only the overview is
   drawn. A mesh whose faces cross chunks needs the server to list
   directories (a bucket, or a server's index page); otherwise the faces
   across chunks are missing, with a warning in the Activity dock. Levels

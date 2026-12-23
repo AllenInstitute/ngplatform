@@ -196,7 +196,7 @@ export function seedInput(scope: Scope, seed: Watch<number>): HTMLInputElement {
 
 /** A layer of vectors (streamlines, neurons, points, meshes) has a card of its own (vectors.ts); every other kind the labels' one below. */
 function labelsOrVectors(scope: Scope, l: SegmentationUserLayer): HTMLElement {
-  const host = el("div", { class: "ins-deferred" });
+  const host = el("div", { class: "ins-kind" });
   let shown: string | undefined;
   let inner: Scope | undefined;
   // (The properties too: only they tell whether each point is an object of its own.)
@@ -208,6 +208,7 @@ function labelsOrVectors(scope: Scope, l: SegmentationUserLayer): HTMLElement {
     const key = view === undefined ? state : `${state} ${view.kind} ${view.nouns.many} ${view.storeUrl}`;
     if (key === shown) return;
     shown = key;
+    host.classList.toggle("ins-vectors", state === "vectors");
     inner?.dispose();
     inner = scope.child();
     host.replaceChildren(

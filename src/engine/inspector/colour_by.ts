@@ -181,7 +181,7 @@ function build(scope: Scope, l: SegmentationUserLayer, view: VectorsView, title:
     "select",
     { class: "text-input", "aria-label": "Colour by" },
     view.directed ? option("direction", "Direction") : null,
-    option("segment", `Each ${nouns.one} its own colour`),
+    option("segment", `Each ${nouns.one}`),
     option("one", "One colour"),
     view.groups.length > 0 ? el("optgroup", { label: "Groups" }, ...view.groups.map((g) => option(`group:${g.name}`, `${g.name} (${g.count})`))) : null,
     valueOptions("point", view.objectPerPoint ? "Values of each point" : "Values at each point"),
