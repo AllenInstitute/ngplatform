@@ -36,8 +36,8 @@ describe("regions in the views", () => {
     const group = { ...sphereGroup(), rois: [...sphereGroup().rois, box] };
     const { w, groups } = await shown({ groups: [group], editing: "g1" });
     const sphere = w.views.shapes.get("g1r") as Extract<ViewShape, { kind: "sphere" }>;
-    expect(sphere).toMatchObject({ kind: "sphere", centre: [0, 0, 0], radii: [5, 5, 5], uniform: true, colour: "#e4572e", label: "Sphere 1 · Group 1" });
-    expect(w.views.shapes.get("b1")).toMatchObject({ kind: "box", lower: [0, 0, 0], upper: [2, 4, 6], label: "Box 2 · Group 1" });
+    expect(sphere).toMatchObject({ kind: "sphere", centre: [0, 0, 0], radii: [5, 5, 5], uniform: true, colour: "#e4572e", label: "Sphere A · Group 1" });
+    expect(w.views.shapes.get("b1")).toMatchObject({ kind: "box", lower: [0, 0, 0], upper: [2, 4, 6], label: "Box B · Group 1" });
     groups.dispose();
     expect(w.views.shapes.size).toBe(0);
   });

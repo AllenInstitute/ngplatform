@@ -406,7 +406,7 @@ describe("TrackGroups at scale", () => {
     expect(sets).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(100);
     expect(sets).toHaveBeenCalledTimes(1);
-    expect(dom.text(host)).toContain("Counting exactly: 100 of 100 chunks read…");
+    expect(dom.text(host)).toContain("Counting every one: 100 of 100 pieces of the file read…");
     dispose();
     groups.dispose();
   });

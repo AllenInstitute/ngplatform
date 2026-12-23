@@ -104,6 +104,20 @@ export function trkBody(curves: { offsets: Uint32Array; positions: Float32Array 
   return buffer;
 }
 
+/** Each streamline's length in millimetres: the sum of its segments'. */
+export function curveLengths(curves: { offsets: Uint32Array; positions: Float32Array }, scale: [number, number, number]): Float32Array {
+  const { offsets, positions: p } = curves;
+  const out = new Float32Array(offsets.length - 1);
+  for (let t = 0; t < out.length; ++t) {
+    let sum = 0;
+    for (let i = 3 * offsets[t] + 3; i < 3 * offsets[t + 1]; i += 3) {
+      sum += Math.hypot((p[i] - p[i - 3]) * scale[0], (p[i + 1] - p[i - 2]) * scale[1], (p[i + 2] - p[i - 1]) * scale[2]);
+    }
+    out[t] = sum;
+  }
+  return out;
+}
+
 /** A name a file system accepts. */
 export function fileName(name: string, extension: string): string {
   const stem = name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, " ").replace(/\s+/g, " ").trim() || "tracks";

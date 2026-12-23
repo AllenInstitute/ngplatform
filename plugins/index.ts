@@ -78,7 +78,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: TRACK_FILTERING_MANIFEST,
     load: async () => (await import("./track-filtering/plugin.js")).plugin,
-    summary: "Selects the streamlines (or other objects) that pass through regions, as groups.",
+    summary: "Picks a bundle out of a tractogram by clicking it, and refines it with regions.",
     group: "vectors",
     offer: offer(TRACK_FILTERING_MANIFEST.id),
   },

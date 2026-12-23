@@ -5,75 +5,90 @@
 **Kind:** tool · **Off by default** (offered when you open a tractogram or Zarr Vectors store; or turn it on in the Plugins panel) · the **Filtering** panel in the Tools section, under *Vectors* ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/track-filtering)
 
-TrackVis-style track groups. A group keeps the objects that pass through its
-regions (spheres, boxes, disks and masks, combined with AND, OR and NOT),
-whose attributes are in range and whose tags it keeps, and shows them as a
-layer of its own colour. It works on any dataset that is not an image: Zarr
-Vectors streamlines, skeletons and points (local `.trk` files included),
-precomputed segmentations, and annotation layers.
+Pick a tract out of a tractogram by pointing at it, and refine it until it is
+the one you mean, as in TrackVis. It works on Zarr Vectors streamlines (local
+`.trk` files included), skeletons and points, on precomputed segmentations,
+and on annotation layers; there the panel says *group* where it says *bundle*
+here.
 
-The panel is a column of cards: **Dataset**, **Groups**, **Regions**,
-**Attributes**, **Stored groups**, **Output** and **Statistics**. Each card
-remembers whether you left it open; the (i) beside a title explains it.
+## Picking a bundle
 
-## Using it
+1. Press **Pick a bundle**, then click a streamline in the 3-D view, or a
+   place in a section. A small sphere goes there, and every streamline through
+   it becomes a bundle: a layer of its own, in its own colour. The rest fades
+   so that the bundle shows (above 200,000 streamlines it is hidden, as
+   drawing them twice would be slow). ++escape++ gives up; pressing the button
+   again takes the views' centre.
+2. Drag the sphere, in any view: the count and the bundle follow. Its centre
+   moves it and the knobs on its edge size it (a box: its corners and face
+   centres); Alt+wheel over it scales it; the arrow keys move it a millimetre
+   (Shift: ten) while the mouse is over a view. The card over the view, while
+   it is selected, has its exact place and size. ++escape++, or a click on an
+   empty part of a view, lets it go. A drag is one undo step.
+3. If nothing passes, the panel says so, with **Make it larger**.
 
-1. **Dataset**: pick the dataset to filter. *Show all objects* shows or
-   hides the dataset's own layers beside its groups.
-2. **Groups**: **+ New group**, or simply add a region: with no group, the
-   first region makes one. Point at a place in a view and press
-   ++alt+shift+s++ for a sphere there, ++alt+shift+b++ for a box. Click a
-   group's row to edit it (choosing one is not an undo step); its checkbox
-   shows or hides it; rename it with the pencil or by double-clicking its
-   name. The count is a quick preview from a coarse level (marked ~), then
-   the exact answer.
-3. **Regions**: **+ Sphere**, **+ Box**, **+ Disk** or **+ Mask**. A new
-   region starts where you are looking (the place the mouse was last over
-   in a view, else the views' centre) and is selected, so you can drag it
-   at once, in any view:
-    - its centre moves it; a box's corners and face centres and a sphere's
-      knobs size it; Alt+wheel over it scales it; the arrow keys move it a
-      millimetre (Shift: ten) while the mouse is over a view;
-    - its card, over the view while it is selected, chooses AND, OR or NOT
-      and what tracks must do in it, gives its exact centre and size, and
-      deletes it;
-    - click a region to select it; Escape, or a click on an empty part of
-      a view, lets it go.
+Each bundle has a row: its colour, whether it shows, its name (double-click or
+the pencil to rename), *only this one*, delete, and under them how many
+streamlines it has, their share of all, and their mean length. Click a row to
+work on that bundle. **The rest** is shown, faint or hidden. **Colour** draws
+the bundles each in its own colour, or by direction.
 
-   The sliders in the panel move it too, or type a value in the box beside
-   one: it applies when you press Enter or leave the box. **Move here** puts
-   it at the views' centre and **Go to** takes the views to it.
-    - On streamlines and skeletons, a region can ask for *pass through it*,
-      *either end in it* or *both ends in it*.
-    - **+ Disk** is TrackVis's disk: a flat region across x, y or z that a
-      track must cross within its radius. An *angle limit* keeps only the
-      tracks that cross it within that angle of its normal (90° or more:
-      any). On segmentations and annotations it is tested as a flat box
-      half of its radius thick.
-    - **+ Mask** (Zarr Vectors stores): an image's voxels that a track must
-      pass through. A label volume (painted in Annotations, or opened from
-      a file): any label but 0, or the one typed. An image: voxels at or
-      above the value typed (blank: not 0). It is read once, at the finest
-      level of at most 64 M voxels, where the layer places it.
-4. **Attributes** (Zarr Vectors): a minimum and a maximum for each of the
-   objects' attributes (length, FA, …), over a histogram of every object,
-   with the group's in colour.
-5. **Stored groups** (Zarr Vectors stores with groups or categories): for
-   each, **Keep** (only objects in at least one kept group), **Leave out**
-   (no object in a left-out group) or **Either**.
+With the mouse over a view, ++alt+shift+s++ adds a sphere there and
+++alt+shift+b++ a box, to the bundle being worked on (or a new one).
 
-## Output
+## Refining it
 
-For the group being edited:
+**Add** a region, then click where it goes:
 
-- **Export CSV**: the group's objects and their attributes, once its count
-  is exact.
-- **Save .trk** (streamlines): the whole streamlines as TrackVis, all of
-  them or a level's sample (*Streamlines*). In Chrome and Edge it is written
-  straight to the file you choose, in batches, so a large group takes time
-  but not memory. Other browsers build it in memory and download it, up
-  to 1 GB; a larger group is refused before anything is read (use Chrome
-  or Edge, or **Run on this computer**).
+- **Sphere** and **Box**.
+- **Disk**, TrackVis's: a flat region across x, y or z that a streamline must
+  cross within its radius. An *angle limit* keeps only those that cross it
+  within that angle of its normal (90° or more: any). On segmentations and
+  annotations it is tested as a flat box half of its radius thick.
+- **Label** (when a label image is open: an atlas, a segmentation, one painted
+  in Annotations): click an area in a section to take that label. It is called
+  by its name when a lookup table is applied to the image.
+- **Mask**: a whole image. Voxels at or above the value typed (blank: not 0);
+  of a label image, any label but 0, or the one typed.
+
+Labels and masks are for Zarr Vectors stores. They are read once, at the
+finest level of at most 64 M voxels, where the layer places them, and looked
+up at points at most half a voxel apart along each streamline: one that only
+clips a voxel's corner can be missed.
+
+Beside each region is what is asked of it: *Through it*, *Not through it*, *An
+end in it*, *Both ends in it*, *No end in it*, *Not both ends in it*. The
+choices that start with *Or* are needed of one such region among several. The
+sentence above the regions reads the whole rule back: "Streamlines through
+sphere A and Left-Thalamus, not through box C." The arrow on a region's row
+opens its exact values.
+
+**Measures** (Zarr Vectors): a minimum and a maximum for each of the values the
+file has for a streamline or object (length, FA, …), over a histogram of all of
+them. **Stored groups** (stores with groups or categories): for each, **Keep**
+(only what is in at least one kept group), **Leave out** (nothing in a left-out
+group) or **Either**.
+
+## What the count is
+
+Every streamline in the file, tested along its whole length at the file's full
+detail. On a file with coarser levels, a count from a sample comes first and
+says "about … in a sample". The mean length is measured along the bundle's
+streamlines, in mm. For a bundle too large to read whole in the page it is a
+sample's, and says so.
+
+## Saving
+
+- **Save .trk** (streamlines): the bundle's streamlines, whole, as TrackVis.
+  In Chrome and Edge it is written straight to the file you choose, in batches,
+  so a large bundle takes time but not memory. Other browsers build it in
+  memory and download it, up to 1 GB; a larger one is refused before anything
+  is read (use Chrome or Edge, or **Run on this computer**). A file with
+  coarser levels can save a sample instead (*Streamlines saved and mapped*).
+- **Save list**: ids and measures, as a .csv table.
+
+Under **Density map, files and jobs**:
+
 - **Make density map** (streamlines): streamlines per voxel, at the
   *Density voxel* size you choose (1 mm for a brain by default), shown as a
   heat map; **Save .nii** keeps it as a NIfTI file.
@@ -90,9 +105,9 @@ For the group being edited:
   groups are written beside the old ones and swapped in last, so a failed
   save leaves the old groups as they were.
 
-**Statistics**: each group's count and one attribute's mean ± SD and
-median; **Export CSV** writes each group's count and each attribute's n,
-mean, SD, median and range.
+**Compare**: each bundle's count and one measure's mean ± SD and median, side
+by side; **Save table** writes each one's count and each measure's n, mean, SD,
+median and range.
 
 ## Speed
 
@@ -104,16 +119,16 @@ from a cold start.
 Moving a region stops the tests for where it was. Answers are kept for
 asking again, up to about 200 MB. If the region reader stops (out of
 memory, say), it is started again and the count runs once more; if that
-fails too, the panel shows why, with **Retry**. Each streamline group's
-own store is written off the page's thread, made again only when the
-group's streamlines change, and let go when Track filtering is switched
+fails too, the panel shows why, with **Retry**. On a file with coarser
+levels each bundle's own store is written off the page's thread, made again
+only when its streamlines change, and let go when Track filtering is switched
 off (its layer goes back to the dataset, showing the same streamlines).
 
 ## Files
 
 The plugin's files, for developers: see the
 [developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/track-filtering)
-for each (`plugin.ts`, `filter.ts`, `roi*.ts`, `labels*.ts`,
+for each (`plugin.ts`, `words.ts`, `filter.ts`, `roi*.ts`, `labels*.ts`,
 `annotation_regions.ts`, `density.ts`, `trk.ts`, `runner_job.ts`,
 `zv_groups.ts`). The runner's side of **Run on this computer** is
 `runner/ngplatform_runner/tasks/filter.py`.
