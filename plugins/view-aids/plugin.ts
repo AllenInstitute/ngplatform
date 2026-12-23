@@ -368,16 +368,20 @@ class ViewAids {
 
   /** Keeps the view as it is: at once, its picture when what it shows has loaded. */
   private async keep(): Promise<void> {
+    // Where the views are now, not where a move under way was taking them.
+    this.tour.pause();
+    this.mover.stop();
     const camera = cameraNow(this.ctx);
     const bookmark: Bookmark = { id: crypto.randomUUID().slice(0, 8), name: nextName(this.saved.bookmarks), camera };
     this.current = bookmark.id;
-    this.tour.pause();
     this.write({ bookmarks: [...this.saved.bookmarks, bookmark] });
     if (this.strip.element.hidden) this.ctx.ui.toast(`Kept as “${bookmark.name}”.`);
     await this.picture(bookmark.id, camera);
   }
 
   private async replace(id: string): Promise<void> {
+    this.tour.pause();
+    this.mover.stop();
     const camera = cameraNow(this.ctx);
     const layers = this.saved.bookmarks.find((b) => b.id === id)?.layers;
     this.current = id;

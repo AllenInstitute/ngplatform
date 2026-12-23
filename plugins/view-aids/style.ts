@@ -22,9 +22,12 @@ export const STYLE = `
 .view-aids-cube > [data-at="right"] { right: 0; top: calc(50% - 12px); }
 .view-aids-cube > [data-at="straighten"] { right: 0; bottom: 0; }
 
+/* On a small view the View menu opens over the cube's place. */
+body:has(.view-switches-menu) .view-aids-cube.small { visibility: hidden; }
+
 /* The bookmarks: the cards over the bar, which stays where it is. */
 .view-aids-strip { position: absolute; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); justify-items: start; pointer-events: none; }
-.view-aids-bar { display: flex; align-items: center; gap: var(--sp-2); }
+.view-aids-bar { display: flex; max-width: 100%; align-items: center; gap: var(--sp-2); }
 .view-aids-bar > .btn {
   pointer-events: auto; height: 24px; background: var(--ink-1); border: 1px solid var(--line-strong); color: var(--text); font-size: var(--fs-caption); white-space: nowrap;
 }

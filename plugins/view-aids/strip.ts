@@ -150,7 +150,7 @@ export class BookmarkStrip {
     }
     parts.push(keep);
     if (n > 0) {
-      parts.push(el("span", { class: "view-aids-count" }, at < 0 || n === 1 ? `${n} view${n === 1 ? "" : "s"}` : `${at + 1} of ${n}`));
+      parts.push(el("span", { class: "view-aids-count" }, at < 0 || n === 1 ? `${n} view${n === 1 ? "" : "s"}` : narrow ? `${at + 1}/${n}` : `${at + 1} of ${n}`));
       parts.push(iconButton("chevron-down", folded ? "Show the views kept" : "Fold the views away", () => this.actions.fold(!folded), { "data-part": "fold", "aria-expanded": folded ? "false" : "true" }));
     }
     this.bar.replaceChildren(...parts);

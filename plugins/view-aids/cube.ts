@@ -115,6 +115,7 @@ export class OrientationCube {
   /** The cube's size: large on a roomy view, small on a small one. */
   resize(size: CubeSize): void {
     this.size = size;
+    this.element.classList.toggle("small", size === "small");
     this.element.style.setProperty("--cube", `${CUBE_SIZES[size].block}px`);
     this.element.style.setProperty("--cube-hit", `${Math.ceil(CUBE_SIZES[size].half * 1.8)}px`);
   }
@@ -214,7 +215,8 @@ export class OrientationCube {
       context.textAlign = "center";
       context.textBaseline = "middle";
       // The side's letter with its word beneath; the letter alone on the small cube, and for plain axes.
-      const word = axes.anatomical && this.size === "large" ? axes.words[k][face.normal[k] > 0 ? 0 : 1] : undefined;
+      // (The word only on a side seen squarely enough to read it.)
+      const word = axes.anatomical && this.size === "large" && face.facing > 0.75 ? axes.words[k][face.normal[k] > 0 ? 0 : 1] : undefined;
       context.font = `600 ${letter.length > 2 ? 11 : this.size === "large" ? 16 : 13}px "Source Sans 3", system-ui, sans-serif`;
       context.fillText(letter, 0, word === undefined ? 0.5 : -6);
       if (word !== undefined) {
