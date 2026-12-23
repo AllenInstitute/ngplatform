@@ -239,6 +239,9 @@ const tone = (c: number) => {
  */
 const SECOND = 0.35;
 
+/** The small steps to a step, on the way into tissue. */
+const FINE = 12;
+
 /** Draws the picture: RGBA rows from the top, clear where the rays meet nothing. */
 export function quickPicture(v: QuickVolume, spec: QuickSpec): Uint8ClampedArray<ArrayBuffer> {
   const { width: W, height: H, table } = spec;
@@ -319,18 +322,33 @@ export function quickPicture(v: QuickVolume, spec: QuickSpec): Uint8ClampedArray
       const n1 = 52.9829189 * (f - Math.floor(f));
       let t = tin + dt * (n1 - Math.floor(n1));
       let T = 1, r = 0, gr = 0, b = 0;
+      // Small steps on the way into tissue: a dense surface's colour is that of its first fraction of a voxel, and
+      // steps as long as half a voxel would take it at a different depth in every pixel (speckle).
+      let fine = 0, empty = true;
       while (t < tout && T > 0.02) {
         const x = o[0] + dv[0] * t, y = o[1] + dv[1] * t, z = o[2] + dv[2] * t;
         const ci = Math.min(gx - 1, Math.max(0, Math.floor((x + 0.5) / light.cell))), cj = Math.min(gy - 1, Math.max(0, Math.floor((y + 0.5) / light.cell))), ck = Math.min(gz - 1, Math.max(0, Math.floor((z + 0.5) / light.cell)));
         if (light.most[ci + gx * (cj + gy * ck)] <= 0) {
           // Nothing in this cell nor beside it.
           t += Math.max(dt, 0.9 * cellMm);
+          empty = true;
           continue;
         }
-        t += dt;
         const at = 4 * Math.round((value(x, y, z) / 255) * last);
         const s = spec.density * table[at + 3];
-        if (s <= 0 || (isCut && cut(x, y, z))) continue;
+        const none = s <= 0 || (isCut && cut(x, y, z));
+        if (!none && empty && fine === 0 && s * dt > 0.1) {
+          // Tissue after nothing: back to the last sample, and on from there in small steps.
+          fine = 2 * FINE;
+          t = Math.max(tin, t - dt);
+          empty = false;
+          continue;
+        }
+        const step = fine > 0 ? dt / FINE : dt;
+        if (fine > 0) --fine;
+        t += step;
+        if (fine === 0) empty = none;
+        if (none) continue;
         // The way the value rises, in voxels and in the world.
         const ga = (value(x + 1, y, z) - value(x - 1, y, z)) / 510, gb = (value(x, y + 1, z) - value(x, y - 1, z)) / 510, gc = (value(x, y, z + 1) - value(x, y, z - 1)) / 510;
         const edge = 1 - Math.exp(-spec.gradScale * Math.hypot(ga, gb, gc));
@@ -351,7 +369,7 @@ export function quickPicture(v: QuickVolume, spec: QuickSpec): Uint8ClampedArray
         const nl = mix > 0 ? Math.max(0, nx_ * spec.lightDir[0] + ny_ * spec.lightDir[1] + nz_ * spec.lightDir[2]) : 0;
         const nh = mix > 0 ? Math.max(0, nx_ * half[0] + ny_ * half[1] + nz_ * half[2]) : 0;
         const shine = nl > 0 ? ((spec.specular * (e + 8)) / 25.132741) * Math.pow(nh, e) : 0;
-        const w = T * (1 - Math.exp(-s * dt));
+        const w = T * (1 - Math.exp(-s * step));
         for (let k = 0; k < 3; ++k) {
           const al = table[at + k] * spec.albedo;
           const L = spec.lightRgb[k] * held[3];
@@ -364,7 +382,7 @@ export function quickPicture(v: QuickVolume, spec: QuickSpec): Uint8ClampedArray
           else if (k === 1) gr += c;
           else b += c;
         }
-        T *= Math.exp(-s * dt);
+        T *= Math.exp(-s * step);
       }
       const cover = 1 - T;
       if (cover < 0.004) continue;

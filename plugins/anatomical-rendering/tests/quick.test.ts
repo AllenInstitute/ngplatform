@@ -49,6 +49,22 @@ describe("small pictures of a look", () => {
     expect(c).toEqual(a);
   });
 
+  it("are smooth over a smooth surface coloured by value, not speckled", () => {
+    // Its value rises over 3 voxels from the outside in, and its colour with it.
+    const soft = new Uint8Array(N ** 3);
+    for (let z = 0, i = 0; z < N; ++z) for (let y = 0; y < N; ++y) for (let x = 0; x < N; ++x, ++i) soft[i] = 200 * Math.min(1, Math.max(0, (12 - Math.hypot(x - 16, y - 16, z - 16)) / 3));
+    const table = Float32Array.from({ length: 1024 }, (_, i) => (i % 4 === 3 ? ((i >> 2) > 20 ? 1 : 0) : (i >> 2) / 255));
+    const p = quickPicture({ data: soft, size: level.size }, spec(level, "grey", { table, shadeMix: 0 }));
+    let sum = 0, apart = 0;
+    for (let y = 11; y < 19; ++y)
+      for (let x = 16; x < 24; ++x) {
+        sum += at(p, x, y)[0];
+        apart += Math.abs(at(p, x, y)[0] - at(p, x + 1, y)[0]);
+      }
+    expect(sum).toBeGreaterThan(0);
+    expect(apart / sum).toBeLessThan(0.08);
+  });
+
   it("leave out what is cut away: the half on a plane's far side, all outside a box", () => {
     const whole = covered(quickPicture(volume, spec(level, "grey")));
     const half = quickPicture(volume, spec(level, "grey", { clips: [[-1, 0, 0, 16]] }));
