@@ -97,6 +97,15 @@ export function colourBySection(scope: Scope, l: SegmentationUserLayer, title: s
 
 /** The value last asked for, by layer: an earlier one still being read is then dropped. */
 const asked = new WeakMap<SegmentationUserLayer, ValueChoice>();
+/** What the section says of it, by layer: the section is built anew when the value comes, and goes on saying it. */
+const said = new WeakMap<SegmentationUserLayer, { text: string; show?: (text: string) => void }>();
+
+function sayOf(l: SegmentationUserLayer, text: string): void {
+  const now = said.get(l) ?? { text };
+  now.text = text;
+  said.set(l, now);
+  now.show?.(text);
+}
 
 /** Asks the source for values the layer does not show yet, by name; the layer reloads. */
 function show(l: SegmentationUserLayer, view: VectorsView, names: string[]): void {
@@ -110,7 +119,8 @@ function show(l: SegmentationUserLayer, view: VectorsView, names: string[]): voi
 }
 
 /** Colours by a value once its numbers are known (they give the colour map its ends), saying what it waits for meanwhile. */
-function colourByValue(l: SegmentationUserLayer, view: VectorsView, choice: ValueChoice, say: (text: string) => void): void {
+function colourByValue(l: SegmentationUserLayer, view: VectorsView, choice: ValueChoice): void {
+  const say = (text: string) => sayOf(l, text);
   asked.set(l, choice);
   show(l, view, [choice.attribute]);
   const { shader, write } = shaderOf(l);
@@ -122,7 +132,7 @@ function colourByValue(l: SegmentationUserLayer, view: VectorsView, choice: Valu
     const loaded = colourByViewOf(l)?.attributes.find((a) => a.name === choice.attribute);
     const values = loaded === undefined ? [] : valuesOf(l, { ...choice, id: loaded.id });
     // An object's value that is not among the properties is read only once the shader asks for it: coloured from 0 to 1 first.
-    const wait = choice.of === "point" || objectCount(l) === undefined;
+    const wait = loaded === undefined || choice.of === "point" || objectCount(l) === undefined;
     if (values.length === 0 && wait && ++tries < 120) {
       say(`Reading ${choice.name}…`);
       setTimeout(attempt, 250);
@@ -165,11 +175,16 @@ function build(scope: Scope, l: SegmentationUserLayer, view: VectorsView, title:
 
   // ------------------------------------------------------------ what by
   const status = el("p", { class: "ins-note", role: "status" });
-  const say = (text: string) => {
-    status.textContent = text;
-    status.hidden = text === "";
+  const say = (text: string) => sayOf(l, text);
+  const saying = {
+    text: said.get(l)?.text ?? "",
+    show: (text: string) => {
+      status.textContent = text;
+      status.hidden = text === "";
+    },
   };
-  say("");
+  said.set(l, saying);
+  saying.show(saying.text);
   const few = view.choices.length <= MENU;
   const inMenu = few ? view.choices : view.choices.filter((c) => view.attributes.some((a) => a.name === c.attribute));
   const option = (value: string, label: string) => el("option", { value }, label);
@@ -227,7 +242,7 @@ function build(scope: Scope, l: SegmentationUserLayer, view: VectorsView, title:
       show(l, view, [g.attribute, ...(g.colorAttribute ? [g.colorAttribute] : [])]);
     } else if (v.startsWith("value:")) {
       const choice = view.choices.find((c) => c.attribute === v.slice(6));
-      if (choice !== undefined) colourByValue(l, view, choice, say);
+      if (choice !== undefined) colourByValue(l, view, choice);
       // Until its values are read, what is drawn is what is said.
       if (mode() !== v) by.value = mode();
     }
@@ -239,7 +254,7 @@ function build(scope: Scope, l: SegmentationUserLayer, view: VectorsView, title:
       const choice = view.choices.find((c) => c.attribute === typed.value.trim()) ?? view.choices.find((c) => c.name === typed.value.trim());
       if (choice === undefined) return;
       typed.value = "";
-      colourByValue(l, view, choice, say);
+      colourByValue(l, view, choice);
     });
     rows.push(row("Another value", el("div", { class: "stack" }, typed, el("datalist", { id: typed.getAttribute("list")! }, ...view.choices.map((c) => el("option", { value: c.attribute })))), "Any value the store holds: type to find it"));
   }
