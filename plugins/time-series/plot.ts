@@ -146,8 +146,8 @@ export class Plot {
   private sx: (x: number) => number = () => 0;
   private readonly resize = new ResizeObserver(() => this.layout());
 
-  /** `pick`: a time point picked in the plot, `done` once the pointer is let go. */
-  constructor(private readonly pick: (index: number, done: boolean) => void) {
+  /** `pick`: a time point clicked in the plot, or dragged to. */
+  constructor(private readonly pick: (index: number) => void) {
     this.element.className = "ts-plot-wrap";
     this.readout.className = "ts-readout";
     this.readout.textContent = "\u00a0";
@@ -156,7 +156,7 @@ export class Plot {
     const root = this.root;
     root.addEventListener("pointermove", (e) => {
       const i = this.indexAt(e);
-      if (this.dragging && i !== undefined && i !== this.current) this.pick(i, false);
+      if (this.dragging && i !== undefined && i !== this.current) this.pick(i);
       this.hover(i);
     });
     root.addEventListener("pointerleave", () => this.dragging || this.hover(undefined));
@@ -165,13 +165,9 @@ export class Plot {
       if (e.button !== 0 || i === undefined) return;
       this.dragging = true;
       root.setPointerCapture(e.pointerId);
-      this.pick(i, false);
+      this.pick(i);
     });
-    const letGo = (e: PointerEvent) => {
-      if (!this.dragging) return;
-      this.dragging = false;
-      this.pick(this.indexAt(e) ?? this.current, true);
-    };
+    const letGo = () => void (this.dragging = false);
     root.addEventListener("pointerup", letGo);
     root.addEventListener("pointercancel", letGo);
   }

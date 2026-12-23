@@ -119,7 +119,7 @@ describe("a level's curves", () => {
     const level = (n: number) => ({ path: "", shape: [1200, n, n, n], chunk: [1, 64, 64, 64], factor: [1, 1, 1, 1], offset: [0, 0, 0, 0] });
     const info = { shape: [1200, 100, 100, 100], timeAxis: 0, spatial: [1, 2, 3], type: "int16", levels: [level(100), level(50), level(25)] } as unknown as SeriesInfo;
     expect(mapCost(info, 1)).toEqual({ voxels: 125000, memory: 6e8, read: 3e8 });
-    expect(MAP_BYTES).toBe(6e8);
+    expect(MAP_BYTES).toBe(600 * 2 ** 20);
     expect(mapLevels(info)).toEqual([1, 2]);
   });
 });

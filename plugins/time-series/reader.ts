@@ -210,7 +210,7 @@ export function describePlan(info: SeriesInfo, plan: ReadPlan): string {
 }
 
 /** The most memory the curves of a map may take (float32), so also the most a map reads. */
-export const MAP_BYTES = 600e6;
+export const MAP_BYTES = 600 * 2 ** 20;
 
 /** What a map at a level takes: its voxels, the bytes of its curves in memory (float32) and as stored (before compression). */
 export function mapCost(info: SeriesInfo, level: number): { voxels: number; memory: number; read: number } {

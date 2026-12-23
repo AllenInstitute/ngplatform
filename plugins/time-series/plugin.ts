@@ -27,7 +27,7 @@ import { type Block, expected, MIN_POINTS, parseBlocks } from "./correlate.js";
 import { TIME_SERIES_PANEL } from "./manifest.js";
 import { CurveMap, CUTOFF, isMapSource, mapColour, type MapWanted } from "./map.js";
 import { Plot, type PlotSeries, swatch } from "./plot.js";
-import { describePlan, levelVoxel, mapCost, mapLevels, movingPlan } from "./reader.js";
+import { describePlan, levelVoxel, MAP_BYTES, mapCost, mapLevels, movingPlan } from "./reader.js";
 import { type AnnotationJson, regionVoxels, shapeOf } from "./region.js";
 import { COLOURS, coordinateOf, formatTime, freeColour, indexAt, inputsOf, nextIndex, percentChange, percentChangeSpread, RATES, seriesCsv, stepIndex, type TimeAxis, timeAxis, timeOf, timesOf, voxelAt, voxelLabel } from "./series.js";
 import { LayerMap, type Place, placeOf } from "./space.js";
@@ -43,6 +43,7 @@ const STYLE = `
 .ts[hidden] { display: none; }
 .ts-empty { padding: var(--sp-5); }
 .ts-side { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
+.ts-side > * { flex-shrink: 0; }
 .ts-side.ts-map { border-right: 0; border-left: 1px solid var(--line); }
 .ts-map h3 { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--fs-body); font-weight: 600; }
 .ts-map p { margin: 0; }
@@ -50,20 +51,8 @@ const STYLE = `
 .ts-cut > span { flex: none; color: var(--muted); }
 .ts-cut > .slider { flex: 1; min-width: 0; }
 .ts-bar { display: flex; align-items: center; gap: var(--sp-3); color: var(--muted); font: var(--fs-caption) var(--mono); }
-.ts-bar svg { flex: 1; min-width: 0; height: 8px; display: block; }
+.ts-bar svg { flex: 1; min-width: 0; height: 8px; display: block; shape-rendering: crispEdges; }
 .ts-blocks textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); }
-@container (max-width: 1000px) {
-  .ts { height: auto; }
-  .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: 264px minmax(0, 1fr); }
-  .ts-side.ts-map { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
-  .ts-main { min-height: 200px; }
-}
-@container (max-width: 600px) {
-  .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
-  .ts-main { order: -1; min-height: 240px; }
-  .ts-head { flex-wrap: wrap; }
-  .ts-side { border-right: 0; }
-}
 .ts-side select { min-width: 0; width: 100%; }
 .ts-side .row select { width: auto; flex: none; }
 .ts-side .row.ts-fill select { flex: 1; width: auto; }
@@ -89,6 +78,19 @@ const STYLE = `
 .ts-plot .ts-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
 .ts-plot .ts-dot { stroke: var(--ink-2); stroke-width: 2; }
 .ts-readout { flex: none; color: var(--muted); font: var(--fs-caption)/1.5 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 1000px) {
+  .ts { height: auto; }
+  .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: 264px minmax(0, 1fr); }
+  .ts-side.ts-map { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  .ts-main { min-height: 200px; }
+}
+@container (max-width: 600px) {
+  .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+  .ts-main { order: -1; min-height: 240px; }
+  .ts-head { flex-wrap: wrap; }
+  .ts-legend { flex-basis: 100%; }
+  .ts-side { border-right: 0; }
+}
 `;
 
 /** A pinned series: a voxel, the mean over a region drawn in an annotation layer, a surface's vertex, or the mean over a surface's parcel. */
@@ -217,7 +219,7 @@ interface SurfaceStep {
 }
 
 /** Bytes a map opened from a link reads without asking. */
-const UNASKED_BYTES = 100e6;
+const UNASKED_BYTES = 100 * 2 ** 20;
 
 /** The colour of the series at the crosshair and under the mouse: the text colour (--text, set on the plot and the swatches), apart from the pins'. */
 const CURSOR_COLOUR = "currentColor";
@@ -1355,14 +1357,12 @@ export class TimeSeries {
     return spec?.shaderControls?.cutoff ?? CUTOFF;
   }
 
-  private setCutoff(value: number, quiet: boolean): void {
+  /** Followed as the slider is dragged: one undo step once it rests. */
+  private setCutoff(value: number): void {
     const names = this.curveMap.layers();
-    this.ctx.viewer.patchState(
-      (ng) => {
-        for (const l of (ng.layers as unknown as { name: string; shaderControls?: Record<string, unknown> }[] | undefined) ?? []) if (names.includes(l.name)) l.shaderControls = { ...l.shaderControls, cutoff: value };
-      },
-      { quiet },
-    );
+    this.ctx.viewer.patchState((ng) => {
+      for (const l of (ng.layers as unknown as { name: string; shaderControls?: Record<string, unknown> }[] | undefined) ?? []) if (names.includes(l.name)) l.shaderControls = { ...l.shaderControls, cutoff: value };
+    });
   }
 
   /** Moves the views to the voxel whose curve follows the reference most. */
@@ -1428,7 +1428,7 @@ export class TimeSeries {
     const ctx = this.ctx;
     const hostClass = host.className;
     host.className = `${hostClass} ts-host`.trim();
-    const plot = (this.plot = new Plot((i, done) => this.show(i, !done)));
+    const plot = (this.plot = new Plot((i) => this.show(i)));
     const status = statusLine();
 
     // Nothing to plot: the empty state alone, and why the images there are not offered.
@@ -1458,11 +1458,10 @@ export class TimeSeries {
       },
       "Rate",
     );
-    // The slider shows a time point as it is dragged (no undo step) and makes the one let go on a step;
-    // drawn again only when the number of time points changes.
+    // The slider shows a time point as it is dragged (a drag is one undo step once it rests); drawn again only when the number of time points changes.
     let time: Slider | undefined;
     const timeBox = region((count: number) => {
-      time = slider(this.current, { min: 0, max: Math.max(0, count - 1), label: "Time point", disabled: count === 0, oninput: (i) => this.show(i, true), onchange: (i) => this.show(i) });
+      time = slider(this.current, { min: 0, max: Math.max(0, count - 1), label: "Time point", disabled: count === 0, oninput: (i) => this.show(i) });
       return time;
     });
     const readout = el("span", { class: "readout", "aria-live": "off" });
@@ -1542,7 +1541,7 @@ export class TimeSeries {
     const stop = button("Stop", () => this.stopMap());
     const remove = button("Remove the map", () => this.removeMap());
     const go = button("Go to the strongest", () => this.goToStrongest());
-    const cutoff = slider(CUTOFF, { min: 0.05, max: 0.95, step: 0.05, label: "Hide r within plus or minus", oninput: (v) => this.setCutoff(v, true), onchange: (v) => this.setCutoff(v, false) });
+    const cutoff = slider(CUTOFF, { min: 0.05, max: 0.95, step: 0.05, label: "Hide r within plus or minus", oninput: (v) => this.setCutoff(v) });
     const bar = region((cut: number) => ["−1", colourBar(cut), "1"], { class: "ts-bar", role: "img", "aria-label": "Colours of r from −1 to 1; those hidden are blank" });
     const cutoffRow = el("div", { class: "row ts-cut" }, el("span", {}, "Hide within ±"), cutoff);
     const mapNote = region((text: string) => (text ? el("p", { class: "hint" }, text) : null));
@@ -1634,9 +1633,9 @@ export class TimeSeries {
       drift.set(choice.line);
       const cost = level === undefined ? undefined : mapCost(info, level);
       mapNote.update(
-        typeof wanted === "string" ? wanted : shown && made.made !== undefined ? this.mapText() : cost === undefined || reading ? "" : `Reads every voxel at every time point: ${bytesText(cost.read)} before compression, at ${this.voxelText(level)}${level > 0 ? `, the finest level this browser can hold` : ""}.`,
+        typeof wanted === "string" ? (shown && made.made !== undefined ? `${wanted} The map is as it was: ${this.mapText()}` : wanted) : shown && made.made !== undefined ? this.mapText() : cost === undefined || reading ? "" : `Reads every voxel at every time point: ${bytesText(cost.read)} before compression, at ${this.voxelText(level)}${level > 0 ? `, the finest level whose curves fit in ${bytesText(MAP_BYTES)} of memory` : ""}.`,
       );
-      const text = made.error !== undefined ? `${shown ? "The map is as it was" : "No map"}: ${made.error}.` : made.reading !== undefined ? `Reading every curve: ${Math.floor(100 * made.reading)}%` : reading ? "Reading…" : "";
+      const text = made.error !== undefined ? (shown ? `${made.error[0].toUpperCase()}${made.error.slice(1)}. The map is as it was.` : `No map: ${made.error}.`) : made.reading !== undefined ? `Reading every curve: ${Math.floor(100 * made.reading)}%` : reading ? "Reading…" : "";
       if (text === shownMapStatus) return;
       shownMapStatus = text;
       if (!text) mapStatus.clear();

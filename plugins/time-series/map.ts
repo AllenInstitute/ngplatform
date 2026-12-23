@@ -245,11 +245,6 @@ export class CurveMap {
     return url !== undefined && this.ctx.viewer.layers().every((l) => !l.sources?.some(isMapSource) || l.sources.some((s) => s.includes(url)));
   }
 
-  /** The curves of this image and level are read: a new reference is a new map at once. */
-  ready(w: MapWanted): boolean {
-    return this.held?.key === curvesKey(w);
-  }
-
   /** Makes this map, in place of any being made. */
   async make(wanted: MapWanted): Promise<void> {
     const same = this.wanted;
