@@ -77,7 +77,6 @@ function fakeEditor(session?: Partial<Session>) {
     saveCrop: false,
     saveInPlace: "edits",
     saveStatus: undefined as { kind: "progress" | "error"; text: string } | undefined,
-    saveFailures: 0,
     keptHere: [] as KeptInfo[],
     masks: { list: () => [] as { layer: string; labels?: string; value: number }[], status: undefined, remove: vi.fn() },
     storage: {},

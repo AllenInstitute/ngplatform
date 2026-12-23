@@ -27,7 +27,7 @@ export const STYLE = `
 .sg-choice svg { width: 20px; height: 20px; color: var(--muted); }
 .sg-choice > span { display: grid; gap: 2px; }
 .sg-choice-title { font-weight: 600; font-size: var(--fs-body); color: var(--text-strong); overflow-wrap: anywhere; }
-.sg-work { padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.sg-work { padding: var(--sp-4) 0 var(--sp-2); border-top: 1px solid var(--line); }
 .sg-tabs { flex-wrap: nowrap; }
 .sg-tabs button { flex: 1; min-width: 0; }
 .sg-painting { display: grid; grid-template-columns: auto 20px minmax(0, 1fr) auto auto; gap: var(--sp-3); align-items: center; font-size: var(--fs-body); }

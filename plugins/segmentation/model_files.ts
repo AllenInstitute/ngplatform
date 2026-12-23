@@ -17,7 +17,7 @@ export interface ModelFile {
 export function modelProblem(name: string, message: string): string {
   const host = /https?:\/\/([^/\s:]+)/.exec(message)?.[1];
   const status = /:\s(\d{3})\b/.exec(message)?.[1];
-  const again = "Nothing in the image or your segments was changed.";
+  const again = "Nothing was changed.";
   if (host !== undefined && status === "404") return `${name} could not be downloaded: its files are no longer at ${host}. ${again}`;
   if (host !== undefined) return `${name} could not be downloaded from ${host}${status ? ` (it answered ${status})` : ""}. Check that this computer can reach it, then try again. ${again}`;
   if (/failed to fetch|networkerror|load failed|bytes of/i.test(message)) return `${name} could not be downloaded. Check the internet connection, then try again. ${again}`;

@@ -136,7 +136,7 @@ export const CATALOGUE: CatalogueEntry[] = [
     load: async () => (await import("./segmentation/plugin.js")).plugin,
     // Label volumes drawn in the page are served the way local files are (see ./segmentation/store_format.ts).
     virtualFormats: () => [LABEL_STORE_FORMAT],
-    summary: "Draws and edits label volumes: brush, fill, lasso, quick select.",
+    summary: "Finds a whole organ, picks out a structure, or paints labels by hand.",
     group: "labels",
     offer: offer(SEGMENTATION_MANIFEST.id),
   },

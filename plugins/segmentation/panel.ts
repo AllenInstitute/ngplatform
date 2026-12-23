@@ -125,7 +125,8 @@ export class Panel {
       maskCard.hidden = masked.length === 0 && (s === undefined || s.volume.chunkCount === 0 || images.length === 0);
       badge(maskCard, masked.length ? String(masked.length) : "");
       if (!maskCard.hidden) maskBody.update([s?.fileName, s?.layer, e.value, s?.labels.get(e.value)?.name, s && [s.counts.size, (s.counts.get(e.value) ?? 0) > 0], images, this.maskAll, e.masks.status, masked]);
-      for (const c of [saveBody, workBody, segmentsCard, tidyCard, valuesCard]) c.hidden = s === undefined;
+      for (const c of [saveBody, workBody, segmentsCard, valuesCard]) c.hidden = s === undefined;
+      tidyCard.hidden = s === undefined || s.volume.chunkCount === 0;
       if (s !== undefined) {
         const rows = e.rows();
         badge(segmentsCard, String(rows.length));
@@ -194,7 +195,7 @@ export class Panel {
         }, "Start another one beside it"),
         button("Close", () => void e.close(session), "Remove it from the scene"),
       ),
-      el("span", { class: "readout" }, `${volume.size.join(" × ")} voxels of ${edges.map((x) => physical(x)).join(" × ")} · up to ${LABEL_MAX[volume.type].toLocaleString()} segments${volume instanceof CowVolume ? ` · ${volume.original.layer} edited in place` : ""}`),
+      el("span", { class: "readout", title: `Labels are ${volume.type}: up to ${LABEL_MAX[volume.type].toLocaleString()} segments` }, `${volume.size.join(" × ")} voxels of ${edges.map((x) => physical(x)).join(" × ")}${volume instanceof CowVolume ? ` · ${volume.original.layer} edited in place` : ""}`),
     ];
   }
 

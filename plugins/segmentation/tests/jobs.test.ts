@@ -120,6 +120,6 @@ describe("a model that cannot be had", () => {
     expect(modelProblem("MobileSAM", `${url}: 404 Not Found`)).toContain("no longer at huggingface.co");
     expect(modelProblem("MobileSAM", "TypeError: Failed to fetch")).toContain("Check the internet connection");
     expect(modelProblem("MedSAM2", "std::bad_alloc")).toContain("did not fit in this browser's memory");
-    expect(modelProblem("MedSAM2", "no such operator")).toBe("MedSAM2 could not be started: no such operator. Nothing in the image or your segments was changed.");
+    expect(modelProblem("MedSAM2", "no such operator")).toBe("MedSAM2 could not be started: no such operator. Nothing was changed.");
   });
 });
