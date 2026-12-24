@@ -52,6 +52,7 @@ nav:
       - View aids: plugins/view-aids.md
       - Scale navigator: plugins/scale-navigator.md
       - Track filtering: plugins/track-filtering.md
+      - Proofreading: plugins/proofreading.md
       - Annotations: plugins/annotations.md
       - Segmentation: plugins/segmentation.md
       - "Drawing labels: a survey": plugins/segmentation-survey.md
