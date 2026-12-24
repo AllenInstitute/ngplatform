@@ -12,6 +12,7 @@
  * which it may have to read first.)
  */
 import type { PlatformContext } from "@ngplatform/sdk";
+import type { ImageUse } from "@ngplatform/sdk/record";
 import { between, multiply, type Placement, placement } from "../annotations/geometry.js";
 import { space } from "../annotations/scene.js";
 import type { ImageLevel, Voxels } from "../annotations/voxels.js";
@@ -62,6 +63,8 @@ export class Session {
   savedTo: { name: string; time: number } | undefined;
   /** Where it came from with its labels, until it is saved: a file, or this browser's own copy. */
   from: string | undefined;
+  /** The segmentation it began as a copy of, and the level copied. */
+  copyOf: ImageUse | undefined;
   /** Activity has been told that undo let go of the oldest strokes. */
   undoLimitTold = false;
   /** What `Editor.applyHidden` last showed the layer (undefined: the layer shows its own list). */
@@ -186,7 +189,7 @@ export class Session {
     const versions = keys.map((k) => this.volume.versionOf(k));
     const original = this.volume instanceof CowVolume ? this.volume.original : undefined;
     this.keeping = this.keeping.then(async () => {
-      if (await keep(this.volume, { id: this.id, name: this.layer, labels: [...this.labels], reference: this.reference?.layer, original, palette: this.palette }, keys, versions)) {
+      if (await keep(this.volume, { id: this.id, name: this.layer, labels: [...this.labels], reference: this.reference?.layer, original, copyOf: this.copyOf, palette: this.palette }, keys, versions)) {
         this.volume.keptAt(keys, versions);
         this.keepFailed = false;
         // The first copy kept: ask that the browser not clear it when short of space.
@@ -291,13 +294,21 @@ export class Session {
     return { lo: clampedLo, size, data: out };
   }
 
+  /** Values of the image for a tool; what is then painted is marked if the server refused pieces of them. */
+  private async valuesOf(...[store, level, lo, size, affine, signal]: Parameters<Voxels["block"]>): Promise<Float32Array> {
+    const unread = { count: 0 };
+    const data = await this.voxels.block(store, level, lo, size, affine, signal, unread);
+    if (unread.count > 0) this.volume.unread = true;
+    return data;
+  }
+
   /** One chunk's worth of the image's values (a 64³ block on the label grid). */
   private chunkBlock(cx: number, cy: number, cz: number, affine: Float64Array, signal?: AbortSignal): Promise<Float32Array> {
     const r = this.reference!;
     const key = `${cx}/${cy}/${cz}`;
     let p = this.blocks.get(key);
     if (p === undefined) {
-      p = this.voxels.block(r.store, r.level, [cx * CHUNK, cy * CHUNK, cz * CHUNK], [CHUNK, CHUNK, CHUNK], affine, signal);
+      p = this.valuesOf(r.store, r.level, [cx * CHUNK, cy * CHUNK, cz * CHUNK], [CHUNK, CHUNK, CHUNK], affine, signal);
       this.blocks.set(key, p);
       const generation = this.blockGeneration;
       p.catch(() => {
@@ -347,7 +358,7 @@ export class Session {
     const theirs = placement(this.ctx.viewer.layerTransform(r.layer), lv.voxelToRas, space(this.ctx));
     const toLevel = theirs && between(own, theirs);
     if (toLevel === undefined) return undefined;
-    return this.voxels.block(r.store, level, [0, 0, 0], [...size], multiply(toLevel, Float64Array.from(gridToLabel)), signal);
+    return this.valuesOf(r.store, level, [0, 0, 0], [...size], multiply(toLevel, Float64Array.from(gridToLabel)), signal);
   }
 
   /** The image's values in one section (or any box), read as one block rather than chunk by chunk: for a fill. */
@@ -358,7 +369,7 @@ export class Session {
     const a = lo.map((v) => Math.max(0, v)) as Vec3;
     const b = hi.map((v, k) => Math.min(this.volume.size[k], v)) as Vec3;
     const size = b.map((v, k) => Math.max(0, v - a[k])) as Vec3;
-    const data = await this.voxels.block(r.store, r.level, a, size, affine, signal);
+    const data = await this.valuesOf(r.store, r.level, a, size, affine, signal);
     return { lo: a, size, data };
   }
 

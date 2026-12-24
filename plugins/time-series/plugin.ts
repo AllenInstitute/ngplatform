@@ -21,6 +21,7 @@
 import type { Disposer, Json, PlatformContext, PluginModule } from "@ngplatform/sdk";
 import { button, checkbox, downloadBlob, el, emptyState, field, icon, iconButton, info, region, safeFileName, type Settable, type Slider, select, slider, statusLine, svgEl } from "@ngplatform/sdk/dom";
 import { bytesText, mmText } from "@ngplatform/sdk/format";
+import { incomplete } from "@ngplatform/sdk/pieces";
 import { omeZarrUrl } from "../volume-view/sources.js";
 import { type ReadPlan, SeriesClient, type SeriesInfo } from "./client.js";
 import { type Block, expected, MIN_POINTS, parseBlocks } from "./correlate.js";
@@ -33,6 +34,7 @@ import { COLOURS, coordinateOf, formatTime, freeColour, indexAt, inputsOf, nextI
 import { LayerMap, type Place, placeOf } from "./space.js";
 import { nearestOf, type Parcellation, parcelAt, parcelCourseOf, parcelLabel, parcellationsOf, storePoint, type SurfaceSeries, surfaceAxis, surfaceSeriesOf, vertexLabel, vertexReach, zarrVectorsStore } from "./surface.js";
 import type { PageServer } from "@ngplatform/sdk/page_store";
+import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import type { VirtualStore } from "@ngplatform/sdk/virtual";
 
@@ -174,9 +176,14 @@ interface Read {
   sd?: Float32Array;
   /** The values are a coarse read (what, in words) until the finest replace them. */
   coarse?: string;
+  /** Pieces the server refused among those read, taken as empty. */
+  unread?: number;
   error?: string;
   controller?: AbortController;
 }
+
+/** After a series' name, on the plot, in its legend and in the table saved: that pieces of it were refused. */
+const partly = (read: Read | undefined) => (read?.unread ? ` (incomplete: ${read.unread} ${read.unread === 1 ? "piece" : "pieces"} refused, counted as empty)` : "");
 
 /** The voxel at the crosshair, or under the mouse, and its series. */
 interface Cursor {
@@ -572,8 +579,10 @@ export class TimeSeries {
     if (url === undefined) return;
     const controller = (read.controller = new AbortController());
     let shown = 0;
+    const unread = { count: 0 };
     this.client
       .mean(url, voxels, {
+        unread,
         signal: controller.signal,
         progress: (done, total) => {
           // A few updates, not one per chunk.
@@ -587,6 +596,7 @@ export class TimeSeries {
       .then(
         (values) => {
           read.values = values;
+          read.unread = unread.count;
           read.coarse = undefined;
           read.error = undefined;
           read.controller = undefined;
@@ -732,19 +742,21 @@ export class TimeSeries {
     const { read, voxel } = cursor;
     const controller = (read.controller = new AbortController());
     const { signal } = controller;
+    const unread = { count: 0 };
     try {
-      const cached = await this.client.meanIfCached(url, Int32Array.from(voxel), signal);
+      const cached = await this.client.meanIfCached(url, Int32Array.from(voxel), signal, unread);
       if (signal.aborted) return;
       if (cached !== undefined) {
         cursor.fine = true;
         read.values = cached;
         read.coarse = undefined;
       } else {
-        const values = await this.client.mean(url, Int32Array.from(voxel), { signal, plan });
+        const values = await this.client.mean(url, Int32Array.from(voxel), { signal, plan, unread });
         if (signal.aborted) return;
         read.values = values;
         read.coarse = describePlan(info, plan);
       }
+      read.unread = unread.count;
       read.error = undefined;
       read.controller = undefined;
       this.drawPlot();
@@ -825,6 +837,7 @@ export class TimeSeries {
       const known = [this.here, this.cursor].find((c) => pin.voxel !== undefined && c?.voxel.join() === pin.voxel.join() && c.read.values !== undefined && c.read.coarse === undefined);
       if (known !== undefined) {
         read.values = known.read.values;
+        read.unread = known.read.unread;
         continue;
       }
       const voxels = this.voxelsOf(pin);
@@ -1135,13 +1148,13 @@ export class TimeSeries {
     } else if (info !== undefined) {
       for (const [name, c] of this.followed()) {
         const { values, coarse } = c.read;
-        if (values !== undefined) out.push({ label: `${name} (${voxelLabel(info, c.voxel)})${coarse !== undefined ? " coarse" : ""}`, values, colour: CURSOR_COLOUR, coarse, passing: name === "Mouse" });
+        if (values !== undefined) out.push({ label: `${name} (${voxelLabel(info, c.voxel)})${coarse !== undefined ? " coarse" : ""}${partly(c.read)}`, values, colour: CURSOR_COLOUR, coarse, passing: name === "Mouse" });
       }
     }
     for (const pin of this.saved.pins) {
       const read = this.pinned.get(pin.id);
       const values = read?.error === undefined ? read?.values : undefined;
-      if (pin.layer === this.layer() && values !== undefined) out.push({ id: pin.id, label: pin.label, values, colour: COLOURS[pin.colour], ...(read?.sd !== undefined ? { sd: read.sd } : {}) });
+      if (pin.layer === this.layer() && values !== undefined) out.push({ id: pin.id, label: `${pin.label}${partly(read)}`, values, colour: COLOURS[pin.colour], ...(read?.sd !== undefined ? { sd: read.sd } : {}) });
     }
     return out;
   }
@@ -1400,7 +1413,7 @@ export class TimeSeries {
     const without = [counts.flat > 0 ? `${counts.flat.toLocaleString("en")} that never change` : "", counts.missing > 0 ? `${counts.missing.toLocaleString("en")} with no value at some time point` : ""].filter(Boolean);
     const resolution = level === 0 ? "full resolution" : `level ${level}, coarser than the image`;
     const left = without.length > 0 ? `; ${without.join(" and ")} left out of ${counts.voxels.toLocaleString("en")}` : "";
-    return `r with ${label}, over ${counts.points} time points${line ? ", drift taken off" : ""}. ${this.voxelText(level)} voxels (${resolution})${left}.`;
+    return `r with ${label}, over ${counts.points} time points${line ? ", drift taken off" : ""}. ${this.voxelText(level)} voxels (${resolution})${left}.${counts.unread ? ` ${incomplete(counts.unread)}` : ""}`;
   }
 
   saveCsv(): void {
@@ -1410,8 +1423,17 @@ export class TimeSeries {
       this.ctx.ui.toast("Nothing is plotted to save.");
       return;
     }
-    const name = safeFileName(this.layer() ?? "image", "image");
-    downloadBlob(new Blob([seriesCsv(axis, series)], { type: "text/csv" }), `${name}_time_series.csv`);
+    const name = `${safeFileName(this.layer() ?? "image", "image")}_time_series.csv`;
+    const layer = this.chosen()?.layer;
+    const pins = this.saved.pins.filter((p) => p.layer === this.layer()).map(({ label, voxel, vertex, parcel, region }) => ({ label, voxel, vertex, parcel, region }));
+    const record = makeRecord(this.ctx, {
+      tool: "Time series: curves",
+      settings: { curves: series.map((s) => s.label), time_points: axis.count, pins, ...(this.surface === undefined ? {} : { series: this.surface.series.name }) },
+      // A curve read at a coarser level meanwhile says so in its name.
+      images: [this.surface === undefined ? { layer, level: 0 } : { name: layer, source: this.surface.store }],
+    });
+    downloadBlob(new Blob([seriesCsv(axis, series)], { type: "text/csv" }), name);
+    void saveRecord(this.ctx, record, name);
   }
 
   // ------------------------------------------------------------- panel
@@ -1735,13 +1757,13 @@ export class TimeSeries {
       const inParcel = label === undefined ? "" : `, in ${label.name}`;
       keys.push({ colour: CURSOR_COLOUR, text: `Mouse: ${vertexLabel(under.vertex)}${inParcel}${under.read.error ? ` (${under.read.error})` : under.read.values === undefined ? " …" : ""}` });
     } else if (this.surface === undefined && this.info !== undefined) {
-      for (const [name, c] of this.followed()) keys.push({ colour: CURSOR_COLOUR, text: `${name}: ${voxelLabel(this.info, c.voxel)}${c.read.coarse !== undefined ? ` (coarse: ${c.read.coarse})` : ""}` });
+      for (const [name, c] of this.followed()) keys.push({ colour: CURSOR_COLOUR, text: `${name}: ${voxelLabel(this.info, c.voxel)}${c.read.coarse !== undefined ? ` (coarse: ${c.read.coarse})` : ""}${partly(c.read)}` });
     }
     const layer = this.layer();
     for (const pin of this.saved.pins) {
       if (pin.layer !== layer) continue;
       const read = this.pinned.get(pin.id);
-      keys.push({ colour: COLOURS[pin.colour], text: `${pin.label}${read?.error ? ` (${read.error})` : read?.values === undefined ? " …" : ""}`, pin: pin.id });
+      keys.push({ colour: COLOURS[pin.colour], text: `${pin.label}${read?.error ? ` (${read.error})` : read?.values === undefined ? " …" : partly(read)}`, pin: pin.id });
     }
     return keys;
   }

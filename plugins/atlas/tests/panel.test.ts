@@ -13,7 +13,7 @@ import { parseLookupTable } from "@ngplatform/sdk/lookup";
 import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
 import { type Counted, LargeImage } from "../label_client.js";
 import { countingLevel, LabelCounter } from "../labels.js";
-import { AtlasPanel, type Counter, differenceText, labelOf, physicalText, volumeText, volumeUnit } from "../plugin.js";
+import { AtlasPanel, type Counter, differenceText, labelOf, volumeText, volumeUnit } from "../plugin.js";
 
 const ALLEN = "lut://AllenCCF2017";
 const allen = parseLookupTable(readFileSync(new URL("./fixtures/allen_structure_graph.json", import.meta.url), "utf8"));
@@ -228,17 +228,7 @@ const settle = async () => {
   for (let i = 0; i < 10; ++i) await Promise.resolve();
 };
 
-describe("physical text", () => {
-  it("names lengths and volumes in the unit that suits them", () => {
-    expect(physicalText(1)).toBe("1 mm");
-    expect(physicalText(0.025)).toBe("25 µm");
-    expect(physicalText(8e-6)).toBe("8 nm");
-    expect(physicalText(1500, 3)).toBe("1500 mm³");
-    expect(physicalText(2e6 * 1e3, 3)).toBe("2 m³");
-    expect(physicalText(0.0005, 3)).toBe("500000 µm³");
-    expect(physicalText(0, 3)).toBe("0 mm³");
-  });
-
+describe("volumes in a list", () => {
   it("writes a list's volumes in one unit, and the difference of two sides in per cent of their mean", () => {
     expect(volumeUnit(5e5).name).toBe("cm³");
     expect(volumeUnit(500).name).toBe("mm³");
@@ -322,6 +312,22 @@ describe("the Atlas panel", () => {
     world.raw.viewer.patchState(() => undefined);
     await settle();
     expect(counter.counts).toHaveLength(1);
+  });
+
+  it("marks volumes counted with pieces refused by the server, on the panel and in the table saved", async () => {
+    world.add("seg", { table: ALLEN });
+    await open();
+    counter.counts[0].answer.resolve({ ...countedOf(counter.counts[0].store), unread: 2 });
+    await settle();
+    const note = "Incomplete: the server refused 2 pieces (403), counted as empty.";
+    expect(dom.text(card("atlas.regions"))).toContain(`voxels of 1 mm. ${note}`);
+    let saved: Blob | undefined;
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => ((saved = b as Blob), "blob:x"));
+    dom.find(host, "button", "Save CSV").click();
+    create.mockRestore();
+    const [head, first] = (await saved!.text()).split("\n");
+    expect(head.trim().endsWith(",note")).toBe(true);
+    expect(first.trim().endsWith(`"${note}"`)).toBe(true);
   });
 
   it("marks the region chosen in place, without drawing the tree again", async () => {

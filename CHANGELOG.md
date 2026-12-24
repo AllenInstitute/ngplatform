@@ -11,6 +11,65 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### Close views and long movies on the render computer
+
+- A close view of a streamed image comes to rest. It started again whenever
+  a late piece of the image arrived, and never got past a few samples.
+- A movie can be drawn in parts, on several GPUs, and goes on after it was
+  stopped: `movie render plan.json --into FOLDER --part 2/8`, then
+  `movie join FOLDER`. A frame's grain is its own, whichever part draws it.
+- `python -m ngplatform_runner cluster movie NAME PLAN --parts N --dry-run`
+  writes a Grid Engine job for it, one GPU a part. It submits nothing.
+- Streamed views draw thin things floating in fluid, such as loose vessels and
+  debris. The coarse level averages them away, and they came or went with
+  what else was in the GPU's memory.
+- Movies rendered with `--streaming` and no size give the image its share of
+  the GPU's memory. They took the least there is, and drew every frame in
+  many tiles.
+- The runner installed with pip has the parts for streaming and splats.
+
+### The same place and value in every reader
+
+- The sections, the tools and the runner place an image alike, checked on one
+  set of small test images. N5 images rendered by the runner were half a voxel
+  off, and OME-Zarr 0.6 ones could be the wrong size with axes swapped. An N5
+  store's own axis order is followed, and one with several channels is refused.
+- Every reader knows the same units. Inches were read as millimetres; an
+  unknown unit is now an error that names it.
+- A filtered image keeps the affine or rotation of its source.
+- Private images (`gs+google://`, `s3+aws://`, ngauth and middleauth) can be
+  measured, segmented and registered.
+
+### Pieces of an image that could not be read
+
+A lost connection or a server in trouble is no longer taken for an empty
+piece of the image. It is asked again, then Activity says which image has
+parts missing and how many, with **Try again**. Numbers and saved images made
+with pieces the server refused (403) are marked as incomplete; when it
+refused them all, or the connection was lost, they fail and say why.
+
+### Where a result came from
+
+A saved table, tractogram, transform, image, picture or movie has a record of
+its app version, time (UTC), tool and settings, and each image's address
+(never its sign-in), level, voxel size and, when its store says, DOI, licence
+and citation: in `<name>.record.json` beside it, or inside an OME-Zarr or PNG.
+Settings › Developer › **Save problem report…** writes the facts for a bug
+report, shown first and sent nowhere.
+
+### First use
+
+- A link that does not open says why, once: the server did not answer or
+  refused, nothing is at the address, it is a web page, or it does not let
+  other sites read it. Zarr Vectors links open without naming their format.
+- Every tool writes a length the same way: "138 mm", not "0.1379 m".
+- A cross-section saved alone as a picture has its own scale bar, and the
+  views to choose from no longer count a layer's brightness chart as one.
+- Tab moves on from the shader code box instead of typing into it
+  (Ctrl+] and Ctrl+[ indent).
+- **Export as…** is listed for every dataset, greyed with the reason where
+  it cannot be used. The guide has a First steps page.
+
 ### Every plugin reviewed
 
 Each plugin was gone through for what it is for and how it is used, and its

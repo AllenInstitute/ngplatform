@@ -154,7 +154,7 @@ export async function saveInBlocks(
   source: BlockSource,
   grid: LevelGrid,
   move: Mat4,
-  options: { method: Method; label: boolean; name: string; description: string; placement?: Mat4 },
+  options: { method: Method; label: boolean; name: string; description: string; attributes?: object; placement?: Mat4 },
   write: (files: [string, Uint8Array][]) => Promise<void>,
   progress: (done: number, total: number) => void,
   signal: AbortSignal,
@@ -198,5 +198,5 @@ export async function saveInBlocks(
     if (l + 1 < levels.length) level = halve(level, options.label);
   }
   const window = options.label ? undefined : displayWindow(coarse.data);
-  await write([...omeZarrMetadata(levels, source.type, options.name, { label: options.label, window, description: options.description })]);
+  await write([...omeZarrMetadata(levels, source.type, options.name, { label: options.label, window, description: options.description, attributes: options.attributes })]);
 }

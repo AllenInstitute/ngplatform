@@ -7,6 +7,7 @@ import {
   layerNameFor,
   parseInput,
   pasteAction,
+  withFormat,
   workspaceLink,
 } from "../src/core/state_io.js";
 
@@ -111,5 +112,16 @@ describe("pasteAction", () => {
 
   it("leaves other text alone", () => {
     for (const text of ["", "hello", "12.5", "see https://example.org/brain.ome.zarr here", "{ not json"]) expect(paste(text)).toBeUndefined();
+  });
+});
+
+describe("withFormat", () => {
+  it("names the format of a Zarr Vectors store, which the viewer cannot tell from its files", () => {
+    expect(withFormat("https://x.org/a/tracts.zarrvectors")).toBe("https://x.org/a/tracts.zarrvectors/|zarr-vectors:");
+    expect(withFormat("gs://b/tracts.zv/")).toBe("gs://b/tracts.zv/|zarr-vectors:");
+    expect(parse("https://x.org/tracts.zarrvectors")).toEqual({ kind: "source", url: "https://x.org/tracts.zarrvectors/|zarr-vectors:", name: "tracts" });
+  });
+  it("leaves every other address, and one that names its format", () => {
+    for (const url of ["https://x.org/a.ome.zarr/", "precomputed://gs://b/c", "https://x.org/t.zarrvectors/|zarr-vectors:", "zarr-vectors://https://x.org/t.zarrvectors", "https://x.org/a.zarrvectors/0/"]) expect(withFormat(url)).toBe(url);
   });
 });

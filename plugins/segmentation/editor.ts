@@ -29,6 +29,7 @@
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { downloadBlob, el } from "@ngplatform/sdk/dom";
+import { cleanAddress, type ImageUse, makerText, makeRecord, recordAttributes, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { mmOf, toGlobal, toVoxel, voxelEdges } from "../annotations/geometry.js";
 import { space as spaceOf } from "../annotations/scene.js";
@@ -944,8 +945,10 @@ export class Editor implements LabelVolumes {
   async reopen(info: KeptInfo, replace?: string): Promise<void> {
     if (info.original !== undefined) return this.reopenInPlace(info, replace);
     const volume = await restore(info);
+    volume.unread = info.unread === true;
     const session = await Session.open(this.ctx, this.voxels, volume, info.name, { id: info.id, replace });
     session.palette = info.palette;
+    session.copyOf = info.copyOf;
     for (const [value, label] of info.labels) session.labels.set(value, label);
     if (info.reference && this.ctx.viewer.layers().some((l) => l.name === info.reference)) await this.chooseReference(session, info.reference);
     session.from = "brought back from this browser";
@@ -956,6 +959,7 @@ export class Editor implements LabelVolumes {
   /** A segmentation edited in place, kept in this browser, opened again over its original (an error if that cannot be read). */
   private async reopenInPlace(info: KeptInfo, replace?: string): Promise<void> {
     const volume = await this.overOriginal(info.original!, info.name, info.size);
+    volume.unread = info.unread === true;
     const session = await Session.open(this.ctx, this.voxels, volume, info.name, { id: info.id, replace });
     for (const [value, label] of info.labels) session.labels.set(value, label);
     await restoreInto(volume, info);
@@ -979,7 +983,13 @@ export class Editor implements LabelVolumes {
       throw new Error(`its original, ${original.layer} (${original.store}), cannot be read: ${(e as Error).message}. It may have moved or be gone`);
     }
     if (size !== undefined && levels[0].size.some((n, k) => n !== size[k])) throw new Error(`its original, ${original.layer} (${original.store}), is now ${levels[0].size.join(" × ")} voxels, not ${size.join(" × ")}`);
-    return new CowVolume(levels, labelTypeOf(levels[0].type), original, (level, lo, extent, signal) => this.voxels.labels(original.store, level, lo, extent, undefined, signal), name);
+    const volume: CowVolume = new CowVolume(levels, labelTypeOf(levels[0].type), original, async (level, lo, extent, signal) => {
+      const unread = { count: 0 };
+      const data = await this.voxels.labels(original.store, level, lo, extent, undefined, signal, unread);
+      if (unread.count > 0) volume.unread = true;
+      return data;
+    }, name);
+    return volume;
   }
 
   /**
@@ -1046,6 +1056,7 @@ export class Editor implements LabelVolumes {
       if (spec.copy) await this.copyInto(volume, store, index, `Copying ${spec.layer}`);
       const session = await Session.open(this.ctx, this.voxels, volume, spec.name);
       if (spec.copy) {
+        session.copyOf = { layer: spec.layer, source: layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), level: index, voxelSize: level.voxelSize };
         await this.copyLabels(spec.layer, session);
         this.ctx.viewer.setLayerVisible(spec.layer, false);
         await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
@@ -1103,6 +1114,7 @@ export class Editor implements LabelVolumes {
     const blocks: Vec3[] = [];
     for (let z = 0; z < size[2]; z += COPY_BLOCK[2]) for (let y = 0; y < size[1]; y += COPY_BLOCK[1]) for (let x = 0; x < size[0]; x += COPY_BLOCK[0]) blocks.push([x, y, z]);
     const max = LABEL_MAX[volume.type];
+    const unread = { count: 0 };
     await this.ctx.jobs.run(title, async (job) => {
       for (let i = 0; i < blocks.length; ++i) {
         if (job.cancelled) throw new Error("cancelled");
@@ -1110,12 +1122,13 @@ export class Editor implements LabelVolumes {
         const lo = blocks[i];
         const extent = lo.map((v, k) => Math.min(COPY_BLOCK[k], size[k] - v)) as Vec3;
         // Exactly: 32-bit labels as they are, 64-bit ones narrowed to 32 bits (an error past them).
-        const data = await this.voxels.labels(store, level, lo, extent);
+        const data = await this.voxels.labels(store, level, lo, extent, undefined, undefined, unread);
         const bad = badLabel(data, max);
         if (bad !== undefined) throw new Error(bad > max ? `label ${bad} is more than a ${volume.type} volume holds` : `${bad} is not a label (a whole number from 0)`);
         volume.addBlock(lo, extent, data);
       }
     });
+    volume.unread = unread.count > 0;
   }
 
   /** A copied segmentation's names and colours: its lookup table's, or the colours its layer gives segments. */
@@ -2333,6 +2346,21 @@ export class Editor implements LabelVolumes {
     session.unsaved = Math.max(0, session.unsaved - before);
   }
 
+  /** The record of a label volume saved now: what it was drawn over, and is a copy or an edit of. */
+  private record(session: Session, settings: Record<string, unknown>): Promise<ResultRecord> {
+    const { reference: over, copyOf, volume } = session;
+    const original = volume instanceof CowVolume ? volume.original : undefined;
+    const images: ImageUse[] = [];
+    if (original !== undefined) images.push({ layer: original.layer, source: original.source ?? original.store, level: 0, voxelSize: voxelSizeOf(volume.voxelToRas) });
+    if (copyOf !== undefined) images.push(copyOf);
+    if (over !== undefined) images.push({ layer: over.layer, level: over.level, voxelSize: over.levels[over.level]?.voxelSize });
+    return makeRecord(this.ctx, {
+      tool: "Segmentation",
+      settings: { layer: session.layer, segments: [...session.counts.keys()].filter((v) => v > 0).length, voxel_size_mm: voxelSizeOf(volume.voxelToRas), ...(session.from === undefined ? {} : { labels: session.from }), ...settings },
+      images,
+    });
+  }
+
   private async saveSession(session: Session): Promise<void> {
     const volume = session.volume;
     if (volume instanceof CowVolume) return this.saveEdited(session, volume);
@@ -2365,6 +2393,8 @@ export class Editor implements LabelVolumes {
     const before = session.unsaved;
     this.saveProgress("Writing…");
     try {
+      const record = await this.record(session, box ? { saved: "the painted box", from_voxel: box.lo, size: out.size } : { saved: "the whole volume", size: out.size });
+      const attributes = recordAttributes(record);
       let where: string;
       const progress = (done: number, total: number) => this.saveProgress(`Writing: ${Math.round((100 * done) / total)}%`);
       // Compressed in the save worker, and written as made: a large volume is never whole in memory twice.
@@ -2375,6 +2405,7 @@ export class Editor implements LabelVolumes {
         const written: string[] = [];
         await omeZarr(out, description, progress, this.savedLabels(session), {
           gzip,
+          attributes,
           write: (path, bytes) => {
             written.push(path);
             return writeFile(root, path, bytes);
@@ -2385,17 +2416,18 @@ export class Editor implements LabelVolumes {
         where = `${folder.name}/${name}`;
       } else if (zarr) {
         // No folder to write into (outside Chrome and Edge): a zip, built in memory.
-        where = await writeFolder(await omeZarr(out, description, progress, this.savedLabels(session), { gzip }), undefined, base + suffix);
+        where = await writeFolder(await omeZarr(out, description, progress, this.savedLabels(session), { gzip, attributes }), undefined, base + suffix);
       } else {
         const stream = await this.saver.stream(file);
         try {
-          await niftiParts(out, description, (part) => stream.write(part), progress);
+          await niftiParts(out, makerText("Segmentation"), (part) => stream.write(part), progress);
           const blob = await stream.close();
           if (file) where = file.name;
           else {
             downloadBlob(blob!, base + suffix);
             where = base + suffix;
           }
+          void saveRecord(this.ctx, record, where);
         } catch (e) {
           await stream.abort();
           throw e;
@@ -2447,13 +2479,14 @@ export class Editor implements LabelVolumes {
       throw e;
     }
     const original = volume.original;
-    const description = whole ? `${session.layer}: ${original.layer} edited in ngplatform` : `${session.layer}: edits of ${original.layer} (${original.store}) made in ngplatform`;
+    const description = whole ? `${session.layer}: ${original.layer} edited in ngplatform` : `${session.layer}: edits of ${original.layer} (${cleanAddress(original.store)}) made in ngplatform`;
     const labels = this.savedLabels(session);
     const before = session.unsaved;
     if (!whole) {
       this.saveProgress("Writing the edits…");
       try {
-        const files = await editsZarr(volume, description, (done, total) => this.saveProgress(`Writing the edits: ${Math.round((100 * done) / total)}%`), labels);
+        const record = await this.record(session, { saved: "the edited chunks only", chunks: volume.chunkCount });
+        const files = await editsZarr(volume, description, (done, total) => this.saveProgress(`Writing the edits: ${Math.round((100 * done) / total)}%`), labels, record);
         const where = await writeFolder(files, folder, name);
         this.markSaved(session, before, where);
         this.saved(`Saved the edits of ${session.layer} as ${where}: ${volume.chunkCount} chunks of 64³ over ${original.layer} (${original.store}).`);
@@ -2468,6 +2501,7 @@ export class Editor implements LabelVolumes {
     try {
       const n = await this.ctx.jobs.run(`Saving ${session.layer}`, async (job) => {
         const written: string[] = [];
+        const attributes = recordAttributes(await this.record(session, { saved: "the whole volume", chunks_edited: volume.chunkCount, size: volume.size }));
         const n = await writeWhole(
           volume,
           (path, bytes) => {
@@ -2477,6 +2511,7 @@ export class Editor implements LabelVolumes {
           {
             description,
             labels,
+            attributes,
             progress: (done, total) => job.progress(done / total, `Block ${done} of ${total}`),
             cancelled: () => job.cancelled,
             gzip: (bytes) => this.saver.gzip(bytes),
@@ -2516,7 +2551,10 @@ export class Editor implements LabelVolumes {
     try {
       const saved = await readEdits(byPath);
       const name = folder.replace(/(_edits)?\.ome\.zarr$/i, "") || `${saved.note.original.layer} (edited)`;
-      const volume = await this.overOriginal(saved.note.original, name, saved.note.size);
+      // Its address was saved without what opens it: a layer showing it now has its sign-in.
+      const { store } = saved.note.original;
+      const shown = this.ctx.viewer.layers().map((l) => layerStore(this.ctx, l.name)).find((s) => s !== undefined && cleanAddress(s) === store);
+      const volume = await this.overOriginal({ ...saved.note.original, store: shown ?? store }, name, saved.note.size);
       if (volume.type !== saved.note.type) throw new Error(`its original now holds ${volume.type} labels, the edits ${saved.note.type}`);
       for (const c of saved.chunks) volume.putChunk(volume.key(...c.at), c.data);
       const session = await Session.open(this.ctx, this.voxels, volume, name);

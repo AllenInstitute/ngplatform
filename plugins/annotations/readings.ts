@@ -7,6 +7,8 @@
 import type { PlatformContext } from "@ngplatform/sdk";
 import { downloadBlob } from "@ngplatform/sdk/dom";
 import { csv } from "@ngplatform/sdk/format";
+import { incomplete, type Unread } from "@ngplatform/sdk/pieces";
+import { type ImageUse, makeRecord, saveRecord, uniqueUses } from "@ngplatform/sdk/record";
 import { invertOr, multiply, type Placement, toVoxel, voxelVolume } from "./geometry.js";
 import { type AnnotationJson, measure, measureAll, powerOf, sampleCount, samplePath, sectionAxis } from "./measure.js";
 import { annotationFromGlobal, annotationLayers, imagePlacement, rankOf, space, statePart, toGlobalOf } from "./scene.js";
@@ -36,6 +38,8 @@ interface Read {
   level: number;
   voxelSize: number;
   choices: LevelChoice[];
+  /** Pieces the server refused among those read, taken as empty. */
+  unread?: number;
 }
 interface PointReading extends Read {
   kind: "point";
@@ -44,6 +48,7 @@ interface PointReading extends Read {
 }
 interface ProfileReading extends Read {
   kind: "profile";
+  method: Method;
   distances: number[];
   values: Float64Array;
   /** Where each sample is: global positions, and the image's voxels. */
@@ -114,6 +119,7 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
     return p;
   };
   const level = (auto: () => number) => (ask.level !== undefined && ask.level < levels.length ? ask.level : auto());
+  const unread: Unread = { count: 0 };
   const base = (n: number, choices: LevelChoice[]) => ({ image, level: n, voxelSize: levels[n].voxelSize, choices });
 
   if (a.type === "axis_aligned_bounding_box" || a.type === "ellipsoid") {
@@ -139,8 +145,8 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
   if (a.type === "point") {
     // One voxel, so of the finest level.
     const n = level(() => 0);
-    const values = await voxels.points(store, n, Float64Array.from(toVoxel(placedAt(levels[n]), path[0])), "nearest", signal);
-    return { kind: "point", ...base(n, []), value: values[0] };
+    const values = await voxels.points(store, n, Float64Array.from(toVoxel(placedAt(levels[n]), path[0])), "nearest", signal, unread);
+    return { kind: "point", ...base(n, []), value: values[0], unread: unread.count };
   }
   const length = measure(a, layer, toGlobalOf(ctx, layer, rankOf(a)), space(ctx))?.value ?? 0;
   // Half a voxel apart where values are taken between voxels.
@@ -149,18 +155,29 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
   const { positions, distances } = samplePath(path, Math.min(MAX_SAMPLES, samples(n)), space(ctx));
   const placed = placedAt(levels[n]);
   const at = positions.map((p) => toVoxel(placed, p));
-  const values = await voxels.points(store, n, Float64Array.from(at.flat()), ask.method, signal);
-  return { kind: "profile", ...base(n, levels.map((l, i) => ({ level: i, voxelSize: l.voxelSize }))), distances, values, positions, voxels: at };
+  const values = await voxels.points(store, n, Float64Array.from(at.flat()), ask.method, signal, unread);
+  return { kind: "profile", method: ask.method, ...base(n, levels.map((l, i) => ({ level: i, voxelSize: l.voxelSize }))), distances, values, positions, voxels: at, unread: unread.count };
 }
 
 // ---------------------------------------------------------------- files
 
-const save = (rows: (string | number)[][], name: string) => downloadBlob(new Blob([csv(rows)], { type: "text/csv" }), name);
+/** The images shown now: what the annotations were drawn over, for the record of a file of them. */
+export const drawnOver = (ctx: PlatformContext): ImageUse[] => ctx.viewer.layers().filter((l) => l.visible && l.type === "image").map((l) => ({ layer: l.name }));
+
+/** Saves a table, and the record of what it was read from. */
+function save(ctx: PlatformContext, rows: (string | number)[][], name: string, what: string, images: ImageUse[], settings?: Record<string, unknown>): void {
+  const record = makeRecord(ctx, { tool: `Annotations: ${what}`, settings, images });
+  downloadBlob(new Blob([csv(rows)], { type: "text/csv" }), name);
+  void saveRecord(ctx, record, name);
+}
 
 export function saveProfile(ctx: PlatformContext, p: ProfileReading, name: string): void {
   const rows: (string | number)[][] = [["distance_mm", ...space(ctx).names.map((n) => `global_${n}`), "voxel_x", "voxel_y", "voxel_z", "value"]];
-  p.distances.forEach((d, i) => rows.push([d, ...p.positions[i], ...p.voxels[i].map((v) => Number(v.toFixed(3))), p.values[i]]));
-  save(rows, `${fileName(name)}_profile.csv`);
+  // A column of its own, only when there is something to say.
+  const note = incomplete(p.unread);
+  if (note) rows[0].push("note");
+  p.distances.forEach((d, i) => rows.push([d, ...p.positions[i], ...p.voxels[i].map((v) => Number(v.toFixed(3))), p.values[i], ...(note ? [note] : [])]));
+  save(ctx, rows, `${fileName(name)}_profile.csv`, "profile", [{ layer: p.image, level: p.level, voxelSize: p.voxelSize }], { along: name, samples: p.distances.length, values_from: p.method });
 }
 
 /** Every line, polyline, box and ellipsoid with its length, area or volume. */
@@ -169,7 +186,7 @@ export function saveMeasurements(ctx: PlatformContext): void {
   for (const m of measureAll(annotationLayers(ctx), (layer, rank) => toGlobalOf(ctx, layer, rank), space(ctx))) {
     rows.push([m.layer, m.id, m.description, m.type, m.quantity, m.value, ["mm", "mm2", "mm3"][powerOf(m.quantity) - 1], (m.sides ?? []).map((v) => fmt(v, 6)).join(" ")]);
   }
-  save(rows, "measurements.csv");
+  save(ctx, rows, "measurements.csv", "measurements", drawnOver(ctx), { layers: annotationLayers(ctx).map((l) => l.name) });
 }
 
 /** Boxes and ellipsoids an image can be read in, by layer. */
@@ -181,16 +198,18 @@ export function readableShapes(ctx: PlatformContext): { layer: string; a: Annota
 export async function saveStatistics(ctx: PlatformContext, voxels: Voxels, image: string, progress: (done: number, total: number) => void, signal: AbortSignal): Promise<void> {
   const rows: (string | number)[][] = [["layer", "id", "description", "type", "image", "level", "voxel_size_mm", "voxels", "volume_mm3", "mean", "sd", "min", "max", "median", "note"]];
   const shapes = readableShapes(ctx);
+  const used: ImageUse[] = [];
   for (const [i, { layer, a }] of shapes.entries()) {
     progress(i, shapes.length);
     const head = [layer, a.id, a.description ?? "", a.type, image];
     try {
       const r = (await read(ctx, voxels, layer, a, { image, method: "nearest" }, undefined, signal)) as ShapeReading;
-      rows.push([...head, r.level, r.voxelSize, r.count, r.volume, ...[r.mean, r.sd, r.min, r.max, r.median].map((v) => (Number.isFinite(v) ? v : "")), ""]);
+      used.push({ layer: image, level: r.level, voxelSize: r.voxelSize });
+      rows.push([...head, r.level, r.voxelSize, r.count, r.volume, ...[r.mean, r.sd, r.min, r.max, r.median].map((v) => (Number.isFinite(v) ? v : "")), incomplete(r.unread)]);
     } catch (e) {
       if (signal.aborted) throw e;
       rows.push([...head, "", "", "", "", "", "", "", "", "", (e as Error).message]);
     }
   }
-  save(rows, `${fileName(image)}_statistics.csv`);
+  save(ctx, rows, `${fileName(image)}_statistics.csv`, "statistics inside shapes", used.length > 0 ? uniqueUses(used) : [{ layer: image }], { shapes: shapes.length });
 }

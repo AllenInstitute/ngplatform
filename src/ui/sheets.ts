@@ -6,7 +6,7 @@
 import { logFileName } from "../core/errors.js";
 import { shortcutRows } from "../core/keybindings.js";
 import { InputError, layerCount, parseInput } from "../core/state_io.js";
-import { layerNameFor } from "../core/state_io.js";
+import { layerNameFor, withFormat } from "../core/state_io.js";
 import { closeSheet, sheet, showSheet, toast } from "./overlays.js";
 import { type DroppedItem, LocalData, type FoundDataset, type LocalEntry } from "../virtual/local_data.js";
 import { checkbox, downloadBlob, info, roving, toggle } from "../sdk/dom.js";
@@ -248,7 +248,7 @@ export function showAddDatasetSheet(wb: Workbench): void {
     class: "text-input mono",
     type: "text",
     id: "dataset-url",
-    placeholder: "https://…/store.zarrvectors/|zarr-vectors:   or   precomputed://gs://…",
+    placeholder: "https://…/image.ome.zarr   or   gs://…",
     "aria-label": "Data source URL",
     spellcheck: "false",
   });
@@ -264,7 +264,7 @@ export function showAddDatasetSheet(wb: Workbench): void {
   };
   url.addEventListener("input", update);
   const submit = () => {
-    const source = url.value.trim();
+    const source = withFormat(url.value.trim());
     if (source === "") return;
     const id = store.addDataset({ source, name: name.value.trim() || layerNameFor(source), kind: type.value });
     closeSheet();
@@ -529,6 +529,11 @@ const SECTION_RENDER: Record<SettingsSection, (host: HTMLElement, wb: Workbench)
           "button",
           { class: "btn outline small", type: "button", title: "The Activity log, errors included, as a text file", onclick: () => downloadBlob(new Blob([wb.log.text()], { type: "text/plain" }), logFileName(new Date())) },
           "Save log",
+        ),
+        h(
+          "button",
+          { class: "btn outline small", type: "button", title: "The version, this browser, its graphics card, the settings and the log as a text file for a bug report: shown first, and sent nowhere", onclick: () => void import("./problem_report.js").then((m) => m.showProblemReport(wb)).catch((e) => toast(`Could not make the report: ${(e as Error).message}`, "error")) },
+          "Save problem report…",
         ),
       ),
       h("h3", { class: "section-title" }, "Chunk statistics"),

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { apply4, identity4, invert4, multiply4 } from "../src/core/mat4.js";
 import { crc32, zipStore } from "../src/core/zip.js";
 import { button, downloadBlob, el, safeFileName, select, svgEl } from "../src/sdk/dom.js";
-import { bytesText, csv, csvField, mmText, parseBytes, ticks, splitAddress } from "../src/sdk/format.js";
+import { bytesText, csv, csvField, lengthUnit, mmText, parseBytes, physicalText, ticks, splitAddress } from "../src/sdk/format.js";
 import { gcsReadable, layerSourceUrl, precomputedUrl } from "../src/sdk/sources.js";
 import { fmt, kindLabel, length, physical, shortSource } from "../src/ui/panels/format.js";
 import { exportKind } from "../src/virtual/out/kinds.js";
@@ -36,6 +36,31 @@ describe("text", () => {
     expect(mmText(1)).toBe("1 mm");
     expect(mmText(1.256)).toBe("1.26 mm");
     expect(mmText(0.25)).toBe("250 µm");
+    // As the scale bar has it: a brain's width is in mm, not "0.1379 m".
+    expect(mmText(137.9)).toBe("138 mm");
+    expect([1, 0.5, 137.9].map(mmText)).toEqual(["1 mm", "500 µm", "138 mm"]);
+    expect(mmText(1750)).toBe("1.75 m");
+    // Not rounded to nothing: half a micrometre is not "0 µm".
+    expect(mmText(0.0004)).toBe("400 nm");
+    expect(mmText(0.0065)).toBe("6.5 µm");
+    expect(mmText(4e-6)).toBe("4 nm");
+    // The unit goes by the number as it is shown.
+    expect(mmText(0.9999)).toBe("1 mm");
+    expect(mmText(0)).toBe("0 mm");
+    expect(mmText(-0.25)).toBe("-250 µm");
+    expect(mmText(NaN)).toBe("–");
+    expect(lengthUnit(137.9)).toEqual(["mm", 1]);
+    expect(lengthUnit(0.02)).toEqual(["µm", 1e-3]);
+    expect(lengthUnit(0)).toEqual(["mm", 1]);
+    expect(physicalText(137.94)).toBe("137.9 mm");
+    expect(physicalText(0.02, 2)).toBe("0.02 mm²");
+    // A brain, a structure, a cell and a synapse.
+    expect(physicalText(1.2345e6, 3)).toBe("1235 cm³");
+    expect(physicalText(1500, 3)).toBe("1500 mm³");
+    expect(physicalText(2e-6, 3)).toBe("2000 µm³");
+    expect(physicalText(8.9e-11, 3)).toBe("0.089 µm³");
+    expect(physicalText(2e9, 3)).toBe("2 m³");
+    expect(physicalText(0, 3)).toBe("0 mm³");
     expect(bytesText(512)).toBe("1 KB");
     expect(bytesText(1536)).toBe("2 KB");
     expect(bytesText(350 * 2 ** 20)).toBe("350 MB");

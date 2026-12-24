@@ -211,6 +211,12 @@ describe("the saved log", () => {
     expect(logText([])).toBe("");
   });
 
+  it("holds no sign-in: a log is saved to be passed on", () => {
+    const text = logText([{ time: new Date(0), level: "error", message: "Could not read https://me:pw@data.example.org/a.zarr?X-Amz-Signature=abcdef123: 403.", stack: "Error: Bearer abcdef123456" }]);
+    expect(text).toContain("https://data.example.org/a.zarr: 403.");
+    expect(text).not.toMatch(/abcdef|pw@/);
+  });
+
   it("is named by when it was saved", () => {
     expect(logFileName(new Date(2026, 10, 9, 8, 5))).toBe("ngplatform-log-20261109-0805.txt");
   });

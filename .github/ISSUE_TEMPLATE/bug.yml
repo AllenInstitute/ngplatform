@@ -12,6 +12,17 @@ body:
     attributes:
       label: How to see it
       description: The steps, and a link to the workspace if the data is public (the address bar holds it).
+  - type: textarea
+    id: report
+    attributes:
+      label: Problem report
+      description: In ngplatform, Settings › Developer › Save problem report… makes a text file with the version, the browser, the graphics card, the settings and the last of the log. Read it, then drag the file here. Without it, fill in the two lines below.
+  - type: input
+    id: version
+    attributes:
+      label: Version of ngplatform
+      description: In Settings › About; the commit too, if it is not a release.
+      placeholder: 0.2.0
   - type: input
     id: browser
     attributes:

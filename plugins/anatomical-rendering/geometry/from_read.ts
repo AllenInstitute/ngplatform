@@ -9,6 +9,7 @@
  */
 import type { BuiltChunk } from "../../luxar/chunk_build.js";
 import { type ColourByLook, groupPalette } from "@ngplatform/sdk/colour_by";
+import { mmText } from "@ngplatform/sdk/format";
 import { chunkPoints, type GeometryRead, type GroupColours, groupColours } from "../points.js";
 import { type IndexedPoint, linePrimitives, lineRadius, meshPrimitives, pointPrimitives, pointRadius, type Primitives } from "./primitives.js";
 
@@ -91,7 +92,7 @@ export function layerGeometry(read: GeometryRead, toMm: readonly number[], look:
     };
     const radius = size * pointRadius(read.count, lo, hi);
     const prims = pointPrimitives(points(), toMm, radius);
-    return { prims, objectCount: palette.size, colours: new Float32Array(palette.rgb), ...(grouped ? { groups: palette.groups } : {}), radius, text: `${prims.objects.length.toLocaleString()} points as spheres (${radiusText(radius)})` };
+    return { prims, objectCount: palette.size, colours: new Float32Array(palette.rgb), ...(grouped ? { groups: palette.groups } : {}), radius, text: `${prims.objects.length.toLocaleString()} points as spheres (${`radius ${mmText(radius)}`})` };
   }
 
   // Lines: a segment's object (or group) its first vertex's.
@@ -125,11 +126,6 @@ export function layerGeometry(read: GeometryRead, toMm: readonly number[], look:
   const prims = linePrimitives(read.chunks, toMm, radius, objectOf, radiusAt);
   return {
     prims, objectCount: palette.size, colours: new Float32Array(palette.rgb), ...(grouped ? { groups: palette.groups } : {}), radius,
-    text: `${prims.objects.length.toLocaleString()} segments as tubes (${read.radii ? "the store's radii" : radiusText(radius)})`,
+    text: `${prims.objects.length.toLocaleString()} segments as tubes (${read.radii ? "the store's radii" : `radius ${mmText(radius)}`})`,
   };
-}
-
-/** A radius (mm) for the readout. */
-function radiusText(mm: number): string {
-  return mm >= 0.1 ? `radius ${mm.toPrecision(2)} mm` : mm >= 1e-4 ? `radius ${(mm * 1000).toPrecision(2)} µm` : `radius ${(mm * 1e6).toPrecision(2)} nm`;
 }

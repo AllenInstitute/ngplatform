@@ -7,7 +7,8 @@
  * the viewer reads it); tractograms as
  * .trk or .tck; meshes as OBJ, PLY or STL; points as CSV; graphs as GraphML.  The file is read
  * and written in a worker (src/virtual/out/export_worker.ts); the result is
- * saved where the system's save dialog says, or downloaded.
+ * saved where the system's save dialog says, or downloaded, with a record
+ * of the image it is from (src/sdk/record.ts).
  */
 import { JobCancelled } from "../platform/jobs.js";
 import type { DatasetRecord } from "../core/workspace.js";
@@ -145,6 +146,17 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
   const kind = found !== undefined ? exportKind(found.file.name) : "image";
   if (kind === undefined) return;
   const formats = FORMATS[kind];
+  /** The record of what is exported, made once where to save is known (its code loaded then), and what keeps it; an export goes on without one. */
+  const recorded = async (settings: Record<string, unknown>, use: { level?: number; voxelSize?: number[] } = {}) => {
+    try {
+      const { makerText, makeRecord, recordAttributes, recordContext, saveRecord } = await import("./save_record.js");
+      const ctx = recordContext(wb);
+      const record = await makeRecord(ctx, { tool: "Export", settings, images: [{ name: dataset.name, source: sourceOf(dataset), ...use }] });
+      return { maker: makerText("Export"), attributes: recordAttributes(record), saveBeside: (file: string) => saveRecord(ctx, record, file) };
+    } catch {
+      return undefined;
+    }
+  };
   const worker = new Worker(new URL("../virtual/out/export_worker.ts", import.meta.url), { type: "module", name: "export" });
   try {
     if (kind !== "image") {
@@ -159,14 +171,16 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       const target = await chooseTarget(false, dataset.name + chosen.suffix);
       if (target === null) return;
       await wb.jobs.run(`Export ${dataset.name}`, async (control) => {
+        const record = await recorded({ format: chosen.format });
         const done = await unlessCancelled(worker, control, request(worker, { type: "export", ...input, format: chosen.format }, (what, n, total) => control.progress(n / Math.max(1, total), what)));
         await save(new Map<string, Uint8Array>(done.files), dataset.name + chosen.suffix, false, target);
+        await record?.saveBeside(target?.name ?? dataset.name + chosen.suffix);
       });
       toast(`Exported ${dataset.name} as ${dataset.name}${chosen.suffix}.`);
       return;
     }
     const info = await request(worker, { type: "levels", ...input });
-    const all = (info.levels as { size: number[]; bytes: number; type: string }[]).map((l, i) => ({ ...l, index: i }));
+    const all = (info.levels as { size: number[]; bytes: number; type: string; voxelSize: number[] }[]).map((l, i) => ({ ...l, index: i }));
     const levelLabel = (l: { index: number; size: number[]; bytes: number }) => `${l.index === 0 ? "Full resolution" : `Level ${l.index}`}: ${l.size.join(" × ")} (${sizeText(l.bytes)})`;
     // A box around the position, for images too large to save whole: any level, the box within the limit.
     const BOX = 256;
@@ -207,7 +221,10 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       if (target === null) return;
       if (target?.kind !== "directory") throw new Error("writing every level needs a folder to write into");
       const name = `${dataset.name}.ome.zarr`;
-      const done = await wb.jobs.run(`Export ${dataset.name}`, (control) => writePyramid(worker, input, target, name, control));
+      const done = await wb.jobs.run(`Export ${dataset.name}`, async (control) => {
+        const record = await recorded({ format: "zarr", levels: "every level" }, { level: 0, voxelSize: all[0].voxelSize });
+        return writePyramid(worker, { ...input, attributes: record?.attributes }, target, name, control);
+      });
       if (done) toast(`Exported every level of ${dataset.name} into ${name}.`);
       return;
     }
@@ -223,8 +240,11 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
     const target = await chooseTarget(chosen.format === "zarr", base + chosen.suffix);
     if (target === null) return;
     await wb.jobs.run(`Export ${dataset.name}`, async (control) => {
-      const done = await unlessCancelled(worker, control, request(worker, { type: "export", ...input, format: chosen.format, level: level.index, region }, (what, n, total) => control.progress(n / Math.max(1, total), what)));
+      const record = await recorded({ format: chosen.format, ...(region ? { box: { centre_ras_mm: centre, voxels: BOX } } : {}) }, { level: level.index, voxelSize: level.voxelSize });
+      const done = await unlessCancelled(worker, control, request(worker, { type: "export", ...input, format: chosen.format, level: level.index, region, maker: record?.maker, attributes: record?.attributes }, (what, n, total) => control.progress(n / Math.max(1, total), what)));
       await save(new Map<string, Uint8Array>(done.files), base + chosen.suffix, chosen.format === "zarr", target);
+      // An OME-Zarr has its record inside.
+      if (chosen.format !== "zarr") await record?.saveBeside(target?.name ?? base + chosen.suffix);
     });
     toast(`Exported ${dataset.name} as ${base}${chosen.suffix}.`);
   } catch (e) {

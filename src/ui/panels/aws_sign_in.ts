@@ -5,6 +5,7 @@
  * sign-in's setup (the site's user pool, app client, sign-in domain and key
  * service), replaceable in this browser.
  */
+import { withFormat } from "../../core/state_io.js";
 import { statusLabel } from "../../platform/auth.js";
 import { type AwsSignIn, awsStatus, CONFIG_FIELDS, type FolderListing } from "../../platform/aws_auth.js";
 import { card, emptyState, field } from "../../sdk/dom.js";
@@ -20,7 +21,7 @@ const DATASET_FILES = /\/(zarr\.json|\.zattrs|\.zgroup|\.zarray|info|attributes\
 /** The source a dataset folder is added with: the platform's address (`s3+aws://`), and the Zarr Vectors format named. */
 export function datasetSource(folder: string): string {
   const address = folder.replace(/^s3:\/\//, "s3+aws://");
-  return /\.(zarrvectors|zv)\/$/i.test(folder) ? `${address}|zarr-vectors:` : address;
+  return withFormat(address);
 }
 
 /** The last name of a folder (`s3://b/x/y.zarr/` → `y.zarr`). */

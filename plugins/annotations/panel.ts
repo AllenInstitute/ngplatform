@@ -7,6 +7,7 @@
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
+import { incomplete } from "@ngplatform/sdk/pieces";
 import type { Annotate, Selected } from "./annotate.js";
 import type { AnnotatePanel } from "./annotate_panel.js";
 import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
@@ -119,7 +120,7 @@ export class MainPanel {
     const file = csvChooser((f) => void openCsv(this.ctx, model, f));
     const foot = region(({ any, shapes, image, saving }: { any: boolean; shapes: number; image: string; saving: boolean }) => [
       any ? button("Table", () => this.ctx.ui.showPanel(TABLE_PANEL), "Every annotation in a table in the Activity dock: sorted, searched, edited") : null,
-      any ? button("Save CSV", () => saveCsv(model.allRows(), model.layers()), "Every annotation with its coordinates, size, values and comments") : null,
+      any ? button("Save CSV", () => saveCsv(this.ctx, model.allRows(), model.layers()), "Every annotation with its coordinates, size, values and comments") : null,
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       shapes > 0 && image && !saving ? button("Save statistics", () => void this.saveStatistics(), `${image}'s mean, SD, range and median inside every box and ellipsoid (${shapes}), as CSV`) : null,
       saving ? button("Stop", () => this.saving?.control.abort(), "Stop reading; nothing is saved") : null,
@@ -586,6 +587,7 @@ export class MainPanel {
       if (missing < r.values.length) out.push(linePlot(r.distances.map((d) => d / mm), r.values, { x: unit, y: "value" }, (i) => this.drawing.mark(i === undefined ? undefined : r.positions[i])));
       if (missing > 0) out.push(el("p", { class: "hint" }, missing === r.values.length ? "All of it is outside the image." : `${missing} of ${r.values.length} samples are ${outside}.`));
     }
+    if (r.unread) out.push(el("p", { class: "hint" }, incomplete(r.unread)));
     out.push(this.readAt(r));
     return out;
   }

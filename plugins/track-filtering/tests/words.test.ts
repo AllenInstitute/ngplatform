@@ -1,7 +1,7 @@
 /** The panel's words: a rule read back as a sentence, a region's name and choice, counts and lengths. */
 import { describe, expect, it } from "vitest";
 import type { Roi } from "../roi.js";
-import { counted, lengthText, letter, nounsOf, regionName, roleOf, roleOptions, rolePatch, ruleText } from "../words.js";
+import { counted, letter, nounsOf, regionName, roleOf, roleOptions, rolePatch, ruleText } from "../words.js";
 
 const lines = nounsOf("zarr-vectors", "streamline");
 const none = { ranges: {}, includeTags: [], excludeTags: [] };
@@ -36,10 +36,9 @@ describe("names and choices", () => {
     for (const [role] of roleOptions(true)) expect(roleOf({ ...rolePatch(role) })).toBe(role);
     expect(roleOptions(false).map(([role]) => role)).toEqual(["and", "not", "or"]);
   });
-  it("counts what the data holds, and says lengths shortly", () => {
+  it("counts what the data holds", () => {
     expect(counted(1, lines)).toBe("1 streamline");
     expect(counted(2, nounsOf("segmentation", undefined))).toBe("2 segments");
     expect(counted(2, nounsOf("zarr-vectors", "skeleton"))).toBe("2 skeletons");
-    expect([110.6, 84.51, 8.44, 0.351].map(lengthText)).toEqual(["111 mm", "84.5 mm", "8.4 mm", "0.35 mm"]);
   });
 });

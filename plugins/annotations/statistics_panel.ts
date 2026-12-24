@@ -10,6 +10,9 @@
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, downloadBlob, el, emptyState, field, iconButton, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
 import { csv } from "@ngplatform/sdk/format";
+import { incomplete } from "@ngplatform/sdk/pieces";
+import { type ImageUse, makeRecord, saveRecord, uniqueUses } from "@ngplatform/sdk/record";
+import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { apply, between, invertOr, toVoxel, voxelVolume } from "./geometry.js";
 import { imagePlacement, onSceneChanged, statePart } from "./scene.js";
 import type { LabelVolumes } from "../segmentation/editor.js";
@@ -23,6 +26,8 @@ interface Row extends Summary {
   level: number;
   voxelSize: number;
   volume: number;
+  /** The image and the label volume, as they were read (the layers may be others by the time it is saved). */
+  used: ImageUse[];
 }
 
 const BUDGETS: [string, string][] = [
@@ -98,6 +103,7 @@ export class Statistics {
     const controller = (this.running = new AbortController());
     // Bytes the worker holds a voxel: the image (float32) and the values inside (float32); an atlas label adds its labels read exactly (float64) and the segmentation read.
     const perVoxel = kind === "s" ? 20 : 8;
+    const imageSource = layerSourceUrl(this.ctx.viewer.layerSpec(image));
     const maxVoxels = (Number(this.budget) * 2 ** 20) / perVoxel;
     this.setReport("progress", "Reading…");
     try {
@@ -105,6 +111,8 @@ export class Statistics {
       const placements = levels.map((l) => imagePlacement(this.ctx, image, l));
       if (placements[0] === undefined) throw new Error(`${image} is not placed in 3-D here`);
       let title = "";
+      const sourceOf = (layer: string) => layerSourceUrl(this.ctx.viewer.layerSpec(layer));
+      const labelled: ImageUse = { layer: owner };
       // For each level: the region's test in its voxels, and the box of voxels it reaches.
       let regionAt: (level: number) => { region: Region; box: { lo: number[]; hi: number[] } | undefined };
       if (kind === "s") {
@@ -113,6 +121,7 @@ export class Statistics {
         const segLevels = await this.voxels.levels(segStore);
         const value = this.segValue;
         title = `Label ${value} (${owner})`;
+        labelled.source = sourceOf(owner);
         regionAt = (level) => {
           // The segmentation's level nearest the image's in voxel size.
           let sl = 0;
@@ -138,6 +147,8 @@ export class Statistics {
         const box = session.volume.paintedBox(value);
         if (box === undefined) throw new Error(`label ${value} is not painted`);
         const labels = session.volume.dense(box);
+        labelled.layer = session.layer;
+        labelled.source = sourceOf(session.layer);
         title = `Label ${value}${session.labels.get(value)?.name ? ` ${session.labels.get(value)!.name}` : ""} (${session.layer})`;
         regionAt = (level) => {
           const affine = between(placements[level]!, placed);
@@ -155,6 +166,7 @@ export class Statistics {
       const voxelsOf = (b: { lo: number[]; hi: number[] } | undefined) => (b ? (b.hi[0] - b.lo[0]) * (b.hi[1] - b.lo[1]) * (b.hi[2] - b.lo[2]) : 0);
       const level = levelWithin(levels.length, (l) => (placements[l] ? voxelsOf(regionAt(l).box) : Infinity), maxVoxels);
       const { region, box } = regionAt(level);
+      if (region.kind === "segmentation") labelled.level = region.level;
       if (box === undefined) throw new Error(`the label is outside ${image}`);
       if (voxelsOf(box) > maxVoxels) throw new Error(`even the coarsest level needs ${Math.round((voxelsOf(box) * perVoxel) / 2 ** 20)} MB: allow more memory`);
       const summary = await this.voxels.stats(store, level, box, region, (done, total) => this.setReport("progress", `Reading: ${Math.round((100 * done) / total)}%`), controller.signal);
@@ -163,7 +175,7 @@ export class Statistics {
         if (this.running === controller) this.report = undefined;
         return;
       }
-      this.rows.push({ image, region: title, level, voxelSize: levels[level].voxelSize, volume, ...summary });
+      this.rows.push({ image, region: title, level, voxelSize: levels[level].voxelSize, volume, used: [{ layer: image, source: imageSource, level, voxelSize: levels[level].voxelSize }, labelled], ...summary });
       this.report = undefined;
     } catch (e) {
       // Cancelled, or replaced by a newer request (which reports for itself).
@@ -205,9 +217,11 @@ export class Statistics {
   }
 
   private exportCsv(): void {
-    const head = ["image", "region", "level", "voxel_size_mm", "voxels", "volume_mm3", "mean", "sd", "min", "max", "median"];
-    const rows = this.rows.map((r) => [r.image, r.region, r.level, r.voxelSize, r.count, r.volume, r.mean, r.sd, r.min, r.max, r.median]);
+    const head = ["image", "region", "level", "voxel_size_mm", "voxels", "volume_mm3", "mean", "sd", "min", "max", "median", "note"];
+    const rows = this.rows.map((r) => [r.image, r.region, r.level, r.voxelSize, r.count, r.volume, r.mean, r.sd, r.min, r.max, r.median, incomplete(r.unread)]);
+    const record = makeRecord(this.ctx, { tool: "Annotations: label statistics", settings: { regions: [...new Set(this.rows.map((r) => r.region))] }, images: uniqueUses(this.rows.flatMap((r) => r.used)) });
     downloadBlob(new Blob([csv([head, ...rows])], { type: "text/csv" }), "label_statistics.csv");
+    void saveRecord(this.ctx, record, "label_statistics.csv");
   }
 
   /**
@@ -286,6 +300,7 @@ export class Statistics {
                 ["Range", `${fmt(r.min)} – ${fmt(r.max)}`],
               ] as [string, string][]).flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]),
             ),
+            r.unread ? el("p", { class: "hint" }, incomplete(r.unread)) : null,
           ),
         ),
       ),

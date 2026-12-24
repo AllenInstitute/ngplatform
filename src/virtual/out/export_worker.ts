@@ -8,11 +8,12 @@
  * labels).
  *
  * In:  { type: "levels", id, file }
- *      { type: "export", id, file, format, level, region?: { centre (RAS mm), size (voxels) } }
- *      { type: "write-pyramid", id, file, dir (a folder handle), name }: every level
+ *      { type: "export", id, file, format, level, region?: { centre (RAS mm), size (voxels) }, maker?, attributes? }:
+ *        `maker` is a NIfTI's description, `attributes` go into an OME-Zarr's group (its record, src/sdk/record.ts)
+ *      { type: "write-pyramid", id, file, dir (a folder handle), name, attributes? }: every level
  *        as an OME-Zarr folder `name` in `dir`, written here chunk by chunk in one
  *        pass over the file (the store's `eachChunk`); { type: "cancel", id } stops it
- * Out: { type: "levels", id, levels: { size, type, bytes }[], label }
+ * Out: { type: "levels", id, levels: { size, type, bytes, voxelSize (mm) }[], label }
  *      { type: "progress", id, what, done, total }
  *      { type: "done", id, files: [path, bytes][] }
  *      { type: "error", id, message }
@@ -137,10 +138,11 @@ const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value
  * Every level of the image as an OME-Zarr folder: the store's metadata as
  * it serves it (each array gzip-compressed), and each array's chunk grid.
  */
-async function pyramid(store: Awaited<ReturnType<typeof openImage>>) {
+async function pyramid(store: Awaited<ReturnType<typeof openImage>>, attributes?: object) {
   const group = JSON.parse(new TextDecoder().decode((await store.get("zarr.json"))!));
   const ome = group.attributes?.ome;
   if (ome !== undefined) ome.description ??= `${store.name}, exported by ngplatform`;
+  group.attributes = { ...group.attributes, ...attributes };
   const files: [string, Uint8Array][] = [["zarr.json", encode(group)]];
   const arrays: { path: string; grid: number[]; separator: string }[] = [];
   for (const dataset of ome?.multiscales?.[0]?.datasets ?? []) {
@@ -186,9 +188,9 @@ function folderWriter(root: FileSystemDirectoryHandle) {
  * pass over the file (`eachChunk`); others are asked chunk by chunk.  A few
  * writes are in flight at once.
  */
-async function writePyramid(store: Awaited<ReturnType<typeof openImage>>, parent: FileSystemDirectoryHandle, name: string, id: number, post: (m: object) => void): Promise<void> {
+async function writePyramid(store: Awaited<ReturnType<typeof openImage>>, parent: FileSystemDirectoryHandle, name: string, id: number, post: (m: object) => void, attributes?: object): Promise<void> {
   const write = folderWriter(await parent.getDirectoryHandle(name, { create: true }));
-  const { files, arrays } = await pyramid(store);
+  const { files, arrays } = await pyramid(store, attributes);
   for (const [path, bytes] of files) await write(path, bytes);
   const pending = new Set<Promise<void>>();
   let failure: Error | undefined;
@@ -254,7 +256,7 @@ self.onmessage = async (event: MessageEvent) => {
     }
     const store = await storeOf(msg);
     if (msg.type === "write-pyramid") {
-      await writePyramid(store, msg.dir, msg.name, msg.id, post);
+      await writePyramid(store, msg.dir, msg.name, msg.id, post, msg.attributes);
       post({ type: "done", files: [], cancelled: cancelled.has(msg.id) });
       cancelled.delete(msg.id);
       return;
@@ -263,7 +265,7 @@ self.onmessage = async (event: MessageEvent) => {
     const { levels } = found;
     const label = found.label || msg.label === true;
     if (msg.type === "levels") {
-      post({ type: "levels", levels: levels.map(({ size, type, bytes }) => ({ size, type, bytes })), label });
+      post({ type: "levels", levels: levels.map(({ size, type, bytes, voxelToRas: m }) => ({ size, type, bytes, voxelSize: [0, 1, 2].map((k) => Number(Math.hypot(m[k], m[4 + k], m[8 + k]).toPrecision(6))) })), label });
       return;
     }
     const level = levels[msg.level];
@@ -276,12 +278,12 @@ self.onmessage = async (event: MessageEvent) => {
     const format = msg.format as ImageFormat;
     let files: [string, Uint8Array][];
     if (format === "zarr") {
-      files = [...(await omeZarrFiles(volume, store.name, { label, window: label ? undefined : displayWindow(volume.data), description }))];
+      files = [...(await omeZarrFiles(volume, store.name, { label, window: label ? undefined : displayWindow(volume.data), description, attributes: msg.attributes }))];
     } else if (format === "mgh" || format === "mgz") {
       const bytes = mghFile(volume);
       files = [[`image.${format}`, format === "mgz" ? await gzip(bytes) : bytes]];
     } else {
-      const bytes = niftiFile(volume, { label, window: label ? undefined : displayWindow(volume.data), description: description.slice(0, 79) });
+      const bytes = niftiFile(volume, { label, window: label ? undefined : displayWindow(volume.data), description: msg.maker ?? description.slice(0, 79) });
       files = [[`image.${format}`, format === "nii.gz" ? await gzip(bytes) : bytes]];
     }
     post({ type: "done", files }, [...new Set(files.map(([, b]) => b.buffer as ArrayBuffer))]);

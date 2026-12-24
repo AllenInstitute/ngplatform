@@ -5,8 +5,9 @@
  */
 import { describe, expect, it } from "vitest";
 import type { LayerTransform } from "@ngplatform/sdk";
+import { mmText } from "@ngplatform/sdk/format";
 import type { Mat4 } from "../collection.js";
-import { type Box, boxOf, lengthText, matrixOf, middleOf, moveOf, moveWords, relations, sizeText, voxelOf, within } from "../words.js";
+import { type Box, boxOf, matrixOf, middleOf, moveOf, moveWords, relations, sizeText, voxelOf, within } from "../words.js";
 
 const box = (lo: number[], size: number[], voxel = 1): Box => ({ m: [voxel, 0, 0, lo[0], 0, voxel, 0, lo[1], 0, 0, voxel, lo[2], 0, 0, 0, 1], size: size.map((v) => v / voxel) as [number, number, number] });
 
@@ -23,7 +24,7 @@ describe("a placement in words", () => {
     expect(move.angle).toBeCloseTo(12, 9);
     expect(move.scale[0]).toBeCloseTo(0.95, 9);
     expect(move.scale[1]).toBeCloseTo(0.95, 9);
-    expect(moveWords(m, [10, 20, 0])).toEqual([`moved ${lengthText(far)}`, "turned 12.0°", "scaled 0.95"]);
+    expect(moveWords(m, [10, 20, 0])).toEqual([`moved ${mmText(far)}`, "turned 12.0°", "scaled 0.95"]);
   });
 
   it("names a mirror by the axis that leaves the least turn, and leaves out what is not changed", () => {
@@ -96,6 +97,5 @@ describe("boxes", () => {
     expect(sizeText([182, 218, 182])).toBe("182 × 218 × 182 mm");
     expect(sizeText([0.0625, 0.0625, 0.0625], true)).toBe("62.5 µm");
     expect(sizeText([0.5, 0.5, 2], true)).toBe("0.5 × 0.5 × 2 mm");
-    expect(lengthText(1234.5)).toBe("1235 mm");
   });
 });

@@ -479,6 +479,10 @@ a.btn { text-decoration: none; }
 .dock-status.fading { opacity: 0; }
 .dock-status:empty { visibility: hidden; }
 .dock.collapsed .dock-status { display: block; }
+/* What its message offers to do about it (Try again), right after the message; open, the dock has it on the line itself */
+.dock-status:has(+ .dock-status-action) { flex: 0 1 auto; }
+.dock-status-action { flex: none; margin-right: auto; }
+.dock-bottom:not(.collapsed) .dock-status-action { display: none; }
 /* Open, the dock shows the jobs and the log themselves */
 .dock-bottom:not(.collapsed) .dock-status { visibility: hidden; }
 /* Items on the right of the status line (src/ui/statusbar.ts): readouts, each cut
@@ -993,6 +997,7 @@ textarea.py-in {
 .log li { display: grid; grid-template-columns: 70px minmax(0, 1fr); gap: 10px; padding: 1px 0; }
 .log time { color: var(--faint); font-variant-numeric: tabular-nums; }
 .log .error { color: var(--err); }
+.log-said { display: flex; align-items: baseline; gap: var(--sp-4); }
 .log .ok { color: var(--text); }
 .log .source { color: var(--faint); }
 .log .log-stack summary { color: var(--faint); cursor: pointer; }
@@ -1083,7 +1088,7 @@ textarea.py-in {
 .ins-linked { display: flex; flex-wrap: wrap; gap: var(--sp-2); width: 100%; }
 .ins-messages { display: grid; gap: var(--sp-1); }
 .ins-messages[hidden] { display: none; }
-.ins-message { margin: 0; font-size: var(--fs-body); color: var(--muted); }
+.ins-message { margin: 0; font-size: var(--fs-body); color: var(--muted); overflow-wrap: anywhere; }
 .ins-message.sev-1 { color: var(--warn); }
 .ins-message.sev-2 { color: var(--err); }
 .ins-error { margin: 0; white-space: pre-wrap; font: var(--fs-caption)/1.4 var(--mono); color: var(--err); }

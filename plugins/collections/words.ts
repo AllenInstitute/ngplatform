@@ -6,6 +6,7 @@
  * (inside, overlapping, apart).  Pure functions, tested in ./tests.
  */
 import type { LayerTransform } from "@ngplatform/sdk";
+import { mmText } from "@ngplatform/sdk/format";
 import { apply4, invert4 } from "@ngplatform/sdk/mat4";
 import { eulerOf, rotationOf } from "../registration/manual.js";
 import type { Mat4 } from "./collection.js";
@@ -99,12 +100,9 @@ export function matrixOf(n: Numbers, centre: Vec3 = [0, 0, 0]): Mat4 {
 /** `v` to at most `digits` significant figures, with no trailing zeros. */
 export const figures = (v: number, digits = 3): string => (Math.abs(v) >= 10 ** digits ? v.toFixed(0) : String(Number(v.toPrecision(digits))));
 
-/** A length: "12.1 mm", "250 µm", "62.5 µm". */
-export const lengthText = (mm: number): string => (Math.abs(mm) >= 1 ? `${figures(mm)} mm` : `${figures(mm * 1000)} µm`);
-
 /** Three lengths, once when they are alike ("1 mm"), in one unit when they are not ("182 × 218 × 182 mm"). */
 export function sizeText(mm: readonly number[], alike = false): string {
-  if (alike && mm.every((v) => Math.abs(v - mm[0]) < 1e-3 * Math.abs(mm[0]))) return lengthText(mm[0]);
+  if (alike && mm.every((v) => Math.abs(v - mm[0]) < 1e-3 * Math.abs(mm[0]))) return mmText(mm[0]);
   const small = Math.max(...mm) < 1;
   return `${mm.map((v) => figures(small ? v * 1000 : v)).join(" × ")} ${small ? "µm" : "mm"}`;
 }
@@ -123,7 +121,7 @@ export function moveWords(m: Mat4, centre?: Vec3): string[] {
   if (move === undefined) return ["flattened (it cannot be shown)"];
   const { distance, angle, scale, mirrored, numbers } = move;
   const words: string[] = [];
-  if (distance >= 1e-5) words.push(`moved ${lengthText(distance)}`);
+  if (distance >= 1e-5) words.push(`moved ${mmText(distance)}`);
   if (angle >= TURN) words.push(`turned ${angle.toFixed(1)}°`);
   const [lo, hi] = scale;
   if (hi / lo - 1 < SIZE) {
@@ -248,6 +246,6 @@ export function relations(images: { name: string; box: Box | undefined }[]): str
     const { part, apart } = within(me.box, largest.box);
     if (part > 0) return `${Math.max(1, Math.min(99, Math.round(part * 100)))} % of its box inside ${largest.name}`;
     // A small box may lie wholly between the points looked at in this one.
-    return apart === 0 || within(largest.box, me.box).part > 0 ? `overlaps ${largest.name}` : `about ${lengthText(apart)} from ${largest.name}`;
+    return apart === 0 || within(largest.box, me.box).part > 0 ? `overlaps ${largest.name}` : `about ${mmText(apart)} from ${largest.name}`;
   });
 }

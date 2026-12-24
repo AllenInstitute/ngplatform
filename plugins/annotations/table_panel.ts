@@ -83,7 +83,7 @@ export class TablePanel {
       el("span", { class: "spacer" }),
       button("Save CSV", () => {
         const v = this.view();
-        saveCsv(v.rows, v.layers);
+        saveCsv(this.ctx, v.rows, v.layers);
       }, "The rows found, as CSV: values, sizes, comments and coordinates"),
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       button("Delete found…", () => void this.deleteFound(), "Delete every annotation the query finds"),

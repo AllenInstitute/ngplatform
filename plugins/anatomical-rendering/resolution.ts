@@ -6,6 +6,7 @@
  * Finer detail, a finer level's region where the view looks: that region covers its share of the image (its box's
  * voxels over the level's), the base level the rest.
  */
+import { mmText } from "@ngplatform/sdk/format";
 
 export interface LevelRow {
   path: string;
@@ -22,14 +23,6 @@ export interface ResolutionUse {
   shares: number[];
   /** The levels drawn, in a few words. */
   text: string;
-}
-
-/** A length in mm as people say it: µm below a millimetre, nm below a micrometre. */
-export function lengthText(mm: number): string {
-  const fmt = (v: number) => (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toPrecision(2)).replace(/\.0+$/, "");
-  if (mm >= 1) return `${fmt(mm)} mm`;
-  if (mm >= 1e-3) return `${fmt(mm * 1e3)} µm`;
-  return `${fmt(mm * 1e6)} nm`;
 }
 
 /**
@@ -49,13 +42,13 @@ export function resolutionUse(levels: LevelRow[], base: LevelRow, detail?: { lev
     const share = total > 0 ? Math.min(1, box / total) : 0;
     shares[rows.findIndex((r) => r.path === detail.level.path)] = share;
     rest = 1 - share;
-    detailText = `; ${detail.level.path} (${lengthText(detail.level.voxelMm)}) over ${percent(share)} where the view looks`;
+    detailText = `; ${detail.level.path} (${mmText(detail.level.voxelMm)}) over ${percent(share)} where the view looks`;
   }
   const b = rows.findIndex((r) => r.path === base.path);
   shares[b] += rest;
   const finest = rows[0];
-  const finer = finest !== undefined && finest.path !== base.path && finest.path !== detail?.level.path ? `; the finest, ${finest.path}, is ${lengthText(finest.voxelMm)}` : "";
-  const text = `${base.path} (${lengthText(base.voxelMm)}, ${base.size.join(" × ")}) over ${detail ? "the rest" : "all of the image"}${detailText}${finer}`;
+  const finer = finest !== undefined && finest.path !== base.path && finest.path !== detail?.level.path ? `; the finest, ${finest.path}, is ${mmText(finest.voxelMm)}` : "";
+  const text = `${base.path} (${mmText(base.voxelMm)}, ${base.size.join(" × ")}) over ${detail ? "the rest" : "all of the image"}${detailText}${finer}`;
   return { levels: rows, shares, text };
 }
 
@@ -67,6 +60,6 @@ function percent(f: number): string {
 export function resolutionShares(levels: LevelRow[], drawn: { path: string; share: number }[]): ResolutionUse {
   const rows = [...levels].sort((a, b) => a.voxelMm - b.voxelMm);
   const shares = rows.map((r) => drawn.find((d) => d.path === r.path)?.share ?? 0);
-  const parts = rows.flatMap((r, i) => (shares[i] > 0 ? [`${r.path} (${lengthText(r.voxelMm)}) over ${percent(shares[i])}`] : []));
+  const parts = rows.flatMap((r, i) => (shares[i] > 0 ? [`${r.path} (${mmText(r.voxelMm)}) over ${percent(shares[i])}`] : []));
   return { levels: rows, shares, text: parts.length > 0 ? `Multiscale: ${parts.join(", ")}` : "Multiscale" };
 }

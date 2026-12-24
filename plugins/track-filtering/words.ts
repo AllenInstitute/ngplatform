@@ -120,8 +120,3 @@ export function ruleText(rois: Roi[], filter: FilterSpec, nouns: Nouns): string 
   if (parts.length === 0) return "";
   return `${capital(nouns.objects)} ${parts.join(", ")}.`;
 }
-
-/** A length in millimetres as the panel shows it: "111 mm", "8.4 mm", "0.35 mm". */
-export function lengthText(mm: number): string {
-  return `${mm >= 100 ? Math.round(mm) : Number(mm.toPrecision(mm >= 10 ? 3 : 2))} mm`;
-}

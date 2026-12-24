@@ -26,9 +26,57 @@ export function ticks(lo: number, hi: number, count = 4): number[] {
   return out;
 }
 
-/** A length in millimetres: "1.25 mm" from 1 mm up, "250 µm" below. */
+/** Units of length and their millimetres, the largest first. */
+const LENGTHS: [string, number][] = [
+  ["m", 1e3],
+  ["mm", 1],
+  ["µm", 1e-3],
+  ["nm", 1e-6],
+];
+
+/**
+ * The unit a length in millimetres reads best in, and its millimetres: the
+ * largest it is at least one of, as Neuroglancer's scale bar has it.
+ */
+export function lengthUnit(mm: number): [string, number] {
+  return LENGTHS.find(([, size]) => Math.abs(mm) >= size) ?? LENGTHS[mm === 0 || !Number.isFinite(mm) ? 1 : 3];
+}
+
+/**
+ * A length in millimetres, to three significant figures: "138 mm",
+ * "1.25 mm", "250 µm", "400 nm".  Every length the app or a plugin shows is
+ * written by this (or, measured, by `physicalText`), so that the same length
+ * reads the same everywhere.  It takes the length alone, so that a list can
+ * be written with `lengths.map(mmText)`.
+ */
 export function mmText(mm: number): string {
-  return mm >= 1 ? `${+mm.toFixed(2)} mm` : `${Math.round(mm * 1000)} µm`;
+  return lengthText(mm, 3);
+}
+
+function lengthText(mm: number, digits: number): string {
+  if (!Number.isFinite(mm)) return "–";
+  // The unit goes by the number as shown: 0.9999 mm is "1 mm", not "1000 µm".
+  const [unit, size] = lengthUnit(Number(mm.toPrecision(digits)));
+  const v = mm / size;
+  return `${Math.abs(v) >= 10 ** digits ? v.toFixed(0) : Number(v.toPrecision(digits))} ${unit}`;
+}
+
+/**
+ * A length (power 1), an area (2) or a volume (3) in millimetres, to about
+ * four significant figures; a volume the size of a person's brain in cm³.
+ */
+export function physicalText(mm: number, power: 1 | 2 | 3 = 1): string {
+  if (power === 1) return lengthText(mm, 4);
+  const sup = power === 2 ? "²" : "³";
+  if (!Number.isFinite(mm)) return `– mm${sup}`;
+  const a = Math.abs(mm);
+  if (a === 0) return `0 mm${sup}`;
+  const text = (name: string, size: number) => `${Number((mm / size ** power).toPrecision(4))} ${name}${sup}`;
+  if (a >= 1e3 ** power) return text("m", 1e3);
+  if (power === 3 && a >= 1e5) return text("cm", 10);
+  // Squares and cubes grow fast: the largest unit whose tenth, squared or cubed, the value reaches.
+  const [name, size] = LENGTHS.slice(1).find(([, size]) => a >= (size * 0.1) ** power) ?? LENGTHS[3];
+  return text(name, size);
 }
 
 /** A size in bytes (powers of 1024): "1.5 TB", "2.0 GB", "350 MB", "12 KB". */

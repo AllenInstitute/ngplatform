@@ -42,17 +42,10 @@ it on in the Plugins panel.
 
 ## Switching, adding and writing plugins
 
-- **Turn on** a plugin in the Plugins panel, or from an offer: a tool comes
+- **Turn on** a plugin in the Plugins panel: a tool comes
   on at once, without a reload, and its panel opens in the Tools section. Turning one off reloads
   the page with the same link, so your workspace stays. The choice is kept
   in this browser.
-- **Offers.** When you open data a plugin that is off works with, the
-  Layers panel lists it under *Tools for this data*: click it to turn it on,
-  or × for "Not now" (remembered in this browser). Track filtering,
-  Annotations, Segmentation, Atlas, Time series, Orientations and
-  Collections are also offered once in a toast. Settings › View → *Offer tools that are off when
-  the data suits them* turns all offers off (ticking it again brings back
-  those you said "Not now" to).
 - **Shared links.** A link whose workspace uses a plugin that is off (track
   groups, annotation groups and comments, a Luxar style) says "This
   workspace uses Track filtering, which is off", with **Turn on**. Its

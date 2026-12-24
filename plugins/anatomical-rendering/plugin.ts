@@ -10,6 +10,7 @@
 import type { Disposer, Frame3d, JobControl, LayerInfo, PlatformContext, PluginModule, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
 import { button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { type ColourByLook, colormapSamples, layerColourLook, lookAttributes } from "@ngplatform/sdk/colour_by";
+import { mmText } from "@ngplatform/sdk/format";
 import { type Distance, hostLink, type Link, type MovieInfo, type ObjectsSpec, type PresetInfo, refusal, RenderService, ServiceError, type ServiceInfo, serviceText, type SessionInfo, type ViewSpec, type VolumeMeta } from "./client.js";
 import { invert4, PictureDrawer } from "./draw.js";
 import { dropJob, finished, type JobKind, type JobRecord, jobProgress, jobText, putJob, readJobs } from "./jobs.js";
@@ -21,7 +22,7 @@ import { ENV, LIVE_VOXELS, type LiveLook, LiveVolume, type LivePreset, MAX_CLIPS
 import { placementMm } from "../luxar/view_math.js";
 import { cameraAxes, type Level8, type LevelPreset, levelHistogram, levelTable, invert, levelResolved, LocalRenderer, mul, PRESETS as LOCAL_PRESETS, rowMajor } from "./local/local.js";
 import { RENDER_PANEL } from "./manifest.js";
-import { lengthText, type LevelRow, type ResolutionUse, resolutionShares, resolutionUse } from "./resolution.js";
+import { type LevelRow, type ResolutionUse, resolutionShares, resolutionUse } from "./resolution.js";
 import { MAX_POOL_LAYERS, multiscale, POOL_LAYER_BYTES, poolLayersFor } from "./adaptive_bricks.js";
 import { finerLevels } from "./adaptive.js";
 import { CompositeStore } from "./composite.js";
@@ -38,6 +39,7 @@ import type { BuiltChunk } from "../luxar/chunk_build.js";
 import { type Block, buildBlockAsync, packSurfaces } from "./geometry/surfaces.js";
 import { DEFAULT_SURFACE, GEO_LAYERS, GEO_MAX, geoBytes, type SurfaceMaterial } from "./geometry/live_geometry.js";
 import { storeUrlOfSource } from "neuroglancer-zarr-vectors/source-url";
+import { type ImageUse, makeRecord, pngWithRecord, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { meshSourceOf } from "@ngplatform/sdk/sources";
 import { meshStoreUrl, parseMeshStoreUrl } from "../luxar/mesh_layers.js";
 import { frameBox, type QuickSpec, tissueBox } from "./quick/picture.js";
@@ -3267,6 +3269,24 @@ class AnatomicalRendering {
     }
   }
 
+  /** The record of a picture, movie or splat of the rendering now: the layers in it, each image at the level drawn, and the view with its look. */
+  private record(what: string, settings: Record<string, unknown>): Promise<ResultRecord> {
+    const here = this.saved.where === "browser";
+    const images: ImageUse[] = this.renderedLayers().map((l, i) => {
+      const level = here ? this.live.levelOf(this.sourceOf(l) ?? "") : undefined;
+      const remote = here || i > 0 ? undefined : (this.session?.volume as Partial<VolumeMeta> | undefined);
+      const path = level?.path ?? remote?.level;
+      const at = (level?.levels ?? remote?.levels)?.findIndex((x) => x.path === path) ?? -1;
+      // A layer of geometry has no voxels of its own.
+      return this.isVectors(l) ? { name: l.name, source: l.sources[0] } : { layer: l.name, ...(at >= 0 ? { level: at } : {}), voxelSize: remote?.voxel_mm ?? (level && voxelSizeOf(level.voxelToRas)) };
+    });
+    const segs = this.segmentations();
+    const labels = this.saved.regions ? (segs.find((l) => l.name === this.saved.labels) ?? segs[0]) : undefined;
+    const objects = this.objectsSpec() === undefined ? undefined : (this.vectorsAlone() ?? this.objectsLayer());
+    for (const l of [labels, objects]) if (l !== undefined && !images.some((i) => (i.layer ?? i.name) === l.name)) images.push({ name: l.name, source: l.sources[0] });
+    return makeRecord(this.ctx, { tool: `Anatomical rendering: ${what}`, settings: { rendered_on: here ? "this browser" : "a render computer", ...settings, view: this.currentSpec() }, images });
+  }
+
   /** The file a picture is saved as: what it is of, and its look. */
   private pictureName(): string {
     const l = this.target();
@@ -3310,7 +3330,8 @@ class AnatomicalRendering {
           },
         };
         await this.readyForPicture(control);
-        const blob = host ? await this.stillOnHost(control, m, samples) : await this.stillHere(control, m, samples);
+        const record = await this.record("picture", { width: m.width, height: m.height, samples });
+        const blob = await pngWithRecord(host ? await this.stillOnHost(control, m, samples, record) : await this.stillHere(control, m, samples), record);
         const name = this.pictureName();
         downloadBlob(blob, name);
         this.setShot({ state: "done", name, blob, url: URL.createObjectURL(blob), text: `${m.width} × ${m.height}, ${samples} light paths a pixel, taken in ${duration((performance.now() - started) / 1000)}. Saved as ${name}.` });
@@ -3426,6 +3447,7 @@ class AnatomicalRendering {
     try {
       await this.ctx.jobs.run(name, async (job) => {
         await this.finerGeometry(job);
+        const record = this.record("movie", { width: m.width, height: m.height, samples: m.samples, frames: n, frames_per_second: m.fps, ...(rotation ? { rotation } : { easing: m.easing, keyframes: this.saved.keyframes.map((k) => ({ time: k.time, inv_view_projection: k.view.inv_view_projection })) }) });
         const canvas = document.createElement("canvas");
         canvas.width = m.width;
         canvas.height = m.height;
@@ -3444,7 +3466,9 @@ class AnatomicalRendering {
           c2.drawImage(await createImageBitmap(new ImageData(image.rgba, image.width, image.height)), 0, 0);
           return canvas;
         }, () => job.cancelled);
-        downloadBlob(blob, rotation ? `rotation-${rotation.axis}-${rotation.degrees}.mp4` : "anatomical-rendering.mp4");
+        const file = rotation ? `rotation-${rotation.axis}-${rotation.degrees}.mp4` : "anatomical-rendering.mp4";
+        downloadBlob(blob, file);
+        await saveRecord(this.ctx, record, file);
       });
     } catch (e) {
       if ((e as Error).message !== "cancelled") this.jobFailed("Movie", e, () => void this.movieHere(rotation));
@@ -3465,10 +3489,10 @@ class AnatomicalRendering {
   }
 
   /** The view now path-traced on the render computer (listed with its jobs, so a reload can still fetch it). */
-  private async stillOnHost(job: JobControl, m: { width: number; height: number }, samples: number): Promise<Blob> {
+  private async stillOnHost(job: JobControl, m: { width: number; height: number }, samples: number, made: ResultRecord): Promise<Blob> {
     const service = this.opened!.service, view = this.currentSpec()!;
     const info = await service.still(this.session!.id, { view, width: m.width, height: m.height, samples, name: "anatomical-rendering" });
-    const done = await this.follow("still", service, info, `Still ${m.width} × ${m.height}, ${samples} samples`, job);
+    const done = await this.follow("still", service, info, `Still ${m.width} × ${m.height}, ${samples} samples`, job, made);
     if (done.status === "cancelled") throw new Error("cancelled");
     if (done.status !== "done") throw new Error(done.error ?? done.status);
     return service.stillFile(info.id);
@@ -3501,9 +3525,12 @@ class AnatomicalRendering {
    * (kept in this browser) and in Activity's `job`, whose Cancel cancels it
    * on the computer.  A job the computer no longer knows is "gone".
    */
-  private async follow(kind: JobKind, service: RenderService, first: { id: string; status: string; progress: number; message: string; error: string | null; files?: string[]; jobs_ahead?: number; ahead?: number }, name: string, job?: JobControl): Promise<JobRecord> {
+  private async follow(kind: JobKind, service: RenderService, first: { id: string; status: string; progress: number; message: string; error: string | null; files?: string[]; jobs_ahead?: number; ahead?: number }, name: string, job?: JobControl, made?: ResultRecord): Promise<JobRecord> {
     const host = service.link.label ?? "";
     const key = `${kind}:${host}:${first.id}`;
+    const known = this.jobs.find((j) => j.kind === kind && j.id === first.id && j.host === host);
+    made ??= known?.made;
+    const started = known?.started ?? Date.now();
     const record = (i: typeof first): JobRecord => ({
       kind,
       id: first.id,
@@ -3515,7 +3542,8 @@ class AnatomicalRendering {
       ...(i.error ? { error: i.error } : {}),
       ...(i.files ? { files: i.files } : {}),
       ...(i.status === "queued" && (i.jobs_ahead ?? i.ahead) !== undefined ? { ahead: i.jobs_ahead ?? i.ahead } : {}),
-      started: this.jobs.find((j) => j.kind === kind && j.id === first.id && j.host === host)?.started ?? Date.now(),
+      started,
+      ...(made ? { made } : {}),
     });
     let rec = record(first);
     this.recordJob(rec);
@@ -3574,9 +3602,14 @@ class AnatomicalRendering {
     const service = this.serviceFor(j);
     if (service === undefined) return this.ctx.ui.toast(`Connect to ${j.host} first.`, "error");
     try {
-      if (j.kind === "still") downloadBlob(await service.stillFile(j.id), "anatomical-rendering.png");
-      else if (j.kind === "movie") downloadBlob(await service.movieFile(j.id), `${j.name}.mp4`);
-      else downloadBlob(new Blob([await service.splatFile(j.id, "scene.splat")]), "anatomical-rendering.splat");
+      if (j.kind === "still") {
+        const png = await service.stillFile(j.id);
+        downloadBlob(j.made ? await pngWithRecord(png, j.made) : png, "anatomical-rendering.png");
+        return;
+      }
+      const name = j.kind === "movie" ? `${j.name}.mp4` : "anatomical-rendering.splat";
+      downloadBlob(j.kind === "movie" ? await service.movieFile(j.id) : new Blob([await service.splatFile(j.id, "scene.splat")]), name);
+      if (j.made) await saveRecord(this.ctx, j.made, name);
     } catch (e) {
       if (e instanceof ServiceError && e.status === 404) this.recordJob({ ...j, status: "gone" });
       this.ctx.ui.toast(`${j.name}: ${(e as Error).message}`, "error");
@@ -3768,10 +3801,12 @@ class AnatomicalRendering {
     const name = String(spec.name ?? "movie");
     try {
       await this.ctx.jobs.run(`Movie: ${name}`, async (job) => {
+        const made = await this.record("movie", { movie: spec });
         const info = await service.movie(sid, spec);
-        const done = await this.follow("movie", service, info, name, job);
+        const done = await this.follow("movie", service, info, name, job, made);
         if (done.status !== "done") throw new Error(done.error ?? done.status);
         downloadBlob(await service.movieFile(info.id), `${name}.mp4`);
+        await saveRecord(this.ctx, made, `${name}.mp4`);
       });
     } catch (e) {
       this.jobFailed("Movie", e, () => void this.movieJob(this.session?.status === "ready" ? this.session.id : sid, spec));
@@ -3800,8 +3835,10 @@ class AnatomicalRendering {
     const name = `Splat of ${this.saved.layer ?? "the view"}`;
     try {
       const done = await this.ctx.jobs.run(name, async (job) => {
-        const info = await service.splat(sid, { view: { ...view, scale: 1 }, views: sp.views, size: sp.size, samples: sp.samples, cover: sp.cover, steps: sp.steps, name: this.saved.layer ?? "view" });
-        const rec = await this.follow("splat", service, info, name, job);
+        const settings = { views: sp.views, size: sp.size, samples: sp.samples, cover: sp.cover, steps: sp.steps };
+        const made = await this.record("splat", settings);
+        const info = await service.splat(sid, { view: { ...view, scale: 1 }, ...settings, name: this.saved.layer ?? "view" });
+        const rec = await this.follow("splat", service, info, name, job, made);
         if (rec.status !== "done") throw new Error(rec.error ?? rec.status);
         return rec;
       });
@@ -3819,7 +3856,10 @@ class AnatomicalRendering {
       const [data, cams] = await Promise.all([service.splatFile(j.id, "scene.splat"), service.splatFile(j.id, "cameras.json")]);
       const meta = JSON.parse(new TextDecoder().decode(cams)) as { centre: number[]; frames: { c2w: number[][]; fovy: number }[] };
       const camera: SplatCamera | undefined = meta.frames[0] ? { c2w: meta.frames[0].c2w, fovy: meta.frames[0].fovy, centre: meta.centre } : undefined;
-      const save = (file: string, as: string) => () => void service.splatFile(j.id, file).then((b) => downloadBlob(new Blob([b]), as));
+      const save = (file: string, as: string) => () => void service.splatFile(j.id, file).then((b) => {
+        downloadBlob(new Blob([b]), as);
+        if (j.made) void saveRecord(this.ctx, j.made, as);
+      });
       showSplats(this.ctx.ui.sheet, j.name, parseSplat(data), camera, [
         ["Download .splat", save("scene.splat", "anatomical-rendering.splat")],
         ...(j.files?.includes("splat.ply") ? [["Download .ply", save("splat.ply", "anatomical-rendering.ply")] as [string, () => void]] : []),
@@ -5010,7 +5050,7 @@ class AnatomicalRendering {
       pictures.want(wanted);
       const voxel = copy.level.levels?.find((l) => l.path === copy.level.path)?.voxelMm;
       const by = Math.cbrt(copy.level.size.reduce((a, b) => a / b, (copy.level.levels?.find((l) => l.path === copy.level.path)?.size ?? copy.level.size).reduce((a, b) => a * b, 1)));
-      picturesNote.textContent = pictures.problem ? `${pictures.problem}. Cuts and lights work without them.` : `Cuts and light are shown on ${layer.name}${voxel ? ` at ${lengthText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
+      picturesNote.textContent = pictures.problem ? `${pictures.problem}. Cuts and lights work without them.` : `Cuts and light are shown on ${layer.name}${voxel ? ` at ${mmText(voxel * Math.max(1, by))}` : ""}, turned as the 3-D view is. The view shows the real thing.${this.copies.text ? ` ${this.copies.text.charAt(0).toUpperCase()}${this.copies.text.slice(1)}…` : ""}`;
       picturesRetry.hidden = pictures.problem === "";
     };
     let picturesTimer: ReturnType<typeof setTimeout> | undefined;
@@ -5189,9 +5229,9 @@ function resolutionChart(use: ResolutionUse): HTMLElement {
     const bar = el("div", { class: `ar-res-bar${share > 0 ? " on" : ""}`, style: `height: ${share > 0 ? Math.max(3, Math.round(share * 100)) : 0}%` });
     return el(
       "div",
-      { class: "ar-res-col", title: `${l.path}: ${lengthText(l.voxelMm)} voxels, ${l.size.join(" × ")}${share > 0 ? `; drawn over ${share >= 0.995 ? "all" : `${Math.round(share * 1000) / 10} %`} of the image` : "; not drawn"}` },
+      { class: "ar-res-col", title: `${l.path}: ${mmText(l.voxelMm)} voxels, ${l.size.join(" × ")}${share > 0 ? `; drawn over ${share >= 0.995 ? "all" : `${Math.round(share * 1000) / 10} %`} of the image` : "; not drawn"}` },
       el("div", { class: "ar-res-track" }, bar),
-      el("span", { class: "ar-res-label" }, lengthText(l.voxelMm)),
+      el("span", { class: "ar-res-label" }, mmText(l.voxelMm)),
     );
   });
   return el("div", { class: "stack" }, el("p", { class: "hint" }, use.text), el("div", { class: "ar-res-chart", role: "img", "aria-label": `Levels drawn: ${use.text}` }, ...columns));

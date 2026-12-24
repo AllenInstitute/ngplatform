@@ -71,7 +71,7 @@ and cannot export MP4: see
 | **⋯** (beside redo) | The history of changes, as a tree: go to any earlier state, including ones on branches left by going back and changing something else. See [History of changes](#history-of-changes). |
 | **Scene tabs** | One tab per scene. **+** adds a scene; each tab has a close button (closing the last leaves a blank scene). Rename, duplicate and delete scenes from the command palette. Each scene works as a viewer of its own: the tools (Filtering's groups, Annotations, Luxar and the rest) show that scene's own; a new scene starts with none, a duplicated one with a copy. |
 | Camera icon | **Capture**: a picture of the views (magnified, borders trimmed), or a movie (a sweep through slices or time, or a turn of the 3-D view) as GIF, WebM, MP4 or PNG frames; and Neuroglancer's own screenshot dialog. Labels from the Annotations plugin are painted in. See [Capture](#capture). |
-| Gear icon | **Settings**, in five sections: *View* (the views' options, saved with the workspace, and their orientation), *Sign-in* (see [Signing in](signing-in.md)), *Compute* (the computers that run jobs and rendering; see [Jobs on this computer](local-jobs.md)), *Storage* (overviews and tractograms kept in this browser) and *Developer* (Neuroglancer's chunk statistics, reloading the layers or the whole page, the state as JSON). |
+| Gear icon | **Settings**, in five sections: *View* (the views' options, saved with the workspace, and their orientation), *Sign-in* (see [Signing in](signing-in.md)), *Compute* (the computers that run jobs and rendering; see [Jobs on this computer](local-jobs.md)), *Storage* (overviews and tractograms kept in this browser) and *Developer* (Neuroglancer's chunk statistics, reloading the layers or the whole page, the state as JSON, the log, and **Save problem report…**: the version, browser, graphics card, settings and log as a text file to attach to a bug report, shown before it is saved and sent nowhere). |
 | **?** icon | Help: the keyboard and mouse reference, the guide, the code on GitHub. |
 | **Commands** | The command palette (++ctrl+k++). |
 
@@ -211,21 +211,17 @@ the 3-D view shows them as wireframes.
 Everywhere else the mouse is Neuroglancer's as usual. The shapes are
 drawn over the views, not into them, so captures leave them out.
 
-## 4. Tools, below the layers
+## 4. Tools, beside the layers
 
-The panel of a tool that is on (a plugin), in the left column below the
-layers: one at a time, chosen by the tabs in the section's head (the arrow
+The panel of a tool that is on (a plugin), in a second column between the
+layers and the views: one at a time, chosen by the tabs in the section's head (the arrow
 keys move between them), kept together by what they work on:
 *Image* (Filters, Anatomical rendering, Orientations), *Labels*
 (Annotations, Segmentation, Atlas), *Space* (Registration, a collection's
 panel) and *Vectors* (Track filtering, Luxar). A tool made for one kind
 of data is listed while that data is selected. Turning a tool on opens it
-here (and the column, if it was collapsed); with no tool on, the section
-is not there and the layers have the whole column. The tabs name the
-tools; the section has no title of its own. Drag the divider above
-the section (or focus it and use the arrow keys) to share the column
-between the layers and the tools; the arrow at the right of its head folds
-it to its tabs. Long panels are in cards that fold away (Registration's
+here; with no tool on, the column is not there. The tabs name the tools;
+the arrow at the left of the head folds the column away. Long panels are in cards that fold away (Registration's
 Transform, Landmarks…; Settings' sign-ins), each kept open or closed as
 you left it. In the left column everything starts on one edge, 12 px in,
 and what belongs to something above it (a dataset's settings and views, a

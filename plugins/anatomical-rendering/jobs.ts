@@ -5,6 +5,8 @@
  * finished.  Pure, so they are tested on their own.
  */
 
+import type { ResultRecord } from "@ngplatform/sdk/record";
+
 export type JobKind = "still" | "movie" | "splat";
 export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled" | "gone";
 
@@ -26,6 +28,8 @@ export interface JobRecord {
   ahead?: number;
   /** When it was asked for (ms since 1970). */
   started: number;
+  /** What it was made from (@ngplatform/sdk/record), saved beside its file. */
+  made?: ResultRecord;
 }
 
 /** How many jobs the list keeps (the oldest finished ones go first). */
@@ -56,6 +60,7 @@ export function readJobs(raw: unknown): JobRecord[] {
       ...(Array.isArray(j.files) ? { files: j.files.filter((f) => typeof f === "string") } : {}),
       ...(typeof j.ahead === "number" && Number.isFinite(j.ahead) ? { ahead: j.ahead } : {}),
       started: typeof j.started === "number" ? j.started : 0,
+      ...(typeof j.made?.tool === "string" ? { made: j.made } : {}),
     }))
     .slice(-MAX_JOBS);
 }

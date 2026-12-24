@@ -27,6 +27,8 @@
 import { storeUrlOfSource } from "neuroglancer-zarr-vectors/source-url";
 import type { DatasetInfo, Disposer, Json, PlatformContext, PluginModule, RunnerJob, SegmentProperties, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
 import { type Attrs, button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, select, type Settable, slider, statusLine } from "@ngplatform/sdk/dom";
+import { mmText } from "@ngplatform/sdk/format";
+import { makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
 import { annotationGeometry, annotationMeets } from "./annotation_regions.js";
 import { addDensity, defaultVoxel, densityGrid, displayMax, niftiFile } from "./density.js";
@@ -52,7 +54,7 @@ import { groupMask, type MaskSource, type Roi, type RoiGeometry, type RoiOp, typ
 import { type Curves, type Dimensions, previewLevel, RoiEngine, type RoiResult, type StoreInfo, toStore } from "./roi_client.js";
 import { groupPredicate, type JobRegion, safeName, usesTags, type ZvfDocument } from "./runner_job.js";
 import { fileName, millimetres, trkBody, trkHeader, trkSpace } from "./trk.js";
-import { capital, counted, lengthText, letter, nounsOf, type Nouns, regionName, type Role, roleOf, roleOptions, rolePatch, ruleText } from "./words.js";
+import { capital, counted, letter, nounsOf, type Nouns, regionName, type Role, roleOf, roleOptions, rolePatch, ruleText } from "./words.js";
 import { mergeGroups, type StoredGroup, writeGroups } from "./zv_groups.js";
 
 /**
@@ -525,7 +527,7 @@ export class TrackGroups {
   /** Histograms, tag counts and passing ids by answer: a progress tick counts nothing again. */
   private readonly counts = new AnswerCounts();
   /** The density map last made for each group, to save. */
-  private readonly densities = new Map<string, File>();
+  private readonly densities = new Map<string, { file: File; record: Promise<ResultRecord> }>();
   /** Region ids last written to the annotation layer: only these can be "deleted in a view". */
   private written = new Set<string>();
   /**
@@ -2277,6 +2279,22 @@ export class TrackGroups {
     );
   }
 
+  private exactCount(id: string): number | undefined {
+    const result = this.results.get(id);
+    return result?.state === "exact" ? result.count : undefined;
+  }
+
+  /** The record of a file made from groups now: the tractogram, the level read, and each group's regions and filter. */
+  private record(what: string, groups: Group[], more: { level?: number; [setting: string]: unknown } = {}): Promise<ResultRecord> {
+    const dataset = this.dataset();
+    const { level, ...settings } = more;
+    return makeRecord(this.ctx, {
+      tool: `Track filtering: ${what}`,
+      settings: { groups: groups.map(({ id, name, rois, filter }) => ({ name, objects: this.exactCount(id), regions: rois, filter })), ...settings },
+      images: dataset === undefined ? [] : [{ name: dataset.name, source: this.sourceOf(dataset), level }],
+    });
+  }
+
   /** The edited group's objects as CSV: from its exact answer only (a preview is a sample). */
   exportCsv(): void {
     const group = this.editing();
@@ -2290,13 +2308,16 @@ export class TrackGroups {
       return;
     }
     const name = fileName(group.name, ".csv");
+    const record = this.record("a group's objects", [group]);
     if (result.ids !== undefined) {
       downloadBlob(new Blob([["id", ...result.ids].join("\n") + "\n"], { type: "text/csv" }), name);
       this.ctx.log.info(`Exported ${result.ids.length.toLocaleString()} ids of ${group.name} as CSV.`);
+      void saveRecord(this.ctx, record, name);
       return;
     }
     downloadBlob(new Blob([toCsv(this.props!, result.mask!)], { type: "text/csv" }), name);
     this.ctx.log.info(`Exported ${countPassing(result.mask!).toLocaleString()} objects of ${group.name} as CSV.`);
+    void saveRecord(this.ctx, record, name);
   }
 
   /**
@@ -2340,6 +2361,7 @@ export class TrackGroups {
     const saving = { groupId: group.id, done: 0, total: 0, controller };
     this.saving = saving;
     this.updateAll();
+    const record = this.record("streamlines", [group], { level });
     const started = performance.now();
     const space = trkSpace(info);
     // Batches of about 4 M points (48 MB of the file) at a time, written as
@@ -2384,6 +2406,7 @@ export class TrackGroups {
         `${(bytes / 2 ** 20).toFixed(1)} MB) to ${target.name} in ${seconds.toFixed(1)} s.`;
       this.saved_.set(group.id, message);
       this.ctx.log.info(`${group.name}: ${message}`);
+      void saveRecord(this.ctx, record, target.name);
     } catch (e) {
       await stream?.abort().catch(() => {});
       if (controller.signal.aborted) {
@@ -2436,6 +2459,7 @@ export class TrackGroups {
     const saving = { groupId: group.id, done: 0, total: ids.length, controller, what: "Counting streamlines" };
     this.saving = saving;
     this.updateAll();
+    const record = this.record("density map", [group], { level, voxel_mm: grid.voxel });
     const started = performance.now();
     const voxels = grid.dims[0] * grid.dims[1] * grid.dims[2];
     const counts = new Float32Array(voxels);
@@ -2458,7 +2482,7 @@ export class TrackGroups {
         addDensity(curves, grid, counts, stamp, from);
       }
       const name = `${dataset.name} ${group.name} density`;
-      const bytes = niftiFile(counts, grid, `track density: ${group.name}`);
+      const bytes = niftiFile(counts, grid, makerText("Track filtering: density map"));
       const file = new File([bytes as BlobPart], fileName(name, ".nii"), { type: "application/octet-stream" });
       const found = await this.ctx.workspace.local.open(file);
       if (found[0] !== undefined) {
@@ -2477,7 +2501,7 @@ export class TrackGroups {
       }
       const seconds = (performance.now() - started) / 1000;
       const message = `Density map of ${ids.length.toLocaleString()} streamlines on a ${grid.dims.join(" × ")} grid of ${grid.voxel} mm voxels, in ${seconds.toFixed(1)} s.`;
-      this.densities.set(group.id, file);
+      this.densities.set(group.id, { file, record });
       this.saved_.set(`${group.id} map`, message);
       this.ctx.log.info(`${group.name}: ${message}`);
     } catch (e) {
@@ -2491,8 +2515,9 @@ export class TrackGroups {
 
   /** Saves the density map last made for a group as a .nii file. */
   private async saveDensity(group: Group): Promise<void> {
-    const file = this.densities.get(group.id);
-    if (file === undefined) return;
+    const made = this.densities.get(group.id);
+    if (made === undefined) return;
+    const { file, record } = made;
     try {
       const target = await saveTarget(file.name, "NIfTI image", ".nii");
       if (target === undefined) return;
@@ -2505,6 +2530,7 @@ export class TrackGroups {
         throw e;
       }
       this.ctx.log.info(`Saved ${file.name}.`);
+      void saveRecord(this.ctx, record, target.name);
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
       this.ctx.ui.toast(`Could not save ${file.name}: ${(e as Error).message}. Check there is room and try again.`, "error");
@@ -3170,7 +3196,7 @@ export class TrackGroups {
     // Of these very streamlines, not of the answer before.
     const store = this.groupStores.get(group.id);
     const lengths = store !== undefined && store.mask === r.mask ? store.lengths : undefined;
-    if (r.count > 0 && r.state !== "preview" && lengths !== undefined && lengths !== null && lengths.n > 0) parts.push(`mean ${lengthText(lengths.mean)}${lengths.n < r.count ? " (a sample)" : ""}`);
+    if (r.count > 0 && r.state !== "preview" && lengths !== undefined && lengths !== null && lengths.n > 0) parts.push(`mean ${mmText(lengths.mean)}${lengths.n < r.count ? " (a sample)" : ""}`);
     return parts.join(" · ");
   }
 
@@ -3424,7 +3450,10 @@ export class TrackGroups {
       return { name: g.name, count: r?.state === "exact" ? r.count : NaN, columns: props && r?.mask && r.state === "exact" ? groupStatistics(props, r.mask) : [] };
     });
     const blob = new Blob([statisticsCsv(rows)], { type: "text/csv" });
-    downloadBlob(blob, fileName(`${this.dataset()?.name ?? "groups"} statistics`, ".csv"));
+    const name = fileName(`${this.dataset()?.name ?? "groups"} statistics`, ".csv");
+    const record = this.record("statistics", groups);
+    downloadBlob(blob, name);
+    void saveRecord(this.ctx, record, name);
     this.ctx.log.info(`Exported the statistics of ${groups.length} groups as CSV.`);
   }
 

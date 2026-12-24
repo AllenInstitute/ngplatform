@@ -43,17 +43,19 @@ export interface CaptureHost {
 interface PanelLike {
   element: HTMLElement;
   sliceView?: unknown;
+  /** What this view shows; its scale bar is on in the first section only, as Neuroglancer lays the views out. */
+  viewer?: { showScaleBar?: { value: boolean } };
   renderViewport: { width: number; height: number };
   canvasRelativeClippedLeft: number;
   canvasRelativeClippedTop: number;
   visible: boolean;
 }
 
-/** The data panels shown, top left first. */
+/** The data panels shown (sections and 3-D views, not a layer's brightness chart or colour bar), top left first. */
 function dataPanels(viewer: Viewer): PanelLike[] {
   const panels = [...viewer.display.panels].filter((p) => {
     const any = p as unknown as PanelLike;
-    return any.renderViewport !== undefined && any.element?.isConnected && any.visible !== false && "canvasRelativeClippedLeft" in any;
+    return "navigationState" in any && any.renderViewport !== undefined && any.element?.isConnected && any.visible !== false && "canvasRelativeClippedLeft" in any;
   }) as unknown as PanelLike[];
   const at = (p: PanelLike) => p.element.getBoundingClientRect();
   return panels.sort((a, b) => at(a).top - at(b).top || at(a).left - at(b).left);
@@ -73,6 +75,8 @@ export class CaptureSession {
   private readonly release: () => void;
   private readonly saved: { position: Float32Array; orientation: number[]; crossSectionScale: number; projectionScale: number };
   private ended = false;
+  /** The section whose scale bar is on for the picture alone. */
+  private barOf: { value: boolean } | undefined;
 
   constructor(
     private readonly host: CaptureHost,
@@ -90,6 +94,13 @@ export class CaptureSession {
     // Preview mode keeps the canvas at the size it is given.
     manager.previewScreenshot();
     if (options.scale !== 1) manager.screenshotScale = options.scale;
+    // A section saved alone needs its own scale bar: on screen only the first section has one.
+    const panel = options.panel === undefined ? undefined : dataPanels(viewer)[options.panel];
+    const bar = panel?.sliceView === undefined ? undefined : panel.viewer?.showScaleBar;
+    if (viewer.showScaleBar.value && bar !== undefined && !bar.value) {
+      bar.value = true;
+      this.barOf = bar;
+    }
   }
 
   /** The scale Neuroglancer allowed (it caps the canvas's area). */
@@ -177,6 +188,7 @@ export class CaptureSession {
     this.ended = true;
     const { viewer } = this.host;
     const manager = viewer.screenshotManager;
+    if (this.barOf !== undefined) this.barOf.value = false;
     try {
       if (manager.screenshotScale !== 1) manager.screenshotScale = 1;
       manager.cancelScreenshot();

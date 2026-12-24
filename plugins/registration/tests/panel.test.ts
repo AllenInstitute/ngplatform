@@ -114,7 +114,7 @@ function fakeContext() {
       register: (id: string, run: () => unknown) => (commands.set(id, run), () => commands.delete(id)),
       invoke: async (id: string) => void invoked.push(id),
     },
-    log: { info: vi.fn() },
+    log: { info: vi.fn(), error: vi.fn() },
     workspace: { computed: { url: vi.fn(async () => "computed://warped") }, addDataset: vi.fn() },
     subscriptions,
   };
@@ -197,11 +197,14 @@ describe("what Registration can move, and the memory a save needs", () => {
 describe("the Registration panel", () => {
   let dom: FakeDom;
   beforeEach(() => {
+    // No store answers: a record is made without its licence.
+    vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
     dom = fakeDocument();
     vi.useFakeTimers();
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     dom.restore();
   });
 
@@ -549,9 +552,10 @@ describe("the Registration panel", () => {
     const created: Blob[] = [];
     const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => (created.push(b as Blob), "blob:x"));
     let fail = true;
+    let unread = false;
     const { worker, requests } = fakeWorker(async () => {
       if (fail) throw new Error("it needs about 4 GiB of memory");
-      return { files: [["image.nii.gz", new Uint8Array([1, 2, 3])]], level: 1, voxelSize: 2, size: [50, 50, 50] };
+      return { files: [["image.nii.gz", new Uint8Array([1, 2, 3])]], level: 1, voxelSize: 2, size: [50, 50, 50], unread };
     });
     const { host } = await open(f, worker);
     dom.type(number(host, "Translate X (L-R)"), "5");
@@ -564,9 +568,23 @@ describe("the Registration panel", () => {
     fail = false;
     dom.find(status, "button", "Retry").click();
     await settle();
-    expect(created.length).toBe(1);
+    // The image, then the record of where it came from.
+    expect(created.length).toBe(2);
+    expect(JSON.parse(await created[1].text())).toMatchObject({
+      result: "brain_registered.nii.gz",
+      tool: "Registration: moved image",
+      settings: { sampled: "linear", onto_grid_of: "its own", output_size: [50, 50, 50] },
+      images: [{ name: "brain", address: "zarr://https://example.org/brain.ome.zarr", level: 1, voxel_size_mm: 2 }],
+    });
     expect(status.hidden).toBe(true);
     expect(f.raw.ui.toast).toHaveBeenLastCalledWith("Saved brain_registered.nii.gz: 50 × 50 × 50, level 1 (2 mm): the finest that fits in memory.");
+    // Made from an image with pieces refused: said, and kept in the log.
+    unread = true;
+    button(host, "Save image…").click();
+    await settle();
+    const said = "Saved brain_registered.nii.gz: 50 × 50 × 50, level 1 (2 mm): the finest that fits in memory. Incomplete: the server refused some of the pieces read (403), counted as empty.";
+    expect(f.raw.ui.toast).toHaveBeenLastCalledWith(said, "error");
+    expect(f.raw.log.error).toHaveBeenLastCalledWith(said);
     createObjectURL.mockRestore();
   });
 
@@ -818,7 +836,8 @@ describe("the Registration panel", () => {
     expect(createObjectURL).not.toHaveBeenCalled();
     button(host, "Save transform").click();
     await settle();
-    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    // The transform, and its record.
+    expect(createObjectURL).toHaveBeenCalledTimes(2);
     createObjectURL.mockRestore();
   });
 

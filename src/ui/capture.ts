@@ -8,6 +8,9 @@
  * then they are written out as a GIF, a WebM (MediaRecorder), an MP4
  * (WebCodecs, where the browser has an H.264 encoder) or PNG frames, in a
  * zip or a folder.  The view is put back afterwards, without undo steps.
+ * Each keeps a record of the images shown (src/sdk/record.ts): a picture in
+ * the PNG itself, frames beside them in the zip or folder, a movie as a file
+ * beside it.
  */
 import { captureName, evenBox, frameName, sweepFrames, trimBox, turntableFrames, unionBox, type Box, type CaptureFrame } from "../core/capture.js";
 import { GifEncoder } from "../core/gif.js";
@@ -282,10 +285,27 @@ export async function runCapture(wb: Workbench, s: CaptureSettings, folder?: Fil
 async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDirectoryHandle): Promise<void> {
   const name = captureName();
   const title = s.mode === "picture" ? "Picture of the views" : s.mode === "sweep" ? "Movie: a sweep" : "Movie: a turntable";
+  const records = await import("./save_record.js");
+  const ctx = records.recordContext(wb);
   await wb.jobs.run(title, async (control: JobControl) => {
+    const { mode, panel, format, scale, fps, dimension, from, to, step, frames, degrees } = s;
+    // Of the first frame as it was drawn: the levels follow the magnification.
+    const recorded = () => records.makeRecord(ctx, {
+      tool: `Capture: ${title.replace(/^Movie: /, "")}`,
+      settings: {
+        views: panel < 0 ? "all" : (wb.engine.capturePanels().find((p) => p.index === panel)?.label ?? panel),
+        magnification: scale,
+        position: wb.engine.navigation(),
+        ...(mode === "picture" ? {} : { format, frames_per_second: fps }),
+        ...(mode === "sweep" ? { dimension: wb.engine.captureDimensions()[dimension]?.name, from, to, step } : {}),
+        ...(mode === "turntable" ? { frames, degrees } : {}),
+      },
+      images: wb.engine.layers().filter((l) => l.visible && l.sources.length > 0).map((l) => ({ layer: l.name, drawn: true })),
+    });
     const session = wb.engine.beginCapture({ scale: s.scale, panel: s.panel < 0 ? undefined : s.panel, timeout: s.timeout * 1000 });
     const kept: Kept[] = [];
     let incomplete = 0;
+    let record: ReturnType<typeof recorded> | undefined;
     try {
       const plan = planFrames(s, session.orientation());
       for (let i = 0; i < plan.length; ++i) {
@@ -294,6 +314,7 @@ async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDir
         session.apply(plan[i]);
         const { canvas, complete } = await session.grab(control);
         if (!complete) incomplete++;
+        record ??= recorded();
         const box = s.trim ? trimBox(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, s.margin) : { x: 0, y: 0, width: canvas.width, height: canvas.height };
         kept.push({ png: await canvasPng(canvas), box, width: canvas.width, height: canvas.height });
       }
@@ -319,7 +340,7 @@ async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDir
     const note = incomplete > 0 ? ` (${incomplete} frame${incomplete === 1 ? "" : "s"} taken before all their data had loaded)` : "";
 
     if (s.mode === "picture") {
-      downloadBlob(await pngOf(kept[0]), `${name}.png`);
+      downloadBlob(await records.pngWithRecord(await pngOf(kept[0]), await record!), `${name}.png`);
       wb.log.add(`Saved a picture of the views, ${box.width} × ${box.height}${note}.`, "ok");
       return;
     }
@@ -335,13 +356,16 @@ async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDir
           await new Promise((r) => setTimeout(r, 0));
         }
         downloadBlob(new Blob([gif.finish() as BlobPart], { type: "image/gif" }), `${name}.gif`);
+        await records.saveRecord(ctx, record!, `${name}.gif`);
         break;
       }
       case "webm":
         downloadBlob(await recordWebm(kept, frame, s.fps, control, encoding), `${name}.webm`);
+        await records.saveRecord(ctx, record!, `${name}.webm`);
         break;
       case "mp4":
         downloadBlob(await encodeMp4(kept, frame, s.fps, box, control, encoding), `${name}.mp4`);
+        await records.saveRecord(ctx, record!, `${name}.mp4`);
         break;
       case "zip": {
         const entries = [];
@@ -349,18 +373,22 @@ async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDir
           encoding(i);
           entries.push({ name: frameName("frame_", i, kept.length), data: new Uint8Array(await (await pngOf(kept[i])).arrayBuffer()) });
         }
+        entries.push({ name: `${name}.record.json`, data: new TextEncoder().encode(records.recordText(await record!)) });
         downloadBlob(new Blob(zipStore(entries, undefined, "The frames are too large for one zip file; save them to a folder instead."), { type: "application/zip" }), `${name}-frames.zip`);
         break;
       }
       case "folder": {
         if (folder === undefined) throw new Error("No folder was chosen.");
+        const write = async (file: string, data: Blob | string) => {
+          const writable = await (await folder.getFileHandle(file, { create: true })).createWritable();
+          await writable.write(data);
+          await writable.close();
+        };
         for (let i = 0; i < kept.length; ++i) {
           encoding(i);
-          const file = await folder.getFileHandle(frameName("frame_", i, kept.length), { create: true });
-          const writable = await file.createWritable();
-          await writable.write(await pngOf(kept[i]));
-          await writable.close();
+          await write(frameName("frame_", i, kept.length), await pngOf(kept[i]));
         }
+        await write(`${name}.record.json`, records.recordText(await record!));
         break;
       }
       default:

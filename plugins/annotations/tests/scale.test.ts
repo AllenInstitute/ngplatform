@@ -96,6 +96,8 @@ let dom: FakeDom;
 beforeEach(() => {
   dom = fakeDocument();
   vi.stubGlobal("requestAnimationFrame", () => 0);
+  // No store answers: a record is made without its licence.
+  vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
 });
 afterEach(() => {
   dom.restore();
@@ -158,10 +160,14 @@ describe("10^5 annotations", () => {
     dom.find(host, "button", "Show 34 more of 34").click();
     expect(rows().length).toBe(434);
     expect(dom.text(host)).not.toContain("more of");
-    let saved: Blob | undefined;
-    vi.stubGlobal("URL", { createObjectURL: (b: Blob) => ((saved = b), "blob:x"), revokeObjectURL: () => {} });
+    const saved: Blob[] = [];
+    vi.stubGlobal("URL", { createObjectURL: (b: Blob) => (saved.push(b), "blob:x"), revokeObjectURL: () => {} });
     saveMeasurements(f.ctx);
-    const text = await saved!.text();
+    const text = await saved[0].text();
     expect(text.trim().split("\n").length).toBe(1 + 434);
+    // The table stays a plain table: where it came from is in a file of its own.
+    expect(text.startsWith("layer,id,")).toBe(true);
+    await vi.waitFor(() => expect(saved.length).toBe(2));
+    expect(JSON.parse(await saved[1].text())).toMatchObject({ result: "measurements.csv", tool: "Annotations: measurements", settings: { layers: ["lines"] } });
   });
 });

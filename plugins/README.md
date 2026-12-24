@@ -45,9 +45,11 @@ scene's state):
    (the parts a panel is built from: see [Building a panel](#building-a-panel);
    and `el`, `svgEl`, `downloadBlob`, `safeFileName`),
    `@ngplatform/sdk/testing` (a stand-in document for panel tests), `@ngplatform/sdk/format` (`csv`,
-   `csvField`, `ticks`, `mmText`, `bytesText`, `parseBytes`) and
+   `csvField`, `ticks`, `mmText`, `bytesText`, `parseBytes`),
    `@ngplatform/sdk/worker_rpc` (`WorkerRpc`: requests to a worker of your
-   own, with progress, cancel and a worker that fails). Everything a plugin may
+   own, with progress, cancel and a worker that fails) and
+   `@ngplatform/sdk/record` (`makeRecord`, `saveRecord`: where a result came
+   from, saved with every file a plugin saves). Everything a plugin may
    do goes through the `ctx` it is given; nothing in `src/` is imported
    directly. Neuroglancer itself can be imported (`neuroglancer/unstable/…`)
    when a plugin needs its internals, as the data types do.

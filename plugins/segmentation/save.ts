@@ -6,6 +6,7 @@
  * (`crop`), which moves the origin to the box's corner.
  */
 import { gunzip } from "@ngplatform/sdk/precomputed";
+import { cleanAddress, recordAttributes, type ResultRecord } from "@ngplatform/sdk/record";
 import { gzip, niftiFile, niftiHeader, omeZarrMetadata } from "../registration/volume_io.js";
 import { multiply4 } from "../registration/fit.js";
 import type { CowVolume, Original } from "./cow_volume.js";
@@ -128,16 +129,16 @@ const bytesOf = (c: LabelArray) => new Uint8Array(c.buffer.slice(c.byteOffset, c
  * by path; chunks not painted are left out.  With `out.write`, each file
  * is handed to it as it is made (into a folder: the store is never whole in
  * memory), and the map returned is empty; `out.gzip` compresses (in a
- * worker).
+ * worker); `out.attributes` go beside the group's others (its record).
  */
 export async function omeZarr(
   volume: LabelVolume,
   description?: string,
   progress?: (done: number, total: number) => void,
   labels: SavedLabel[] = [],
-  out?: { write?(path: string, bytes: Uint8Array): Promise<void>; gzip?(bytes: Uint8Array): Promise<Uint8Array> },
+  out?: { write?(path: string, bytes: Uint8Array): Promise<void>; gzip?(bytes: Uint8Array): Promise<Uint8Array>; attributes?: Record<string, unknown> },
 ): Promise<Map<string, Uint8Array>> {
-  const files = labelMetadata(volume, description, labels);
+  const files = labelMetadata(volume, description, labels, out?.attributes);
   const compress = out?.gzip ?? gzip;
   const write = out?.write;
   if (write !== undefined) {
@@ -191,8 +192,10 @@ export interface EditsNote {
  * original may not be), and a note of where the original is.  The chunks
  * not written are the original's.
  */
-export async function editsZarr(volume: CowVolume, description?: string, progress?: (done: number, total: number) => void, labels: SavedLabel[] = []): Promise<Map<string, Uint8Array>> {
-  const original = volume.original;
+export async function editsZarr(volume: CowVolume, description?: string, progress?: (done: number, total: number) => void, labels: SavedLabel[] = [], record?: ResultRecord): Promise<Map<string, Uint8Array>> {
+  // Without what opens it, if it was opened with a sign-in in its address: this is a file to pass on.
+  const { store, layer, source } = volume.original;
+  const original: Original = { store: cleanAddress(store), layer, ...(source === undefined ? {} : { source: cleanAddress(source) }) };
   const note: EditsNote = {
     edits: {
       original,
@@ -202,7 +205,7 @@ export async function editsZarr(volume: CowVolume, description?: string, progres
       note: `Only the chunks edited in ngplatform; every chunk not here is ${original.layer}'s (${original.store}). Segmentation's Open edits… edits it over the original again.`,
     },
   };
-  const files = labelMetadata(volume, description, labels, { ngplatform: note });
+  const files = labelMetadata(volume, description, labels, record === undefined ? { ngplatform: note } : recordAttributes(record, note));
   const todo: [number, Vec3][] = [];
   for (let level = 0; level < volume.levels.length; ++level) for (const c of volume.editedChunks(level)) todo.push([level, c]);
   const zeros = new LABEL_ARRAYS[volume.type](CHUNK ** 3);
@@ -227,10 +230,10 @@ const WHOLE_BLOCK: Vec3 = [4, 4, 1];
 export async function writeWhole(
   volume: CowVolume,
   write: (path: string, bytes: Uint8Array) => Promise<void>,
-  options: { description?: string; labels?: SavedLabel[]; progress?: (done: number, total: number) => void; cancelled?: () => boolean; gzip?: (bytes: Uint8Array) => Promise<Uint8Array> } = {},
+  options: { description?: string; labels?: SavedLabel[]; attributes?: Record<string, unknown>; progress?: (done: number, total: number) => void; cancelled?: () => boolean; gzip?: (bytes: Uint8Array) => Promise<Uint8Array> } = {},
 ): Promise<number> {
   const compress = options.gzip ?? gzip;
-  for (const [path, bytes] of labelMetadata(volume, options.description, options.labels ?? [])) await write(path, bytes);
+  for (const [path, bytes] of labelMetadata(volume, options.description, options.labels ?? [], options.attributes)) await write(path, bytes);
   const plan = volume.levels.map((l) => {
     const grid = l.size.map((n) => Math.ceil(n / CHUNK)) as Vec3;
     return { grid, blocks: grid.map((g, k) => Math.ceil(g / WHOLE_BLOCK[k])) as Vec3 };

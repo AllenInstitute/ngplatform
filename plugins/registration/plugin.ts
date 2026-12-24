@@ -40,6 +40,9 @@ import {
   statusLine,
   toggle,
 } from "@ngplatform/sdk/dom";
+import { mmText } from "@ngplatform/sdk/format";
+import { incomplete } from "@ngplatform/sdk/pieces";
+import { atLevel, makerText, makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { storeOf } from "../volume-view/sources.js";
@@ -952,7 +955,15 @@ export class Registration {
     } else {
       text = format === "itk" ? writeItk(r.move) : writePlain(r.move);
     }
-    downloadBlob(new Blob([text], { type: "text/plain" }), `${fileName(r.name)}_reg.${format === "lta" ? "lta" : "txt"}`);
+    const name = `${fileName(r.name)}_reg.${format === "lta" ? "lta" : "txt"}`;
+    const fixed = this.grid && this.grid !== ENLARGE ? this.grid : this.stays();
+    const record = makeRecord(this.ctx, {
+      tool: "Registration: transform",
+      settings: { format, moves: r.name, onto: fixed, matrix_ras_mm: r.move, landmarks: this.saved.pairs.filter((p) => p.on && p.fixed && p.moving).length },
+      images: [r.name, fixed].filter((layer) => layer !== undefined).map((layer) => ({ layer })),
+    });
+    downloadBlob(new Blob([text], { type: "text/plain" }), name);
+    void saveRecord(this.ctx, record, name);
   }
 
   private async importFile(file: File): Promise<void> {
@@ -1014,6 +1025,12 @@ export class Registration {
     const controller = (this.saving = new AbortController());
     this.panelUpdate?.();
     const label = this.ctx.viewer.layers().find((l) => l.name === r.name)?.type === "segmentation";
+    const onto = this.headerOnly || !this.grid || this.grid === ENLARGE ? undefined : this.grid;
+    const made = makeRecord(this.ctx, {
+      tool: "Registration: moved image",
+      settings: { matrix_ras_mm: r.move, ...(this.headerOnly ? { voxels: "kept, placed by the header" } : { sampled: label ? "nearest" : this.method, onto_grid_of: onto ?? (this.grid === ENLARGE ? "its own, enlarged to hold it" : "its own") }) },
+      images: [r.name, onto].filter((layer) => layer !== undefined).map((layer) => ({ layer })),
+    });
     const request: SaveRequest = {
       store,
       grid: this.headerOnly || !this.grid ? undefined : this.grid === ENLARGE ? ENLARGE : this.storeOf(this.grid),
@@ -1023,6 +1040,7 @@ export class Registration {
       format,
       name: r.name,
       label,
+      maker: makerText("Registration"),
       maxBytes: MAX_BYTES,
       // A folder to write into: the full resolution is then saved in blocks if it is larger than fits.
       ...(folder ? { folder, folderName: base + suffix } : {}),
@@ -1031,8 +1049,10 @@ export class Registration {
     };
     try {
       this.progress("image", "Reading…");
-      const saved = await this.worker().request<{ files: [string, Uint8Array][]; level: number; voxelSize: number; size: number[]; written?: boolean }>(
-        { type: "save", ...request },
+      const inside = format === "zarr" ? { record: await made } : {};
+      controller.signal.throwIfAborted();
+      const saved = await this.worker().request<{ files: [string, Uint8Array][]; level: number; voxelSize: number; size: number[]; written?: boolean; unread?: boolean }>(
+        { type: "save", ...request, ...inside },
         (what, done, total) => this.progress("image", total > 1 ? `${what}: ${Math.round((100 * done) / total)}%` : `${what}…`),
         controller.signal,
       );
@@ -1075,10 +1095,21 @@ export class Registration {
       }
       this.settle("image");
       // Said once, as a toast: the status line reports progress and errors only.
-      const resolution = saved.voxelSize >= 0.1 ? `${+saved.voxelSize.toFixed(2)} mm` : `${+(saved.voxelSize * 1000).toFixed(2)} µm`;
-      const level = saved.level > 0 ? `, level ${saved.level} (${resolution}): the finest that fits in memory` : "";
-      this.ctx.ui.toast(`Saved ${where}: ${saved.size.join(" × ")}${level}.`);
-      this.ctx.log.info(`Saved ${r.name} as ${where}.`);
+      const level = saved.level > 0 ? `, level ${saved.level} (${mmText(saved.voxelSize)}): the finest that fits in memory` : "";
+      const said = `Saved ${where}: ${saved.size.join(" × ")}${level}.`;
+      if (saved.unread) {
+        // Kept in Activity too, for the file outlives the toast.
+        const marked = `${said} ${incomplete(true)}`;
+        this.ctx.ui.toast(marked, "error");
+        this.ctx.log.error(marked);
+      } else {
+        this.ctx.ui.toast(said);
+        this.ctx.log.info(`Saved ${r.name} as ${where}.`);
+      }
+      // An OME-Zarr has it inside.
+      const written = where;
+      const settings = { output_size: saved.size, ...(saved.unread ? { note: incomplete(true) } : {}) };
+      if (format !== "zarr") void made.then((record) => saveRecord(this.ctx, atLevel({ ...record, settings: { ...record.settings, ...settings } }, saved.level, saved.voxelSize), written));
     } catch (e) {
       // A cancelled or failed OME-Zarr leaves no partial store behind (a file being written is discarded by its writer).
       if (folder && fresh) await folder.removeEntry(base + suffix, { recursive: true }).catch(() => {});
@@ -1567,6 +1598,7 @@ export class Registration {
           ...row("Two searches", readout(fmt(found.repeat), "mm apart")),
           ...(JSON.stringify(levels.moving) === JSON.stringify(levels.fixed) ? row("Voxels read", level(levels.fixed)) : [...row("Voxels, moves", level(levels.moving)), ...row("Voxels, stays", level(levels.fixed))]),
         ),
+        key.answer.unread ? el("p", { class: "hint" }, incomplete(true)) : null,
         el("p", { class: "hint" }, "A better match is not proof of the right place, and gives no error in mm. Check it in the views."),
       );
     });

@@ -15,7 +15,9 @@
  */
 import type { LookupTableInfo, PlatformContext, PluginModule, ViewShapeHandle } from "@ngplatform/sdk";
 import { button, card, checkbox, downloadBlob, el, emptyState, field, icon, safeFileName, statusLine } from "@ngplatform/sdk/dom";
-import { csv } from "@ngplatform/sdk/format";
+import { csv, physicalText } from "@ngplatform/sdk/format";
+import { incomplete } from "@ngplatform/sdk/pieces";
+import { makeRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { Lru } from "@ngplatform/sdk/virtual";
 import { apply, globalSpace, placement } from "../annotations/geometry.js";
@@ -86,25 +88,6 @@ export function labelOf(selected: unknown): bigint | undefined {
   if (typeof v === "string" && /^\d+$/.test(v)) return BigInt(v);
   if (typeof v === "number" && Number.isInteger(v) && v >= 0) return BigInt(v);
   return undefined;
-}
-
-/**
- * A length (power 1) or a volume (power 3) in millimetres, in the unit that
- * suits its size (m, mm, µm or nm), to about four significant figures.
- */
-export function physicalText(mm: number, power: 1 | 3 = 1): string {
-  const sup = power === 3 ? "³" : "";
-  const a = Math.abs(mm);
-  if (a === 0 || !Number.isFinite(mm)) return `${Number.isFinite(mm) ? 0 : "–"} mm${sup}`;
-  const units: [string, number][] = [
-    ["m", 1e3],
-    ["mm", 1],
-    ["µm", 1e-3],
-    ["nm", 1e-6],
-  ];
-  // The largest unit the value is not too small in: a tenth of a length, a thousandth of a volume.
-  const [name, size] = units.find(([, size]) => a >= (size * 0.1) ** power) ?? units[units.length - 1];
-  return `${Number((mm / size ** power).toPrecision(4))} ${name}${sup}`;
 }
 
 /**
@@ -689,7 +672,17 @@ export class AtlasPanel {
       const s = sides?.get(r);
       rows.push([r.value?.toString() ?? "", r.acronym ?? "", r.name, atlas.pathText(r, " > "), n, n * mm3, total, total * mm3, counted.level, s ? s.left * mm3 : "", s ? s.right * mm3 : ""]);
     }
-    downloadBlob(new Blob([csv(rows)], { type: "text/csv" }), `${safeFileName(this.layer, "atlas")}_regions.csv`);
+    // A column of its own, only when there is something to say.
+    const note = incomplete(counted.unread);
+    if (note) rows.forEach((row, i) => row.push(i === 0 ? "note" : note));
+    const name = `${safeFileName(this.layer, "atlas")}_regions.csv`;
+    const record = makeRecord(this.ctx, {
+      tool: "Atlas: region volumes",
+      settings: { regions: rows.length - 1, left_and_right: sides !== undefined },
+      images: [{ layer: this.layer, level: counted.level, voxelSize: voxelSizeOf(counted.voxelToRas) }],
+    });
+    downloadBlob(new Blob([csv(rows)], { type: "text/csv" }), name);
+    void saveRecord(this.ctx, record, name);
   }
 
   /** The region under the pointer in the views. */
@@ -1436,7 +1429,7 @@ export class AtlasPanel {
     if (s.kind === "large") p.largeText.textContent = `No volumes yet: the smallest level of this image has ${millions(s.voxels)} voxels.`;
     const c = this.counted;
     const finest = c?.sizes && voxelsOf(c.sizes[0]);
-    p.grid.textContent = c ? `Measured at level ${c.level}${c.level === 0 ? ", the finest" : ", not the finest"}: ${c.size.join(" × ")} voxels of ${physicalText(Math.cbrt(c.voxelVolume))}.` : "";
+    p.grid.textContent = c ? `Measured at level ${c.level}${c.level === 0 ? ", the finest" : ", not the finest"}: ${c.size.join(" × ")} voxels of ${physicalText(Math.cbrt(c.voxelVolume))}. ${incomplete(c.unread)}`.trimEnd() : "";
     p.saveCsv.disabled = c === undefined || this.totals === undefined;
     p.cancelCount.hidden = s.kind !== "counting" && s.kind !== "refining";
     p.fullCount.hidden = c === undefined || c.level === 0;
