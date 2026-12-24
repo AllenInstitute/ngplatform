@@ -2743,7 +2743,8 @@ class AnatomicalRendering {
       light: this.lightSpec(),
       environment: s.lightMap ? { map: s.lightMap, rotation: s.lightMapRotation, scale: s.envScale } : { scale: s.envScale },
       clips: cuts?.clips ?? [],
-      clip_ids: cuts?.ids ?? [],
+      // Which cut each one is, for a movie to follow it from keyframe to keyframe.
+      ...(cuts?.ids.length ? { clip_ids: cuts.ids } : {}),
       labels: s.regions ? { show: true, mix: s.labelMix, keep: s.keep, hidden: s.hidden } : { show: false },
       objects: this.objectsView(),
       background: [0, 0, 0, 0],
