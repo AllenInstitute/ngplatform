@@ -71,6 +71,10 @@ report, shown first and sent nowhere.
 
 ### First use
 
+- **Show me round**, a short walk through the window, from the **?** beside
+  the GitHub logo. Each step points at the control it describes, and the last
+  opens an example or leaves the page as it is. It never starts by itself.
+  The Help menu now has a book icon.
 - A link that does not open says why, once: the server did not answer or
   refused, nothing is at the address, it is a web page, or it does not let
   other sites read it. Zarr Vectors links open without naming their format.

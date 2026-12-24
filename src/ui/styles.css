@@ -1341,6 +1341,17 @@ textarea.ins-grow.ins-clipped {
 .note-inline { color: var(--muted); font-size: var(--fs-body); align-self: center; }
 .sheet-foot .detected.bad { color: var(--err); }
 
+/* The walk through the window (src/ui/walkthrough.ts): a ring round the control a step is about, the rest dimmed by
+   the ring's shadow, and a card beside it, placed by the script. */
+.scrim.walk:not(.walk-plain) { background: none; }
+.walk-veil { position: absolute; inset: 0; }
+.walk-ring { box-sizing: border-box; position: fixed; border: 2px solid var(--focus); box-shadow: 0 0 0 200vmax var(--scrim); pointer-events: none; }
+.walk-ring[hidden] { display: none; }
+.sheet.walk-card { box-sizing: border-box; position: fixed; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px); }
+.walk-card .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.walk-card .sheet-foot .detected { font-variant-numeric: tabular-nums; }
+.walk-text { margin: 0; line-height: 1.5; }
+
 textarea.state-input {
   width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical;
   padding: var(--sp-5); border-radius: var(--r); border: 1px solid var(--line-control);

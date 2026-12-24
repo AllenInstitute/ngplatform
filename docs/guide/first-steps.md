@@ -4,6 +4,10 @@ Ten minutes, from an empty window to a measured, shared picture. Nothing to
 install and no account: [open ngplatform](https://alleninstitute.github.io/ngplatform/)
 in Chrome or Edge (Firefox and Safari work too).
 
+The window starts empty. For a short walk through it, choose the **?** beside
+the GitHub logo at the top right (on a phone, **Help → Show me round**). It
+ends with two examples to open, or the page as it is. ++escape++ leaves it.
+
 ## 1. Open some data
 
 Choose **Open** at the top left, then one of the **examples**, such as the

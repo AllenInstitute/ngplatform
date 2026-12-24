@@ -74,11 +74,13 @@ import { createPlatformApis } from "./apis.js";
 
 /**
  * Code that only some sessions use, loaded the first time it is: the Python
- * panel (and Python plugins), the capture sheet, the history menu.
+ * panel (and Python plugins), the capture sheet, the history menu, the walk
+ * through the window.
  */
 const pythonPanel = () => import("./panels/python.js");
 const captureSheet = () => import("./capture.js");
 const historyView = () => import("./history_view.js");
+const walkthrough = () => import("./walkthrough.js");
 
 /** The code and the guide, linked from Help. */
 const REPOSITORY = "https://github.com/AllenInstitute/ngplatform";
@@ -184,8 +186,9 @@ export class Shell {
       h(
         "div",
         { class: "group" },
-        // On a phone it is in the Help menu.
+        // On a phone, which has no room for them, both are in the Help menu.
         h("a", { class: "btn icon hide-phone", href: REPOSITORY, target: "_blank", rel: "noopener noreferrer", title: "ngplatform on GitHub", "aria-label": "ngplatform on GitHub" }, icon("github")),
+        iconButton("help", "Show me round", () => this.wb.run("help.walkthrough"), { class: "btn icon hide-phone" }),
         iconButton("camera", "Capture", (e) =>
           showMenu(e.currentTarget as HTMLElement, [
             { label: "Picture…", run: () => this.wb.run("view.capture") },
@@ -196,8 +199,9 @@ export class Shell {
           ]),
         ),
         iconButton("settings", "Settings", () => this.wb.run("settings.open")),
-        iconButton("help", "Help", (e) =>
+        iconButton("book", "Help", (e) =>
           showMenu(e.currentTarget as HTMLElement, [
+            { label: "Show me round", run: () => this.wb.run("help.walkthrough") },
             { label: "Keyboard and mouse", run: () => this.wb.run("help.shortcuts") },
             { label: "Guide", external: true, run: () => window.open(GUIDE, "_blank", "noopener") },
             { label: "ngplatform on GitHub", external: true, run: () => window.open(REPOSITORY, "_blank", "noopener") },
@@ -704,6 +708,7 @@ export class Shell {
         ),
     });
     add({ id: "help.shortcuts", title: "Keyboard and mouse reference", group: "Help", run: () => showShortcutsSheet(wb) });
+    add({ id: "help.walkthrough", title: "Show me round", group: "Help", hint: "A short walk through the window", run: async () => (await walkthrough()).startWalkthrough(wb) });
 
     // Workspace
     add({
