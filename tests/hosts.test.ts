@@ -1,5 +1,5 @@
 /** The computers with runners (This computer, and others through an SSH tunnel): pairing links with a name, the list kept in the browser, the check every 5 s, pick and fetch. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fetchRemoteState } from "../src/platform/deadline.js";
 import { endingNotices, HostList, hostStatusLine, LOCAL_HOST } from "../src/platform/hosts.js";
 import { pairingFromHash, proofOf, runKey, RunnerClient, RunnerService } from "../src/platform/runner.js";
