@@ -44,9 +44,9 @@ export interface Workbench {
   services: ServiceRegistry;
   /** The sign-in methods (Settings › Sign-in's). */
   auth: AuthRegistry;
-  /** The Google accounts of this browser. */
+  /** The Google accounts signed in in this tab. */
   google: GoogleSignIn;
-  /** The AWS sign-in of this browser (none when the app was built without one, as in tests). */
+  /** The AWS sign-in of this tab (none when the app was built without one, as in tests). */
   aws?: AwsSignIn;
   /** This browser's sign-in rules: which sign-in (and Google account) reads which bucket or server. */
   rules: SignInRules;

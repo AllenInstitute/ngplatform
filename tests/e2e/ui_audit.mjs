@@ -56,7 +56,7 @@ await page.evaluate(
   ({ plugins, runner, theme, blackViews }) => {
     localStorage.clear();
     localStorage.setItem("ngplatform.plugins.enabled", JSON.stringify(Object.fromEntries(plugins.map((id) => [id, true]))));
-    if (runner) localStorage.setItem("ngplatform.runner", JSON.stringify({ address: runner[0], token: runner[1] }));
+    if (runner) sessionStorage.setItem("ngplatform.runner", JSON.stringify({ address: runner[0], token: runner[1] }));
     if (theme) localStorage.setItem("ngplatform.theme", theme);
     if (blackViews) localStorage.setItem("ngplatform.blackViews", "1");
   },

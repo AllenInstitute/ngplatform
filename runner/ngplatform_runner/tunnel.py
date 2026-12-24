@@ -436,7 +436,7 @@ def main(argv: list[str] | None = None, ssh: Ssh | None = None) -> int:
     for line in describe(info):
         print(line)
     print()
-    print("Pair the app with it: open this link (it pairs this browser once)")
+    print("Pair the app with it: open this link (again in each new tab)")
     print(f"  {link}")
     print()
     for line in manual_commands(args.host, local_port=args.local_port, remote_port=args.remote_socket or args.remote_port, jump=args.jump):

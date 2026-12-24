@@ -13,6 +13,12 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Security
 
+- A sign-in lasts until you close the tab. The app's web address is shared
+  with other sites, which can read what a browser keeps for it, so Google,
+  AWS and CAVE (middleauth) sign-ins and the pairings with runners are no
+  longer kept between visits, and those kept before are removed at the first
+  start. A reload keeps them; each new tab signs in, or opens the runner's
+  link, again.
 - Luxar's segment meshes send a CAVE (middleauth) token only to the data
   servers its sign-in server lists, as Neuroglancer does. Before, a server
   that named that sign-in server as its own could be sent the token.

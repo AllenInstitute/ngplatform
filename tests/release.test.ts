@@ -1,15 +1,13 @@
 /**
  * Security and release: the Content Security Policy and the page it goes
- * in, the debugging objects kept off production pages, the Google tokens
- * kept in the tab, the runner's version checked, the files the service
- * worker keeps for the app to open offline, the build's facts for About,
- * and the Neuroglancer pin.
+ * in, the debugging objects kept off production pages, the runner's version
+ * checked, the files the service worker keeps for the app to open offline,
+ * the build's facts for About, and the Neuroglancer pin.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { contentSecurityPolicy, CSP_DIRECTIVES } from "../src/platform/csp.js";
 import { debugGlobalsAllowed, exposeForDebugging } from "../src/platform/debug.js";
-import { ACCOUNTS_KEY, type GoogleEnvironment, GoogleSignIn, TOKENS_KEY } from "../src/platform/google_auth.js";
 import { compareVersions, MIN_RUNNER_VERSION, runnerVersionWarning } from "../src/platform/runner.js";
 import { type BuiltFile, shellFiles, shellPageKey, shellRequest } from "../src/sw_parts.js";
 import { buildFacts } from "../src/ui/about.js";
@@ -75,83 +73,6 @@ describe("the debugging objects on window", () => {
     expect(exposeForDebugging("ngpTestGlobal", 2, { ...env, search: "?debug" })).toBe(true);
     expect(g.ngpTestGlobal).toBe(2);
     delete g.ngpTestGlobal;
-  });
-});
-
-describe("Google tokens: in the browser by default, in the tab when an environment asks", () => {
-  const HOUR = 3600_000;
-  function storage() {
-    const map = new Map<string, string>();
-    return { map, getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
-  }
-  /** `tab`: the tab's storage for the tokens; null, none (the browser's default: with the accounts). */
-  function environment(browser = storage(), tab: ReturnType<typeof storage> | null = storage()) {
-    let answer: ((r: { access_token?: string; expires_in?: number; scope?: string }) => void) | undefined;
-    const env: GoogleEnvironment = {
-      storage: browser,
-      tokenStorage: tab ?? undefined,
-      now: () => 1_000_000,
-      fetch: (async () => new Response(JSON.stringify({ email: "one@example.org" }))) as unknown as typeof fetch,
-      loadClient: async () => ({
-        initTokenClient: (config) => {
-          answer = config.callback;
-          return { requestAccessToken: () => {} };
-        },
-        revoke: (_t, done) => done?.(),
-      }),
-      onStorage: () => () => {},
-    };
-    return { env, browser, tab: tab as ReturnType<typeof storage>, answer: (r: Parameters<NonNullable<typeof answer>>[0]) => answer!(r) };
-  }
-
-  it("keeps the token with the account in the browser by default, so another tab is signed in too", async () => {
-    const { env, browser, answer } = environment(storage(), null);
-    const google = new GoogleSignIn(env, "client");
-    await google.prepare();
-    const signing = google.signIn();
-    answer({ access_token: "t1-secret", expires_in: 3600, scope: "openid" });
-    await signing;
-    expect(browser.map.get(ACCOUNTS_KEY)).toContain("t1-secret");
-    const other = new GoogleSignIn(environment(browser, null).env, "client");
-    expect(other.token()?.accessToken).toBe("t1-secret");
-    expect(other.state()).toBe("signed-in");
-  });
-
-  it("keeps the account in the browser and its token only in the tab", async () => {
-    const { env, browser, tab, answer } = environment();
-    const google = new GoogleSignIn(env, "client");
-    await google.prepare();
-    const signing = google.signIn();
-    answer({ access_token: "t1-secret", expires_in: 3600, scope: "openid" });
-    await signing;
-    expect(google.token()?.accessToken).toBe("t1-secret");
-    expect(browser.map.get(ACCOUNTS_KEY)).not.toContain("t1-secret");
-    expect(JSON.parse(browser.map.get(ACCOUNTS_KEY)!)).toEqual({ default: "one@example.org", accounts: [{ email: "one@example.org" }] });
-    expect(tab.map.get(TOKENS_KEY)).toContain("t1-secret");
-    // Another tab (or this one reopened): the account is known, its token is not.
-    const other = new GoogleSignIn(environment(browser).env, "client");
-    expect(other.accounts().map((a) => a.email)).toEqual(["one@example.org"]);
-    expect(other.token()).toBeUndefined();
-    expect(other.state()).toBe("signed-out");
-  });
-
-  it("moves a token an earlier version kept in the browser into the tab", () => {
-    const { env, browser, tab } = environment();
-    browser.setItem(ACCOUNTS_KEY, JSON.stringify({ default: "a@x.org", accounts: [{ email: "a@x.org", token: { accessToken: "old", expiresAt: 1_000_000 + HOUR, scope: "" } }] }));
-    const google = new GoogleSignIn(env, "client");
-    expect(google.token()?.accessToken).toBe("old");
-    expect(browser.map.get(ACCOUNTS_KEY)).not.toContain("old");
-    expect(tab.map.get(TOKENS_KEY)).toContain("old");
-  });
-
-  it("drops the tab's token when the account signs out", async () => {
-    const { env, tab } = environment();
-    const google = new GoogleSignIn(env, "client");
-    tab.setItem(TOKENS_KEY, JSON.stringify({ "one@example.org": { accessToken: "t", expiresAt: 1_000_000 + HOUR, scope: "" } }));
-    env.storage.setItem(ACCOUNTS_KEY, JSON.stringify({ default: "one@example.org", accounts: [{ email: "one@example.org" }] }));
-    expect(google.token()?.accessToken).toBe("t");
-    await google.signOut("one@example.org");
-    expect(tab.map.has(TOKENS_KEY)).toBe(false);
   });
 });
 

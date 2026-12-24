@@ -14,7 +14,6 @@ import {
   type GoogleTokenResponse,
   googleProvider,
   googleTokens,
-  OLD_TOKEN_KEY,
 } from "../src/platform/google_auth.js";
 import type { SignInRule } from "../src/core/sign_in_rules.js";
 
@@ -47,6 +46,7 @@ function environment() {
   const storageListeners = new Set<(key: string | null) => void>();
   const env: GoogleEnvironment = {
     storage,
+    settings: storage,
     now: () => clock.now,
     fetch: (async (_input: string, init?: RequestInit) => {
       const auth = (init?.headers as Record<string, string>).Authorization ?? "";
@@ -232,43 +232,19 @@ describe("Google sign-in", () => {
     expect(google.state()).toBe("signed-out");
   });
 
-  it("moves the single token of the first version into the accounts, as the default", () => {
-    const { env, map, clock } = environment();
-    map.set(OLD_TOKEN_KEY, JSON.stringify({ accessToken: "old", expiresAt: clock.now + HOUR, scope: STORAGE, email: "me@example.org" }));
-    const google = new GoogleSignIn(env, "client");
-    expect(google.accounts()).toEqual([{ email: "me@example.org", token: { accessToken: "old", expiresAt: clock.now + HOUR, scope: STORAGE } }]);
-    expect(google.defaultAccount()).toBe("me@example.org");
-    expect(google.token()?.accessToken).toBe("old");
-    expect(map.has(OLD_TOKEN_KEY)).toBe(false);
-    expect(JSON.parse(map.get(ACCOUNTS_KEY)!).default).toBe("me@example.org");
-  });
-
-  it("moves an old token without an email, which the next sign-in for it names", async () => {
-    const { env, map, clock, requested, answer } = environment();
-    map.set(OLD_TOKEN_KEY, JSON.stringify({ accessToken: "old", expiresAt: clock.now - 1, scope: STORAGE }));
-    const google = new GoogleSignIn(env, "client");
-    expect(google.accounts().map((a) => a.email)).toEqual([""]);
-    expect(google.state()).toBe("expired");
-    await google.prepare();
-    await signIn(google, answer, "t1", "");
-    // Its email unknown, Google's chooser is shown.
-    expect(requested[0].overrides).toEqual({ prompt: "select_account" });
-    expect(google.accounts().map((a) => a.email)).toEqual(["one@example.org"]);
-    expect(google.defaultAccount()).toBe("one@example.org");
-  });
-
-  it("ignores a broken old token and follows changes made in another tab", () => {
-    const { env, map, clock, otherTab } = environment();
-    map.set(OLD_TOKEN_KEY, "{not json");
+  it("takes broken accounts as none, and follows a client ID set in another tab", () => {
+    const { env, map, otherTab } = environment();
+    map.set(ACCOUNTS_KEY, "{not json");
     const google = new GoogleSignIn(env, "client");
     expect(google.accounts()).toEqual([]);
     let changes = 0;
     google.onChanged(() => ++changes);
-    map.set(ACCOUNTS_KEY, JSON.stringify({ default: "tab@example.org", accounts: [{ email: "tab@example.org", token: { accessToken: "tab", expiresAt: clock.now + HOUR, scope: "" } }] }));
-    otherTab(ACCOUNTS_KEY);
+    map.set("ngplatform.google.clientId", "another");
+    otherTab("ngplatform.google.clientId");
     expect(changes).toBe(1);
-    expect(google.token()?.accessToken).toBe("tab");
-    otherTab("unrelated");
+    expect(google.clientId()).toBe("another");
+    // Another tab's accounts are its own.
+    otherTab(ACCOUNTS_KEY);
     expect(changes).toBe(1);
   });
 

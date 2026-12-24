@@ -1,11 +1,11 @@
 /**
  * The runner on this computer (runner/ in this repository: `python -m
- * ngplatform_runner`): its HTTP API, and the pairing kept in this browser.
+ * ngplatform_runner`): its HTTP API, and the pairing kept for the visit.
  *
  * The runner listens on 127.0.0.1 only and answers requests that carry its
- * pairing token.  The address and token are kept in localStorage, never in
- * the link: a pairing outlasts the tab, as a runner left running is meant
- * to (docs/dev/security.md weighs this).  A runner older than this app
+ * pairing token.  The address and token are kept in this tab until it is
+ * closed (src/sdk/visit_storage.ts), never in the link: the runner's own
+ * link pairs again (docs/dev/security.md).  A runner older than this app
  * needs (MIN_RUNNER_VERSION) is reported in Settings › Compute and About.  While something watches (the Activity dock or Settings › Compute) or a job is running,
  * the job list is fetched every 1.5 s.
  */
@@ -334,7 +334,7 @@ export class RunnerService {
     for (const listener of [...this.listeners]) listener();
   }
 
-  /** Pairs with the runner at `address`: checks the token first, then keeps both in this browser. */
+  /** Pairs with the runner at `address`: checks the token first, then keeps both for the visit. */
   async pair(address: string, token: string): Promise<RunnerInfo> {
     const pairing = { address: normaliseAddress(address), token: token.trim() };
     if (pairing.token === "") throw new RunnerError("Enter the token the runner printed", 0);

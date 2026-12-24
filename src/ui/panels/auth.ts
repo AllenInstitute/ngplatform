@@ -1,5 +1,5 @@
 /**
- * Settings → Sign-in: the Google accounts of this browser (each with its state,
+ * Settings → Sign-in: the Google accounts signed in (each with its state,
  * one the default, and Google's "Sign in with Google" button to add one);
  * the other sign-ins (the middleauth and ngauth servers and plugins'
  * services this workspace's data needs or that were added by hand); the
@@ -88,7 +88,7 @@ export function renderAuthPanel(host: HTMLElement, wb: Workbench): () => void {
     card(
       "sign-in.google",
       "Google accounts",
-      { open: true, info: "Kept in this browser, never in the link. Each account keeps its own sign-in. The default account reads every gs+google:// bucket that no rule gives another account." },
+      { open: true, info: "Kept until this tab is closed, never in the link. Each account keeps its own sign-in. The default account reads every gs+google:// bucket that no rule gives another account." },
       accounts,
       addAccount,
     ),

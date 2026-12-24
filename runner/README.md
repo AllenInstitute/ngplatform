@@ -45,7 +45,7 @@ ngplatform runner 0.1.0 listening on http://127.0.0.1:8765 (PID 41213)
   roots:  /home/me/data
   jobs:   /home/me/.conda/envs/zarr-vectors/bin/python (zarr-vectors-tools 0.2.0)
   ...
-Pair the app with it: open this link (it pairs this browser once)
+Pair the app with it: open this link (again in each new tab)
   https://alleninstitute.github.io/ngplatform/#runner=http%3A%2F%2F127.0.0.1%3A8765&token=…
 ```
 

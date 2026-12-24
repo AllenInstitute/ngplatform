@@ -5,7 +5,7 @@
  * running once it comes.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ask, cacheName, isParentProbe, parseRange, prefixesOf, routeOf, staleCaches } from "../src/sw_parts.js";
+import { ask, cacheName, googleTokensFor, isParentProbe, parseRange, prefixesOf, routeOf, staleCaches } from "../src/sw_parts.js";
 
 afterEach(() => vi.useRealTimers());
 
@@ -36,6 +36,27 @@ describe("the service worker's routes", () => {
     expect(parseRange("bytes=10-")).toEqual({ start: 10, end: undefined });
     expect(parseRange("bytes=-500")).toEqual({ suffix: 500 });
     expect(parseRange("bytes=0-1,5-6")).toBeUndefined();
+  });
+});
+
+describe("Google tokens from several tabs, each with its own sign-ins", () => {
+  const table = (token: string | null, rules: { prefix: string; token: string | null }[] = []) => ({ default: token, rules });
+
+  it("tries the asking tab's, then the tab in use's, then the others', each once", () => {
+    const tabs = new Map([
+      ["a", table("ta")],
+      ["b", table(null)],
+      ["c", table("tc", [{ prefix: "bucket/private/", token: "tp" }])],
+      ["d", table("ta")],
+    ]);
+    expect(googleTokensFor(tabs, ["", "c"], "bucket", "x")).toEqual(["tc", "ta"]);
+    expect(googleTokensFor(tabs, ["b", "a"], "bucket", "x")).toEqual(["ta", "tc"]);
+    expect(googleTokensFor(tabs, ["c", undefined], "bucket", "private/x")).toEqual(["tp", "ta"]);
+  });
+
+  it("has none while no tab is signed in", () => {
+    expect(googleTokensFor(new Map([["a", table(null)]]), ["a"], "bucket", "x")).toEqual([]);
+    expect(googleTokensFor(new Map(), [], "bucket", "x")).toEqual([]);
   });
 });
 

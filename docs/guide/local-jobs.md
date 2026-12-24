@@ -31,15 +31,16 @@ address (`http://127.0.0.1:8765`), a token, and a link.
 
 ## Pairing the app with it
 
-Do one of these, once per browser:
+Do one of these, each time you open the app in a new tab:
 
 - Open the link the runner printed. The app asks whether to pair with the
   runner at that address; choose **Pair**.
 - Or, in **Settings › Compute** under **This computer**, enter the
   address and the token, then **Pair**.
 
-The address and token are kept in this browser (not in links you share).
-The section then shows the runner's version, its folders and the
+The address and token are kept until you close the tab (a reload keeps
+them), and are not in links you share. The runner's link stays the same
+until its token changes, so you can open it again. The section then shows the runner's version, its folders and the
 zarr-vectors-tools version jobs run with, and **Served…** lists the files
 it serves to the viewer. **Unpair** forgets the pairing. If the runner is
 stopped, the section says it does not answer; start it again and choose
@@ -172,8 +173,9 @@ the layer keeps its public address, and that computer reads its copy.
 If the computer stops answering, layers it serves or computes show the
 error. They open again by themselves once it answers.
 
-The section's **Remove** forgets that computer. Each computer is paired
-once per browser, like This computer, and kept in this browser.
+The section's **Remove** forgets that computer. Like This computer, each
+is paired until you close the tab; the link its command printed pairs it
+again.
 
 ## What it cannot do
 
@@ -202,7 +204,7 @@ once per browser, like This computer, and kept in this browser.
   another), and the request must be addressed to this computer, which stops
   other sites reaching it through DNS tricks.
 - The token is printed when it starts and kept in `~/.ngplatform-runner/token`,
-  readable by you only. `--new-token` replaces it; browsers paired before
+  readable by you only. `--new-token` replaces it; tabs paired before
   must then pair again.
 - Every path is checked against the roots after links are followed, and an
   output that exists is not overwritten (the app never asks to; choose

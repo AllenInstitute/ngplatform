@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.stop_at:
         print(f"  stops at {time.strftime('%Y-%m-%d %H:%M', time.gmtime(args.stop_at))} GMT")
     print()
-    print("Pair the app with it: open this link (it pairs this browser once)")
+    print("Pair the app with it: open this link (again in each new tab)")
     print(f"  {link}")
     print("or in the app's Settings › Compute, under 'Add a computer (SSH)…', enter" if server.public_url else "or in the app's Settings › Compute, under 'This computer', enter")
     print(f"  address: {address}")

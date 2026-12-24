@@ -9,11 +9,9 @@
  * Settings › Sign-in; docs/guide/signing-in.md says how to make one.
  *
  * The accounts (their emails, and which is the default) and their access
- * tokens are kept in this browser (localStorage), so every tab of the app
- * is signed in at once and stays so after a reload; a token lasts an hour
- * at most, and the Content Security Policy keeps other sites' scripts off
- * the page (docs/dev/security.md).  An environment can keep the tokens in
- * the tab instead (`tokenStorage`: sessionStorage), gone when it closes.
+ * tokens are kept in this tab until it is closed (src/sdk/visit_storage.ts):
+ * other sites share the app's address and could read what the browser keeps
+ * between visits (docs/dev/security.md).  A token lasts an hour at most.
  *
  * Adding an account opens Google's account chooser; signing in again for
  * one passes its email as the hint, so Google goes straight to it.  A popup
@@ -24,6 +22,7 @@
 import { googleAccountFor, type SignInRule } from "../core/sign_in_rules.js";
 import { GOOGLE_SIGN_IN } from "../core/source_auth.js";
 import type { AuthProvider, AuthService, AuthStatus, Disposer } from "../sdk/types.js";
+import { visitStorage } from "../sdk/visit_storage.js";
 
 export const GOOGLE_CLIENT_SCRIPT = "https://accounts.google.com/gsi/client";
 
@@ -34,13 +33,9 @@ export const GOOGLE_SCOPES: { scope: string; what: string }[] = [
   { scope: "https://www.googleapis.com/auth/devstorage.read_only", what: "read the Google Cloud Storage buckets your account can read" },
 ];
 
-/** Where the accounts are kept. */
+/** Where the accounts are kept, with their tokens. */
 export const ACCOUNTS_KEY = "ngplatform.google.accounts";
-/** Where the one token of the first version was kept (moved into ACCOUNTS_KEY on first read). */
-export const OLD_TOKEN_KEY = "ngplatform.google.token";
 const CLIENT_KEY = "ngplatform.google.clientId";
-/** Where the access tokens are kept, by email, in the tab's storage (GoogleEnvironment.tokenStorage). */
-export const TOKENS_KEY = "ngplatform.google.tokens";
 /** A token this close to its expiry is taken as expired, so a request never starts with one about to lapse. */
 const MARGIN_MS = 60_000;
 
@@ -55,7 +50,7 @@ export interface GoogleToken {
   email: string;
 }
 
-/** An account signed in here, now or before. */
+/** An account signed in in this tab, now or before. */
 export interface GoogleAccount {
   email: string;
   /** Its token; none once signed out. */
@@ -97,10 +92,10 @@ export interface GoogleOAuth2 {
 
 /** What the Google sign-in needs from the browser; tests give fakes. */
 export interface GoogleEnvironment {
-  /** Where the accounts are kept: the browser's localStorage. */
+  /** Where the accounts and their tokens are kept: this visit's storage (the tab's). */
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
-  /** Where their access tokens are kept apart from the accounts (a tab's sessionStorage).  None, the browser's default: with the accounts, in `storage`. */
-  tokenStorage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** Where the client ID set here is kept: the browser's localStorage. */
+  settings: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   fetch: typeof fetch;
   now(): number;
   /** Loads Google Identity Services (its script, once). */
@@ -113,7 +108,8 @@ export function browserGoogleEnvironment(): GoogleEnvironment {
   let loading: Promise<GoogleOAuth2> | undefined;
   type WithGoogle = { google?: { accounts?: { oauth2?: GoogleOAuth2 } } };
   return {
-    storage: localStorage,
+    storage: visitStorage(),
+    settings: localStorage,
     fetch: (input, init) => fetch(input, init),
     now: () => Date.now(),
     loadClient: () =>
@@ -141,21 +137,6 @@ export function browserGoogleEnvironment(): GoogleEnvironment {
   };
 }
 
-/**
- * This tab's sessionStorage, for an environment that keeps the tokens in the
- * tab (`tokenStorage`); a browser that refuses it keeps them in memory, for
- * this page only.
- */
-export function tabStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> {
-  try {
-    sessionStorage.getItem(TOKENS_KEY);
-    return sessionStorage;
-  } catch {
-    const memory = new Map<string, string>();
-    return { getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v), removeItem: (k) => void memory.delete(k) };
-  }
-}
-
 export type GoogleState = "unconfigured" | "signed-out" | "expired" | "signed-in";
 
 /** An account's name in Settings › Sign-in: its email, or a stand-in when Google did not say. */
@@ -179,7 +160,7 @@ export class GoogleSignIn {
     readonly builtInClientId?: string,
   ) {
     env.onStorage((key) => {
-      if (key === null || key === ACCOUNTS_KEY || key === CLIENT_KEY) this.changed();
+      if (key === null || key === CLIENT_KEY) this.changed();
     });
     this.scheduleExpiry();
   }
@@ -188,7 +169,7 @@ export class GoogleSignIn {
 
   /** The client ID set in this browser, if any. */
   clientIdSetting(): string | undefined {
-    return this.env.storage.getItem(CLIENT_KEY)?.trim() || undefined;
+    return this.env.settings.getItem(CLIENT_KEY)?.trim() || undefined;
   }
 
   clientId(): string | undefined {
@@ -198,73 +179,29 @@ export class GoogleSignIn {
   /** Sets this browser's client ID ("" goes back to the built-in one). */
   setClientId(id: string): void {
     const trimmed = id.trim();
-    if (trimmed === "") this.env.storage.removeItem(CLIENT_KEY);
-    else this.env.storage.setItem(CLIENT_KEY, trimmed);
+    if (trimmed === "") this.env.settings.removeItem(CLIENT_KEY);
+    else this.env.settings.setItem(CLIENT_KEY, trimmed);
     this.changed();
   }
 
   // ------------------------------------------------------------ accounts
 
-  /** What is kept, the first version's single token moved in, and tokens kept with the accounts by earlier versions moved to the tab. */
+  /** What is kept in this tab. */
   private kept(): Kept {
-    const raw = this.env.storage.getItem(ACCOUNTS_KEY);
-    if (raw === null) return this.migrate();
-    let kept: Kept;
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(this.env.storage.getItem(ACCOUNTS_KEY) ?? "{}");
       const accounts = Array.isArray(parsed?.accounts)
         ? (parsed.accounts as GoogleAccount[]).filter((a) => typeof a?.email === "string").map((a) => ({ email: a.email, token: validToken(a.token) }))
         : [];
-      const fallback = accounts[0]?.email;
-      kept = { default: accounts.some((a) => a.email === parsed.default) ? parsed.default : fallback, accounts };
+      return { default: accounts.some((a) => a.email === parsed.default) ? parsed.default : accounts[0]?.email, accounts };
     } catch {
       return { accounts: [] };
     }
-    const tabs = this.env.tokenStorage;
-    if (tabs === undefined) return kept;
-    const inBrowser = kept.accounts.some((a) => a.token !== undefined);
-    const tokens = readTokens(tabs.getItem(TOKENS_KEY));
-    for (const account of kept.accounts) account.token = tokens[account.email] ?? account.token;
-    // Tokens an earlier version kept in the browser's storage: into this tab's, and out of the browser's.
-    if (inBrowser) this.write(kept);
-    return kept;
-  }
-
-  /** Writes the accounts to the browser's storage, and their tokens to the tab's (or with them, when there is none). */
-  private write(kept: Kept): void {
-    const tabs = this.env.tokenStorage;
-    if (tabs === undefined) {
-      this.env.storage.setItem(ACCOUNTS_KEY, JSON.stringify(kept));
-      return;
-    }
-    this.env.storage.setItem(ACCOUNTS_KEY, JSON.stringify({ default: kept.default, accounts: kept.accounts.map((a) => ({ email: a.email })) }));
-    const tokens = Object.fromEntries(kept.accounts.flatMap((a) => (a.token === undefined ? [] : [[a.email, a.token]])));
-    if (Object.keys(tokens).length === 0) tabs.removeItem(TOKENS_KEY);
-    else tabs.setItem(TOKENS_KEY, JSON.stringify(tokens));
-  }
-
-  /** The first version kept one token under OLD_TOKEN_KEY: it becomes the default account. */
-  private migrate(): Kept {
-    const raw = this.env.storage.getItem(OLD_TOKEN_KEY);
-    if (raw === null) return { accounts: [] };
-    let old: { accessToken?: unknown; expiresAt?: unknown; scope?: unknown; email?: unknown } | undefined;
-    try {
-      old = JSON.parse(raw);
-    } catch {
-      old = undefined;
-    }
-    this.env.storage.removeItem(OLD_TOKEN_KEY);
-    const token = validToken(old && { accessToken: old.accessToken, expiresAt: old.expiresAt, scope: typeof old.scope === "string" ? old.scope : "" });
-    if (token === undefined) return { accounts: [] };
-    const email = typeof old?.email === "string" ? old.email : "";
-    const kept: Kept = { default: email, accounts: [{ email, token }] };
-    this.write(kept);
-    return kept;
   }
 
   private keep(kept: Kept): void {
     if (kept.default === undefined || !kept.accounts.some((a) => a.email === kept.default)) kept.default = kept.accounts[0]?.email;
-    this.write(kept);
+    this.env.storage.setItem(ACCOUNTS_KEY, JSON.stringify(kept));
     this.changed();
   }
 
@@ -505,20 +442,6 @@ export class GoogleSignIn {
     // At most a day ahead: setTimeout overflows past about 24.8 days.
     const delay = Math.min(next - MARGIN_MS - now + 1000, 86_400_000);
     this.expiryTimer = setTimeout(() => this.changed(), delay);
-  }
-}
-
-/** The tab's tokens by email; those that cannot be read are none. */
-function readTokens(raw: string | null): Record<string, GoogleAccount["token"]> {
-  if (raw === null) return {};
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(parsed ?? {}).flatMap(([email, token]) => {
-      const valid = validToken(token);
-      return valid === undefined ? [] : [[email, valid]];
-    }));
-  } catch {
-    return {};
   }
 }
 

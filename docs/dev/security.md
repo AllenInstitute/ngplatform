@@ -55,34 +55,68 @@ the same run gave 70, from the plugins' `<style>` elements, which is why
 
 ## Sign-ins and pairings
 
-| What | Where | Why there |
+The app is served from `alleninstitute.github.io`, which other sites share.
+To the browser they are one origin: a script on any of them can read what
+the app keeps in localStorage or IndexedDB. So nothing that signs in is kept
+there. Tokens, keys and accounts are in the tab's sessionStorage, through
+`visitStorage()` (`src/sdk/visit_storage.ts`; in the page's memory where the
+browser refuses sessionStorage): a reload keeps them, another tab does not
+have them, and they go when the tab is closed. At start-up
+`forgetSavedSignIns()` (`src/platform/saved_sign_ins.ts`) removes what
+earlier versions kept.
+
+| What | Where | Notes |
 |---|---|---|
-| Google accounts (emails, the default) | localStorage | So the accounts and the sign-in rules naming them survive a reload. |
-| Google access tokens | localStorage (this browser), with the accounts | Every tab of the app is signed in at once, and a reload keeps it. They are bearer tokens for your buckets, lasting an hour at most; the Content Security Policy keeps other sites' scripts off the page, and Settings › Sign-in signs out. An environment can keep them in the tab instead (`tokenStorage`, sessionStorage). |
+| Google accounts (emails, the default) and access tokens | sessionStorage | Bearer tokens for your buckets, lasting an hour at most. |
+| middleauth tokens (CAVE, CATMAID) | sessionStorage, under Neuroglancer's names (`auth_token_v2_…`) | Neuroglancer's own provider writes localStorage. The app registers one of its own in its place before the viewer is made (`src/engine/middleauth_credentials.ts`), without changing the fork. A token still goes only to the data servers its sign-in server lists. |
+| ngauth tokens | memory only | The ngauth server remembers the person itself, in its own cookie (see below). |
+| The AWS sign-in: email, ID token (1 hour), refresh token (30 days) | sessionStorage (`ngplatform.aws.session`) | The refresh token gets new ID tokens, and with them new keys, until it expires or is revoked (Sign out revokes it; so does `invite.py remove-person`). |
+| A runner's address and pairing token | sessionStorage (`ngplatform.runner`, `ngplatform.hosts`) | The link the runner prints pairs again. The local app (`ngplatform`) pairs by itself at each start. |
 | The Google OAuth client ID | localStorage | Not a secret. |
-| A runner's address and pairing token | localStorage (`ngplatform.runner`, `ngplatform.hosts`) | A pairing is meant to outlast the tab, as the runner does: pairing again on every visit would mean copying the token each time. |
-| middleauth and ngauth tokens | Neuroglancer's own handling | |
-| The AWS sign-in: email, ID token (1 hour), refresh token (30 days) | localStorage (`ngplatform.aws.session`) | Every tab is signed in at once, and a reload keeps it. The refresh token gets new ID tokens, and with them new keys, until it expires or is revoked (Sign out revokes it; so does `invite.py remove-person`). |
+| The sign-in rules, the servers added by hand | localStorage | Settings. A rule that names a Google account holds its email address. |
 | AWS keys, one set per invited folder | memory only (the page) | Asked of the key service again after a reload. They last an hour and read only their folder: the key service narrows each set with a session policy, so a fault in the app cannot widen them. The service worker never holds them: it asks the page to sign each request. |
 | The AWS sign-in settings | localStorage (`ngplatform.aws.config`), when set in this browser | Not secret. |
 
+The service worker, which all the app's tabs share, holds each tab's Google
+tokens in memory, apart, and asks the tabs to sign AWS requests. A filtered
+view may so be read with the sign-in of another open tab.
+
+**What the shared address still allows.** Keeping sign-ins for the visit
+takes away what a site could find lying in the browser. It does not make
+the app a separate origin:
+
+- A site at the same address opened *in the same tab*, after the app, can
+  read that tab's sessionStorage. So can one that opened the app itself (it
+  holds the app's window). Close the tab when you have finished.
+- A browser that opens its last tabs again may bring their sessionStorage
+  back with them.
+- An ngauth server allows an origin, not a site: while its cookie lasts, any
+  site at this address can ask it for a token. Nothing in the app can stop
+  that; signing out on the server's page does.
+- Settings, workspaces and their addresses (the history in IndexedDB) and
+  the list of plugins added from a URL can be read, and changed, by those
+  sites. A plugin written into that list would run in the app at its next
+  start.
+
+Only an address of its own would end these.
+
 **The risk left with the AWS refresh token.** As with the runner's token
-below, script running on the app's origin could read it and, until it
+below, script running in the page could read it and, until it
 expires or is revoked, get keys for the folders that person is invited to.
 The same defences apply (the policy above; plugins from a URL are the way
 left). Revoking a person's sign-ins in AWS (`invite.py remove-person`, or
 signing them out everywhere in Cognito) ends it within the hour the last
 keys last.
 
-**The risk left with the runner's token.** Anything that runs script on the
-app's origin can read localStorage, take the token and ask the runner to
+**The risk left with the runner's token.** Script that runs in the page can
+read its storage, take the token and ask the runner to
 run jobs or serve files under its folders. The runner listens on
 127.0.0.1 only, checks the token on every request and answers only the
 origins it allows (ngplatform's site, pages on this computer, and any given
 with `--allow-origin`), so another site's page cannot use it; the risk is
-script on this origin. The policy above keeps injected text from running; a
+script in this page. The policy above keeps injected text from running; a
 plugin from a URL is the way left (below). To revoke every pairing, start
-the runner with `--new-token`: browsers paired before must pair again.
+the runner with `--new-token`: tabs paired before must pair again.
 
 ## Plugins from a URL
 
