@@ -1,5 +1,5 @@
 {
- "commit": "59edca4f2470",
+ "commit": "872dba59cd3c",
  "files": [
   {
    "path": "assets/FreeSurferColorLUT-c2dMMQ80.js",
@@ -332,9 +332,9 @@
    "sha256": "0b96c70c570d52c883b661800d8f5893fe11d1bcb3b57782101d9587b82b9104"
   },
   {
-   "path": "assets/index-C31J9xy_.js",
+   "path": "assets/index-Br9ypOA5.js",
    "size": 64312,
-   "sha256": "34ebf05274cd10619dd40ae2407b076be972ef94ac7808e3775f214a03992368"
+   "sha256": "c1daaa8f6e7e8620b75f8552084148e5880dff785777c27315880cb4c3078199"
   },
   {
    "path": "assets/index-Cs3bcJTL.js",
@@ -427,9 +427,9 @@
    "sha256": "e774ab3997b0d653d0e77f3e161abfed7ef20be5973f154e85e9047f9d54bbcf"
   },
   {
-   "path": "assets/main-DHZVGxB_.js",
+   "path": "assets/main-Dxomdbq-.js",
    "size": 447820,
-   "sha256": "763d6f1ec7b0d29a03ec79bccdd25125925c991a1200a2e461b1624c54c675f3"
+   "sha256": "a8972711da8e41a5445560ad777fd992e88d5a9c601b58b18608ec0d5d05391c"
   },
   {
    "path": "assets/manifest-BQbWtMgY.js",
@@ -497,9 +497,9 @@
    "sha256": "e2262b8cd98e3b9355d21756f658a88a4d1b83defe80047d094acd94ad43c923"
   },
   {
-   "path": "assets/neuroglancer-DSmVVe0y.js",
+   "path": "assets/neuroglancer-BQjt1E5v.js",
    "size": 12464,
-   "sha256": "da3dcec3f9cc5488d597410d5d3689629d418781bb35ed507ff9b19f8ea8d670"
+   "sha256": "0bf41262f72698b519650262f39eee786439defd2b6b60226381f83cc35a8f0a"
   },
   {
    "path": "assets/neuroglancer-DgPbtY9s.css",
@@ -552,6 +552,11 @@
    "sha256": "71e5b8d0cf57afcac7c4de0a614195d7b0994713bd49893276045fdba926a769"
   },
   {
+   "path": "assets/plugin-B4BBaec6.js",
+   "size": 134174,
+   "sha256": "418fad47db8ec69e5fab26d1f0a8e5afd1d679ce0412f1e86b63a35263aaddee"
+  },
+  {
    "path": "assets/plugin-BbWuQ8T7.js",
    "size": 89324,
    "sha256": "de73ad9c51c4923115c8edc705c26d91dad700c49ea8975cfc3bd40209785ebb"
@@ -600,11 +605,6 @@
    "path": "assets/plugin-s6dZ7FWT.js",
    "size": 44413,
    "sha256": "81abc4493d3cff19092f9b47c1b12a9244935682b94d1d0e3a5f97af5be2cb04"
-  },
-  {
-   "path": "assets/plugin-xxETYBOj.js",
-   "size": 134117,
-   "sha256": "ae33303e5f28149c60cbeec4e8075d8a4ce06e3492808c09688044218d9fc40e"
   },
   {
    "path": "assets/precomputed-BJbQt7qc.js",
@@ -869,17 +869,17 @@
   {
    "path": "index.html",
    "size": 5736,
-   "sha256": "3e9985dd99e439d0550b1c2f903cbd9e7b12996fb92c38f19b0b6cb34935183d"
+   "sha256": "0bf4b50268582b7f19676c565d7543bf030c38e5c9283f7d8660dcc1d6a317ac"
   },
   {
    "path": "neuroglancer.html",
    "size": 2929,
-   "sha256": "a8eb2b5bd43927edff50b0cba7d362cfe88fbfafb410ceb473f976e55383f8b0"
+   "sha256": "4571b1cb9fafd3e2266807b0cda8e9214058c941818b179efe50b976297319e1"
   },
   {
    "path": "sw.js",
    "size": 10939,
-   "sha256": "a8e4e72d198288f07b6ea1f69e2ab7d730381f9d59e3159e7aa5551e846ccdc1"
+   "sha256": "2ac6798257c40abebd335af47bbd16bf4883545921536d83be237decd31e36de"
   },
   {
    "path": "theme.js",
