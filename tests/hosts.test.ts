@@ -192,15 +192,16 @@ describe("HostList", () => {
     let heard = 0;
     hosts.onChange(() => heard++);
     hosts.start();
+    await vi.waitFor(() => expect(hosts.list()[0].available).toBe(false));
+    // Some checks more.
     await new Promise((r) => setTimeout(r, 40));
     expect(hosts.list()[0]).toMatchObject({ available: false, error: "does not answer", info: { hostname: "czi001" } });
     expect(hostStatusLine(hosts.list()[0])).toBe("workstation (czi001): does not answer");
     expect(heard).toBe(1); // a change, not every check
     // And open again.
     fake.hosts.get(WS)!.down = false;
-    await new Promise((r) => setTimeout(r, 40));
+    await vi.waitFor(() => expect(hosts.list()[0].available).toBe(true));
     hosts.stop();
-    expect(hosts.list()[0].available).toBe(true);
     expect(heard).toBe(2);
     // A host that refuses the token.
     fake.hosts.get(NODE)!.token = "another-token-0000000";
