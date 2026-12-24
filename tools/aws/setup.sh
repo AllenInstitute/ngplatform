@@ -11,6 +11,8 @@ REGION=${AWS_REGION:-eu-north-1}
 BUCKET=${BUCKET:-zarr-vectors-test-aws}
 PRIVATE_PREFIX=${PRIVATE_PREFIX:-private/}
 DOMAIN_PREFIX=${DOMAIN_PREFIX:-ngplatform-sign-in}
+# Left out, the servers set before stay; "none" takes them away.
+SERVER_RETURN_URLS=${SERVER_RETURN_URLS:-}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -27,13 +29,18 @@ body = "\n".join(indent + l if l else "" for l in code.splitlines())
 sys.stdout.write(template.replace(line, body))
 EOF
 
+servers=()
+if [ "$SERVER_RETURN_URLS" = none ]; then servers=("ServerReturnUrls=")
+elif [ -n "$SERVER_RETURN_URLS" ]; then servers=("ServerReturnUrls=$SERVER_RETURN_URLS")
+fi
+
 aws cloudformation deploy \
   --region "$REGION" \
   --stack-name "$STACK" \
   --template-file "$work/template.yaml" \
   --capabilities CAPABILITY_IAM \
   --no-fail-on-empty-changeset \
-  --parameter-overrides "Bucket=$BUCKET" "PrivatePrefix=$PRIVATE_PREFIX" "DomainPrefix=$DOMAIN_PREFIX"
+  --parameter-overrides "Bucket=$BUCKET" "PrivatePrefix=$PRIVATE_PREFIX" "DomainPrefix=$DOMAIN_PREFIX" ${servers[@]+"${servers[@]}"}
 
 aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
   --query 'Stacks[0].Outputs' --output json | python3 -c '
@@ -44,4 +51,6 @@ print("VITE_AWS_USER_POOL_ID=" + o["UserPoolId"])
 print("VITE_AWS_CLIENT_ID=" + o["ClientId"])
 print("VITE_AWS_COGNITO_DOMAIN=" + o["CognitoDomain"])
 print("VITE_AWS_KEY_SERVICE_URL=" + o["KeyServiceUrl"])
+if "ServerClientId" in o:
+    print("\nFor your servers: --sign-in " + o["Issuer"] + " --sign-in-client " + o["ServerClientId"])
 '

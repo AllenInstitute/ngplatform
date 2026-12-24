@@ -19,6 +19,7 @@ One CloudFormation stack (`sign-in.yaml`, default name `ngplatform-sign-in`):
 | Cognito user pool | Invite-only accounts (no self sign-up), email as the user name, MFA optional. |
 | Its sign-in domain | Cognito's sign-in page, `https://<prefix>.auth.<region>.amazoncognito.com`. |
 | App client | Public (no secret); authorisation code with PKCE; return addresses: the live site, `/dev/`, `localhost:5173` and `localhost:4173`. ID tokens last an hour, refresh tokens 30 days. |
+| Client for your servers | Only with `SERVER_RETURN_URLS`: see [Servers of your own](#servers-of-your-own). |
 | Invitations table | DynamoDB: one row per (email, folder). |
 | Key service | An HTTP API whose JWT authoriser checks the Cognito ID token before anything runs, and one Lambda function (`key_service.py`): `GET /folders`, `POST /keys`. |
 | Reader role | May read and list under the bucket's `private/` folder only. Each set of keys is narrowed further, by a session policy, to one invited folder. |
@@ -76,6 +77,28 @@ tools/aws/invite.py remove-person alice@lab.org
 
 Cognito's own email sender sends at most 50 emails a day; more needs
 Amazon SES.
+
+## Servers of your own
+
+People can sign in to servers you run, such as a proofreading server
+(`zvtools proofread serve`), with the same account. Name the address each one
+is returned to:
+
+```
+SERVER_RETURN_URLS=https://proofread.lab.org/login/return,http://localhost:8767/login/return tools/aws/setup.sh
+```
+
+It prints the `--sign-in` options to start the server with. The list is kept
+the next time you run it without the setting; `none` removes it.
+
+These servers have an app client of their own. The key service does not take
+its tokens, so a server cannot read anybody's private folders. The app never
+sends its own AWS sign-in to a server.
+
+`invite.py account alice@lab.org` makes an account without a folder. Who may use
+a server is in the server's own list of people. `remove-person` does not reach
+that list: take the person off there too, or a sign-in they have on the server
+goes on until it ends (24 hours, unless the server says otherwise).
 
 ## Checking
 
