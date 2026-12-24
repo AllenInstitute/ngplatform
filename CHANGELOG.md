@@ -52,6 +52,16 @@ The production polish: the work of an audit of every panel and plugin
 - Private images (`gs+google://`, `s3+aws://`, ngauth and middleauth) can be
   measured, segmented and registered.
 
+### Images that state no unit
+
+- The first time you measure on an image whose file gives no unit (or save
+  something that needs a length), you are asked for it, and for the voxel size
+  if that is missing too. It is remembered for that image, and can be changed
+  under the layer's data source. Until then no length is shown; a line used to
+  read 0 mm.
+- An N5 image without a unit was in micrometres to the tools and in nanometres
+  to Neuroglancer. It is asked about like any other, and both use the answer.
+
 ### Pieces of an image that could not be read
 
 A lost connection or a server in trouble is no longer taken for an empty

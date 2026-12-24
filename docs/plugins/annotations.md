@@ -14,7 +14,8 @@ painted by hand have a panel of their own: see [Segmentation](segmentation.md).
 Press a tool, or its key while the panel is in sight, then **click** in a
 view. Dragging still moves the views, and ++ctrl++ + click works too. The size
 shows beside the pointer as you draw. The first shape makes an annotation
-layer by itself, kept in the link.
+layer by itself, kept in the link. If the image's file gives no unit, you are
+asked for it first ([Images without a unit](../guide/data.md#images-without-a-unit)).
 
 | Tool | Key | In the views |
 |---|---|---|

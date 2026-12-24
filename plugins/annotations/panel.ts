@@ -8,6 +8,7 @@
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
 import { incomplete } from "@ngplatform/sdk/pieces";
+import { askUnit } from "@ngplatform/sdk/units";
 import type { Annotate, Selected } from "./annotate.js";
 import type { AnnotatePanel } from "./annotate_panel.js";
 import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
@@ -20,14 +21,14 @@ import type { Label, Labels } from "./labels.js";
 import { SHOWN, TABLE_PANEL } from "./manifest.js";
 import { type AnnotationJson, measure, powerOf } from "./measure.js";
 import { linePlot } from "./plot.js";
-import { type Method, read, readableShapes, type Reading, saveProfile, saveStatistics, TooMuch } from "./readings.js";
+import { type Method, read, type ProfileReading, readableShapes, type Reading, saveProfile, saveStatistics, TooMuch } from "./readings.js";
 import { rankOf, space, toGlobalOf } from "./scene.js";
 import type { Statistics } from "./statistics_panel.js";
 import { BUILTIN_COLUMNS, matches, parseQuery, type Row, rowName, TYPE_NAMES } from "./table.js";
 import { type Tool, toolInfo, TOOLS } from "./tools.js";
 import { fmt, lengthUnit, physical } from "./ui.js";
 import { fieldsOf } from "./values.js";
-import { readableImages, type Voxels } from "./voxels.js";
+import { layerStore, readableImages, type Voxels } from "./voxels.js";
 
 /** Rows drawn at first, and added by Show more. */
 export const ROWS_STEP = 200;
@@ -120,7 +121,7 @@ export class MainPanel {
     const file = csvChooser((f) => void openCsv(this.ctx, model, f));
     const foot = region(({ any, shapes, image, saving }: { any: boolean; shapes: number; image: string; saving: boolean }) => [
       any ? button("Table", () => this.ctx.ui.showPanel(TABLE_PANEL), "Every annotation in a table in the Activity dock: sorted, searched, edited") : null,
-      any ? button("Save CSV", () => saveCsv(this.ctx, model.allRows(), model.layers()), "Every annotation with its coordinates, size, values and comments") : null,
+      any ? button("Save CSV", () => void this.saveAll(), "Every annotation with its coordinates, size, values and comments") : null,
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       shapes > 0 && image && !saving ? button("Save statistics", () => void this.saveStatistics(), `${image}'s mean, SD, range and median inside every box and ellipsoid (${shapes}), as CSV`) : null,
       saving ? button("Stop", () => this.saving?.control.abort(), "Stop reading; nothing is saved") : null,
@@ -188,7 +189,7 @@ export class MainPanel {
       details.hidden = key === "";
       drawing.mark(undefined);
       guarded[0]([key, at?.a.description, at?.managed, label?.text], key);
-      guarded[1](at && [key, at.a, this.toGlobal(at)([0, 0, 0]), this.toGlobal(at)([1, 1, 1])], key);
+      guarded[1](at && [key, at.a, this.toGlobal(at)([0, 0, 0]), this.toGlobal(at)([1, 1, 1]), space(this.ctx)], key);
       const record = at && model.layer(at.target.layer)!;
       guarded[2](
         at ? [key, at.a.props, record!.meta.values[at.target.id], record!.meta.comments[at.target.id], record!.spec.annotationProperties, record!.meta.fields, record!.meta.groups, this.labels.of(at.target.layer, at.target.id)] : label,
@@ -327,7 +328,7 @@ export class MainPanel {
           icon: ICON_OF[r.type] ?? "dot",
           name: r.description || (TYPE_NAMES[r.type] ?? r.type),
           named: r.description !== "",
-          size: r.size ? physical(r.size.value, powerOf(r.size.quantity)) : "",
+          size: r.size && Number.isFinite(r.size.value) ? physical(r.size.value, powerOf(r.size.quantity)) : "",
           title: [rowName(r), r.groupPath, r.comments.length ? `${r.comments.length} comment${r.comments.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · "),
         })),
       });
@@ -465,10 +466,10 @@ export class MainPanel {
     const toGlobal = this.toGlobal(at);
     const facts: [string, string][] = [];
     const m = measure(a, target.layer, toGlobal, global);
-    if (m) facts.push([m.quantity === "length" ? "Length" : m.quantity === "area" ? "Area" : "Volume", physical(m.value, powerOf(m.quantity))]);
+    if (m && !global.noUnit) facts.push([m.quantity === "length" ? "Length" : m.quantity === "area" ? "Area" : "Volume", physical(m.value, powerOf(m.quantity))]);
     if (a.type === "polyline") facts.push(["Points", String(a.points!.length)]);
     const centre = this.model.centre(target.layer, a);
-    if (centre) {
+    if (centre && !global.noUnit) {
       const [unit, mm] = placeUnit(centre, global.scales, global.units);
       const place = global.names.map((n, i) => (global.units[i] === "m" ? `${n} ${fmt((centre[i] * mmOf(global.scales[i], "m")) / mm)}` : "")).filter(Boolean);
       if (place.length) facts.push([a.type === "point" ? "At" : "Middle", `${place.join("  ")} ${unit}`]);
@@ -477,7 +478,7 @@ export class MainPanel {
     const mmPer = mmPerCoordinate(rank, toGlobal, global);
     const sides = sidesOf(a, mmPer);
     let boxes: HTMLElement | null = null;
-    if (sides && !at.managed) {
+    if (sides && !at.managed && !global.noUnit) {
       const [unit, mm] = lengthUnit(Math.max(...sides));
       const names = axisNames(rank, toGlobal, global.names);
       // As people list them (x, y, z), whatever the layer's order.
@@ -493,7 +494,9 @@ export class MainPanel {
         }),
       );
     }
-    return el("div", { class: "stack" }, factList(facts, "an-facts-wide"), boxes);
+    // Why it has no size, and where to give the unit it needs.
+    const unit = global.noUnit && a.type !== "point" && this.ctx.viewer.hasUnit?.() === false ? el("p", { class: "hint" }, "No size: the image states no unit. ", button("Give its unit…", () => void this.ctx.commands.invoke("image.unit"))) : null;
+    return el("div", { class: "stack" }, facts.length > 0 ? factList(facts, "an-facts-wide") : null, unit, boxes);
   }
 
   // ------------------------------------------------------------ readings
@@ -513,7 +516,7 @@ export class MainPanel {
   private readSoon(at: ReturnType<MainPanel["selected"]>): void {
     const t = this.image ? this.ctx.viewer.layerTransform(this.image) : undefined;
     const { description: _name, props: _props, ...shape } = at?.a ?? { id: "" };
-    const key = at && this.image ? JSON.stringify([at.target.layer, shape, this.toGlobal(at)(new Array(rankOf(at.a)).fill(1)), this.image, t && Array.from(t.matrix), this.level, kindOf(at.a) === "profile" && this.method]) : undefined;
+    const key = at && this.image ? JSON.stringify([at.target.layer, shape, this.toGlobal(at)(new Array(rankOf(at.a)).fill(1)), this.image, layerStore(this.ctx, this.image), space(this.ctx).noUnit, t && Array.from(t.matrix), this.level, kindOf(at.a) === "profile" && this.method]) : undefined;
     if (key === this.reading?.key) return;
     clearTimeout(this.timer);
     this.reader?.abort();
@@ -583,7 +586,8 @@ export class MainPanel {
     } else {
       const missing = Array.from(r.values).filter((v) => !Number.isFinite(v)).length;
       // Distances in the unit that suits the line.
-      const [unit, mm] = lengthUnit(r.distances[r.distances.length - 1]);
+      const length = r.distances[r.distances.length - 1];
+      const [unit, mm] = r.noUnit ? ["share of its length", length || 1] : lengthUnit(length);
       if (missing < r.values.length) out.push(linePlot(r.distances.map((d) => d / mm), r.values, { x: unit, y: "value" }, (i) => this.drawing.mark(i === undefined ? undefined : r.positions[i])));
       if (missing > 0) out.push(el("p", { class: "hint" }, missing === r.values.length ? "All of it is outside the image." : `${missing} of ${r.values.length} samples are ${outside}.`));
     }
@@ -594,13 +598,13 @@ export class MainPanel {
 
   /** Which level was read, to be changed; a profile's sampling and file. */
   private readAt(r: Reading): HTMLElement {
-    const voxel = (mm: number) => `${physical(mm)} voxels`;
+    const voxel = (mm: number) => (Number.isFinite(mm) ? `, ${physical(mm)} voxels` : "");
     const level =
       r.choices.length > 1
         ? field(
             "Read at",
             select(
-              [["", `By size: level ${r.level}, ${voxel(r.voxelSize)}`], ...r.choices.map((c) => [String(c.level), `Level ${c.level}, ${voxel(c.voxelSize)}${c.voxels === undefined ? "" : `, ${megabytes(c.voxels)}`}`] as [string, string])],
+              [["", `By size: level ${r.level}${voxel(r.voxelSize)}`], ...r.choices.map((c) => [String(c.level), `Level ${c.level}${voxel(c.voxelSize)}${c.voxels === undefined ? "" : `, ${megabytes(c.voxels)}`}`] as [string, string])],
               this.level === undefined ? "" : String(this.level),
               (v) => {
                 this.level = v === "" ? undefined : Number(v);
@@ -610,14 +614,14 @@ export class MainPanel {
             ),
             { info: "Images are kept at several sizes. By size takes the finest whose voxels to read here are few (8 million in a shape, 600 along a line); a finer level reads more." },
           )
-        : el("p", { class: "hint" }, `From level ${r.level}, ${voxel(r.voxelSize)}.`);
+        : el("p", { class: "hint" }, `From level ${r.level}${voxel(r.voxelSize)}.`);
     if (r.kind !== "profile") return level;
     const method = select([["nearest", "Nearest voxel"], ["linear", "Between voxels"]], this.method, (v) => {
       this.method = v as Method;
       this.redraw?.();
     }, "Values from");
     const at = this.selected();
-    const file = button("Save profile", () => saveProfile(this.ctx, r, at?.a.description || r.image), "Distance, position, voxel and value of each sample, as CSV");
+    const file = button("Save profile", () => void this.saveProfile(r, at), "Distance, position, voxel and value of each sample, as CSV");
     return el("div", { class: "stack" }, level, el("div", { class: "grid-2 an-method" }, field("Values from", method), file));
   }
 
@@ -647,6 +651,26 @@ export class MainPanel {
   }
 
   // --------------------------------------------------------------- files
+
+  /** Saves every annotation as CSV. */
+  private async saveAll(): Promise<void> {
+    const asked = askUnit(this.ctx.viewer);
+    if (asked) await asked;
+    saveCsv(this.ctx, this.model.allRows(), this.model.layers());
+  }
+
+  /** Saves a profile; read again when its image was given its unit only now. */
+  private async saveProfile(r: ProfileReading, at: ReturnType<MainPanel["selected"]>): Promise<void> {
+    const name = at?.a.description || r.image;
+    if (r.noUnit && at !== undefined && (await askUnit(this.ctx.viewer, [r.image]))) {
+      try {
+        r = (await read(this.ctx, this.parts.voxels, at.target.layer, at.a, { image: r.image, level: r.level, method: r.method })) as ProfileReading;
+      } catch (e) {
+        return this.ctx.ui.toast(`Could not read ${r.image} again: ${(e as Error).message}`, "error");
+      }
+    }
+    saveProfile(this.ctx, r, name);
+  }
 
   /** Saves the image's statistics inside every box and ellipsoid. */
   async saveStatistics(): Promise<void> {

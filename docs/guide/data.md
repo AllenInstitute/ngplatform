@@ -29,6 +29,27 @@ folders you are invited to with the AWS sign-in (`s3+aws://`; the AWS card
 lists your folders and adds their datasets), and CAVE-style servers with
 middleauth (`middleauth+https://`): see [Signing in](signing-in.md).
 
+### Images without a unit
+
+Some files give no unit of length, and some no voxel size. Nothing is asked
+while you look at such an image. The first time you measure on it, or save
+something that needs a length, you are asked for its unit, and for the size of
+a voxel if the file has none.
+
+- The answer is remembered for that image in this browser, and goes into the
+  links you share.
+- Change it under the layer's data source in the **Layers** panel (**Unit**), or
+  with *Unit of an image that states none…* in **Commands**. A label image
+  already painted on it keeps the size it was made with.
+- Until you answer, no length is shown: a line has no length, regions are
+  counted in voxels, and tables leave sizes empty. A label image or a transform
+  file cannot be made without the unit.
+- Images that lie on it and have no unit either get the same one.
+- Neuroglancer takes an N5 image without a unit to be in nanometres, and its
+  scale bar says so until you answer.
+- With the unit, the views may turn to anatomy's way up, as for any image of
+  that size (Settings › View › **Orientation of the views…**).
+
 ## Data on your computer
 
 **Open → Open a file…** or **Folder…**, **+ → Local file or folder…** in

@@ -12,6 +12,7 @@ import type { AuthRegistry } from "../platform/auth.js";
 import type { AwsSignIn } from "../platform/aws_auth.js";
 import type { GoogleSignIn } from "../platform/google_auth.js";
 import type { SignInRules } from "../platform/sign_in_rules.js";
+import type { ImageUnits } from "../platform/image_units.js";
 import type { JobService } from "../platform/jobs.js";
 import type { HostList } from "../platform/hosts.js";
 import type { RunnerService } from "../platform/runner.js";
@@ -30,6 +31,8 @@ import type { CatalogueEntry } from "../../plugins/index.js";
 export interface Workbench {
   engine: Engine;
   store: WorkspaceStore;
+  /** The units of images whose files state none. */
+  units: ImageUnits;
   commands: CommandRegistry;
   keybindings: KeybindingTable;
   context: ContextKeys;

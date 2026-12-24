@@ -20,6 +20,7 @@ import { googleTokenTable, sourceWithRules } from "../core/sign_in_rules.js";
 import { applyRulesToNewLayers, type SignInRules } from "../platform/sign_in_rules.js";
 import { JobService } from "../platform/jobs.js";
 import { endingNotices, HostList } from "../platform/hosts.js";
+import { ImageUnits } from "../platform/image_units.js";
 import { RunnerService } from "../platform/runner.js";
 import { fetchRemoteState } from "../platform/deadline.js";
 import { downloadBlob } from "../sdk/dom.js";
@@ -82,6 +83,7 @@ const pythonPanel = () => import("./panels/python.js");
 const captureSheet = () => import("./capture.js");
 const historyView = () => import("./history_view.js");
 const walkthrough = () => import("./walkthrough.js");
+const unitDialog = () => import("./unit_dialog.js");
 
 /** The code and the guide, linked from Help. */
 const REPOSITORY = "https://github.com/AllenInstitute/ngplatform";
@@ -300,9 +302,11 @@ export class Shell {
       framed,
       log: (message, level) => log.add(message, level),
     });
+    const units = new ImageUnits(engine, store, localStorage, async (about) => (await unitDialog()).askUnit(about));
     const wb: Workbench = {
       engine,
       store,
+      units,
       commands,
       keybindings,
       context: this.context,
@@ -708,6 +712,19 @@ export class Shell {
           (command) => wb.run(command.id),
           (query) => this.offTools(query),
         ),
+    });
+    add({
+      id: "image.unit",
+      title: "Unit of an image that states none…",
+      group: "View",
+      hint: "The unit (and voxel size) of an image whose file does not give it",
+      run: async () => {
+        const images = wb.units.unstated();
+        const selected = engine.selectedLayer();
+        const image = selected !== undefined && images.includes(selected) ? selected : (wb.units.missing()[0] ?? images[0]);
+        if (image === undefined) toast("Every image here states its unit.");
+        else await wb.units.change(image);
+      },
     });
     add({ id: "help.shortcuts", title: "Keyboard and mouse reference", group: "Help", run: () => showShortcutsSheet(wb) });
     add({ id: "help.walkthrough", title: "Show me round", group: "Help", hint: "A short walk through the window", run: async () => (await walkthrough()).startWalkthrough(wb) });

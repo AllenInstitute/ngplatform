@@ -305,10 +305,12 @@ export class Panel {
     const inPlace = isSegmentation && (this.newStart === "inPlace" || tooLarge);
     const copy = isSegmentation && this.newStart === "copy" && !tooLarge;
     const type = (copy || inPlace) && levels[inPlace ? 0 : this.newLevel] ? labelTypeOf(levels[inPlace ? 0 : this.newLevel].type) : this.newType;
+    const known = this.ctx.viewer.hasUnit?.([this.newLayer]) ?? true;
+    const voxelText = (l: ImageLevel) => (known ? `, ${physical(l.voxelSize)}` : "");
     const levelLabel = (l: ImageLevel, i: number) => {
       const n = l.size[0] * l.size[1] * l.size[2];
       const bytes = n * (type === "uint8" ? 1 : type === "uint16" ? 2 : 4);
-      return `${i}: ${l.size.join(" × ")}, ${physical(l.voxelSize)} (${isSegmentation && this.newStart === "copy" ? (n > MAX_COPY ? "too large to copy: edited in place" : `${fmtBytes(bytes)} at most`) : `${fmtBytes(bytes)} if all painted`})`;
+      return `${i}: ${l.size.join(" × ")}${voxelText(l)} (${isSegmentation && this.newStart === "copy" ? (n > MAX_COPY ? "too large to copy: edited in place" : `${fmtBytes(bytes)} at most`) : `${fmtBytes(bytes)} if all painted`})`;
     };
     const defaultName = copy || inPlace ? `${this.newLayer} (edited)` : "Segmentation";
     const name = el("input", { class: "text-input", type: "text", value: this.newName, placeholder: defaultName, "aria-label": "Name" }) as HTMLInputElement;
@@ -352,7 +354,7 @@ export class Panel {
         }, "Layer")),
         field("Name", name),
         inPlace && !tooLarge
-          ? field("Level", el("span", { class: "readout" }, levels[0] ? `0: ${levels[0].size.join(" × ")}, ${physical(levels[0].voxelSize)} (the finest)` : "…"))
+          ? field("Level", el("span", { class: "readout" }, levels[0] ? `0: ${levels[0].size.join(" × ")}${voxelText(levels[0])} (the finest)` : "…"))
           : field("Level", select(levels.map((l, i) => [String(i), levelLabel(l, i)]), String(this.newLevel), (v) => {
               this.newLevel = Number(v);
               e.changed();
@@ -517,6 +519,11 @@ export class Panel {
 
   // ------------------------------------------------------------ segments
 
+  /** So many voxels as a volume; as voxels while the image they are on has no unit. */
+  private volume(voxels: number, voxelMm3: number): string {
+    return (this.ctx.viewer.hasUnit?.() ?? true) ? volumeText(voxels * voxelMm3) : plural(voxels, "voxel");
+  }
+
   private segmentList(session: Session): HTMLElement {
     const e = this.editor;
     const voxelMm3 = voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
@@ -590,7 +597,7 @@ export class Panel {
         colour,
         el("span", { class: "sg-id" }, String(r.value)),
         name,
-        el("span", { class: "sg-count", title: volumeText(r.voxels * voxelMm3) }, r.voxels.toLocaleString()),
+        el("span", { class: "sg-count", title: this.volume(r.voxels, voxelMm3) }, r.voxels.toLocaleString()),
         el(
           "span",
           { class: "sg-actions" },
@@ -768,7 +775,7 @@ export class Panel {
     const e = this.editor;
     const row = e.rows().find((r) => r.value === e.value);
     const voxels = row?.voxels ?? 0;
-    const mm3 = voxels * voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
+    const voxelMm3 = voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
     const colour = el("input", { type: "color", class: "colour-input", value: row?.colour ?? session.colour(e.value), title: "Its colour", "aria-label": "Colour of the segment painted" }) as HTMLInputElement;
     colour.addEventListener("change", () => e.recolour(e.value, colour.value));
     const name = el("input", { class: "text-input sg-name", type: "text", value: row?.name ?? "", placeholder: `Segment ${e.value}`, title: "Its name", "aria-label": "Name of the segment painted" }) as HTMLInputElement;
@@ -782,7 +789,7 @@ export class Panel {
       el("span", { class: "faint" }, "Painting"),
       colour,
       name,
-      el("span", { class: "sg-count", title: `${plural(voxels, "voxel")}` }, voxels ? volumeText(mm3) : "empty"),
+      el("span", { class: "sg-count", title: `${plural(voxels, "voxel")}` }, voxels ? this.volume(voxels, voxelMm3) : "empty"),
       iconButton("plus", "New segment (C)", () => e.newSegment()),
     );
   }
@@ -817,10 +824,10 @@ export class Panel {
     }
     const size = session.volume.size;
     const voxels = e.pending?.voxels ?? 0;
-    const mm3 = voxels * voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
+    const voxelMm3 = voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
     return stack(
       o.agreement !== undefined && o.agreement < AGREEMENT ? el("p", { class: "hint error" }, "The three directions disagreed: part of the organ may be missing. If it is, click on it, or draw boxes instead.") : null,
-      el("span", { class: "readout" }, `${volumeText(mm3)}, ${((100 * voxels) / (size[0] * size[1] * size[2])).toFixed(0)} % of the image`),
+      el("span", { class: "readout" }, `${this.volume(voxels, voxelMm3)}, ${((100 * voxels) / (size[0] * size[1] * size[2])).toFixed(0)} % of the image`),
       el("p", { class: "hint" }, "Scroll through the sections to check the outline. Click a piece left out to add it; Shift+click one that does not belong to take it away. Or drag a box round it."),
       el("div", { class: "row" }, el("span", { class: "faint" }, "Edge"), edges(e)),
       el(
@@ -1051,7 +1058,7 @@ export class Panel {
         { class: "grid-2" },
         field("Image", select([["", "None"], ...images.map((n): [string, string] => [n, n])], ref?.layer ?? "", (v) => {
           void e.chooseReference(session, v || undefined);
-        }, "Image"), ref ? `Level ${ref.level}: ${physical(ref.levels[ref.level].voxelSize)} voxels` : undefined),
+        }, "Image"), ref ? `Level ${ref.level}${(this.ctx.viewer.hasUnit?.([ref.layer]) ?? true) ? `: ${physical(ref.levels[ref.level].voxelSize)} voxels` : ""}` : undefined),
         field("Range", el("div", { class: "sg-inline" }, numberInput(e.low, (v) => {
           e.low = v;
           e.changed();

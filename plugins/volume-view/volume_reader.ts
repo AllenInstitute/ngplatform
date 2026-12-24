@@ -30,9 +30,9 @@ import { type Asked, readFile, RefusedError, type Unread, type UnreadError, unle
 import { httpJson, PrecomputedScale, readInfo, type Scale } from "@ngplatform/sdk/precomputed";
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import { type MaskedInfo, maskedInfo } from "./masked.js";
-import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel } from "./ome.js";
+import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel, withStep } from "./ome.js";
 import { type ChunkPart, chunkSource, isRefused, levelKey, REFUSED } from "./shared_chunks.js";
-import { N5, PRECOMPUTED } from "./sources.js";
+import { N5, PRECOMPUTED, withoutStep } from "./sources.js";
 import { withZarr2 } from "./zarr2.js";
 import { decodeN5Block, type N5Array, n5BlockKey, readN5Levels } from "./n5.js";
 
@@ -730,10 +730,14 @@ export class VolumeReader {
    */
   async open(stores: string[], space: string | undefined, signal?: AbortSignal, full = false): Promise<{ levels: LevelInfo[]; name: string; description?: string; window: [number, number]; masked?: MaskedInfo }> {
     if (stores.length === 1 && stores[0].startsWith(PRECOMPUTED)) return this.openPrecomputed(stores[0].slice(PRECOMPUTED.length), signal, full);
-    if (stores.length === 1 && stores[0].startsWith(N5)) return this.openN5(stores[0].slice(N5.length), signal, full);
+    if (stores.length === 1 && stores[0].startsWith(N5)) {
+      const { store, step } = withoutStep(stores[0]);
+      return this.openN5(store.slice(N5.length), signal, full, step);
+    }
     let masked: MaskedInfo | undefined;
     const pyramids = await Promise.all(
-      stores.map(async (store) => {
+      stores.map(async (given) => {
+        const { store, step } = withoutStep(given);
         const url = store.endsWith("/") ? store : `${store}/`;
         // Zarr v3's zarr.json, or a v2 group's .zattrs (OME-Zarr 0.4).
         const group = (await httpJson(`${url}zarr.json`, signal)) ?? (await httpJson(`${url}.zattrs`, signal));
@@ -741,7 +745,8 @@ export class VolumeReader {
         // Colour voxels packed in a uint32 (this app's RGB TIFF and NIfTI): not intensities to window.
         if ((group.attributes ?? group)?.ngplatform?.rendering === "rgb") throw new Error(`${url}: a colour (RGB) image; the image reader reads one value per voxel`);
         masked ??= maskedInfo(group.attributes ?? group);
-        return parseOmeLevels(url, group, space);
+        const pyramid = parseOmeLevels(url, group, space);
+        return { ...pyramid, levels: pyramid.levels.map((level) => withStep(level, step)) };
       }),
     );
     const merged = mergeLevels(pyramids);
@@ -829,10 +834,10 @@ export class VolumeReader {
   }
 
   /** An N5 pyramid (./n5.ts): its levels, finest first, drawn through the window of its coarsest. */
-  private async openN5(url: string, signal?: AbortSignal, full = false): Promise<{ levels: LevelInfo[]; name: string; window: [number, number] }> {
+  private async openN5(url: string, signal?: AbortSignal, full = false, step?: [number, number, number]): Promise<{ levels: LevelInfo[]; name: string; window: [number, number] }> {
     const base = url.endsWith("/") ? url : `${url}/`;
     const { levels, arrays, name } = await readN5Levels(base, signal);
-    this.levels = levels.map((level, i) => this.adopt(openN5Level(level, arrays[i])));
+    this.levels = levels.map((level, i) => this.adopt(openN5Level(withStep(level, step), arrays[i])));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
     if (coarsest !== undefined && coarsest.type !== "uint8") this.window = await this.windowOf(coarsest, signal, full);

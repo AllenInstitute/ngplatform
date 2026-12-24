@@ -15,7 +15,7 @@
  */
 import type { Disposer, Frame3d, LayerInfo, PlatformContext, PluginModule, ViewPanelInfo } from "@ngplatform/sdk";
 import { mmText } from "@ngplatform/sdk/format";
-import { omeZarrUrl } from "../volume-view/sources.js";
+import { omeZarrUrl, withStepOf } from "../volume-view/sources.js";
 import type { CheckResult } from "./check.js";
 import { OrientationClient } from "./client.js";
 import { computeGlyphs, type GlyphOptions, type GlyphSet, voxelFrame, withFlips } from "./glyphs.js";
@@ -81,6 +81,8 @@ export class Orientations {
   private saved: Saved;
   private client: Client | undefined;
   private store: string | undefined;
+  /** The store as its reader is given it: with the unit its image was given, when its file states none. */
+  private address: string | undefined;
   private opened: Opened | undefined;
   /** The open image's levels, as planning a view's read needs them. */
   private levels: PlanLevel[] = [];
@@ -349,8 +351,11 @@ export class Orientations {
       this.newGlyphOverlay();
     }
     const url = omeZarrUrl(target.sources[0])!;
-    if (url !== this.store && !(url === this.failed?.url && Date.now() < this.failed.until)) {
+    // One whose file states no unit is read again once it is given one, or another.
+    const address = withStepOf(url, target.sources[0]);
+    if ((url !== this.store || address !== this.address) && !(url === this.failed?.url && Date.now() < this.failed.until)) {
       this.store = url;
+      this.address = address;
       if (this.failed?.url !== url) {
         this.failed = undefined;
         this.openError = undefined;
@@ -403,12 +408,12 @@ export class Orientations {
   private async open(url: string): Promise<void> {
     this.client ??= this.makeClient();
     try {
-      let opened = await this.client.open(url);
+      let opened = await this.client.open(this.address!);
       if (this.store !== url) return;
       if (opened.levels.length === 0) throw new Error("it has no levels");
       if (await this.tellStore(url, opened)) {
         // Its coarser levels are made anew: Neuroglancer's too.
-        opened = await this.client.open(url);
+        opened = await this.client.open(this.address!);
         this.ctx.viewer.reloadData(url);
         if (this.store !== url) return;
       }
@@ -502,7 +507,7 @@ export class Orientations {
     if (url === undefined || opened === undefined || this.client === undefined) return;
     if (!(await this.tellStore(url, opened)) || this.store !== url) return;
     // The worker's chunks are of the old levels: opened again, they are forgotten.
-    await this.client.open(url);
+    await this.client.open(this.address!);
     if (this.store !== url) return;
     this.ctx.viewer.reloadData(url);
     this.settingsChanged(false);
@@ -810,7 +815,7 @@ export class Orientations {
     const level = opened.levels[index];
     const voxel = applyAffine(invert4(level.voxelToRas), at).map(Math.round) as Vec3;
     this.voxelRead?.abort();
-    const base = { where: pointer === undefined ? ("crosshair" as const) : ("pointer" as const), voxel, voxelSize: level.voxelSize };
+    const base = { where: pointer === undefined ? ("crosshair" as const) : ("pointer" as const), voxel, voxelSize: this.told(level.voxelSize) };
     if (!voxel.every((v, k) => v >= 0 && v < level.size[k])) return this.setVoxel({ ...base, outside: true });
     const controller = (this.voxelRead = new AbortController());
     const options: GlyphOptions = { ...this.options(2)!, minAnisotropy: 0 };
@@ -1092,7 +1097,7 @@ export class Orientations {
     try {
       const { result, voxelSize, bytes } = await client.check(options, this.originRas(), most, controller.signal);
       if (controller.signal.aborted || this.store !== store) return;
-      this.checked = result === null ? { state: "large", bytes } : { state: "done", result, voxelSize };
+      this.checked = result === null ? { state: "large", bytes } : { state: "done", result, voxelSize: this.told(voxelSize) };
     } catch (e) {
       if (controller.signal.aborted || this.store !== store) return;
       this.checked = { state: "failed", message: (e as Error).message };
@@ -1175,12 +1180,17 @@ export class Orientations {
 
   // ------------------------------------------------------------- panel
 
+  /** A length (mm) as its reader has it; none while the image has no unit. */
+  private told(mm: number): number {
+    return this.layerName !== undefined && this.ctx.viewer.hasUnit?.([this.layerName]) === false ? NaN : mm;
+  }
+
   /** What the open image holds, its levels and how they were made, in words. */
   summary(): string | undefined {
     const opened = this.opened;
     if (opened === undefined) return undefined;
     const { what, how } = describeReading(this.saved, opened, opened.levels[0].components);
-    const levels = `${opened.levels.length} level${opened.levels.length === 1 ? "" : "s"}, ${opened.levels.map((l) => mmText(l.voxelSize)).join(", ")}`;
+    const levels = `${opened.levels.length} level${opened.levels.length === 1 ? "" : "s"}, ${opened.levels.map((l) => mmText(this.told(l.voxelSize))).join(", ")}`;
     const coarsened = this.coarsened;
     const made =
       opened.nifti !== undefined && opened.levels.length > 1 && coarsened !== undefined && coarsened.url === this.store
@@ -1203,8 +1213,8 @@ export class Orientations {
       const name = key === "3d" ? "3-D view" : `View ${index}`;
       const shown = slot.shown;
       const parts: string[] = [];
-      if (shown) parts.push(`${shown.set.count} glyphs at ${mmText(opened.levels[shown.level].voxelSize)}`);
-      if (slot.pending) parts.push(`reading ${mmText(opened.levels[slot.pending.level].voxelSize)}…`);
+      if (shown) parts.push(`${shown.set.count} glyphs at ${mmText(this.told(opened.levels[shown.level].voxelSize))}`);
+      if (slot.pending) parts.push(`reading ${mmText(this.told(opened.levels[slot.pending.level].voxelSize))}…`);
       if (slot.note) parts.push(slot.note);
       if (slot.error) parts.push(`could not read glyphs: ${slot.error.message}`);
       if (parts.length > 0) lines.push(`${name}: ${parts.join("; ")}`);

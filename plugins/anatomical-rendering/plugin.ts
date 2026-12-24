@@ -19,7 +19,8 @@ import { parsePly, parseSplat, showSplats, type SplatCamera } from "./splatview.
 import { cropToDisplay, cutOffset, cutShape, displayToCrop, levelAxes, planeFromShape, planeShape } from "./handles.js";
 import { ColourmapEditor, type DataStop, histogramHandles, shifted, type Tuning, type WarpPoint, warpInverse } from "./editor.js";
 import { ENV, LIVE_VOXELS, type LiveLook, LiveVolume, type LivePreset, MAX_CLIPS, MAX_VOLUMES } from "./live.js";
-import { placementMm } from "../luxar/view_math.js";
+import { identity, placementMm } from "../luxar/view_math.js";
+import { stepOf } from "@ngplatform/sdk/units";
 import { cameraAxes, type Level8, type LevelPreset, levelHistogram, levelTable, invert, levelResolved, LocalRenderer, mul, PRESETS as LOCAL_PRESETS, rowMajor } from "./local/local.js";
 import { RENDER_PANEL } from "./manifest.js";
 import { type LevelRow, type ResolutionUse, resolutionShares, resolutionUse } from "./resolution.js";
@@ -1297,7 +1298,10 @@ class AnatomicalRendering {
   /** Where a layer's own transform moves its image from where the image's metadata puts it (mm, column-major); undefined: nowhere. */
   private placementOf(layer: LayerInfo): Float64Array | undefined {
     try {
-      return placementMm(this.ctx.viewer.layerTransform?.(layer.name));
+      const moved = placementMm(this.ctx.viewer.layerTransform?.(layer.name));
+      // Renderers read a file that states no unit by a guess: the unit it was given makes it larger or smaller first.
+      const step = stepOf(layer.sources[0]);
+      return step === undefined ? moved : (moved ?? identity()).map((v, i) => (i < 12 ? (v * step.mm[i >> 2]) / step.taken : v));
     } catch {
       // A transform it cannot read: the image where its metadata puts it.
       return undefined;

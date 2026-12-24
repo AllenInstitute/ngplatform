@@ -148,6 +148,8 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     draw3d: (layer, drawer) => engine.draw3d(layer, drawer),
     panels: () => engine.panels(),
     layerTransform: (layer) => engine.layerTransform(layer),
+    hasUnit: (layers) => wb.units.known(layers),
+    askUnit: (layers) => wb.units.ask(layers),
     layerBounds: (layer) => engine.layerBounds(layer),
     renderedLevel: (layer) => engine.renderedLevel(layer),
     setLayerTransform: (layer, matrix) => {

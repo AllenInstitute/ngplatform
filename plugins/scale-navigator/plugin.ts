@@ -219,7 +219,7 @@ class ScaleNavigator {
       return;
     }
     const here = current(chain, this.ctx.workspace.selectedLayer());
-    this.crumbs.set(chain.map((v) => ({ name: v.name, voxel: voxelOf(v), current: v === here, visible: v.visible })));
+    this.crumbs.set(chain.map((v) => ({ name: v.name, voxel: this.told(voxelOf(v), v.name), current: v === here, visible: v.visible })));
     if (this.crumbItem === undefined) {
       this.crumbItem = this.ctx.ui.statusItem(this.crumbs.element, { order: 50, label: "Scale" });
       // The line's width changes with the window and the left column: fit again then.
@@ -241,6 +241,11 @@ class ScaleNavigator {
   }
 
   /** The chip, in every layout while an image layer is there: its level, or a dash while its levels are not known yet. */
+  /** A length (metres) to show, written "–" while the image it is of (or one of those shown) has no unit. */
+  private told(metres: number, layer?: string): number {
+    return this.ctx.viewer.hasUnit?.(layer === undefined ? undefined : [layer]) === false ? NaN : metres;
+  }
+
   private showLevel(): void {
     const layer = this.levelLayer();
     if (layer === undefined) {
@@ -250,7 +255,7 @@ class ScaleNavigator {
     }
     const shown = this.level();
     if (shown === undefined) this.chip.unknown(layer.name);
-    else this.chip.set(shown);
+    else this.chip.set({ ...shown, voxel: this.told(shown.voxel, shown.layer) });
     this.chipItem ??= this.ctx.ui.statusItem(this.chip.element, { order: 51, label: "Pyramid level" });
   }
 
@@ -294,7 +299,7 @@ class ScaleNavigator {
       for (const { volume, within } of nested(this.volumes)) {
         // Over a coarser layer that is shown: where the zoom lies in what is on screen.
         if (!within.some((w) => w.visible)) continue;
-        const { value, unit } = lengthText(voxelOf(volume));
+        const { value, unit } = lengthText(this.told(voxelOf(volume), volume.name));
         const finite = (x: number) => (Number.isFinite(x) ? x : 0);
         wanted.set(volume.name, { lower: volume.lower.map(finite), upper: volume.upper.map(finite), caption: { text: volume.name, value: `${value}\u2009${unit}` } });
       }
@@ -392,8 +397,8 @@ class ScaleNavigator {
         scale: {
           place: placeOnScale(scale, pixel),
           stops: scale.stops.map((s) => ({ place: placeOnScale(scale, s.pixel), title: s.layer !== undefined ? `${s.layer} fills the view` : "a voxel is a pixel" })),
-          across: rect.width * pixel,
-          pixel,
+          across: this.told(rect.width * pixel),
+          pixel: this.told(pixel),
         },
       },
       !this.saved.map,

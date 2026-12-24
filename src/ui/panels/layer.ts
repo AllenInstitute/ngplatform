@@ -4,6 +4,7 @@
  */
 import type { DatasetInfo, LayerInfo } from "../../sdk/types.js";
 import { region } from "../../sdk/dom.js";
+import { mmText } from "../../sdk/format.js";
 import { h } from "../dom.js";
 import type { Workbench } from "../workbench.js";
 import { signInControl } from "./auth.js";
@@ -41,9 +42,21 @@ export function datasetBody(wb: Workbench, datasetId: string): { element: HTMLEl
     const control = signInControl(wb, key.layer, key.ok);
     return control === null ? null : h("div", { class: "layer-sign-in" }, h("span", {}, "Sign-in"), control);
   }, { class: "layer-sign-in-host" });
+  // An image whose file states no unit says so here, where what its file says is; and where it is given one, or another.
+  const unit = region((key: UnitKey | undefined) => {
+    if (key === undefined) return null;
+    const size = key.voxel && [...new Set(key.voxel.map(mmText))].length === 1 ? mmText(key.voxel[0]) : key.voxel?.map(mmText).join(" × ");
+    return h(
+      "div",
+      { class: "layer-sign-in" },
+      h("span", {}, "Unit"),
+      h("span", { class: "layer-unit-text" }, size === undefined ? `Not in its file${key.n5 ? ". The views show nanometres" : ""}` : `Given here: voxels of ${size}`),
+      h("button", { class: "btn small", type: "button", onclick: () => void wb.units.change(key.layer) }, size === undefined ? "Give it…" : "Change…"),
+    );
+  }, { class: "layer-unit-host" });
   const source = h("div", { class: "ng-host layer-source-host" });
   const controls = h("div", { class: "ng-host layer-controls-host" });
-  const element = h("div", { class: "ds-body" }, source, signIn, controls);
+  const element = h("div", { class: "ds-body" }, source, unit, signIn, controls);
 
   let mountedFor: { name: string; token: object | undefined } | undefined;
   let unmount: (() => void) | undefined;
@@ -69,6 +82,13 @@ export function datasetBody(wb: Workbench, datasetId: string): { element: HTMLEl
     signIns: unknown;
   }
 
+  /** An image whose file states no unit, and its voxel's sides in mm once it was given one. */
+  interface UnitKey {
+    layer: string;
+    voxel?: number[];
+    n5: boolean;
+  }
+
   const update = () => {
     const entry = store.sceneDatasets().find((d) => d.dataset.id === datasetId);
     const selected = engine.selectedLayer();
@@ -85,13 +105,17 @@ export function datasetBody(wb: Workbench, datasetId: string): { element: HTMLEl
             signIns: [wb.rules.list(), wb.google.accounts().map((a) => a.email), wb.google.defaultAccount(), wb.auth.list().map((p) => p.id)],
           },
     );
+    const about = layer && wb.units.about(layer.name);
+    unit.update(about && { layer: layer.name, ...about });
     mount(layer?.name);
   };
+  const offUnits = wb.units.onChanged(update);
 
   return {
     element,
     update,
     dispose: () => {
+      offUnits();
       unmount?.();
       unmount = undefined;
       mountedFor = undefined;

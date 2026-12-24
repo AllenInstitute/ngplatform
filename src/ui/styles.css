@@ -834,7 +834,7 @@ kbd {
 /* The source, part of the card itself: a band above the tabs. */
 .ds-body .layer-source-host { padding-bottom: var(--sp-4); border-bottom: 1px solid var(--line); }
 .ins-source-part { gap: var(--sp-2); }
-.layer-controls-host:empty, .layer-source-host:empty, .layer-sign-in-host:empty { display: none; }
+.layer-controls-host:empty, .layer-source-host:empty, .layer-sign-in-host:empty, .layer-unit-host:empty { display: none; }
 
 /* plugins, jobs, log */
 .panel-intro { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); margin-bottom: var(--sp-6); }
@@ -942,6 +942,9 @@ kbd {
 .layer-sign-in { display: flex; align-items: flex-start; gap: var(--sp-4); flex-basis: 100%; font-size: var(--fs-body); color: var(--muted); }
 .layer-sign-in > span { white-space: nowrap; line-height: var(--ctl-h); }
 .layer-sign-in > .auth-layer-control { flex: 1; }
+.layer-sign-in > .layer-unit-text { flex: 1; min-width: 0; white-space: normal; color: var(--text); }
+.unit-sizes { flex-wrap: nowrap; }
+.unit-sizes > input { flex: 1 1 0; min-width: 0; }
 .layer-sign-in .auth-select { flex: 1 1 140px; min-width: 0; color: var(--text); }
 
 .jobs { display: grid; gap: var(--sp-4); }

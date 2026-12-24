@@ -466,6 +466,18 @@ export interface ViewerApi {
    * in output coordinates.  Scales are in the units given.
    */
   layerTransform(layer: string): LayerTransform | undefined;
+  /**
+   * Whether lengths can be told in the images shown (or in `layers`): false
+   * while one of them states no unit in its file and the user has not said
+   * it.  Show no length then.
+   */
+  hasUnit?(layers?: readonly string[]): boolean;
+  /**
+   * Asks the user for the unit of each image that states none, before the
+   * first length is measured or saved: once an image, and remembered.
+   * Resolves to `hasUnit(layers)` after; at once when there is nothing to ask.
+   */
+  askUnit?(layers?: readonly string[]): Promise<boolean>;
   /** Sets a layer's transform matrix (same form as `layerTransform`'s), as one undo step. */
   setLayerTransform(layer: string, matrix: Float64Array): void;
   /**
