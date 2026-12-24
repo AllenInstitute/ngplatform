@@ -271,6 +271,10 @@ def test_a_movie_in_parts_is_the_movie(tmp_path, monkeypatch):
     assert movie.main(["render", str(f), "--into", str(into)]) == 0
     assert {p.name: p.stat().st_mtime_ns for p in into.glob("*.png") if p.name != "00001.png"} == kept
     assert len(read(into)) == 5
+    # A part keeps its frames when the plan asks for an MP4 too, which would take their place.
+    mp4 = json.loads(json.dumps({**plan, "movie": {**plan["movie"], "format": "mp4"}}))
+    kept_too = movie.render_plan(mp4, tmp_path / "mp4", say=lambda *_: None, part=(2, 2))
+    assert sorted(p.name for p in kept_too.glob("*.png")) == ["00002.png", "00003.png", "00004.png"]
 
 
 @needs_gpu

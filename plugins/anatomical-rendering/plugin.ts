@@ -3210,7 +3210,8 @@ class AnatomicalRendering {
 
   /** A keyframe of the view now (and the look), `at` an index to replace, else added two seconds after the last. */
   private addKeyframe(at?: number): void {
-    const spec = this.lastSpec;
+    // The view on screen, not the last one path-traced: that may be behind it, or not have come yet.
+    const spec = this.currentSpec();
     if (spec === undefined) {
       this.ctx.ui.toast("Render a view first: switch Render on and look at the image in 3-D.", "error");
       return;
