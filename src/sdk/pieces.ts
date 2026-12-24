@@ -318,6 +318,17 @@ export function noteDamaged(url: string, problem: Problem): void {
 
 const damaged = new Set<string>();
 
+/** On the page: tells it what a render computer found wrong with an image it reads (the files among them by their place in the store). */
+export function tellFound(store: string, problems: readonly Problem[]): void {
+  if (problems.length === 0) return;
+  const found: PieceNotes = none();
+  for (const p of problems) {
+    if (p.where !== undefined && p.code.startsWith("piece-")) found.damaged.push([`${store.replace(/[|#].*$/s, "").replace(/\/+$/, "")}/${p.where}`, p]);
+    else found.problems.push([store, p]);
+  }
+  window.dispatchEvent(new CustomEvent(PIECES_MESSAGE, { detail: found }));
+}
+
 /** Tells the page of something wrong with a store as a whole. */
 export function noteProblem(store: string, problem: Problem): void {
   if (send === undefined) return;

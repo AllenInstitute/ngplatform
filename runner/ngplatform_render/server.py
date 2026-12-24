@@ -359,9 +359,9 @@ def session_spec(spec: Any, check_source=None) -> dict[str, Any]:
 
 def spec_key(part: dict[str, Any], labels: bool = False) -> tuple:
     """What a volume (or labels) is asked for by: sessions asked for alike share what one of them read and uploaded."""
-    from .volumes import http_url
+    from .volumes import identity
 
-    return ("labels" if labels else "volume", http_url(part["url"]), int(part.get("budget") or 400_000_000), part.get("level"),
+    return ("labels" if labels else "volume", identity(part["url"]), int(part.get("budget") or 400_000_000), part.get("level"),
             None if labels else part.get("cylinder"), part.get("channel"), part.get("time"))
 
 
@@ -707,13 +707,13 @@ class Session:
             # The volume (and labels) on the GPU once, shared by every session and job showing the same image and
             # level: counted against the budget once, in place of what this session's admission reckoned for it.
             name = (v["url"].rstrip("/").split("/")[-1] or "the image")[:60]
-            vkey = ("volume", volumes.http_url(url), L.level, v.get("cylinder"), L.channel, L.time, self.device)
+            vkey = ("volume", volumes.identity(url), L.level, v.get("cylinder"), L.channel, L.time, self.device)
             self.vol_share = self.gpu.textures.acquire(
                 vkey, "volume", renderer.volume_bytes(L.data.shape, L.data.dtype.itemsize),
                 lambda: renderer.upload(L.data, self.device), f"the image {name}", loaded=L, spec_key=spec_key(v),
                 instead_of=(self.reservation, self.need.get("volume", 0)) if self.reservation is not None else None)
             if LB is not None:
-                lkey = ("labels", volumes.http_url(lab["url"]), LB.level, None, 0, 0, self.device)
+                lkey = ("labels", volumes.identity(lab["url"]), LB.level, None, 0, 0, self.device)
                 self.lab_share = self.gpu.textures.acquire(
                     lkey, "labels", renderer.labels_bytes(LB.data.shape), lambda: renderer.upload_labels(LB.data, self.device),
                     f"the labels of {name}", loaded=LB, spec_key=spec_key(lab, True),
@@ -807,7 +807,7 @@ class Session:
         dims = [tuple(s.pages) if s is not None else (1, 1, 1) for s in srcs]
         gpu_bytes, host_bytes = int(st["gpu_bytes"] or st.get("pool_bytes") or STREAM_GPU_MIN), int(st["host_bytes"])
         name = (url.rstrip("/").split("/")[-1] or "the image")[:60]
-        key = ("pages", volumes.http_url(url), L.level, v.get("cylinder"), L.channel, L.time, finest, st["gpu_bytes"] or "auto", host_bytes,
+        key = ("pages", volumes.identity(url), L.level, v.get("cylinder"), L.channel, L.time, finest, st["gpu_bytes"] or "auto", host_bytes,
                self.device)
         self.pool_share = self.gpu.textures.acquire(
             key, "pages", gpu_bytes,
@@ -1491,11 +1491,18 @@ class Session:
             self.reservation.resize(self.reservation.bytes + want - have)
             self.need["frame"] = want
 
+    def problems(self) -> list[dict[str, Any]]:
+        """What is wrong with the images it shows (volumes.problems_of), for the page to tell: the first 200 of each."""
+        from . import volumes
+
+        urls = dict.fromkeys(m["url"] for m in (self.meta, self.label_meta) if m and m.get("url"))
+        return [{**p.as_dict(), "url": u} for u in urls for p in volumes.problems_of(u, each=True)[:200]]
+
     def info(self) -> dict[str, Any]:
         R = self.renderer
         return {
             "id": self.id, "status": self.status, "progress": round(self.progress, 3), "message": self.message, "error": self.error,
-            "volume": self.meta, "labels": self.label_meta, "objects": self.objects_meta, "samples": R.samples if R else 0, "ms_per_pass": round(self.passes_ms, 2),
+            "volume": self.meta, "labels": self.label_meta, "problems": self.problems(), "objects": self.objects_meta, "samples": R.samples if R else 0, "ms_per_pass": round(self.passes_ms, 2),
             "view_version": self.view_version, "frame": self.frame[0] if self.frame else 0,
             "detail": {"held": self.detail_meta, "reading": self.detail_loader.status if self.detail_loader else None,
                        "levels": [lv.path for _, lv in self.detail_levels], "text": self.detail_text(),

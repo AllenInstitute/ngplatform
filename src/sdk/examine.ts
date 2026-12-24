@@ -16,7 +16,7 @@
  * runner/tests/data/bad_data.json.gz holds images for both to be tried on.
  */
 import type { Choices } from "./choices.js";
-import type { Problem } from "./data_problems.js";
+import { type Problem, problemOf } from "./data_problems.js";
 import { isWebPage, lenientJson, type Packing, packingOf, unpack, UNPACKED, withoutChecksum } from "./piece_bytes.js";
 import { knownUnitMm, OME_LENGTHS, UNIT_MM } from "./units.js";
 
@@ -46,6 +46,8 @@ export interface Examined {
   /** The image's own description, corrected; undefined when it cannot be read. */
   group?: any;
   how?: HowRead;
+  /** Made by this app from its own work or a file on this computer: there is no other way to read it. */
+  made?: boolean;
   /** Some of its files, spread over every level, at most `many` a level, and how each is checked. */
   pieces?(many: number): Piece[];
 }
@@ -550,7 +552,15 @@ export async function examine(files: Files, kind: StoreKind, choices: Choices = 
   };
   /** A description: undefined when it is not there, or a problem. */
   const json = async (path: string): Promise<{ value?: any; problem?: Problem }> => {
-    const file = await files(path, { signal });
+    let file;
+    try {
+      file = await files(path, { signal });
+    } catch (error) {
+      // (A file on this computer that this store is made from: what is wrong with it.)
+      const problem = problemOf(error);
+      if (problem === undefined) throw error;
+      return { problem };
+    }
     if (file === undefined) return {};
     if (isWebPage(file.bytes)) return { problem: { code: "web-page", where: path } };
     try {
@@ -560,7 +570,7 @@ export async function examine(files: Files, kind: StoreKind, choices: Choices = 
     }
   };
   if (kind === "n5") return examineN5(files, json, out, stop, choices, signal);
-  if (kind === "precomputed") return examinePrecomputed(files, json, out, stop, signal);
+  if (kind === "precomputed") return examinePrecomputed(files, json, out, stop, choices, signal);
 
   const [v3, v2, v2Array] = await Promise.all(["zarr.json", ".zattrs", ".zarray"].map(json));
   const attributesOf = (value: any) => value?.attributes ?? {};
@@ -754,7 +764,8 @@ export async function survey(files: Files, seen: Examined, many: number, signal:
           const found = await look(file.bytes, file.size);
           if (found.state === "bad" || found.state === "other") out.damaged.push(found.problem);
         }
-        progress?.(++out.looked, pieces.length);
+        ++out.looked;
+        progress?.(out.looked, pieces.length);
       }
     }),
   );
@@ -957,6 +968,12 @@ async function examineN5(files: Files, json: ReadJson, out: Examined, stop: (p: 
   const size = ["resolution"].find((k) => Array.isArray(top.value[k])) ?? "";
   const list = (top.value.pixelResolution?.dimensions ?? top.value[size]) as unknown[] | undefined;
   const names = (top.value.axes as string[] | undefined) ?? ["x", "y", "z", "t", "c"].slice(0, levels[0].meta.dimensions.length);
+  const { path, meta } = levels.at(-1)!;
+  let type = String(meta.dataType);
+  const compression = meta.compression ?? { type: meta.compressionType ?? "raw" };
+  const said = compression.type === "raw" ? "none" : compression.type === "gzip" && compression.useZlib ? "zlib" : String(compression.type);
+  out.how = { axes: names.map((name, d) => ({ name, size: Number(levels[0].meta.dimensions[d]) })), type, bytes: "big", packing: said, levels: levels.length };
+  if (choices.asDescribed) return out;
   const pixelUnit = top.value.pixelResolution?.unit;
   const strange = [...new Set([...(Array.isArray(top.value.units) ? top.value.units : []), pixelUnit])].filter((u) => typeof u === "string" && u !== "" && knownUnitMm(u) === undefined);
   if (strange.length > 0) {
@@ -974,11 +991,8 @@ async function examineN5(files: Files, json: ReadJson, out: Examined, stop: (p: 
     else out.group[size] = right;
     out.files.set("attributes.json", out.group);
   }
-  const { path, meta } = levels.at(-1)!;
-  let type = String(meta.dataType);
-  const compression = meta.compression ?? { type: meta.compressionType ?? "raw" };
-  const said = compression.type === "raw" ? "none" : compression.type === "gzip" && compression.useZlib ? "zlib" : String(compression.type);
   if (choices.type !== undefined) type = choices.type;
+  out.how = { ...out.how, type };
   let packing = said;
   const give = () => {
     for (const l of levels) {
@@ -986,7 +1000,6 @@ async function examineN5(files: Files, json: ReadJson, out: Examined, stop: (p: 
       out.files.set(`${l.path}/attributes.json`, { ...rest, dataType: type, compression: packing === said ? compression : { type: packing === "none" ? "raw" : packing === "zlib" ? "gzip" : packing, ...(packing === "zlib" ? { useZlib: true } : {}) } });
     }
   };
-  out.how = { axes: names.map((name, d) => ({ name, size: Number(levels[0].meta.dimensions[d]) })), type, bytes: "big", packing: said, levels: levels.length };
   if (WIDTH[type] === undefined) return stop({ code: "type-unread", said: type });
   const looks = await lookAround(
     placesToLook(meta.dimensions, meta.blockSize),
@@ -1054,7 +1067,26 @@ function rightSizes(list: unknown[] | undefined, names: readonly string[], probl
   return list.map((v) => (goodSize(v) ? (v as number) : typeof v === "number" && v < 0 && Number.isFinite(v) ? -v : mean));
 }
 
-async function examinePrecomputed(files: Files, json: ReadJson, out: Examined, stop: (p: Problem) => Examined, signal: AbortSignal | undefined): Promise<Examined> {
+/** A precomputed scale's chunk: its file, named by the voxels it holds, and how many they are. */
+function fileOfChunk(scale: any, index: number[]): { where: string; elements: number } {
+  const lo = index.map((i, d) => i * scale.chunk_sizes[0][d]);
+  const hi = lo.map((v, d) => Math.min(v + scale.chunk_sizes[0][d], scale.size[d]));
+  const offset = (scale.voxel_offset ?? [0, 0, 0]) as number[];
+  return { where: `${scale.key}/${lo.map((v, d) => `${v + offset[d]}-${hi[d] + offset[d]}`).join("_")}`, elements: product(hi.map((v, d) => v - lo[d])) };
+}
+
+/** A precomputed chunk's file against its description; `size` of a raw one, in bytes. */
+async function lookAtPrecomputed(bytes: Uint8Array, size: number, encoding: string, needed: number, where: string): Promise<Seen> {
+  if (encoding === "raw" && packingOf(bytes, size) === undefined) return lookAt(bytes, size, { packings: [], width: 1 }, needed, where);
+  const bad = (code: string): Seen => ({ state: "bad", problem: { code, where } });
+  if (size === 0) return bad("piece-empty");
+  if (isWebPage(bytes)) return bad("piece-web-page");
+  // (A server that keeps its files gzipped sends them unpacked; one kept so on a plain server is read by the views too.)
+  const kept = packingOf(bytes, size);
+  return ["jpeg", "png"].includes(encoding) && kept !== encoding && kept !== "gzip" ? bad("piece-broken") : { state: "good" };
+}
+
+async function examinePrecomputed(files: Files, json: ReadJson, out: Examined, stop: (p: Problem) => Examined, choices: Choices, signal: AbortSignal | undefined): Promise<Examined> {
   const info = await json("info");
   if (info.value === undefined) return stop(info.problem ?? { code: "description-missing", where: "info" });
   out.group = info.value;
@@ -1063,30 +1095,27 @@ async function examinePrecomputed(files: Files, json: ReadJson, out: Examined, s
   if (!Array.isArray(scales)) return out;
   if (scales.length === 0) return stop({ code: "no-levels" });
   let value = structuredClone(info.value);
+  const type = String(value.data_type).toLowerCase();
+  const channels = Number(value.num_channels ?? 1);
+  const s = value.scales.at(-1);
+  const how = (t: string, encoding: string, c: number): HowRead => ({ axes: [...s.size.map((_: number, d: number) => ({ name: "xyz"[d], size: value.scales[0].size[d] })), ...(c > 1 ? [{ name: "c", size: c }] : [])], type: t, bytes: "little", packing: encoding === "raw" ? "none" : encoding, levels: value.scales.length });
+  out.how = how(type, s.encoding, channels);
+  if (choices.asDescribed) return out;
   let changed = false;
   for (const s of value.scales) {
     const right = rightSizes(s.resolution, ["x", "y", "z"], out.problems);
     if (right !== undefined) [s.resolution, changed] = [right, true];
   }
   out.problems.splice(1, Math.max(0, out.problems.filter((p) => p.code === "scale-axis").length - 1));
-  const type = String(value.data_type).toLowerCase();
-  const channels = Number(value.num_channels ?? 1);
-  const s = value.scales.at(-1);
-  const how = (t: string, encoding: string, c: number): HowRead => ({ axes: [...s.size.map((_: number, d: number) => ({ name: "xyz"[d], size: value.scales[0].size[d] })), ...(c > 1 ? [{ name: "c", size: c }] : [])], type: t, bytes: "little", packing: encoding === "raw" ? "none" : encoding, levels: value.scales.length });
   if (WIDTH[type] === undefined) return stop({ code: "type-unread", said: type });
   const known = ["raw", "jpeg", "compressed_segmentation", "png", "compresso", "jxl"];
-  out.how = how(type, s.encoding, channels);
   if (s.sharding === undefined || s.sharding === null) {
-    const chunk = s.chunk_sizes[0] as number[];
-    const offset = (s.voxel_offset ?? [0, 0, 0]) as number[];
     const looks = await lookAround(
-      placesToLook(s.size, chunk),
+      placesToLook(s.size, s.chunk_sizes[0]),
       async (index) => {
-        const lo = index.map((i, d) => i * chunk[d]);
-        const hi = lo.map((v, d) => Math.min(v + chunk[d], s.size[d]));
-        const where = `${s.key}/${lo.map((v, d) => `${v + offset[d]}-${hi[d] + offset[d]}`).join("_")}`;
+        const { where, elements } = fileOfChunk(s, index);
         const file = await files(where, { signal }).catch(() => undefined);
-        return file === undefined ? undefined : { ...file, where, elements: product(hi.map((v, d) => v - lo[d])) };
+        return file === undefined ? undefined : { ...file, where, elements };
       },
       (f) => f !== undefined && f.size > 0 && (s.encoding === "raw" ? f.size === f.elements * WIDTH[type] * channels : packingOf(f.bytes, f.size) === s.encoding),
     );
@@ -1128,6 +1157,16 @@ async function examinePrecomputed(files: Files, json: ReadJson, out: Examined, s
     }
   }
   if (!known.includes(value.scales.at(-1).encoding)) return stop({ code: "packing-unread", said: value.scales.at(-1).encoding });
+  if (value.scales.every((x: any) => x.sharding === undefined || x.sharding === null)) {
+    const width = WIDTH[String(value.data_type).toLowerCase()];
+    out.pieces = (many) =>
+      value.scales.flatMap((x: any) =>
+        placesToLook(x.size, x.chunk_sizes[0], many).map((index): Piece => {
+          const { where, elements } = fileOfChunk(x, index);
+          return { path: where, look: (bytes, size) => lookAtPrecomputed(bytes, size, x.encoding, elements * width * Number(value.num_channels ?? 1), where) };
+        }),
+      );
+  }
   if (changed) {
     out.group = value;
     out.files.set("info", value);

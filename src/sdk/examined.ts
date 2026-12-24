@@ -4,8 +4,9 @@
  * own files.
  */
 import { withoutChoices } from "./choices.js";
-import { BadData, type Problem, told } from "./data_problems.js";
+import { BadData, type Problem, PROBLEM_CODES, told } from "./data_problems.js";
 import { examine, type Examined, type Files, lookAt, type StoreKind } from "./examine.js";
+import { madeFromFile, problemIn } from "./file_problems.js";
 import { withoutChecksum } from "./piece_bytes.js";
 import { noteDamaged, readFile, unlessAborted } from "./pieces.js";
 import { gcsReadable } from "./sources.js";
@@ -17,6 +18,8 @@ export function storeFiles(base: string, fetcher: typeof fetch = fetch): Files {
     const init: RequestInit = head === undefined ? { signal } : { signal, headers: { Range: `bytes=0-${head - 1}` }, cache: "no-store" };
     const read = await readFile(url, init, async () => {
       const response = await fetcher(url, init);
+      const problem = problemIn(base, response);
+      if (problem !== undefined) throw new BadData(problem);
       return { response, body: async () => new Uint8Array(await response.arrayBuffer()) };
     });
     if (read === undefined) return undefined;
@@ -34,8 +37,17 @@ export function storeFiles(base: string, fetcher: typeof fetch = fetch): Files {
 const kept = new Map<string, Promise<Examined>>();
 const KEEP_MS = 5000;
 
-/** Stores this app makes itself as they are read: their descriptions are its own. */
-const made = (address: string) => /\/virtual\/ngp\//.test(address);
+/** Stores this app makes itself as they are read, from its own work or a file on this computer: their descriptions are its own. */
+const made = (address: string) => /\/virtual\/ngp\//.test(address) || madeFromFile(address) !== undefined;
+
+/** A store of the app's own, with what it says was wrong with the file it is made from. */
+async function examineMade(files: Files, kind: StoreKind): Promise<Examined> {
+  const seen: Examined = await examine(files, kind, { asDescribed: true });
+  const { group } = seen;
+  const said: unknown = (group?.attributes ?? group)?.ngplatform?.problems;
+  if (Array.isArray(said)) seen.problems.push(...(said as Problem[]).filter((p) => PROBLEM_CODES.includes(p?.code)));
+  return { ...seen, made: true };
+}
 
 const withSlash = (address: string) => (address.endsWith("/") ? address : `${address}/`);
 
@@ -46,7 +58,7 @@ export function examined(address: string, kind: StoreKind, signal?: AbortSignal,
   const key = `${kind}|${base}|${JSON.stringify(choices ?? {})}`;
   let work = kept.get(key);
   if (work === undefined) {
-    work = examine(storeFiles(base, fetcher), kind, made(base) ? { asDescribed: true } : choices);
+    work = made(base) ? examineMade(storeFiles(base, fetcher), kind) : examine(storeFiles(base, fetcher), kind, choices);
     kept.set(key, work);
     // (One that could not be read, the connection lost, is tried again at once.)
     const forget = () => kept.get(key) === work && kept.delete(key);

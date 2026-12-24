@@ -5,10 +5,15 @@
  * what is wrong with it.
  */
 import { Chunk } from "neuroglancer/unstable/chunk_manager/backend.js";
+import "neuroglancer/unstable/datasource/zarr/codec/crc32c/decode.js";
+import { registerCodec } from "neuroglancer/unstable/datasource/zarr/codec/decode.js";
+import { CodecKind } from "neuroglancer/unstable/datasource/zarr/codec/index.js";
 import { DATA_TYPE_BYTES } from "neuroglancer/unstable/util/data_type.js";
 import type { Problem } from "../../sdk/data_problems.js";
 import { lookAt, lookAtN5 } from "../../sdk/examine.js";
-import { noteDamaged, UnreadError } from "../../sdk/pieces.js";
+import { withoutChecksum } from "../../sdk/piece_bytes.js";
+import { madeFromFile, problemIn } from "../../sdk/file_problems.js";
+import { noteDamaged, noteProblem, UnreadError } from "../../sdk/pieces.js";
 import { gcsReadable } from "../../sdk/sources.js";
 
 const product = (list: Iterable<number>) => [...list].reduce((a, b) => a * b, 1);
@@ -77,11 +82,45 @@ function placeOf(chunk: any): Place | undefined {
   return { url: `${folder}/${name}`, ...(encoding === 0 ? { look: async (bytes: Uint8Array) => problemIn(await lookAt(bytes, bytes.length, { packings: [], width }, elements, `${folder.split("/").pop()}/${name}`)) } : {}) };
 }
 
+class ChecksumError extends Error {
+  override name = "ChecksumError";
+}
+
+/** Zarr's checksums, which Neuroglancer's own codec takes off without looking: a piece that fails its own is not drawn. */
+function verifyChecksums(): void {
+  registerCodec({
+    name: "crc32c",
+    kind: CodecKind.bytesToBytes,
+    async decode(_: unknown, encoded: Uint8Array<ArrayBuffer>) {
+      const body = withoutChecksum(encoded);
+      if (body === undefined) throw new ChecksumError("the bytes are not those the checksum was made for");
+      return body as Uint8Array<ArrayBuffer>;
+    },
+  });
+}
+
+const told = new Set<string>();
+
 /** From now on, tells of every volume chunk that fails once it was read. `read`: the worker's fetch. */
 export function tellOfDamaged(read: typeof fetch): void {
+  verifyChecksums();
   const failed = Chunk.prototype.downloadFailed;
   Chunk.prototype.downloadFailed = function (this: Chunk, error: any) {
     failed.call(this, error);
+    // A store made from a file on this computer that cannot be read: what is wrong with the file.
+    const base = (this as any).source?.parameters?.url;
+    const file = typeof base === "string" ? madeFromFile(base) : undefined;
+    if (file !== undefined && error?.status === 422) {
+      const at = placeOf(this)?.url;
+      if (at !== undefined && !told.has(file)) {
+        told.add(file);
+        void read(at).then((response) => {
+          const problem = problemIn(at, response);
+          if (problem !== undefined) noteProblem(file, problem);
+        }, () => told.delete(file));
+      }
+      return;
+    }
     // (What was not read at all is told of where it was asked for.)
     if (error instanceof UnreadError || error?.name === "AbortError" || /^(HTTP|Fetch|NotFound)/i.test(String(error?.name)) || error?.status !== undefined) return;
     const place = placeOf(this);
@@ -94,7 +133,7 @@ export function tellOfDamaged(read: typeof fetch): void {
         const response = await read(url).catch(() => undefined);
         if (response?.ok) problem = await place.look?.(new Uint8Array(await response.arrayBuffer()));
       }
-      noteDamaged(place.url, problem ?? { code: "piece-broken", where });
+      noteDamaged(place.url, problem ?? { code: error instanceof ChecksumError ? "piece-checksum" : "piece-broken", where });
     })();
   };
 }

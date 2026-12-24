@@ -41,6 +41,7 @@ import type { BuiltChunk } from "../luxar/chunk_build.js";
 import { type Block, buildBlockAsync, packSurfaces } from "./geometry/surfaces.js";
 import { DEFAULT_SURFACE, GEO_LAYERS, GEO_MAX, geoBytes, type SurfaceMaterial } from "./geometry/live_geometry.js";
 import { storeUrlOfSource } from "neuroglancer-zarr-vectors/source-url";
+import { tellFound } from "@ngplatform/sdk/pieces";
 import { type ImageUse, makeRecord, pngWithRecord, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { meshSourceOf } from "@ngplatform/sdk/sources";
 import { meshStoreUrl, parseMeshStoreUrl } from "../luxar/mesh_layers.js";
@@ -2515,6 +2516,7 @@ class AnatomicalRendering {
         const now = this.volumeAt(target);
         if (now.channel !== at.channel || now.time !== at.time) return this.update();
       }
+      if (!abort.signal.aborted) this.tellFound(info);
       // Loaded (or failed): the window and the colourmap editor follow the image's values.
       this.panelUpdate?.();
       if (info.status !== "ready" || abort.signal.aborted) return;
@@ -2637,6 +2639,12 @@ class AnatomicalRendering {
     this.opened = undefined;
     this.closeSession();
     this.update();
+  }
+
+  /** What the render computer found wrong with the images it reads: told of as this page's own finds are. */
+  private tellFound(info: SessionInfo): void {
+    const urls = new Set(info.problems?.map((p) => p.url));
+    for (const url of urls) tellFound(url, info.problems!.filter((p) => p.url === url).map(({ url: _, ...problem }) => problem));
   }
 
   /** The session failed on the host (out of GPU memory): its error shown, and nothing more asked of it. */

@@ -45,7 +45,7 @@ version = { attr = "ngplatform_runner.__version__" }
 packages = ["ngplatform_runner", "ngplatform_runner.tasks", "ngplatform_render", "ngplatform_render.streaming", "ngplatform_render.splat", "ngplatform_filters", "ngplatform_local"]
 
 [tool.setuptools.package-data]
-ngplatform_render = ["params.json", "presets/*.json", "lightmaps/*.npy", "lightmaps/credits.json"]
+ngplatform_render = ["params.json", "data_problems.json", "presets/*.json", "lightmaps/*.npy", "lightmaps/credits.json"]
 ngplatform_filters = ["own_python.json"]
 # The app's build, copied in by `npm run build:local` before the wheel is made (not in git).
 ngplatform_local = ["app/**/*"]

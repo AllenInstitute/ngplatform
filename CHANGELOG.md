@@ -40,6 +40,25 @@ The production polish: the work of an audit of every panel and plugin
   editor comes when a layer's shader code is first shown, and is a plain text
   box until then.
 
+### Data with something wrong
+
+- Every image is checked against its own files as it opens. A wrong number
+  type, compression, order of axes, or place for the numbers of a vector or a
+  colour is put right when the files show plainly what is right, and a mark on
+  the image says so. When it could be either, you are asked once. An image that
+  cannot be read says why in words.
+- A damaged file is left out, named and counted. Before, the views left it
+  blank and said "Ready", and did not look at the checksums Zarr stores.
+- The mark opens a sheet with what was found, how the image is read, which you
+  can change, a check of more of its files, and a report to copy. The image's
+  own files are never changed.
+- NIfTI files tell of a placement that cannot be used, two that disagree, a
+  file cut short, and sizes no image has.
+- The render computer reads and tells of the same images in the same way. One
+  damaged file no longer stops a render. `python -m ngplatform_render.examine
+  IMAGE` checks an image, and `movie check` the images of a plan.
+- A plugin added from a web address asks once on each visit before it runs.
+
 ### Movies that flow through their keyframes
 
 - The camera no longer stops at every keyframe: it flies through them, and a

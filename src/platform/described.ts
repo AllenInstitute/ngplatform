@@ -57,7 +57,9 @@ export class Described {
     init?.signal?.throwIfAborted();
     if (corrected === undefined) return this.plain(input, init);
     if (corrected === null) return new Response(null, { status: 404, statusText: "Not Found" });
-    return new Response(JSON.stringify(corrected), { status: 200, headers: { "Content-Type": "application/json" } });
+    const response = new Response(JSON.stringify(corrected), { status: 200, headers: { "Content-Type": "application/json" } });
+    // (Neuroglancer looks at the address an answer came from; one made here has none.)
+    return Object.defineProperty(response, "url", { value: new URL(request?.url ?? String(input), globalThis.location?.href).href });
   };
 
   /** Forgets a store: it is examined again when it is next opened. */

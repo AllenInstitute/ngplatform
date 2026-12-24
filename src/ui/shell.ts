@@ -65,7 +65,7 @@ import { closeSheet, confirmDialog, copyText, formDialog, offer, promptDialog, s
 import { ActivityLog, type LogAction, WARNING_EVENT, warningLine } from "./panels/activity.js";
 import { layerTarget } from "./panels/layer.js";
 import { renderLayersPanel } from "./panels/layers.js";
-import { renderJobsPanel, renderPluginsPanel } from "./panels/misc.js";
+import { askToRunPlugins, renderJobsPanel, renderPluginsPanel } from "./panels/misc.js";
 import { CONVENTION_LABELS, type PanelConvention } from "../engine/anatomical.js";
 import { offerOverviews } from "./overview.js";
 import { offerRunnerForLarge, offerSampledTractograms, pairFromLink, runnerApi } from "./runner.js";
@@ -302,7 +302,10 @@ export class Shell {
     });
     // Before any image opens: what is wrong with the descriptions they are read by, and the right ones in their place.
     const plainFetch = window.fetch.bind(window);
+    const questions = new Map<string, () => void>();
     const showData = (source: string) => {
+      questions.get(source)?.();
+      questions.delete(source);
       const name = engine.layers().find((l) => l.sources.includes(source))?.name;
       if (name !== undefined) void dataSheet().then((m) => m.showData(data, name, source, plainFetch));
     };
@@ -311,7 +314,7 @@ export class Shell {
         layers: () => engine.layers(),
         reopen: (source) => engine.reopen(source),
         say: (key, message, level, source) => log.say(key, message, level, { label: "Show", run: () => showData(source) }),
-        ask: (_, message, source) => offer(message, [{ label: "Not now" }, { label: "Look at it", primary: true, run: () => showData(source) }]),
+        ask: (_, message, source) => void questions.set(source, offer(message, [{ label: "Not now" }, { label: "Look at it", primary: true, run: () => showData(source) }])),
       },
       localStorage,
       plainFetch,
@@ -445,6 +448,7 @@ export class Shell {
     this.localPlugins = new LocalPlugins({
       host: wb.plugins,
       runPython: async (owner, source) => (await pythonPanel()).runPythonPlugin(wb, owner, source),
+      askToRun: (remembered) => askToRunPlugins(remembered),
       forgetPython: (owner) => void pythonPanel().then((m) => m.forgetPython(owner)),
       log: (message, level) => log.add(message, level ?? "info"),
     });

@@ -1,0 +1,67 @@
+/** The page's fetch: descriptions as the files show them to be, everything else as it is (src/platform/described.ts). */
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { Described, descriptionAt } from "../src/platform/described.js";
+import type { Choices } from "../src/sdk/choices.js";
+
+const CASES = JSON.parse(gunzipSync(readFileSync(new URL("../runner/tests/data/bad_data.json.gz", import.meta.url))).toString()) as Record<string, { files: Record<string, string> }>;
+
+/** A server with one image at each address, by its name in the set. */
+function server(choices?: Choices) {
+  const asked: string[] = [];
+  const plain = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    asked.push(url.pathname);
+    const [, name, ...path] = decodeURIComponent(url.pathname).split("/");
+    const text = CASES[name]?.files[path.join("/")];
+    const bytes = text === undefined ? undefined : new Uint8Array(Buffer.from(text, "base64"));
+    if (bytes === undefined) return new Response(null, { status: 404 });
+    return new Response(init?.method === "HEAD" ? null : bytes, { headers: { "Content-Length": String(bytes.length) } });
+  }) as typeof fetch;
+  const found: string[] = [];
+  const page = new Described(plain, { choicesFor: () => choices, found: (base, seen) => found.push(`${base} ${seen.problems.map((p) => p.code)}`) });
+  const at = (name: string, path: string) => `https://${encodeURIComponent(name).toLowerCase().replace(/[^a-z0-9]/g, "")}.test/${encodeURIComponent(name)}/${path}`;
+  return { page, asked, found, at };
+}
+
+describe("the page's fetch", () => {
+  it("knows a description by its address, Cloud Storage's too", () => {
+    expect(descriptionAt("https://a.test/x.zarr/0/zarr.json?sig=1")).toEqual({ base: "https://a.test/x.zarr/0/", name: "zarr.json" });
+    expect(descriptionAt("https://storage.googleapis.com/storage/v1/b/bucket/o/a%2Fb.zarr%2F.zattrs?alt=media")).toEqual({ base: "https://storage.googleapis.com/bucket/a/b.zarr/", name: ".zattrs" });
+    for (const other of ["https://a.test/x.zarr/0/c/0/0", "blob:https://a.test/zarr.json", "https://a.test/virtual/ngp/x/zarr.json", "https://a.test/myinfo"]) expect(descriptionAt(other)).toBeUndefined();
+  });
+
+  it("gives a corrected description, from the address asked for, and says once what was found", async () => {
+    const { page, found, at } = server();
+    const url = at("type said uint8, is uint16", "0/zarr.json");
+    // As Neuroglancer asks: the image first, then its level.
+    const top = await page.fetch(at("type said uint8, is uint16", "zarr.json"));
+    expect((await top.json()).node_type).toBe("group");
+    const level = await page.fetch(url);
+    expect(level.ok).toBe(true);
+    expect(level.url).toBe(url);
+    expect((await level.json()).data_type).toBe("uint16");
+    expect(found).toEqual([`${at("type said uint8, is uint16", "")} type-wrong`]);
+  });
+
+  it("hides the older of two descriptions, and passes on what is not there", async () => {
+    const { page, at } = server();
+    expect((await page.fetch(at("good", ".zattrs"))).status).toBe(404);
+    expect((await page.fetch(at("nothing here", "zarr.json"))).status).toBe(404);
+  });
+
+  it("leaves other requests alone: parts of files, other methods, chunks", async () => {
+    const { page, asked, found, at } = server();
+    await page.fetch(at("type said uint8, is uint16", "zarr.json"), { headers: { Range: "bytes=0-9" } });
+    await page.fetch(at("type said uint8, is uint16", "zarr.json"), { method: "HEAD" });
+    await page.fetch(at("type said uint8, is uint16", "0/c/0/0/0"));
+    expect([asked.length, found]).toEqual([3, []]);
+  });
+
+  it("gives it as it is written when that was chosen", async () => {
+    const { page, at } = server({ asDescribed: true });
+    await page.fetch(at("type said uint8, is uint16", "zarr.json"));
+    expect((await (await page.fetch(at("type said uint8, is uint16", "0/zarr.json"))).json()).data_type).toBe("uint8");
+  });
+});

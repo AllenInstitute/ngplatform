@@ -56,7 +56,16 @@ def test_every_points_place_and_value(name, tmp_path):
     assert [lv.unit_assumed for lv in ms.levels] == [case.get("assumed")] * len(ms.levels)
 
 
-@pytest.mark.parametrize("name", [n for n, c in CASES.items() if "refused" in c])
+@pytest.mark.parametrize("name", [n for n, c in CASES.items() if c.get("refused") == "furlong"])
+def test_a_unit_no_one_knows_is_told_of(name, tmp_path):
+    """Read as an image that gives none, and said so (examine.py), as on the page."""
+    url = _written(CASES[name], tmp_path)
+    ms = volumes.open_multiscale(url)
+    assert {lv.unit_assumed for lv in ms.levels} == {"micrometer" if ms.n5 else "millimeter"}
+    assert ["furlong" in str(p) for p in volumes.problems_of(url)] == [True]
+
+
+@pytest.mark.parametrize("name", [n for n, c in CASES.items() if c.get("refused", "furlong") != "furlong"])
 def test_refused_in_words(name, tmp_path):
     with pytest.raises(ValueError, match=CASES[name]["refused"]):
         volumes.open_multiscale(_written(CASES[name], tmp_path))

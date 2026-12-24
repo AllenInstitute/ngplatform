@@ -51,6 +51,7 @@
 import { relay } from "chunkmirage-web/relay";
 import type { GoogleTokenTable } from "./core/sign_in_rules.js";
 import { ask, type AwsSignAnswer, awsRouteParts, cacheName, googleTokensFor, isParentProbe, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
+import { problemHeader } from "./sdk/file_problems.js";
 
 declare const self: ServiceWorkerGlobalScope;
 /** This build's version (vite.config.ts): the package's version and when it was built. */
@@ -116,6 +117,8 @@ interface Answer {
   size?: number;
   start?: number;
   contentType?: string;
+  /** What is wrong with the file it was to be read from (src/sdk/data_problems.ts). */
+  problem?: unknown;
 }
 
 /*
@@ -165,7 +168,7 @@ async function local(request: Request, url: URL): Promise<Response> {
   const answer = await read(id, file, range, method === "HEAD");
   const headers: Record<string, string> = { "access-control-allow-origin": "*", "cache-control": "no-store" };
   if (answer.status === 410) return new Response("This local data is not open in any tab. Open it again (Layers › Add data › Local file or folder…).", { status: 410, headers });
-  if (answer.status !== 200) return new Response(answer.message ?? null, { status: answer.status, headers });
+  if (answer.status !== 200) return new Response(answer.message ?? null, { status: answer.status, headers: { ...headers, ...problemHeader(answer.problem) } });
   const { body, size, start = 0 } = answer;
   headers["accept-ranges"] = "bytes";
   headers["content-type"] = answer.contentType ?? "application/octet-stream";

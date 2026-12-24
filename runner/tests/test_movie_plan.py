@@ -110,9 +110,26 @@ def test_plans_are_checked(tmp_path):
     # The service refuses a blend it does not know, as a movie's request.
     with pytest.raises(server.BadRequest, match="blend"):
         server.movie_plan({"keyframes": [{"time": 0, "view": _view()}, {"time": 1, "view": _view(), "blend": "dissolve"}]}, "/usr/bin/ffmpeg")
-    assert movie.main(["check", str(f)]) == 0
     f.write_text("{}")
     assert movie.main(["check", str(f)]) == 1
+
+
+def test_a_check_tells_what_is_wrong_with_the_images(tmp_path, capsys):
+    from test_examine import CASES, written
+
+    def check(name: str) -> tuple[int, str]:
+        (tmp_path / name).mkdir()
+        f = tmp_path / name / "plan.json"
+        f.write_text(json.dumps({"format": movie.PLAN_FORMAT, "version": 1, "scene": {"volume": {"url": written(CASES[name], tmp_path / name)}},
+                                 "movie": {}, "keyframes": [{"time": 0, "view": _view()}, {"time": 1, "view": _view()}]}))
+        return movie.main(["check", str(f)]), capsys.readouterr().out
+
+    code, out = check("good")
+    assert code == 0 and "nothing wrong was found" in out
+    code, out = check("type said uint8, is uint16")
+    assert code == 0 and "The description says the numbers are uint8; the files hold uint16" in out
+    code, out = check("description is a web page")
+    assert code == 1 and "zarr.json is a web page, not data." in out
 
 
 def test_session_spec():

@@ -53,7 +53,7 @@ export function showData(problems: ImageProblems, name: string, source: string, 
   let surveyed: Surveyed | undefined;
   const stop = new AbortController();
   const list = h("div", { class: "data-problems" });
-  const reading = h("div", {});
+  const reading = h("div", { class: "data-reading" });
   const drawProblems = () => {
     const found = problems.of(source);
     const items = found.map((problem) => {
@@ -104,14 +104,16 @@ export function showData(problems: ImageProblems, name: string, source: string, 
   const drawReading = () => {
     const seen = problems.seen(source);
     const read = seen?.how;
-    if (read === undefined) return reading.replaceChildren();
+    if (read === undefined || seen!.made) return reading.replaceChildren();
     const chosen = problems.choices(source);
     const fixed = seen!.kind !== "zarr";
+    /** Nothing about it can be set here. */
+    const allFixed = seen!.kind === "precomputed";
     const options = (list: [string, string][], value: string) => [...(list.some(([v]) => v === value) ? [] : [[value, value || "Not known"] as [string, string]]), ...list].map(([v, text]) => h("option", { value: v, selected: v === value }, text));
     const axes = read.axes.map((a, i) => h("select", { class: "text-input", "aria-label": `Dimension ${i + 1}, ${a.size} long` }, ...options(AXES, a.name)));
     const type = h("select", { class: "text-input", "aria-label": "Number type" }, ...options(TYPES.map((t) => [t, t]), read.type));
     const bytes = h("select", { class: "text-input", "aria-label": "Order of bytes" }, ...options([["little", "Low byte first (usual)"], ["big", "High byte first"]], read.bytes));
-    for (const c of fixed ? [...axes, bytes, ...(seen!.kind === "precomputed" ? [type] : [])] : []) c.disabled = true;
+    for (const c of fixed ? [...axes, bytes, ...(allFixed ? [type] : [])] : []) c.disabled = true;
     const errors = h("p", { class: "form-errors", role: "alert" });
     const apply = () => {
       const names = axes.map((a) => a.value);
@@ -126,7 +128,7 @@ export function showData(problems: ImageProblems, name: string, source: string, 
     const row = (label: string, control: Node) => h("label", { class: "field" }, h("span", {}, label), control);
     reading.replaceChildren(
       h("h3", {}, "How it is read"),
-      h("p", { class: "empty" }, Object.keys(chosen).length === 0 ? "Change this if the picture is wrong. The image's files are never changed, and your choice is remembered in this browser." : "This is your choice, remembered in this browser. The image's files are not changed."),
+      h("p", { class: "empty" }, allFixed ? "This format says it itself, so it is not set here. The image's files are never changed." : Object.keys(chosen).length === 0 ? "Change this if the picture is wrong. The image's files are never changed, and your choice is remembered in this browser." : "This is your choice, remembered in this browser. The image's files are not changed."),
       ...axes.map((a, i) => row(`Dimension ${i + 1}: ${read.axes[i].size.toLocaleString("en-GB")}`, a)),
       row("Number type", type),
       WIDE.test(read.type) ? row("Order of bytes", bytes) : "",
@@ -135,7 +137,7 @@ export function showData(problems: ImageProblems, name: string, source: string, 
       h(
         "div",
         { class: "row-actions" },
-        h("button", { class: "btn outline small", type: "button", onclick: apply }, "Read it this way"),
+        allFixed ? "" : h("button", { class: "btn outline small", type: "button", onclick: apply }, "Read it this way"),
         chosen.asDescribed ? "" : h("button", { class: "btn outline small", type: "button", title: "Use the description as it is written, with nothing put right", onclick: () => choose({ asDescribed: true }) }, "Exactly as described"),
         Object.keys(chosen).length === 0 ? "" : h("button", { class: "btn outline small", type: "button", onclick: () => choose(undefined) }, "Forget my choice"),
       ),
@@ -148,7 +150,7 @@ export function showData(problems: ImageProblems, name: string, source: string, 
   const run = async () => {
     const seen = problems.seen(source);
     const base = problems.baseOf(source);
-    if (seen?.pieces === undefined || base === undefined) return void (result.textContent = "The files of this image are not checked here.");
+    if (seen?.pieces === undefined || seen.made || base === undefined) return void (result.textContent = "The files of this image are not checked here.");
     check.disabled = true;
     damaged.replaceChildren();
     try {

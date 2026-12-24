@@ -451,8 +451,10 @@ def plan_request(plan: dict[str, Any]) -> dict[str, Any]:
 
 def _source_note(url: str) -> str | None:
     """Why a store may not be read on this computer, or None."""
-    u = url.strip()
-    if u.startswith(("http://", "https://", "gs://", "s3://", "objects:")):
+    from .volumes import http_url
+
+    u = http_url(url)
+    if u.startswith(("http://", "https://", "objects:")) or u.startswith("precomputed:"):
         return None
     p = Path(u.removeprefix("file://")).expanduser()
     return None if p.exists() else f"{u}: not found on this computer (a store on the computer that made the plan must be here too, at the same path)"
@@ -467,6 +469,33 @@ def _layers(view: dict[str, Any]) -> dict[str, Any]:
         "hidden regions": sorted(int(k) for k in (lab.get("hidden") or [])) if _shown(lab, False) else [],
         "objects": _shown(view.get("objects"), True),
     }
+
+
+def _told(url: str, problems: list, told: set[str]) -> list[str]:
+    """What is wrong with an image, in lines, but for what was said before."""
+    lines = [f"  data of {url}: {p}" for p in problems if p.level != "note"]
+    new = [line for line in lines if line not in told]
+    told.update(new)
+    return new
+
+
+def data_summary(plan: dict[str, Any]) -> tuple[list[str], bool]:
+    """What is wrong with the images of a plan (examine.py), in lines, and whether they can all be read."""
+    from . import volumes
+
+    lines, readable = [], True
+    for part in ("volume", "labels"):
+        url = str((plan["scene"].get(part) or {}).get("url") or "")
+        if not url or url.startswith("objects:") or _source_note(url):
+            continue
+        try:
+            volumes.open_multiscale(url)
+        except (ValueError, OSError) as e:
+            readable = False
+            if not isinstance(e, volumes.BadData):
+                lines.append(f"  {part}: {e}")
+        lines += _told(url, volumes.problems_of(url), set())
+    return lines or ["  data: nothing wrong was found in the images' descriptions"], readable
 
 
 def plan_summary(plan: dict[str, Any]) -> list[str]:
@@ -687,6 +716,16 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
         if session.status != "ready":
             raise RuntimeError(f"the scene did not open: {session.error or session.message}")
         say(f"scene open: {session.message}")
+        said: set[str] = set()
+
+        def tell_problems() -> None:
+            """What is wrong with the images, as it is found."""
+            for m in (session.meta, session.label_meta):
+                if m and m.get("url"):
+                    for line in _told(m["url"], volumes.problems_of(m["url"]), said):
+                        say(line)
+
+        tell_problems()
         job = server.Movie("plan", session, movie_spec, mplan, work, ffmpeg)
         if part is not None:
             job.into, job.wanted = out, wanted
@@ -728,6 +767,7 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
             tell_frames()
         if job.status != "done" or job.file is None:
             raise RuntimeError(job.error or job.status)
+        tell_problems()
         say(job.message)
         if job.frame_pages:
             fp = job.frame_pages
@@ -804,7 +844,9 @@ def main(argv: list[str] | None = None) -> int:
         plan = read_plan(args.plan)
         if args.command == "check":
             print("\n".join(plan_summary(plan)))
-            return 0
+            wrong, readable = data_summary(plan)
+            print("\n".join(wrong))
+            return 0 if readable else 1
         movie = dict(plan.get("movie") or {})
         if args.format or args.into:
             movie["format"] = args.format or "png"

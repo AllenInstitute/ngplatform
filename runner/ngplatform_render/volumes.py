@@ -22,29 +22,38 @@ An image with channels or time points (OME axes of type "channel" and
 A sharded level on a server is read a whole shard at a time, a large
 shard as ranges read at once (one connection carries a fraction of what
 several do), then decoded here.
+
+Every image is examined as it is opened (examine.py): its description is
+read as its files show it to be, and what is wrong with it is kept, with
+the damaged files met since, for whoever asks (`problems_of`).  A damaged
+chunk is read as empty, not as the end of the read.
 """
 
 from __future__ import annotations
 
+import collections
 import functools
+import gzip
 import hashlib
 import json
 import math
 import os
 import threading
 import time as _time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
 
+from . import examine as _examine
+from .data_problems import LEVELS, BadData, Problem
 from .units import unit_mm
 
 
 def is_n5(url: str) -> bool:
     """An N5 multiscale (n5://..., as Neuroglancer and the Human Organ Atlas name them, or ….n5)."""
-    u = url.strip().rstrip("/")
+    u = url.strip().split("#")[0].rstrip("/")
     return u.startswith("n5://") or u.endswith(".n5")
 
 
@@ -53,7 +62,7 @@ def http_url(url: str) -> str:
     for p in ("zarr3://", "zarr2://", "zarr://", "n5://", "precomputed://"):
         if url.startswith(p):
             url = url[len(p):]
-    url = url.split("|")[0]
+    url = url.split("|")[0].split("#")[0]
     if url.startswith("gs://"):
         url = "https://storage.googleapis.com/" + url[5:]
     elif url.startswith("s3://"):
@@ -91,12 +100,197 @@ def _web_store():
 
 
 def _store(url: str):
+    """zarr's store of an image, its descriptions as its files show them to be."""
     import zarr.storage
 
     u = http_url(url)
-    if u.startswith(("http://", "https://")):
-        return _web_store().from_url(u, read_only=True)
-    return zarr.storage.LocalStore(u, read_only=True)
+    store = _web_store().from_url(u, read_only=True) if u.startswith(("http://", "https://")) else zarr.storage.LocalStore(u, read_only=True)
+    corrected = examined(url).files
+    return _corrected_store()(store, corrected) if corrected else store
+
+
+@functools.lru_cache(maxsize=1)
+def _corrected_store():
+    import zarr.storage
+    from zarr.core.buffer.cpu import Buffer
+
+    class CorrectedStore(zarr.storage.WrapperStore):
+        """A store read with some of its descriptions replaced (None: not there)."""
+
+        def __init__(self, store, corrected: dict[str, Any]):
+            super().__init__(store)
+            self.corrected = {k: None if v is None else json.dumps(v).encode() for k, v in corrected.items()}
+
+        def _with_store(self, store):
+            other = type(self)(store, {})
+            other.corrected = self.corrected
+            return other
+
+        async def get(self, key, prototype, byte_range=None):
+            if key not in self.corrected:
+                return await self._store.get(key, prototype, byte_range)
+            b = self.corrected[key]
+            return None if b is None else prototype.buffer.from_buffer(Buffer.from_bytes(b))
+
+        async def exists(self, key):
+            return self.corrected[key] is not None if key in self.corrected else await self._store.exists(key)
+
+    return CorrectedStore
+
+
+# ------------------------------------------------------------ what is wrong with an image
+
+_examined: "collections.OrderedDict[str, _examine.Examined]" = collections.OrderedDict()
+_met: dict[str, dict[str, Problem]] = {}  # damaged files met while reading, by image and file
+_examined_lock = threading.Lock()
+
+
+def _kind(url: str) -> str:
+    return "precomputed" if url.strip().startswith("precomputed://") else "n5" if is_n5(url) else "zarr"
+
+
+def store_files(url: str) -> _examine.Files:
+    """The files of an image's store, for examine.py."""
+    base = http_url(url)
+
+    def read(path: str, head: int | None) -> tuple[bytes, int] | None:
+        at = f"{base}/{path}"
+        if at.startswith(("http://", "https://")):
+            got = _http_request(at, None if head is None else {"Range": f"bytes=0-{head - 1}"})
+            if got is None:
+                return None
+            body, total = got
+            return body if head is None else body[:head], total if total is not None else len(body)
+        p = Path(at.removeprefix("file://"))
+        if not p.is_file():
+            return None
+        with p.open("rb") as f:
+            return f.read() if head is None else f.read(head), p.stat().st_size
+
+    return read
+
+
+#: An image opened again within this many seconds is not examined again (a session opens it several times as it starts).
+EXAMINE_AGAIN_S = 10.0
+
+
+def examined(url: str, opening: bool = False) -> _examine.Examined:
+    """An image examined (examine.py), as it was when it was last opened; `opening` it, examined again when that was a
+    while ago, since it may have been written again."""
+    with _examined_lock:
+        seen = _examined.get(url)
+        if seen is not None and not (opening and _time.monotonic() - seen.at > EXAMINE_AGAIN_S):
+            _examined.move_to_end(url)
+            return seen
+    plain, choices = _examine.split_choices(url)
+    with _Tally(http_url(url) + "/"):
+        seen = _examine.examine(store_files(plain), _kind(plain), choices)
+    with _examined_lock:
+        _examined[url] = seen
+        _examined.move_to_end(url)
+        while len(_examined) > 64:
+            _met.pop(_examined.popitem(last=False)[0], None)
+    return seen
+
+
+def problems_of(url: str, each: bool = False) -> list[Problem]:
+    """What is wrong with an image that was opened, the most serious first: with its description, and the damaged files
+    met since (one for each thing that can be wrong with a file, and how many more have it; `each`: every file)."""
+    with _examined_lock:
+        seen, met = _examined.get(url), list(_met.get(url, {}).values())
+    if each:
+        return [*(seen.problems if seen is not None else []), *met]
+    kinds: dict[str, Problem] = {}
+    for p in sorted(met, key=lambda p: p.where):
+        kinds[p.code] = replace(kinds[p.code], more=kinds[p.code].more + 1) if p.code in kinds else replace(p, more=0)
+    # (One found on opening is among the damaged files met since.)
+    found = [p for p in (seen.problems if seen is not None else []) if p.code not in kinds] + list(kinds.values())
+    return sorted(found, key=lambda p: LEVELS.index(p.level))
+
+
+def note_damaged(url: str, where: str, problem: Callable[[], Problem | None]) -> None:
+    """Keeps what is wrong with a file, found out once."""
+    with _examined_lock:
+        if where in _met.get(url, {}):
+            return
+    found = problem()
+    if found is not None:
+        with _examined_lock:
+            _met.setdefault(url, {})[where] = found
+
+
+def _what_is_wrong(url: str, path: str, index: tuple[int, ...], error: Exception) -> Problem | None:
+    """What is wrong with the file of a chunk that could not be decoded; None when it was not read at all."""
+    if _not_read(error):
+        return None
+    look = examined(url).look
+    where = f"{path}/{'/'.join(map(str, index))}"
+    if look is None:
+        return Problem("piece-broken", where)
+    try:
+        found = look(path, index)
+    except Exception:  # noqa: BLE001 - not read this time
+        found = None
+    return found or Problem("piece-broken", where)
+
+
+def note_file(url: str, path: str, file: tuple[int, ...], error: Exception) -> None:
+    """Keeps what is wrong with a file of a level (its place among the files) that could not be decoded."""
+    note_damaged(url, f"{path}/{file}", lambda: _what_is_wrong(url, path, file, error))
+
+
+def _not_read(error: Exception) -> bool:
+    """Whether an error is of the reading (the connection, the memory, a closed session), not of what was read."""
+    return isinstance(error, (OSError, MemoryError, Cancelled)) and not isinstance(error, gzip.BadGzipFile)
+
+
+def identity(url: str) -> str:
+    """What an image is kept by: its address, however it is written, with how someone said it is to be read."""
+    _, choices = _examine.split_choices(url)
+    return http_url(url) + (f"#as={json.dumps(choices, sort_keys=True)}" if choices else "")
+
+
+class Careful:
+    """An array read as zarr's (or N5Array's, or a precomputed scale's), but for its damaged files: each is noted, and
+    read as empty."""
+
+    def __init__(self, arr, url: str, path: str):
+        self._arr, self._url, self._path = arr, url, path
+        # What is decoded by itself, and what is one file (a shard of many).
+        self._chunks = tuple(int(n) for n in arr.chunks)
+        self._files = tuple(int(n) for n in getattr(arr, "shards", None) or arr.chunks)
+
+    def __getattr__(self, name: str):
+        return getattr(self._arr, name)
+
+    def __getitem__(self, sel):
+        try:
+            return np.asarray(self._arr[sel])
+        except Exception as e:  # noqa: BLE001 - each codec has errors of its own
+            if _not_read(e):
+                raise
+            return self._one_by_one(sel)
+
+    def _one_by_one(self, sel):
+        import itertools
+
+        sel = tuple(sel) if isinstance(sel, tuple) else (sel,)
+        sel += (slice(None),) * (len(self._arr.shape) - len(sel))
+        box = [(s.start or 0, n if s.stop is None else min(s.stop, n)) if isinstance(s, slice) else (int(s), int(s) + 1) for s, n in zip(sel, self._arr.shape)]
+        fill = getattr(self._arr, "fill_value", 0)
+        out = np.full([b - a for a, b in box], 0 if fill is None else fill, np.dtype(self._arr.dtype))
+        for index in itertools.product(*(range(a // c, (b - 1) // c + 1) for (a, b), c in zip(box, self._chunks))):
+            part = [slice(max(a, i * c), min(b, (i + 1) * c)) for i, c, (a, b) in zip(index, self._chunks, box)]
+            try:
+                got = np.asarray(self._arr[tuple(part)])
+            except Exception as e:  # noqa: BLE001
+                if _not_read(e):
+                    raise
+                file = tuple(i * c // n for i, c, n in zip(index, self._chunks, self._files))
+                note_file(self._url, self._path, file, e)
+                continue
+            out[tuple(slice(p.start - a, p.stop - a) for p, (a, _) in zip(part, box))] = got
+        return out[tuple(slice(None) if isinstance(s, slice) else 0 for s in sel)]
 
 
 @dataclass
@@ -230,11 +424,12 @@ class N5Array:
     """A level of an N5 multiscale as an array that can be sliced like a zarr array, its axes the store's turned round
     (z, y, x for most): blocks (the store's first axis fastest, big-endian) read over HTTP or from disk, in parallel."""
 
-    def __init__(self, base: str, path: str):
+    def __init__(self, base: str, path: str, attributes: dict | None = None):
+        """`attributes`: the level's, in place of its own file's (corrected)."""
         from .streaming.reader import _codec, n5_compression
 
         self.base, self.path = base.rstrip("/"), path
-        a = _n5_json(f"{self.base}/{path}/attributes.json")
+        a = attributes or _n5_json(f"{self.base}/{path}/attributes.json")
         self.shape = tuple(int(n) for n in reversed(a["dimensions"]))
         self.chunks = tuple(int(n) for n in reversed(a["blockSize"]))
         self.dtype = np.dtype(a["dataType"])
@@ -390,7 +585,8 @@ def _open_n5(url: str) -> Multiscale:
     the store's turned round. The store's `axes` name them (x, y, z, t, c when it does not say, as Neuroglancer takes
     it); one that is not x, y or z must be of length 1."""
     base = http_url(url)
-    top = _n5_json(f"{base}/attributes.json")
+    seen = examined(url)
+    top = seen.group
     pixel = top.get("pixelResolution") or {}
     # n5-viewer's attributes (pixelResolution, scales) before the others, as Neuroglancer has them.
     res = pixel.get("dimensions") or top.get("resolution")
@@ -400,7 +596,7 @@ def _open_n5(url: str) -> Multiscale:
     levels = []
     for k, f in enumerate(factors):
         try:
-            arr = N5Array(base, f"s{k}")
+            arr = N5Array(base, f"s{k}", seen.files.get(f"s{k}/attributes.json"))
         except FileNotFoundError:
             break
         rank = len(arr.shape)
@@ -438,10 +634,10 @@ def level_array(url: str, ms: Multiscale, path: str):
     if ms.precomputed is not None:
         from .precomputed import level_array as precomputed_level
 
-        return precomputed_level(url, ms, path)
+        return Careful(precomputed_level(url, ms, path), url, path)
     if ms.n5:
-        return N5Array(http_url(url), path)
-    return zarr.open_group(store=_store(url), mode="r")[path]
+        return Careful(N5Array(http_url(url), path, examined(url).files.get(f"{path}/attributes.json")), url, path)
+    return Careful(zarr.open_array(store=_store(url), path="" if path == "." else path, mode="r"), url, path)
 
 
 def _mat_scale_translate(transforms: list[dict], ndim: int) -> np.ndarray:
@@ -485,8 +681,13 @@ def _system(ref: Any) -> str | None:
 
 
 def open_multiscale(url: str) -> Multiscale:
-    """The store's metadata. Refused, in words, when its server will not hand it over."""
+    """The store's metadata, as its files show it to be (examine.py). BadData, in words, for an image that cannot be
+    read, and Refused when its server will not hand it over."""
     try:
+        seen = examined(url, opening=True)
+        stopped = seen.stopped()
+        if stopped is not None:
+            raise BadData(stopped, http_url(url))
         return _open_multiscale(url)
     except Exception as e:
         why = why_refused(url)
@@ -504,9 +705,11 @@ def _open_multiscale(url: str) -> Multiscale:
         return open_precomputed(url)
     if is_n5(url):
         return _open_n5(url)
-    store = _store(url)
-    g = zarr.open_group(store=store, mode="r")
-    attrs = dict(g.attrs)
+    # (An array by itself is an image of one level, itself.)
+    group = examined(url).group
+    alone = any(d.get("path") == "." for m in ((group.get("attributes") or {}).get("ome") or group).get("multiscales") or [] for d in m.get("datasets") or [])
+    g = zarr.open_array(store=_store(url), mode="r") if alone else zarr.open_group(store=_store(url), mode="r")
+    attrs = group.get("attributes") or {} if group.get("zarr_format") == 3 else group
     ome = attrs.get("ome", attrs)
     ms = ome["multiscales"][0]
     labels = "image-label" in ome or "labels" in url.lower().split("/")[-1]
@@ -521,6 +724,9 @@ def _open_multiscale(url: str) -> Multiscale:
     ndim = len(names)
     spatial = [names.index(k) for k in ("x", "y", "z") if k in names]
     if len(spatial) != 3:
+        why = next((p for p in examined(url).problems if p.code.startswith("axes-")), None)
+        if why is not None:
+            raise BadData(why, http_url(url))
         raise ValueError(f"{url}: needs x, y and z axes (has {names})")
     # Transforms applied after each level's: 0.4 and 0.5's shared ones, then 0.6's first from the levels' system to
     # another, where Neuroglancer (and plugins/volume-view/ome.ts) shows the image.
@@ -541,7 +747,7 @@ def _open_multiscale(url: str) -> Multiscale:
     mm = np.array([unit_mm(u or "millimeter", f"{url}: the {k} axis") for k, u in zip("xyz", units)])
     levels = []
     for d in ms["datasets"]:
-        arr = g[d["path"]]
+        arr = g if alone else g[d["path"]]
         M = top @ _mat_scale_translate(d.get("coordinateTransformations", []) or [], ndim)
         # Rows/columns of x, y, z only, then units to mm.
         A = np.eye(4)
@@ -734,6 +940,7 @@ class _WholeShards:
     def __init__(self, url: str, path: str, arr):
         from zarr.core.buffer import default_buffer_prototype
 
+        self.url, self.path = url, path
         self.base = f"{http_url(url)}/{path}"
         self.arr = arr
         self.meta = arr.metadata.to_buffer_dict(default_buffer_prototype())
@@ -758,7 +965,7 @@ class _WholeShards:
             body = _http_get_whole(f"{self.base}/{k}")
             if body is not None:  # no shard: the fill value, as zarr reads it
                 d[k] = Buffer.from_bytes(body)
-        return np.asarray(zarr.open_array(store=zarr.storage.MemoryStore(d), mode="r")[sel])
+        return Careful(zarr.open_array(store=zarr.storage.MemoryStore(d), mode="r"), self.url, self.path)[sel]
 
 
 def _read(url: str, level: Level, ms: Multiscale, progress: Callable[[float, str], None] | None,
@@ -1108,6 +1315,8 @@ def load(url: str, budget: int = 400_000_000, labels: bool | None = None, level:
     ValueError when out of range). Stops (Cancelled) between blocks once `cancelled()`."""
     t0 = _time.time()
     ms = open_multiscale(url)
+    with _examined_lock:
+        _met.pop(url, None)
     is_labels = ms.labels if labels is None else labels
     fixed = ms.fixed(channel, time)
     ci, ti = ms.channel_axis(), ms.time_axis()
@@ -1144,7 +1353,10 @@ def load(url: str, budget: int = 400_000_000, labels: bool | None = None, level:
         # The store, the level, how it was made, the channel and time point, and a stamp of the level's metadata:
         # a store written again (a new stamp) is read again, not served from the cache.
         stamp = content_stamp(url, ms, chosen)
-        key = hashlib.sha1(f"{http_url(url)}|{chosen.path}|{factor}|{int(is_labels)}|{sorted(fixed.items())}|{stamp}|v2".encode()).hexdigest()
+        corrected = examined(url).files
+        if corrected:
+            stamp += "|" + hashlib.sha1(json.dumps(corrected, sort_keys=True).encode()).hexdigest()
+        key = hashlib.sha1(f"{identity(url)}|{chosen.path}|{factor}|{int(is_labels)}|{sorted(fixed.items())}|{stamp}|v2".encode()).hexdigest()
         cache = _cache_dir() / f"{key}.npy"
     if cache is not None and cache.is_file():
         data = np.load(cache, mmap_mode=None)
@@ -1161,7 +1373,8 @@ def load(url: str, budget: int = 400_000_000, labels: bool | None = None, level:
             src_dtype = np.dtype(chosen.dtype)
             if src_dtype.kind in "ui":
                 data = np.clip(np.rint(data), np.iinfo(src_dtype).min, np.iinfo(src_dtype).max).astype(src_dtype)
-        if cache is not None:
+        # (With files damaged, it is read again next time: they may have been put right, and are told of again.)
+        if cache is not None and not _met.get(url):
             _cache_put(cache, data)
     A = chosen.affine.copy()
     if factor > 1:

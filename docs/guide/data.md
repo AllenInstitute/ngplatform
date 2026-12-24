@@ -50,6 +50,32 @@ a voxel if the file has none.
 - With the unit, the views may turn to anatomy's way up, as for any image of
   that size (Settings › View › **Orientation of the views…**).
 
+### Images with something wrong
+
+Every image is checked as it opens, against a few of its own files. A mark
+beside its name in **Layers** says what was found; click it for the whole
+story, and to copy a report for whoever keeps the data.
+
+| Mark | What it means | What happens |
+| --- | --- | --- |
+| A small **i** | The description is wrong, and the files show what is right: another number type, order of axes or compression, a level that is not there. | It is read as the files show. |
+| A white triangle | The image can be read in two ways, or something about it looks odd. | It is read as described, or as makes sense, and you are asked once which is right. |
+| A red triangle | The image cannot be read, or some of its files are damaged. | A damaged part is left out and counted, not shown as empty tissue. |
+
+- The image's files are never changed.
+- Under **How it is read** you can set each dimension, the number type and the
+  order of bytes yourself, or read the image exactly as it is described. Your
+  choice is remembered in this browser.
+- **Check more of its files** reads up to 60 files of each level and lists the
+  damaged ones.
+- The check needs the files to disagree plainly with the description. A wrong
+  voxel size, a flipped axis or a wrong unit that looks reasonable cannot be
+  seen this way.
+- A NIfTI file says so when its placement cannot be used, or when it does not
+  say which side is left.
+- A render computer checks the images it reads in the same way, and what it
+  finds shows on the same mark.
+
 ## Data on your computer
 
 **Open → Open a file…** or **Folder…**, **+ → Local file or folder…** in

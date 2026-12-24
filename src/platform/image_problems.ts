@@ -76,7 +76,8 @@ export class ImageProblems {
   of(source: string | undefined): Problem[] {
     if (source === undefined) return [];
     const key = addressOf(source);
-    const list = [...(this.examined.get(key)?.seen.problems ?? []), ...(this.noted.get(key)?.values() ?? [])];
+    const found = this.examined.get(key)?.seen.problems ?? [];
+    const list = [...found, ...[...(this.noted.get(key)?.values() ?? [])].filter((p) => !found.some((f) => f.code === p.code))];
     const kinds = new Map<string, Problem>();
     for (const problem of this.pieces.get(key)?.values() ?? []) {
       const first = kinds.get(problem.code);

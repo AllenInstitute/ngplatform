@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { told } from "../src/sdk/data_problems.js";
-import { type Examined, examine, type Files, numbersOf, type StoreKind } from "../src/sdk/examine.js";
+import { type Examined, examine, type Files, numbersOf, type StoreKind, survey } from "../src/sdk/examine.js";
 import { type Packing, unpack, withoutChecksum } from "../src/sdk/piece_bytes.js";
 
 const data = (name: string) => new URL(`../runner/tests/data/${name}`, import.meta.url);
@@ -31,6 +31,25 @@ const filesOf = (c: Case): Files => {
   };
 };
 const examined = (c: Case, choices = {}): Promise<Examined> => examine(filesOf(c), c.scheme as StoreKind, choices);
+
+describe("an image read exactly as it is described", () => {
+  it.each(["type said uint8, is uint16", "axes capital", "n5 said uint8, is uint16", "n5 said gzip, is raw", "precomputed said jpeg, is raw", "precomputed resolution 0"])("%s", async (name) => {
+    const c = CASES[name];
+    expect((await examined(c)).files.size).toBeGreaterThan(0);
+    const { problems, files, group, how } = await examined(c, { asDescribed: true });
+    expect([problems, files.size]).toEqual([[], 0]);
+    expect(group).toBeDefined();
+    expect(how).toBeDefined();
+  });
+});
+
+describe("a check of more files", () => {
+  it.each([["good", 8, []], ["precomputed good", 8, []], ["precomputed chunk cut short", 8, ["piece-short"]], ["n5 block cut short", 8, ["piece-short"]], ["file fails its checksum", 8, ["piece-checksum"]]] as [string, number, string[]][])("%s", async (name, looked, codes) => {
+    const c = CASES[name];
+    const found = await survey(filesOf(c), await examined(c), 60, new AbortController().signal);
+    expect([found.looked, found.unread, found.damaged.map((p) => p.code)]).toEqual([looked, 0, codes]);
+  });
+});
 
 describe("an image's description against its files", () => {
   it("has every case it expects something of", () => {
