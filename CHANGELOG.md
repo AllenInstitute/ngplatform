@@ -182,6 +182,11 @@ correctly.
   after 30 minutes without use. The cluster script has it. An open page that
   nobody touches is not use; a running job, movie or filter is. Settings ›
   Compute says so in the last five minutes.
+- `--socket PATH` makes a runner listen on a file only your account can
+  open, in place of a port, for computers others use too. `tunnel` reaches it
+  with `--remote-socket PATH`, and the cluster script uses it.
+- `--stop-at TIME` ends a runner at a set time. The page shows the time and
+  warns 10 minutes before; the cluster script sets it from the wall time.
 
 ### Streamed detail on the render computer
 

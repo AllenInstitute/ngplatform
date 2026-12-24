@@ -49,11 +49,45 @@ export function hostName(text: string): string {
 function details(info: RunnerInfo): HostDetails {
   // In whole minutes and only near the end: a host's listeners are called when what it reports changes.
   const minutes = info.idleStop ? Math.ceil(info.idleStop.left / 60) : undefined;
-  return { hostname: info.hostname ?? "", platform: info.platform ?? "", gpus: info.gpus ?? [], services: info.services ?? {}, ...(minutes !== undefined && minutes <= 5 ? { stopsIn: minutes } : {}) };
+  const stopAt = info.stopAt ? info.stopAt * 1000 : undefined;
+  const endsIn = stopAt === undefined ? undefined : Math.max(0, Math.ceil((stopAt - Date.now()) / 60_000));
+  return { hostname: info.hostname ?? "", platform: info.platform ?? "", gpus: info.gpus ?? [], services: info.services ?? {}, ...(minutes !== undefined && minutes <= 5 ? { stopsIn: minutes } : {}), ...(stopAt !== undefined ? { stopAt } : {}), ...(endsIn !== undefined && endsIn <= 10 ? { endsIn } : {}) };
 }
 
 const shortGpu = (name: string) => name.replace(/^NVIDIA\s+/i, "");
 const gb = (mib: number) => `${Math.round(mib / 1024)} GB`;
+
+const inMinutes = (n: number) => (n < 1 ? "less than a minute" : `${n} min`);
+
+/** A time of today as 17:40, else with its day. */
+function clockTime(ms: number): string {
+  const at = new Date(ms);
+  const time = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return at.toDateString() === new Date().toDateString() ? time : `${at.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
+}
+
+/**
+ * What to tell the user of hosts about to stop: once for a cluster job's end, and once each time one is left unused
+ * for so long.  `told` keeps what was said.
+ */
+export function endingNotices(hosts: HostInfo[], told: Set<string>): string[] {
+  const out: string[] = [];
+  for (const { name, available, info } of hosts) {
+    const end = `${name} ends ${info?.stopAt}`;
+    const idle = `${name} idle`;
+    if (!available || info === undefined) continue;
+    if (info.endsIn !== undefined && !told.has(end)) {
+      told.add(end);
+      out.push(`${name} stops in ${inMinutes(info.endsIn)}: its time is over then. Save what you need from it.`);
+    }
+    if (info.stopsIn === undefined) told.delete(idle);
+    else if (info.endsIn === undefined && !told.has(idle)) {
+      told.add(idle);
+      out.push(`${name} is not in use and stops in ${inMinutes(info.stopsIn)}. Moving a view it renders keeps it.`);
+    }
+  }
+  return out;
+}
 
 /** A host in one line: "workstation (czi001): RTX A6000, 47 GB free — render ready". */
 export function hostStatusLine(host: HostInfo): string {
@@ -62,7 +96,8 @@ export function hostStatusLine(host: HostInfo): string {
   const info = host.info!;
   const gpus = info.gpus.map((g) => (g.ok ? `${shortGpu(g.name)}${g.memoryFree !== null ? `, ${gb(g.memoryFree)} free` : ""}` : `${shortGpu(g.name)} (${(g.problem ?? "not usable").toLowerCase()})`));
   const services = Object.entries(info.services).map(([name, s]) => `${name} ${s.ready ? "ready" : s.error ? (/not started again/.test(s.error) ? "failed" : "restarting") : "starting"}`);
-  const stops = info.stopsIn === undefined ? "" : ` — not in use: stops in ${info.stopsIn < 1 ? "less than a minute" : `${info.stopsIn} min`}`;
+  const until = info.endsIn !== undefined ? ` — its time is over in ${inMinutes(info.endsIn)}` : info.stopAt !== undefined ? ` — until ${clockTime(info.stopAt)}` : "";
+  const stops = info.stopsIn === undefined || info.endsIn !== undefined ? until : `${until} — not in use: stops in ${inMinutes(info.stopsIn)}`;
   return `${head}: ${gpus.length > 0 ? gpus.join("; ") : "no GPU"}${services.length > 0 ? ` — ${services.join(", ")}` : ""}${stops}`;
 }
 

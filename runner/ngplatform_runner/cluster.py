@@ -9,9 +9,9 @@ NAME is a settings file of yours, ``~/.config/ngplatform/clusters/NAME.ini``
 differs from cluster to cluster, so its resource lines are given as you would
 write them in a job script of your own.
 
-The job starts the runner on a free port of the node's own 127.0.0.1, with a
-folder and a token of its own, and writes ``connection.json`` there: the
-node, the port, and when the job ends.  The token goes when the job ends.
+The job starts the runner on a socket (private_socket.py), which only your
+account can open, with a folder and a token of its own, and writes
+``connection.json`` there: the node, the socket, and when the runner stops.  The token goes when the job ends.
 Standard library only.
 """
 
@@ -190,7 +190,7 @@ def job_script(s: Settings, app: str | None = None) -> str:
         # In a job, the machine's cores are not all the job's: both numbers are given.
         limits = f" --threads {s.cores} --processes {s.cores}" if name == "filters" else ""
         services.append(f"{name}={s.python} -m {SERVICES[name]}{limits}")
-    runner = ["-m", "ngplatform_runner", *(x for f in s.folders for x in ("--root", f)), "--port", "0", "--public-url", f"http://localhost:{s.local_port}",
+    runner = ["-m", "ngplatform_runner", *(x for f in s.folders for x in ("--root", f)), "--public-url", f"http://localhost:{s.local_port}",
               *(["--idle-stop", clock(s.idle_stop)] if s.idle_stop else []), *(["--app", app] if app else []), *(x for v in services for x in ("--service", v))]  # fmt: skip
     if s.container:
         binds = dict.fromkeys([*s.folders, s.source, s.state])
@@ -204,7 +204,7 @@ def job_script(s: Settings, app: str | None = None) -> str:
     needed = " ".join(q(p) for p in [f"{s.source}/runner/ngplatform_runner", *([s.container] if s.container else [s.python]), *s.folders])
     lines = [f"#$ {r}" for r in s.resources]
     setup = "\n".join(["", "# Yours, from the settings.", *s.setup]) + "\n" if s.setup else ""
-    command = " \\\n    ".join([f'exec {start} -m ngplatform_runner --state-dir "$RUN"', *_pairs(runner[2:])])
+    command = " \\\n    ".join([f'exec {start} -m ngplatform_runner --state-dir "$RUN" --socket "$SOCKET" --stop-at "$ENDS"', *_pairs(runner[2:])])
     return f"""#!/bin/bash
 # The ngplatform runner ({", ".join(s.services)}) on a node of {s.name}.
 # Written by: python -m ngplatform_runner cluster start {s.name} --dry-run
@@ -222,7 +222,8 @@ def job_script(s: Settings, app: str | None = None) -> str:
 
 set -uo pipefail
 fail() {{ echo "error: $*" >&2; exit 1; }}
-ENDS=$(( $(date +%s) + {s.wall_time} ))
+# The runner stops then, {WARNING // 60} minutes before the job must end, whether or not the scheduler warns.
+ENDS=$(( $(date +%s) + {s.wall_time - WARNING} ))
 {setup}
 for path in {needed}; do
   [ -e "$path" ] || fail "$path is not there on $(hostname)"
@@ -231,8 +232,9 @@ done
 # This job's own folder, for your account only: its token, its log, its results.
 RUN={q(s.state)}/job-$JOB_ID
 (umask 077; mkdir "$RUN") || fail "could not make $RUN"
-# The render cache, on the node's own disk.
+# The render cache and the runner's socket, on the node's own disk, for your account only.
 SCRATCH=$(mktemp -d {disk}/ngplatform.XXXXXXXX) || fail "could not make a folder on the node's disk"
+SOCKET="$SCRATCH/runner"
 
 PID=
 clear_up() {{
@@ -255,19 +257,18 @@ cd {q(s.source + "/runner")} || fail "no runner folder"
 ) > "$RUN/runner.log" 2>&1 < /dev/null &
 PID=$!
 
-# The runner took a free port of this node: say which, and until when.
-PORT=
+# Once it listens, say where, and until when.
+UP=
 for _ in $(seq 180); do
-  PORT=$(sed -n 's#.* listening on http://127\\.0\\.0\\.1:\\([0-9][0-9]*\\) .*#\\1#p' "$RUN/runner.log" | head -n 1)
-  [ -n "$PORT" ] && break
+  grep -q ' listening on ' "$RUN/runner.log" && UP=1 && break
   kill -0 "$PID" 2>/dev/null || break
   sleep 1
 done
-if [ -n "$PORT" ]; then
-  printf '{{"job": "%s", "host": "%s", "port": %s, "stateDir": "%s", "ends": %s}}\\n' \\
-    "$JOB_ID" "$(hostname -f)" "$PORT" "$RUN" "$ENDS" > "$RUN/connection.part"
+if [ -n "$UP" ]; then
+  printf '{{"job": "%s", "host": "%s", "socket": "%s", "stateDir": "%s", "ends": %s}}\\n' \\
+    "$JOB_ID" "$(hostname -f)" "$SOCKET" "$RUN" "$ENDS" > "$RUN/connection.part"
   mv "$RUN/connection.part" "$RUN/connection.json"
-  echo "the runner is on $(hostname -f), port $PORT, until $(date -u -d "@$ENDS" '+%Y-%m-%d %H:%M') GMT"
+  echo "the runner is on $(hostname -f) until $(date -u -d "@$ENDS" '+%Y-%m-%d %H:%M') GMT"
 else
   echo "error: the runner did not start; its log ($RUN/runner.log) ends:" >&2
   tail -n 20 "$RUN/runner.log" | sed 's/token[=:].*/token .../' >&2
@@ -278,7 +279,7 @@ fi
 wait "$PID"; CODE=$?
 while kill -0 "$PID" 2>/dev/null; do wait "$PID"; CODE=$?; done
 echo "the runner ended (exit code $CODE), $(date -u +%H:%M:%S) GMT"
-[ -n "$PORT" ] || exit 1
+[ -n "$UP" ] || exit 1
 exit "$CODE"
 """
 
@@ -302,11 +303,11 @@ Before it can run, on the cluster:
   {s.container or s.python} has the packages: pip install './runner[{",".join(s.services)}]'
   the resource lines give at least {s.cores} core{"s" if s.cores > 1 else ""}
 
-Once a job of it runs, {run}/connection.json names its NODE and PORT. Then, on your own computer:
-  python -m ngplatform_runner tunnel NODE --jump {q(s.login)} --remote-port PORT --local-port {s.local_port} --state-dir {run}
-This needs the cluster to let you ssh to a node your job is on.
+Once a job of it runs, {run}/connection.json names its NODE and SOCKET. Then, on your own computer:
+  python -m ngplatform_runner tunnel NODE --jump {q(s.login)} --remote-socket SOCKET --local-port {s.local_port} --state-dir {run}
+This needs the cluster to let you ssh to a node your job is on, and to forward to a socket there.
 
-It ends after {clock(s.wall_time)}, or with qdel{idle}."""
+The runner stops {WARNING // 60} minutes before the job's {clock(s.wall_time)} are over, or with qdel{idle}."""
 
 
 def main(argv: list[str] | None = None) -> int:

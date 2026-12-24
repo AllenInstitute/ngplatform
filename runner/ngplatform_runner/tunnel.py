@@ -31,6 +31,7 @@ import urllib.parse
 from typing import Any, Callable
 
 from . import DEFAULT_APP
+from .private_socket import check_path
 from .server import proof_of
 
 DEFAULT_STATE_DIR = "~/.ngplatform-runner"
@@ -45,15 +46,25 @@ def _jump(jump: str | None) -> list[str]:
     return ["-J", jump] if jump else []
 
 
-def forward_command(host: str, *, local_port: int = 7000, remote_port: int = 8765, jump: str | None = None, ssh: str = "ssh", options: list[str] | None = None) -> list[str]:
-    """The ssh command that forwards ``127.0.0.1:local_port`` here to ``127.0.0.1:remote_port`` on HOST."""
+def _there(remote: int | str) -> str:
+    """Where the runner listens on HOST, as ssh is told: a port of its own 127.0.0.1, or a socket's path."""
+    return remote if isinstance(remote, str) else f"127.0.0.1:{remote}"
+
+
+def _listen_option(remote: int | str) -> str:
+    """The runner's option for it."""
+    return f"--socket {shlex.quote(remote)}" if isinstance(remote, str) else f"--port {remote}"
+
+
+def forward_command(host: str, *, local_port: int = 7000, remote_port: int | str = 8765, jump: str | None = None, ssh: str = "ssh", options: list[str] | None = None) -> list[str]:
+    """The ssh command that forwards ``127.0.0.1:local_port`` here to ``127.0.0.1:remote_port`` on HOST, or to a socket there (its path)."""
     return [
         ssh,
         "-N",
         "-o", "ExitOnForwardFailure=yes",
         "-o", "ServerAliveInterval=15",
         "-o", "ServerAliveCountMax=3",
-        "-L", f"{local_port}:127.0.0.1:{remote_port}",
+        "-L", f"{local_port}:{_there(remote_port)}",
         *_jump(jump),
         *(options or []),
         host,
@@ -86,11 +97,11 @@ def _has_option(words: list[str], option: str) -> bool:
     return any(w == option or w.startswith(option + "=") for w in words)
 
 
-def start_command(start_remote: str, *, state_dir: str = DEFAULT_STATE_DIR, local_port: int = 7000, remote_port: int = 8765) -> str:
+def start_command(start_remote: str, *, state_dir: str = DEFAULT_STATE_DIR, local_port: int = 7000, remote_port: int | str = 8765) -> str:
     """The remote shell command that starts the runner in the background, with what the tunnel needs added.
 
     ``--public-url http://localhost:LOCAL`` (so the runner takes requests
-    through the tunnel), ``--port REMOTE`` and ``--state-dir`` are added
+    through the tunnel), ``--port`` or ``--socket``, and ``--state-dir`` are added
     when the command does not give them.  Its output goes to
     ``<state-dir>/remote.log``.
     """
@@ -101,8 +112,8 @@ def start_command(start_remote: str, *, state_dir: str = DEFAULT_STATE_DIR, loca
     command = start_remote.strip()
     if not _has_option(words, "--public-url"):
         command += f" --public-url http://localhost:{local_port}"
-    if not _has_option(words, "--port"):
-        command += f" --port {remote_port}"
+    if not _has_option(words, "--port") and not _has_option(words, "--socket"):
+        command += f" {_listen_option(remote_port)}"
     if not _has_option(words, "--state-dir"):
         command += f" --state-dir {remote_path(state_dir)}"
     log = remote_path(_join(state_dir, "remote.log"))
@@ -123,15 +134,16 @@ def host_name(host: str) -> str:
     return host.rsplit("@", 1)[-1]
 
 
-def manual_commands(host: str, *, local_port: int, remote_port: int, jump: str | None) -> list[str]:
+def manual_commands(host: str, *, local_port: int, remote_port: int | str, jump: str | None) -> list[str]:
     forward = shlex.join(forward_command(host, local_port=local_port, remote_port=remote_port, jump=jump))
     login = jump or "LOGIN"
+    on = f" {_listen_option(remote_port)}" if isinstance(remote_port, str) else ""
     return [
         "The same by hand:",
-        f"  on {host_name(host)}:  python -m ngplatform_runner --root <folder> --public-url http://localhost:{local_port}",
+        f"  on {host_name(host)}:  python -m ngplatform_runner --root <folder>{on} --public-url http://localhost:{local_port}",
         f"  here:  {forward}",
         "On a cluster, with the runner started inside an interactive job on node NODE:",
-        f"  here:  ssh -N -J {login} -L {local_port}:127.0.0.1:{remote_port} NODE",
+        f"  here:  ssh -N -J {login} -L {local_port}:{_there(remote_port)} NODE",
     ]
 
 
@@ -255,7 +267,7 @@ def request_info(local_port: int, token: str | None = None, timeout: float = 10.
     return response.status, value
 
 
-def proves_itself(local_port: int, remote_port: int, token: str) -> bool:
+def proves_itself(local_port: int, remote_port: int | str, token: str) -> bool:
     """Whether what answers through the tunnel is the runner that has ``token``: asked a random question, before
     the token is sent.  On a computer others use too, somebody else's program may have the port."""
     nonce = secrets.token_urlsafe(32)
@@ -318,10 +330,12 @@ class TunnelError(Exception):
 def connect(args: argparse.Namespace, ssh: Ssh | None = None, say: Callable[[str], None] = print) -> tuple[Tunnel, str, dict[str, Any], str]:
     """Opens the tunnel, starts the runner when asked, and checks it: the tunnel, token, /info and pairing link."""
     ssh = ssh or Ssh()
+    remote: int | str = getattr(args, "remote_socket", None) or args.remote_port
+    where = f"{host_name(args.host)}:{remote}"
     options = [x for o in (args.ssh_option or []) for x in ("-o", o)]
     if port_open(args.local_port):
         raise TunnelError(f"port {args.local_port} on this computer is in use already (another tunnel?); choose another with --local-port")
-    command = forward_command(args.host, local_port=args.local_port, remote_port=args.remote_port, jump=args.jump, ssh=args.ssh, options=options)
+    command = forward_command(args.host, local_port=args.local_port, remote_port=remote, jump=args.jump, ssh=args.ssh, options=options)
     say(f"Opening the tunnel: {shlex.join(command)}")
     tunnel = Tunnel(command, args.local_port, ssh=ssh, say=say)
     tunnel.start()
@@ -330,8 +344,8 @@ def connect(args: argparse.Namespace, ssh: Ssh | None = None, say: Callable[[str
             raise TunnelError("ssh did not open the tunnel (see its messages above)")
         if not runner_answers(args.local_port):
             if args.start_remote:
-                line = start_command(args.start_remote, state_dir=args.state_dir, local_port=args.local_port, remote_port=args.remote_port)
-                say(f"Nothing answers on {host_name(args.host)}:{args.remote_port}; starting the runner there: {line}")
+                line = start_command(args.start_remote, state_dir=args.state_dir, local_port=args.local_port, remote_port=remote)
+                say(f"Nothing answers on {where}; starting the runner there: {line}")
                 done = ssh.run(remote_command(args.host, line, jump=args.jump, ssh=args.ssh, options=options))
                 if done.returncode != 0:
                     raise TunnelError(f"starting the runner on {host_name(args.host)} failed (ssh exit code {done.returncode})")
@@ -339,8 +353,8 @@ def connect(args: argparse.Namespace, ssh: Ssh | None = None, say: Callable[[str
                     raise TunnelError(f"the runner on {host_name(args.host)} did not answer within {args.start_timeout:g} s; its output is in {_join(args.state_dir, 'remote.log')} there")
             else:
                 say(
-                    f"Nothing answers on {host_name(args.host)}:{args.remote_port} yet. Start the runner there:\n"
-                    f"  python -m ngplatform_runner --root <folder> --port {args.remote_port} --public-url http://localhost:{args.local_port}\n"
+                    f"Nothing answers on {where} yet. Start the runner there:\n"
+                    f"  python -m ngplatform_runner --root <folder> {_listen_option(remote)} --public-url http://localhost:{args.local_port}\n"
                     "or give --start-remote 'COMMAND'. Waiting for it (Ctrl-C to stop)..."
                 )
                 if not wait_for_runner(args.local_port, None, tunnel):
@@ -349,13 +363,13 @@ def connect(args: argparse.Namespace, ssh: Ssh | None = None, say: Callable[[str
         token = (done.stdout or "").strip()
         if done.returncode != 0 or not token:
             raise TunnelError(f"could not read the runner's token on {host_name(args.host)} ({token_command(args.state_dir)}, exit code {done.returncode}); give its --state-dir with --state-dir")
-        if not proves_itself(args.local_port, args.remote_port, token):
+        if not proves_itself(args.local_port, remote, token):
             # The runner's own refusal of a tunnel it was not told of comes before any proof: say what to add.
             status, info = request_info(args.local_port)
             if status == 403:
                 raise TunnelError(f"the runner refuses requests through the tunnel: start it with --public-url http://localhost:{args.local_port} ({(info or {}).get('error') if isinstance(info, dict) else info})")
             raise TunnelError(
-                f"what answers on port {args.remote_port} of {host_name(args.host)} did not prove that it is your runner, so your token was not sent to it. "
+                f"what answers on {where} did not prove that it is your runner, so your token was not sent to it. "
                 f"Either another program has that port (perhaps someone else's: start your runner on another with --remote-port), "
                 f"or your runner there is an older version (update it), or it keeps its token elsewhere (give --state-dir)"
             )
@@ -381,6 +395,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("host", metavar="[user@]HOST", help="the computer the runner is on (as you would give it to ssh)")
     p.add_argument("--jump", "-J", metavar="[user@]JUMP", help="reach HOST through this one (ssh -J), such as a cluster's login node")
     p.add_argument("--remote-port", type=int, default=8765, help="the runner's port on HOST (default 8765)")
+    p.add_argument("--remote-socket", metavar="PATH", help="the runner's --socket on HOST, in place of a port")
     p.add_argument("--local-port", type=int, default=7000, help="the port on this computer the browser uses (default 7000)")
     p.add_argument("--app", default=DEFAULT_APP, help=f"the app's address, for the pairing link (default {DEFAULT_APP})")
     p.add_argument("--state-dir", default=DEFAULT_STATE_DIR, help=f"the runner's --state-dir on HOST, where its token is (default {DEFAULT_STATE_DIR})")
@@ -398,7 +413,13 @@ def _interrupt(*_: object) -> None:
 
 
 def main(argv: list[str] | None = None, ssh: Ssh | None = None) -> int:
-    args = parser().parse_args(argv)
+    p = parser()
+    args = p.parse_args(argv)
+    if args.remote_socket:
+        try:
+            check_path(args.remote_socket)
+        except ValueError as e:
+            p.error(str(e))
     if threading.current_thread() is threading.main_thread():
         # Ended by a signal (kill, a closed terminal) as by Ctrl-C: ssh is stopped, so the port is free again.
         signal.signal(signal.SIGTERM, _interrupt)
@@ -418,7 +439,7 @@ def main(argv: list[str] | None = None, ssh: Ssh | None = None) -> int:
     print("Pair the app with it: open this link (it pairs this browser once)")
     print(f"  {link}")
     print()
-    for line in manual_commands(args.host, local_port=args.local_port, remote_port=args.remote_port, jump=args.jump):
+    for line in manual_commands(args.host, local_port=args.local_port, remote_port=args.remote_socket or args.remote_port, jump=args.jump):
         print(line)
     print()
     print(f"The tunnel stays open while this runs (http://localhost:{args.local_port}); Ctrl-C closes it. The runner on {host_name(args.host)} keeps running.", flush=True)

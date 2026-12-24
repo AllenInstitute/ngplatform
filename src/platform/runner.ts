@@ -67,6 +67,8 @@ export interface RunnerInfo {
   services?: Record<string, HostServiceState>;
   /** Started with --idle-stop: it stops after so many seconds without use, and in how many as things are. */
   idleStop?: { after: number; left: number } | null;
+  /** Started with --stop-at: when it stops, in seconds since 1970 (a cluster job's end). */
+  stopAt?: number | null;
 }
 
 export interface RunnerServe {

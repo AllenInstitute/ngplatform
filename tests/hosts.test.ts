@@ -1,7 +1,7 @@
 /** The computers with runners (This computer, and others through an SSH tunnel): pairing links with a name, the list kept in the browser, the check every 5 s, pick and fetch. */
 import { describe, expect, it } from "vitest";
 import { fetchRemoteState } from "../src/platform/deadline.js";
-import { HostList, hostStatusLine, LOCAL_HOST } from "../src/platform/hosts.js";
+import { endingNotices, HostList, hostStatusLine, LOCAL_HOST } from "../src/platform/hosts.js";
 import { pairingFromHash, RunnerClient, RunnerService } from "../src/platform/runner.js";
 import type { HostGpu, HostInfo } from "../src/sdk/types.js";
 
@@ -24,6 +24,7 @@ interface FakeHost {
   gpus: HostGpu[];
   services: Record<string, { ready: boolean; error: string | null; pid: number | null }>;
   idleStop?: { after: number; left: number };
+  stopAt?: number;
   down: boolean;
   /** A half-open tunnel: asked, it never answers (until the request is given up). */
   hung: boolean;
@@ -51,7 +52,7 @@ function fakeHosts(hosts: Record<string, Partial<FakeHost>>) {
     if (headers.get("Authorization") !== `Bearer ${host.token}`) return reply(401, { error: "the pairing token is missing or wrong" });
     const path = url.slice(address.length);
     if (path === "/status")
-      return reply(200, { name: "ngplatform-runner", version: "0.1.0", pid: 1, address, roots: ["/data"], python: "python", tools: null, maxRunning: 2, kinds: [], idleStop: host.idleStop, hostname: host.hostname, platform: "Linux", gpus: host.gpus, services: host.services });
+      return reply(200, { name: "ngplatform-runner", version: "0.1.0", pid: 1, address, roots: ["/data"], python: "python", tools: null, maxRunning: 2, kinds: [], idleStop: host.idleStop, stopAt: host.stopAt, hostname: host.hostname, platform: "Linux", gpus: host.gpus, services: host.services });
     if (path === "/jobs") return reply(200, { jobs: [] });
     if (path.startsWith("/svc/")) {
       // A streamed answer, in two parts.
@@ -142,6 +143,31 @@ describe("HostList", () => {
     expect(await line(225)).toContain("4 min");
     expect(heard).toBe(1);
     expect(await line(1800)).toBe("ws: no GPU");
+  });
+
+  it("says when a cluster job ends, and warns once ten minutes before", async () => {
+    const at = (minutes: number) => Math.floor(Date.now() / 1000) + minutes * 60 - 5;
+    const fake = fakeHosts({ [WS]: { hostname: "ws", stopAt: at(120) } });
+    const storage = memory();
+    const hosts = new HostList(new RunnerService(storage, fake.fetchImpl, 10), storage, fake.fetchImpl, 5, 1000, 0);
+    await hosts.add("ws", WS, TOKEN);
+    const told = new Set<string>();
+    const check = async (more: Partial<FakeHost>) => {
+      Object.assign(fake.hosts.get(WS)!, more);
+      await hosts.check();
+      return endingNotices(hosts.list(), told);
+    };
+    expect(await check({})).toEqual([]);
+    expect(hostStatusLine(hosts.list()[0])).toMatch(/^ws: no GPU — until .*\d{1,2}:\d\d/);
+    // Left unused: said once, and again the next time.
+    expect(await check({ idleStop: { after: 1800, left: 290 } })).toEqual(["ws is not in use and stops in 5 min. Moving a view it renders keeps it."]);
+    expect(await check({ idleStop: { after: 1800, left: 200 } })).toEqual([]);
+    expect(await check({ idleStop: { after: 1800, left: 1800 } })).toEqual([]);
+    expect(await check({ idleStop: { after: 1800, left: 290 } })).toHaveLength(1);
+    const end = at(8);
+    expect(await check({ stopAt: end })).toEqual(["ws stops in 8 min: its time is over then. Save what you need from it."]);
+    expect(await check({ stopAt: end })).toEqual([]);
+    expect(hostStatusLine(hosts.list()[0])).toBe("ws: no GPU — its time is over in 8 min");
   });
 
   it("checks every host and marks it up or down", async () => {

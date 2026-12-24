@@ -349,9 +349,12 @@ Checked on this machine only, with a second runner on another port standing in f
   log showed the token to other users. Both are fixed.
 
 **Step 5, its first part, is built (22 December):** `cluster start NAME --dry-run` (`runner/ngplatform_runner/cluster.py`)
-prints the `qsub` job script. It uses a free port of the node and a folder and token for each job, not yet the private
-socket. The script has run here under bash, with the scheduler's signals sent by hand; no scheduler has seen it.
-Submitting, following the queue, and the page's *queued* and *ends at* are not built.
+prints the `qsub` job script, with a folder, a token and a private socket for each job. The script has run here under bash, with the scheduler's signals sent by hand; no scheduler has seen it.
+Submitting, following the queue, and the page's *queued* are not built.
+
+**The private socket and the end time are built (22 December):** `--socket PATH` on the runner, `--remote-socket PATH` on
+the tunnel, and `--stop-at TIME`, which the page shows and warns of 10 minutes before. Checked with real OpenSSH on this
+machine; whether the cluster's nodes allow forwarding to a socket is not known.
 
 **Stopping when idle is built (22 December):** `--idle-stop 0:30:00` on any runner, and `idle_stop` in a cluster's
 settings (30 minutes unless changed). An open view that nobody moves does not count as use, or a tab left open overnight
@@ -362,7 +365,7 @@ the last five minutes.
 
 **A risk that remains.** On a shared computer, if your runner stops while the page is paired, another user's program
 could take its port, and the page would send it the token. The proof covers only the `tunnel` command. The private
-socket of step 5 closes this.
+socket closes this; the cluster script uses it, a workstation runner only when started with `--socket`.
 
 ## 9. Decisions only you can make
 

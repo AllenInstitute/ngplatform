@@ -53,6 +53,7 @@ Pair the app with it: open this link (it pairs this browser once)
 |---|---|
 | `--root FOLDER` | A folder jobs may read and write and the app may list. Required; repeat for more. |
 | `--port N` | The port on 127.0.0.1 (default 8765; 0 picks a free one). |
+| `--socket PATH` | Listen on this file, which only your account can open, in place of a port. For a computer others use too: see [below](#on-a-computer-others-use-too). Needs `--public-url`. |
 | `--state-dir DIR` | Where the job list, logs and token are kept (default `~/.ngplatform-runner`). |
 | `--python PATH` | The Python jobs run with (default: the runner's). It needs zarr-vectors-tools. |
 | `--max-jobs N` | Jobs run at once (default 2); more wait in a queue. Serving a file does not count. |
@@ -62,6 +63,7 @@ Pair the app with it: open this link (it pairs this browser once)
 | `--service NAME=COMMAND` | A program to run beside the runner, which the app reaches at `/svc/NAME/`. Repeat for more. See [Services](#services). |
 | `--same-as ADDRESS=FOLDER` | This computer has its own copy of the images at a web, `gs://` or `s3://` address: services read them from the folder (under a root) instead. Repeat for more. See [What an image's address means here](#what-an-images-address-means-here). |
 | `--idle-stop H:MM:SS` | Stop by itself after this long without use (default: never). See [below](#stopping-when-not-used). |
+| `--stop-at TIME` | Stop at this time, in seconds since 1970 (`date +%s`), such as shortly before a cluster job ends. The app shows it, and warns 10 minutes before. |
 | `--new-token` | A new pairing token; browsers paired before must pair again. |
 
 Ctrl-C stops the runner. Jobs still running carry on; when the runner
@@ -158,7 +160,7 @@ and `/stores/` needs the token.
 
 | Request | Answer |
 |---|---|
-| `GET /status`, `GET /info` | Version, PID, `address` (the one this request reached), `publicUrl`, roots, the jobs' Python and its zarr-vectors-tools version, the job kinds; the computer's `hostname` and `platform`; `gpus` (`[{index, name, memoryTotal, memoryUsed, memoryFree, busId, ok, problem?}]`, memory in MiB, from `nvidia-smi`, at most 10 s old; empty without it; a card that "requires reset" or does not answer has `ok: false`); `services` (`{name: {ready, error, pid}}`); `idleStop` (`{after, left}`, in seconds, with `--idle-stop`; else null) |
+| `GET /status`, `GET /info` | Version, PID, `address` (the one this request reached), `publicUrl`, roots, the jobs' Python and its zarr-vectors-tools version, the job kinds; the computer's `hostname` and `platform`; `gpus` (`[{index, name, memoryTotal, memoryUsed, memoryFree, busId, ok, problem?}]`, memory in MiB, from `nvidia-smi`, at most 10 s old; empty without it; a card that "requires reset" or does not answer has `ok: false`); `services` (`{name: {ready, error, pid}}`); `idleStop` (`{after, left}`, in seconds, with `--idle-stop`; else null); `stopAt` (seconds since 1970, with `--stop-at`; else null) |
 | `GET /proof?nonce=` | Proof that this runner knows its token, without giving it: an HMAC-SHA256 with the token over the port and the nonce. No token needed; the `tunnel` command asks for it before it sends any |
 | `GET /jobs` | `{jobs: [...]}`, newest first: `id, kind, title, args, pid, state` (queued, running, done, failed, cancelled), `created, started, finished` (seconds since 1970), `progress` (0–1 or null), `message, outputs` (`[{path, type}]`), `returncode` |
 | `POST /jobs` `{kind, args}` | The job, started or queued (201). An `input` that is a URL this runner serves is read as its file. |
@@ -596,6 +598,7 @@ keeps running.
 | `[user@]HOST` | The computer the runner is on, as you would give it to ssh (a name from `~/.ssh/config` works) |
 | `--jump J`, `-J J` | Reach HOST through J (`ssh -J`), such as a cluster's login node |
 | `--remote-port N` | The runner's port on HOST (default 8765) |
+| `--remote-socket PATH` | The runner's `--socket` on HOST, in place of a port |
 | `--local-port N` | The port on this computer the browser uses (default 7000) |
 | `--start-remote 'COMMAND'` | Start the runner on HOST with this command when nothing answers. Give the full path of the Python that has the runner (a login shell may not have your environment); `cd ~/ngplatform/runner && python -m ngplatform_runner …` works too |
 | `--state-dir DIR` | The runner's `--state-dir` on HOST, where its token is (default `~/.ngplatform-runner`) |
@@ -606,6 +609,33 @@ keeps running.
 Each step is an ssh login of its own (the tunnel, starting the runner,
 reading the token), so a login that asks for a password or a second factor
 asks up to three times.
+
+### On a computer others use too
+
+Every user of a computer can reach a port of its 127.0.0.1. Without the
+token your runner refuses them, and `tunnel` checks that it is your runner
+before it sends the token. But if the runner ends while the page is open,
+another user's program could take the port, and the page would send it the
+token.
+
+A socket closes that gap. It is a file, and it must be in a folder of yours
+that nobody else may write to:
+
+```
+mkdir -m 700 -p ~/run
+python -m ngplatform_runner --root /data --public-url http://localhost:7000 --socket ~/run/runner
+```
+
+and on the browser's computer, with the full path:
+
+```
+python -m ngplatform_runner tunnel me@workstation --remote-socket /home/me/run/runner
+```
+
+The other computer's ssh must allow forwarding to a socket
+(`AllowStreamLocalForwarding`, on unless switched off). The path has at most
+103 letters. The folder should be on the computer's own disk, as network
+disks may not hold sockets.
 
 ### By hand
 
@@ -657,10 +687,12 @@ the cluster beside it, so `> job.sh` keeps the script alone. Only `qsub`
 (Grid Engine) is written for so far.
 
 Each job has a folder of its own that only your account can open, with a
-token of its own, which is deleted when the job ends. The runner takes a
-free port, so two on one node do not collide, and `connection.json` in that
-folder names the node and the port for the `tunnel` command. The job stops
-the runner 2 minutes before the wall time.
+token of its own, which is deleted when the job ends. The runner listens on
+a [socket](#on-a-computer-others-use-too) on the node's own disk, so other
+users of the node cannot reach it, and `connection.json` in the job's folder
+names the node and the socket for the `tunnel` command. The runner stops 2
+minutes before the wall time; Settings › Compute shows when, and the app
+warns 10 minutes before.
 
 It also stops, and frees the GPU, after 30 minutes without use
 (`idle_stop` in the settings; empty for never). Those minutes run from the

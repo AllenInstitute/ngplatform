@@ -919,6 +919,10 @@ export interface HostDetails {
   services: Record<string, HostServiceState>;
   /** Minutes until its runner stops by itself for want of use (`--idle-stop`); given only in the last five. */
   stopsIn?: number;
+  /** When its runner stops whatever it is doing (a cluster job's end), in ms since 1970, when that is set. */
+  stopAt?: number;
+  /** Minutes until then; given only in the last ten. */
+  endsIn?: number;
 }
 
 /** A computer with a runner the app is paired with: This computer, or another reached through an SSH tunnel. */

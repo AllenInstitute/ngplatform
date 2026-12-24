@@ -19,7 +19,7 @@ import { accountLabel, type GoogleSignIn, googleProvider } from "../platform/goo
 import { googleTokenTable, sourceWithRules } from "../core/sign_in_rules.js";
 import { applyRulesToNewLayers, type SignInRules } from "../platform/sign_in_rules.js";
 import { JobService } from "../platform/jobs.js";
-import { HostList } from "../platform/hosts.js";
+import { endingNotices, HostList } from "../platform/hosts.js";
 import { RunnerService } from "../platform/runner.js";
 import { fetchRemoteState } from "../platform/deadline.js";
 import { downloadBlob } from "../sdk/dom.js";
@@ -446,6 +446,14 @@ export class Shell {
     };
     // Or on another computer, whose runner has the filter service.
     wb.computed.useHosts(wb.hosts);
+    // A computer about to stop (a cluster job's end, or for want of use) is said once.
+    const saidOf = new Set<string>();
+    wb.hosts.onChange(() => {
+      for (const notice of endingNotices(wb.hosts.list(), saidOf)) {
+        wb.log.add(notice, "error");
+        toast(notice, "error");
+      }
+    });
     // The images a computer serves that failed to open while it was away are opened again when it answers.
     const answering = new Set<string>();
     wb.hosts.onChange(() => {

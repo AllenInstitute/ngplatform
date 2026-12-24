@@ -1,4 +1,5 @@
 """A TCP forwarder that stands in for ``ssh -L LOCAL:127.0.0.1:REMOTE``: ``python forwarder.py LOCAL REMOTE``.
+REMOTE may be a socket's path, as for ssh.
 
 Like ssh, it accepts a connection on 127.0.0.1:LOCAL even when nothing
 listens on REMOTE, and then closes it.
@@ -30,7 +31,7 @@ def _pump(source: socket.socket, sink: socket.socket) -> None:
 
 
 class Forwarder:
-    def __init__(self, local_port: int, remote_port: int):
+    def __init__(self, local_port: int, remote_port: int | str):
         self.remote_port = remote_port
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -50,7 +51,11 @@ class Forwarder:
             except OSError:
                 return
             try:
-                upstream = socket.create_connection(("127.0.0.1", self.remote_port), timeout=5)
+                if isinstance(self.remote_port, str):
+                    upstream = socket.socket(socket.AF_UNIX)
+                    upstream.connect(self.remote_port)
+                else:
+                    upstream = socket.create_connection(("127.0.0.1", self.remote_port), timeout=5)
                 upstream.settimeout(None)
             except OSError:
                 client.close()
@@ -66,7 +71,7 @@ class Forwarder:
 
 
 def main(argv: list[str]) -> int:
-    forwarder = Forwarder(int(argv[0]), int(argv[1]))
+    forwarder = Forwarder(int(argv[0]), argv[1] if argv[1].startswith("/") else int(argv[1]))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print(f"forwarding 127.0.0.1:{forwarder.port} to 127.0.0.1:{forwarder.remote_port}", flush=True)
     forwarder.serve()

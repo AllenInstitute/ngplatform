@@ -43,7 +43,7 @@ def main(argv: list[str]) -> int:
     if "-N" in argv:
         if forward is None:
             return 255
-        local, _, remote = forward.split(":")
+        local, *_, remote = forward.split(":")  # LOCAL:127.0.0.1:PORT, or LOCAL:/a/socket
         os.execv(sys.executable, [sys.executable, str(HERE / "forwarder.py"), local, remote])
     command = " ".join(words[1:])
     return subprocess.call(["sh", "-c", command])
