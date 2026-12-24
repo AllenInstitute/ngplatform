@@ -16,6 +16,17 @@ The production polish: the work of an audit of every panel and plugin
 - Luxar's segment meshes send a CAVE (middleauth) token only to the data
   servers its sign-in server lists, as Neuroglancer does. Before, a server
   that named that sign-in server as its own could be sent the token.
+- A runner on a Linux computer that several people use answers only its own
+  account's programs. Before, others could read a served file if they had
+  its address, and a tractogram or table served by a process of its own
+  without one.
+- The page no longer sends a runner its pairing token. The runner proves
+  that it has it, and requests carry a key that ends with that run of the
+  runner, so a program that takes a stopped runner's port gets nothing it
+  can use. A runner must be updated together with the app (runner API 2).
+- `ngplatform` no longer puts its token on the browser's command line, which
+  other users of the computer can list, and the runner's job folders and
+  list of served files can be read by its own account only.
 
 ### Movies that flow through their keyframes
 

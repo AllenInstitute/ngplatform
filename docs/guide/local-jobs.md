@@ -201,6 +201,10 @@ once per browser, like This computer, and kept in this browser.
   this app's site (or `localhost`, for development; `--allow-origin` adds
   another), and the request must be addressed to this computer, which stops
   other sites reaching it through DNS tricks.
+- On a Linux computer that others use too, the runner answers only programs
+  of your own account. The app makes the runner prove that it is yours, and never
+  sends the token itself, in case another person's program has taken the
+  runner's place.
 - The token is printed when it starts and kept in `~/.ngplatform-runner/token`,
   readable by you only. `--new-token` replaces it; browsers paired before
   must then pair again.

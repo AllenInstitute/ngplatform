@@ -1,6 +1,6 @@
 /** The runner client: addresses, pairing, requests with the token, and the job list it keeps. */
-import { describe, expect, it } from "vitest";
-import { normaliseAddress, pairingFromHash, RunnerClient, RunnerError, RunnerService } from "../src/platform/runner.js";
+import { describe, expect, it, vi } from "vitest";
+import { normaliseAddress, pairingFromHash, proofOf, runKey, RunnerClient, RunnerError, RunnerService } from "../src/platform/runner.js";
 import { servedBy } from "../src/ui/runner.js";
 import type { RunnerJob } from "../src/sdk/types.js";
 
@@ -25,14 +25,22 @@ function fakeRunner(token = "secret-token-123456") {
   const calls: { method: string; url: string; auth: string | null; body: unknown }[] = [];
   let jobs: RunnerJob[] = [];
   let down = false;
+  let run = "run1";
+  const asked: { url: string; auth: string | null }[] = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const headers = new Headers(init?.headers);
     const body = init?.body === undefined ? undefined : JSON.parse(String(init.body));
+    const nonce = /\/proof\?nonce=(\w+)$/.exec(url)?.[1];
+    if (nonce !== undefined) {
+      asked.push({ url, auth: headers.get("Authorization") });
+      if (down) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify({ name: "ngplatform-runner", at: "8765", run, proof: await proofOf(token, "8765", nonce) }));
+    }
     calls.push({ method: init?.method ?? "GET", url, auth: headers.get("Authorization"), body });
     if (down) throw new TypeError("Failed to fetch");
     const reply = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-    if (headers.get("Authorization") !== `Bearer ${token}`) return reply(401, { error: "the pairing token is missing or wrong" });
+    if (headers.get("Authorization") !== `Bearer ${await runKey(token, run)}`) return reply(401, { error: "the pairing token is missing or wrong" });
     const path = url.replace(/^http:\/\/[^/]+/, "");
     if (path === "/status") return reply(200, INFO);
     if (path === "/jobs" && init?.method === "GET") return reply(200, { jobs });
@@ -48,8 +56,12 @@ function fakeRunner(token = "secret-token-123456") {
   return {
     fetchImpl,
     calls,
+    /** The questions that ask for a proof. */
+    asked,
     setJobs: (j: RunnerJob[]) => (jobs = j),
     setDown: (d: boolean) => (down = d),
+    /** The runner ended and started again. */
+    restart: () => (run += "1"),
     token,
   };
 }
@@ -87,11 +99,11 @@ describe("the local app's runner", () => {
 });
 
 describe("RunnerClient", () => {
-  it("sends the token, and reports the runner's errors", async () => {
+  it("sends the key of the runner's run, never the token, and reports the runner's errors", async () => {
     const fake = fakeRunner();
     const client = new RunnerClient("http://127.0.0.1:8765", fake.token, fake.fetchImpl);
     expect((await client.status()).name).toBe("ngplatform-runner");
-    expect(fake.calls[0].auth).toBe(`Bearer ${fake.token}`);
+    expect(fake.calls[0].auth).toBe(`Bearer ${await runKey(fake.token, "run1")}`);
     const started = await client.start("filter", { input: "/data/a.trk" });
     expect(started.state).toBe("running");
     expect(fake.calls[1]).toMatchObject({ method: "POST", url: "http://127.0.0.1:8765/jobs", body: { kind: "filter", args: { input: "/data/a.trk" } } });
@@ -100,6 +112,78 @@ describe("RunnerClient", () => {
     await expect(wrong.status()).rejects.toMatchObject({ status: 401, message: expect.stringMatching(/pair again/) });
     fake.setDown(true);
     await expect(client.status()).rejects.toMatchObject({ status: 0, message: expect.stringMatching(/does not answer/) });
+  });
+});
+
+describe("the runner's proof", () => {
+  // The same case is in runner/tests/test_own_account.py: both ends work the proof out alike.
+  it("is worked out as the runner does", async () => {
+    expect(await proofOf("t".repeat(43), "8765", "n".repeat(20))).toBe("5c2aef65ff2b01e20f2e6a7a4bffed1e534cb5ff62527d6346c2921535534654");
+    expect(await runKey("t".repeat(43), "r".repeat(32))).toBe("d3b480d101b271ac98d7459151a7ca0fefdcad7eddafb0f39d3ae838ac5891a2");
+  });
+
+  it("is asked for before anything is sent, once for requests made together, and again after a failure", async () => {
+    const fake = fakeRunner();
+    const client = new RunnerClient("http://127.0.0.1:8765", fake.token, fake.fetchImpl);
+    await Promise.all([client.status(), client.jobs()]);
+    expect(fake.asked).toEqual([{ url: expect.stringMatching(/\/proof\?nonce=\w{48}$/), auth: null }]);
+    await client.jobs();
+    expect(fake.asked).toHaveLength(1);
+    fake.setDown(true);
+    await expect(client.jobs()).rejects.toThrow(/does not answer/);
+    fake.setDown(false);
+    await client.jobs();
+    expect(fake.asked).toHaveLength(2);
+    expect(fake.asked[1].url).not.toBe(fake.asked[0].url);
+  });
+
+  it("is asked for again when the runner has started again, and the request made once more", async () => {
+    const fake = fakeRunner();
+    const client = new RunnerClient("http://127.0.0.1:8765", fake.token, fake.fetchImpl);
+    await client.status();
+    fake.restart();
+    expect((await client.status()).name).toBe("ngplatform-runner");
+    expect(fake.asked).toHaveLength(2);
+    expect(fake.calls.map((c) => c.auth)).toEqual([`Bearer ${await runKey(fake.token, "run1")}`, `Bearer ${await runKey(fake.token, "run1")}`, `Bearer ${await runKey(fake.token, "run11")}`]);
+  });
+
+  it("is asked for again after a while, so a program that took the port is found out", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const fake = fakeRunner();
+      const client = new RunnerClient("http://127.0.0.1:8765", fake.token, fake.fetchImpl);
+      for (let i = 0; i < 4; i++) {
+        await client.jobs();
+        vi.setSystemTime(Date.now() + 6000);
+      }
+      expect(fake.asked).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for it when the request is given up", async () => {
+    const client = new RunnerClient("http://127.0.0.1:8765", "secret-token-123456", (() => new Promise(() => undefined)) as unknown as typeof fetch);
+    const stop = new AbortController();
+    const asked = client.status(stop.signal);
+    stop.abort();
+    await expect(asked).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("keeps the token from a program that cannot prove itself", async () => {
+    const told: (string | null)[] = [];
+    const program = (answer: () => Response) => (async (_: RequestInfo | URL, init?: RequestInit) => {
+      told.push(new Headers(init?.headers).get("Authorization"));
+      return answer();
+    }) as typeof fetch;
+    const json = (value: unknown, status = 200) => () => new Response(JSON.stringify(value), { status });
+    const status = (answer: () => Response) => new RunnerClient("http://127.0.0.1:8765", "secret-token-123456", program(answer)).status();
+    await expect(status(json({ name: "ngplatform-runner", at: "8765", run: "r", proof: "0".repeat(64) }))).rejects.toMatchObject({ status: 401, message: expect.stringMatching(/was not sent/) });
+    await expect(status(json(INFO))).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/not an ngplatform runner, or is one older/) });
+    await expect(status(json({ error: "the pairing token is missing or wrong" }, 401))).rejects.toMatchObject({ status: 403 });
+    await expect(status(() => new Response("<html>", { status: 200 }))).rejects.toMatchObject({ status: 403 });
+    await expect(status(json({ error: "this runner answers only programs of the account it runs under" }, 403))).rejects.toThrow(/only programs of the account/);
+    expect(told).toEqual([null, null, null, null, null]);
   });
 });
 

@@ -363,9 +363,9 @@ the last five minutes.
 
 **Not checked:** a second computer, a slow connection, a GPU render of an image opened this way, and a cluster.
 
-**A risk that remains.** On a shared computer, if your runner stops while the page is paired, another user's program
-could take its port, and the page would send it the token. The proof covers only the `tunnel` command. The private
-socket closes this; the cluster script uses it, a workstation runner only when started with `--socket`.
+**Shared computers (24 December).** On Linux a runner on a port now answers only its own account's programs. The page never
+sends the token: the runner proves itself, and requests carry a key that ends with that run of the runner. Checked with a
+real page, a runner that ended and a program that took its port at once.
 
 ## 9. Decisions only you can make
 

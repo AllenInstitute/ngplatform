@@ -77,12 +77,20 @@ keys last.
 **The risk left with the runner's token.** Anything that runs script on the
 app's origin can read localStorage, take the token and ask the runner to
 run jobs or serve files under its folders. The runner listens on
-127.0.0.1 only, checks the token on every request and answers only the
+127.0.0.1 only, checks the token on every request, on Linux answers only
+programs of its own account, and answers only the
 origins it allows (ngplatform's site, pages on this computer, and any given
 with `--allow-origin`), so another site's page cannot use it; the risk is
 script on this origin. The policy above keeps injected text from running; a
 plugin from a URL is the way left (below). To revoke every pairing, start
 the runner with `--new-token`: browsers paired before must pair again.
+
+The page never sends the token. The runner proves that it has it too, and
+requests carry a key made from the token and that run of the runner
+(`RunnerClient`): when a runner stops, another person's program may take its
+port, and what the page sends it is worth nothing afterwards. The runner's side of a
+computer several people use is in
+[runner/README.md](https://github.com/AllenInstitute/ngplatform/blob/main/runner/README.md#on-a-computer-others-use-too).
 
 ## Plugins from a URL
 

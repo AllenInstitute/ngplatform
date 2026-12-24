@@ -12,6 +12,8 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from ngplatform_runner.own_account import private_folder
+
 #: Executables to look for on the PATH, in order.
 NAMES = ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "microsoft-edge-stable"]
 #: Where they are installed when not on the PATH.
@@ -60,9 +62,10 @@ def app_window_args(browser: str, url: str, profile: Path) -> list[str]:
 
 def open_window(url: str, profile: Path, browser: str | None) -> subprocess.Popen | None:
     """Opens the app: an app window when a Chromium-based browser is found (its process returned), else a tab in
-    the default browser (None)."""
+    the default browser (None).  ``url`` is seen by every account on the computer (a browser's command line can be
+    listed): give one that opens once (RunnerServer.opens_once), not the token."""
     if browser:
-        profile.mkdir(parents=True, exist_ok=True)
+        private_folder(profile)
         return subprocess.Popen(app_window_args(browser, url, profile), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     webbrowser.open(url)
     return None

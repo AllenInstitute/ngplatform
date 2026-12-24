@@ -273,25 +273,18 @@ export class HostList {
     this.changed(true);
   }
 
-  /** A request to `<address>/svc/<path>` on a host, with its token. */
+  /** A request to `<address>/svc/<path>` on a host, with its run's key (RunnerClient.send). */
   async fetch(name: string, path: string, init: RequestInit = {}): Promise<Response> {
     const client = this.runner(name)?.client();
     if (client === undefined) throw new RunnerError(`${name} is not paired: pair it in Settings → Compute`, 0);
-    const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${client.token}`);
-    const fetchImpl = this.fetchImpl ?? ((input: RequestInfo | URL, options?: RequestInit) => fetch(input, options));
     // Given up when the service has not started answering in time; once it
     // has, its answer (a long render, a stream) may take as long as it needs.
     const deadline = new AbortController();
     const timer = setTimeout(() => deadline.abort(new DOMException("The service did not answer in time", "TimeoutError")), this.serviceTimeout);
     try {
-      return await fetchImpl(`${client.address}/svc/${path.replace(/^\/+/, "")}`, {
-        cache: "no-store",
-        ...init,
-        headers,
-        signal: eitherSignal(init.signal ?? undefined, deadline.signal),
-      });
+      return await client.send(`/svc/${path.replace(/^\/+/, "")}`, init, eitherSignal(init.signal ?? undefined, deadline.signal));
     } catch (e) {
+      if (e instanceof RunnerError) throw e;
       if (timedOut(e)) throw new RunnerError(`${name} (${client.address}) did not answer in ${seconds(this.serviceTimeout)}: is the tunnel open and the runner running?`, 0);
       if ((e as Error).name === "AbortError") throw e;
       throw new RunnerError(`${name} (${client.address}) does not answer: is the tunnel open and the runner running?`, 0);

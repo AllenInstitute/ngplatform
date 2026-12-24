@@ -11,7 +11,7 @@ __version__ = "0.2.0"
 #: The runner's API, as the app's build says it needs it (build.json "runnerApi", src/platform/runner.ts
 #: RUNNER_API): raised when the app comes to rely on something new the runner does, so a local app
 #: (ngplatform_local) does not switch to a deployed app that needs a newer runner than this one.
-RUNNER_API = 1
+RUNNER_API = 2
 
 #: The app's address, for pairing links.
 DEFAULT_APP = "https://alleninstitute.github.io/ngplatform/"

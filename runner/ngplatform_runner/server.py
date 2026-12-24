@@ -51,6 +51,7 @@ from . import RUNNER_API, __version__, hostinfo
 from .idle import Idle, automatic, service_busy
 from .jobs import JobManager
 from .kinds import BadRequest, check_servable, plan_serve
+from .own_account import can_tell, is_ours
 from .paths import PathRefused, Roots, find, listing, store_source
 from .private_socket import listen_at
 from .services import Services, gone
@@ -71,6 +72,12 @@ NO_BODY = {204, 304}
 
 class TooLarge(Exception):
     pass
+
+
+def serve_prefix(serve: dict[str, Any]) -> str:
+    """What the addresses of the process that serves a file start with (tasks/serve_file.py): its key.  One started
+    by a runner older than that has none."""
+    return f"{serve['key']}/" if serve.get("key") else ""
 
 
 def proof_of(token: str, port: int | str, nonce: str) -> str:
@@ -115,6 +122,13 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+def run_key(token: str, run: str) -> str:
+    """What the page sends in place of ``token`` while the runner's run named ``run`` lasts.
+
+    A program that takes the port when the runner ends is sent this at most, and no later run accepts it."""
+    return hmac.new(token.encode(), f"ngplatform-run\n{run}".encode(), hashlib.sha256).hexdigest()
+
+
 class RunnerServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -147,6 +161,9 @@ class RunnerServer(ThreadingHTTPServer):
         self.stop_at = stop_at
         self.services = services
         self.token = token
+        #: This run of the runner, and the key its page sends in place of the token (run_key).
+        self.run = secrets.token_hex(16)
+        self.run_key = run_key(token, self.run)
         self.roots = roots
         self.manager = manager
         manager.roots = roots
@@ -157,6 +174,10 @@ class RunnerServer(ThreadingHTTPServer):
         # The app's built files (a local app's: ngplatform_local), served at /app/ to anyone who may reach the
         # runner, without the token: they are the same files as the public site's.
         self.app_dir = app_dir.resolve() if app_dir is not None else None
+        #: Whether the system says which account a connection comes from; if so only this one's are answered.
+        self.own_account_only = socket_path is None and can_tell()
+        #: Addresses that open the app once, paired: their code -> (where to go, when they end).  See opens_once.
+        self.once: dict[str, tuple[str, float]] = {}
         self.serves_lock = threading.RLock()
         self.serves: dict[str, dict[str, Any]] = {s["id"]: s for s in manager.extra.get("serves", [])}
         self._restore_serves()
@@ -202,6 +223,15 @@ class RunnerServer(ThreadingHTTPServer):
         """The address to print and pair with: the public one (through a tunnel), else 127.0.0.1's."""
         return self.public_url or self.local_base
 
+    def opens_once(self, target: str, seconds: float = 300.0) -> str:
+        """An address that goes to ``target`` (the app, paired) the first time it is asked for, and never again.
+
+        A browser is started with its address on its command line, which other accounts on the computer can list:
+        so it gets this one, not the token."""
+        code = secrets.token_urlsafe(24)
+        self.once[code] = (target, time.monotonic() + seconds)
+        return f"{self.local_base}/open/{code}"
+
     # ---------------------------------------------------------------- serving
 
     def _save_serves(self) -> None:
@@ -227,9 +257,9 @@ class RunnerServer(ThreadingHTTPServer):
             self._save_serves()
 
     def _start_virtual(self, serve: dict[str, Any]) -> None:
-        port = free_port()
-        job = self.manager.submit("serve", plan_serve(Path(serve["path"]), port), serve={"id": serve["id"], "url": serve["url"]})
-        serve.update(job=job["id"], port=port, ready=False, error=None)
+        port, key = free_port(), secrets.token_hex(16)
+        job = self.manager.submit("serve", plan_serve(Path(serve["path"]), port, key), serve={"id": serve["id"], "url": serve["url"]})
+        serve.update(job=job["id"], port=port, key=key, ready=False, error=None)
         self._watch_ready(serve, job["id"])
 
     def _watch_ready(self, serve: dict[str, Any], job_id: str, already: bool = False) -> None:
@@ -322,7 +352,7 @@ class RunnerServer(ThreadingHTTPServer):
         if serve["mode"] != "virtual":
             return serve["path"]
         if self.socket_path:  # no address of its own here: that of the process serving the file
-            return f"http://127.0.0.1:{serve['port']}/{urllib.parse.quote(serve['name'])}"
+            return f"http://127.0.0.1:{serve['port']}/{serve_prefix(serve)}{urllib.parse.quote(serve['name'])}"
         return f"{self.local_base}/stores/{serve['id']}/{urllib.parse.quote(serve['name'])}"
 
     def status(self, base: str | None = None) -> dict[str, Any]:
@@ -351,6 +381,7 @@ class Handler(BaseHTTPRequestHandler):
     server: RunnerServer
     protocol_version = "HTTP/1.1"
     server_version = f"ngplatform-runner/{__version__}"
+    own: bool | None = None
 
     def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler's name
         pass
@@ -368,6 +399,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _host_allowed(self) -> bool:
         return (self.headers.get("Host") or "").lower() in self.server.hosts
+
+    def _own_account(self) -> bool:
+        """Whether this connection is from a program of the runner's own account (asked once for each connection)."""
+        if self.own is None:
+            self.own = not self.server.own_account_only or is_ours(self.client_address[1], self.server.server_port)
+        return self.own
 
     def _reached(self) -> str:
         """The address this request was sent to (``http://localhost:7000`` through a tunnel), for URLs handed back."""
@@ -404,7 +441,7 @@ class Handler(BaseHTTPRequestHandler):
     def _authorised(self) -> bool:
         header = self.headers.get("Authorization") or ""
         given = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        return bool(given) and hmac.compare_digest(given.encode(), self.server.token.encode())
+        return any(hmac.compare_digest(given.encode(), known.encode()) for known in (self.server.run_key, self.server.token))
 
     def _raw_body(self) -> bytes | None:
         """The request's body (None when it has none), at most MAX_BODY bytes."""
@@ -446,7 +483,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---------------------------------------------------------------- methods
 
     def do_OPTIONS(self) -> None:
-        if not self._host_allowed():
+        if not self._own_account() or not self._host_allowed():
             self._send(403, b"", "text/plain")
             return
         path = urllib.parse.urlsplit(self.path).path
@@ -493,6 +530,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method: str) -> None:
         try:
+            if not self._own_account():
+                self.close_connection = True
+                self._error(403, "this runner answers only programs of the account it runs under")
+                return
             if not self._host_allowed():
                 self._error(403, "this runner answers only requests addressed to 127.0.0.1 or localhost at its port (or its --public-url)")
                 return
@@ -506,6 +547,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/service/source" and method == "GET":
                 self._source_for_service((query.get("url") or [""])[0])
                 return
+            if path.startswith("/open/") and method == "GET":
+                self._open_once(path[len("/open/"):])
+                return
             if self.server.app_dir is not None and method in ("GET", "HEAD") and (path == "/" or path == "/app" or path.startswith("/app/")):
                 self._app(path)
                 return
@@ -516,7 +560,7 @@ class Handler(BaseHTTPRequestHandler):
                 nonce = (query.get("nonce") or [""])[0]
                 if not re.match(r"^[A-Za-z0-9_-]{16,128}$", nonce):
                     raise BadRequest("nonce must be 16 to 128 letters, digits, - or _")
-                self._json(200, {"name": "ngplatform-runner", "proof": proof_of(self.server.token, self.server.listens_on, nonce)})
+                self._json(200, {"name": "ngplatform-runner", "at": str(self.server.listens_on), "run": self.server.run, "proof": proof_of(self.server.token, self.server.listens_on, nonce)})
                 return
             if not self._authorised():
                 self._error(401, "the pairing token is missing or wrong")
@@ -550,6 +594,18 @@ class Handler(BaseHTTPRequestHandler):
             self._error(401, "only the runner's own services may ask")
             return
         self._json(200, {"source": self.server.source_here(url)})
+
+    def _open_once(self, code: str) -> None:
+        """Goes to the app, paired (RunnerServer.opens_once)."""
+        target, ends = self.server.once.pop(code, ("", 0.0))
+        if time.monotonic() >= ends:
+            self._send(410, b"This address opens the app once, and has been used or is too old. Start ngplatform again.", "text/plain; charset=utf-8")
+            return
+        self.send_response(302)
+        self.send_header("Location", target)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
 
     def _app(self, path: str) -> None:
         """The app's files (RunnerServer.app_dir) at /app/; / and /app go to /app/."""
@@ -829,7 +885,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get("Range"):
             headers["Range"] = self.headers["Range"]
         try:
-            connection.request(self.command, "/" + rest, headers=headers)
+            connection.request(self.command, "/" + serve_prefix(serve) + rest, headers=headers)
             response = connection.getresponse()
             body = response.read()
         except OSError as e:
