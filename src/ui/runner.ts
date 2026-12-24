@@ -317,7 +317,7 @@ export function renderRunnerSection(wb: Workbench, runner: RunnerService, host =
             `Runner ${info.version} at ${info.address} (PID ${info.pid}), reading and writing under `,
             ...info.roots.flatMap((r, i) => [i > 0 ? ", " : "", h("code", {}, r)]),
             ". ",
-            info.tools ? `zarr-vectors-tools ${info.tools}.` : h("strong", { class: "error" }, "zarr-vectors-tools is missing from the runner's Python: jobs will fail."),
+            info.tools ? `zarr-vectors-tools ${info.tools}.` : h("strong", { class: "error" }, "zarr-vectors-tools is missing from the runner's Python: converting and filtering tractograms will fail."),
             runnerVersionWarning(info.version) === undefined ? null : h("strong", { class: "error runner-outdated" }, ` ${runnerVersionWarning(info.version)}`),
           )
         : h("p", { class: "note first error runner-error" }, state === "connecting" ? `Connecting to ${pairing.address}…` : (runner.error() ?? `The runner at ${pairing.address} does not answer.`)),

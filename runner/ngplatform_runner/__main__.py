@@ -149,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     if server.public_url:
         print(f"  reached at {server.public_url} (through a tunnel)")
     print(f"  roots:  {', '.join(str(r) for r in roots)}")
-    print(f"  jobs:   {args.python}" + (f" (zarr-vectors-tools {tools})" if tools else "  -- zarr-vectors-tools is NOT importable there; jobs will fail"))
+    print(f"  jobs:   {args.python}" + (f" (zarr-vectors-tools {tools})" if tools else "  -- zarr-vectors-tools is NOT importable there; converting and filtering tractograms will fail"))
     print(f"  state:  {state_dir}")
     for name, service in services.services.items():
         print(f"  service {name}: {' '.join(service.argv)}  (log: {service.log_path})")

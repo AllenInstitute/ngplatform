@@ -37,7 +37,7 @@ class Session {
 
 /** One setting's control. `told` hears a wrong value ("" when it is right again). */
 export function control(s: ToolSetting, value: Value, change: (value: Value) => void, told: (wrong: string) => void): HTMLElement {
-  if (s.type === "bool") return checkbox(s.title, value === true, change, s.help ? { info: s.help } : {});
+  if (s.type === "bool") return el("div", {}, checkbox(s.title, value === true, change, s.help ? { info: s.help } : {}));
   const extra = s.help ? { info: s.help } : undefined;
   if (s.type === "choice") return field(s.title, select((s.choices ?? []).map((c) => [c, c]), String(value), change, s.title), extra);
   const { low, high, unit } = limits(s);
