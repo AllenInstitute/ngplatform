@@ -31,7 +31,7 @@ export const SEGMENTATION_MANIFEST: Manifest = {
 
 ## What do you want to do?
 - **Find the whole organ**: a 3-D mask of everything that is not background, with nothing drawn: MobileSAM (44.7 MB, Apache-2.0, downloaded on first use and kept in the browser) looks at 72 sections in three directions, all in this page. Look through it; click a piece left out to add it, \`Shift+click\` one that does not belong to take it away (or drag a box round it); **Accept** (\`Enter\`) paints it as one stroke. **Edge** is how closely it keeps to the organ: **Keep tissue** leaves a little background rather than cut tissue. If it missed much of the organ, **Draw boxes…** round it in about five sections of one view. **Stop** at any time.
-- **Pick out a structure**: drag a box round it in one section, then **Follow** carries it through the sections each way (MedSAM2, 86 MB). **How** has the other ways: in 3-D at once (SAM-Med3D, 202 MB), one section (MobileSAM), or by brightness (no model). What is found shows first: \`Enter\` paints it, \`Escape\` drops it. With a model, more clicks refine it; \`Shift+click\` marks what you do not want.
+- **Pick out a structure**: drag a box round it in one section, then **Follow** carries it through the sections each way (MedSAM2, 86 MB: research and education only). **How** has the other ways: in 3-D at once (SAM-Med3D, 202 MB), one section (MobileSAM), or by brightness (no model). What is found shows first: \`Enter\` paints it, \`Escape\` drops it. With a model, more clicks refine it; \`Shift+click\` marks what you do not want.
 - **Paint by hand**: brush, eraser, lasso and fill.
 - **Correct** a segmentation in the scene, on a copy of its labels (one too large to copy is edited in place); the original is hidden and not changed.
 

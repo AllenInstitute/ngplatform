@@ -14,9 +14,10 @@ import { age, forgetPersist, type KeptInfo, keptBytes, persist } from "../keep.j
 import { LabelVolume } from "../label_volume.js";
 import { Panel, volumeText } from "../panel.js";
 import { SamModel } from "../sam_model.js";
-import { MedSam2Model } from "../medsam2_model.js";
+import { MEDSAM2, MedSam2Model } from "../medsam2_model.js";
 import { SamMed3dModel } from "../sammed3d_model.js";
 import { noGroups } from "../segment_groups.js";
+import { WAYS } from "../tools.js";
 import { Session } from "../session.js";
 import type { Voxels } from "../../annotations/voxels.js";
 
@@ -209,6 +210,18 @@ describe("the Segmentation panel", () => {
     const crop = boxes.find((b) => b.getAttribute("aria-label") === null && dom.text(b.parentNode as HTMLElement).startsWith("Only the painted box"))!;
     dom.check(crop, true);
     expect(e.saveCrop).toBe(true);
+  });
+
+  it("says a model is for research and education only where it is chosen, in its notes and as it downloads", () => {
+    const e = fakeEditor(session());
+    e.job = "structure";
+    const { host } = draw(e);
+    const work = host.querySelector(".sg-work")!;
+    expect([...work.querySelectorAll("option")].map((o) => dom.text(o))).toContain("Section by section (research and education only)");
+    expect(dom.text(work)).toContain("Research and education only: what the authors of its model, MedSAM2, allow.");
+    expect(MEDSAM2.licence).toBe("research and education only");
+    expect(MEDSAM2.terms).toContain("The model weights can only be used for research and education purposes.");
+    expect(Object.keys(WAYS)[0]).toBe(MEDSAM2.id);
   });
 
   it("shows one job's part at a time: painting's tools, a structure's ways, the organ's progress, mask and failure", () => {

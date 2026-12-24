@@ -27,7 +27,10 @@ import { HostedModel, modelBase, MODELS_HOME } from "./hosted_model.js";
 export const MEDSAM2 = {
   id: "medsam2",
   name: "MedSAM2",
-  licence: "Apache-2.0",
+  /** What its authors allow the weights for, said wherever the model is chosen or downloaded. */
+  licence: "research and education only",
+  /** That in full, from the weights' own page. */
+  terms: "Research and education only. Its authors' page for the weights (huggingface.co/wanglab/MedSAM2) gives the licence as cc-by-sa-4.0 and says: “The model weights can only be used for research and education purposes.” Its code is Apache-2.0.",
   home: "https://github.com/bowang-lab/MedSAM2",
   /** The files' size with float16 weights (tools/medsam2/half_weights.py). */
   bytes: 86_000_000,

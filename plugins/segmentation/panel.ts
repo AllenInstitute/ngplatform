@@ -31,7 +31,7 @@ import { groupOf, grouped } from "./segment_groups.js";
 import { type SegmentRow, segmentName } from "./segments.js";
 import type { Session } from "./session.js";
 import { edges } from "./toolbar.js";
-import { brushes, type Job, JOBS, PAINT_TOOLS, type Tool, WAYS } from "./tools.js";
+import { brushes, type Job, JOBS, PAINT_TOOLS, type Tool, wayName, WAYS } from "./tools.js";
 import { SAMMED3D, type SamMed3dModel, sammed3dBase } from "./sammed3d_model.js";
 
 /** Past this many items (rows and group heads) the segment list draws only those in view. */
@@ -963,7 +963,8 @@ export class Panel {
     return el(
       "div",
       { class: "stack" },
-      field("How", select(e.ways().map((x) => [x.id, WAYS[x.id]?.short ?? x.title]), way.id, (v) => e.chooseWay(v), "How to find it")),
+      field("How", select(e.ways().map((x) => [x.id, wayName(x)]), way.id, (v) => e.chooseWay(v), "How to find it")),
+      known?.only ? el("p", { class: "hint" }, `${known.only}: what the authors of its model, ${MEDSAM2.name}, allow.`) : null,
       e.quickStatus ? this.progress(e.quickStatus, () => e.cancelPreview(), "Stop (Escape): nothing is painted") : next ?? el("p", { class: "hint" }, `${said}${first}`),
       e.current?.reference === undefined ? el("p", { class: "hint error" }, "Choose an image under “Image values” first.") : null,
       m?.state === "failed" ? el("p", { class: "hint error" }, modelProblem(way.title.replace(/^AI (3-D )?\((.*)\)$/, "$2"), m.error ?? "")) : null,
@@ -985,7 +986,7 @@ export class Panel {
       this.paintOver(),
     );
     if (id === MOBILE_SAM.id) options.append(this.model(e.sam, { name: MOBILE_SAM.name, bytes: MODEL_BYTES, about: `${MOBILE_SAM.name} (${MOBILE_SAM.licence}): an image encoder and a prompt decoder from Hugging Face (${MOBILE_SAM.files}), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Click to include, Shift+click to exclude, or drag a box: each click refines the mask in its section; the first in a region computes the image's embedding, later ones are quick.` }));
-    else if (id === MEDSAM2.id) options.append(this.model(e.medsam2, { name: MEDSAM2.name, bytes: e.medsam2.bytes, about: `${MEDSAM2.name} (${MEDSAM2.licence}, ${MEDSAM2.home}): SAM 2.1 tiny fine-tuned on medical images, as four ONNX graphs (tools/medsam2/), from ${medsam2Base()} (localStorage ngplatform.medsam2.url sets another address), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Drag a box (or click; Shift+click excludes) in a 2-D view to segment its section; then Spread tracks it section by section, each step remembering the sections before, until the object ends or the count is reached. Each section costs one encoding (about half a second on the CPU, less on WebGPU).` }));
+    else if (id === MEDSAM2.id) options.append(this.model(e.medsam2, { name: MEDSAM2.name, bytes: e.medsam2.bytes, about: `${MEDSAM2.name} (${MEDSAM2.home}). ${MEDSAM2.terms} It is SAM 2.1 tiny fine-tuned on medical images, as four ONNX graphs (tools/medsam2/), from ${medsam2Base()} (localStorage ngplatform.medsam2.url sets another address), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Drag a box (or click; Shift+click excludes) in a 2-D view to segment its section; then Spread tracks it section by section, each step remembering the sections before, until the object ends or the count is reached. Each section costs one encoding (about half a second on the CPU, less on WebGPU).` }));
     else if (id === SAMMED3D.id) options.append(this.model(e.sammed3d, { name: SAMMED3D.name, bytes: e.sammed3d.bytes, about: `${SAMMED3D.name}-turbo (${SAMMED3D.licence}, ${SAMMED3D.home}): a 3-D Segment Anything trained on CT and MRI, as two ONNX graphs (tools/sammed3d/), from ${sammed3dBase()} (localStorage ngplatform.sammed3d.url sets another address), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Click on a structure (or drag a box round it) in a 2-D view: it is segmented in 3-D in a 19 cm cube round the click, at 1.5 mm, read from the image's nearest level. Click again in any section to refine it (Shift+click: not wanted); the cube's features are kept, so a click after the first takes the decoder alone. The mask is put on the label volume's grid: a label volume much finer than 1.5 mm makes large masks; one of 0.5–1 mm suits it.` }));
     else if (id === "threshold") {
       options.append(

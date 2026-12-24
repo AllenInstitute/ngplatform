@@ -1,6 +1,6 @@
 /**
- * MedSAM2 (SAM 2.1 Hiera-tiny at 512 × 512, fine-tuned on medical images;
- * Apache-2.0): a box (or clicks) on one section segmented there, then
+ * MedSAM2 (SAM 2.1 Hiera-tiny at 512 × 512, fine-tuned on medical images; its
+ * code Apache-2.0, its weights for research and education only): a box (or clicks) on one section segmented there, then
  * tracked section by section through the volume, as its PyTorch video
  * predictor does. The model runs as four ONNX graphs (tools/medsam2/:
  * `export_onnx.py` makes them and checks each against PyTorch); this module

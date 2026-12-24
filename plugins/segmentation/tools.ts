@@ -43,14 +43,21 @@ export const PAINT_TOOLS = TOOLS.filter((t) => t.group === "draw" && t.id !== "q
 
 /**
  * The ways to pick out a structure, by their method's id, in the words of
- * what each does; a method another plugin adds goes by its own title.
+ * what each does; a method another plugin adds goes by its own title.  `only`:
+ * what the model's authors limit its use to, said beside its name.
  */
-export const WAYS: Record<string, { short: string; hint: string }> = {
-  medsam2: { short: "Section by section", hint: "Drag a box round it in one section, then press Follow to carry it through the sections each way." },
+export const WAYS: Record<string, { short: string; hint: string; only?: string }> = {
+  medsam2: { short: "Section by section", only: "Research and education only", hint: "Drag a box round it in one section, then press Follow to carry it through the sections each way." },
   sammed3d: { short: "In 3-D at once", hint: "Drag a box round it on a section through its middle, or click there: all of it is found at once, in a 19 cm cube. Click again to add, Shift+click to take away." },
   mobilesam: { short: "One section", hint: "Drag a box round it, or click it: its outline in that section. Click again to add, Shift+click to take away." },
   threshold: { short: "By brightness", hint: "Drag a box round it, or click it: what is about as bright is taken. No model is needed." },
 };
+
+/** A way's name in the list to choose from, with what its use is limited to. */
+export function wayName(way: { id: string; title: string }): string {
+  const known = WAYS[way.id];
+  return known === undefined ? way.title : known.only ? `${known.short} (${known.only.toLowerCase()})` : known.short;
+}
 
 /** The edges the organ's mask can have. */
 export const EDGES: { keep: "tight" | "tissue" | "extra"; label: string; title: string }[] = [
