@@ -310,7 +310,7 @@ code { font-family: var(--mono); font-size: var(--fs-body); }
    round knob in a round track (the one rounded control), a quiet track when off and white when on (toggle()
    in @ngplatform/sdk/dom).  A tick box picks items or options (checkbox()),
    as in Neuroglancer. */
-input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
+:is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--accent); margin: 0; }
 input[type="checkbox"].switch {
   appearance: none; -webkit-appearance: none; flex: none; margin: 0;
   width: 34px; height: 20px; border-radius: 10px; position: relative; vertical-align: middle;

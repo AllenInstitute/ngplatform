@@ -3,7 +3,7 @@
  * costs, and makes the file, off the main thread.
  *
  * In:  { type: "open", id, store }
- *      { type: "cost", id, store, level, grid, bytes }
+ *      { type: "cost", id, store, level, grid, nearest, bytes, local }
  *      { type: "save", id, store, level, grid, nearest, format, voxel, window, maker, file? }
  *      { type: "cancel", id }
  * Out: { type: "opened", id, levels, window }
@@ -53,6 +53,8 @@ export interface CostRequest {
   nearest: boolean;
   /** The file's size. */
   bytes: number;
+  /** The image is on this computer: nothing is downloaded. */
+  local: boolean;
 }
 
 export interface SaveRequest {
@@ -102,10 +104,11 @@ async function cost(msg: CostRequest, signal: AbortSignal): Promise<Cost> {
   const chunks = chunksMet(msg.grid, source.layout, source.size, reachOf(msg.nearest));
   // More pieces than are worth listing: far past the limit.
   if (chunks === undefined) return { file: msg.bytes, download: Infinity, held: Infinity };
-  const download = await predictDownload(chunks, source.layout, (at) => store.reader.storedBytes(msg.level, at, signal));
+  const said = msg.local ? 0 : await predictDownload(chunks, source.layout, (at) => store.reader.storedBytes(msg.level, at, signal));
   signal.throwIfAborted();
-  const fits = msg.bytes <= MAX_FILE && (download ?? 0) <= MAX_DOWNLOAD;
-  return { file: msg.bytes, download, held: fits ? planBands(msg.grid, source, msg.nearest).held : 0 };
+  const download = said ?? chunks.length * source.layout.chunkBytes;
+  const fits = msg.bytes <= MAX_FILE && download <= MAX_DOWNLOAD;
+  return { file: msg.bytes, download, ...(said === undefined ? { upTo: true } : {}), held: fits ? planBands(msg.grid, source, msg.nearest).held : 0 };
 }
 
 /** What comes before the voxels in the file; `missing`: said first when pieces of the image could not be read. */

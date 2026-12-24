@@ -291,7 +291,7 @@ it("names what is too large, and a small file that takes a large download", () =
   const cost = { file: 1000, download: 1000, held: 0 };
   expect(tooLarge(cost, [10, 10, 10], MAX_IN_MEMORY, text)).toBeUndefined();
   expect(tooLarge({ ...cost, download: MAX_DOWNLOAD + 1 }, [10, 10, 10], MAX_IN_MEMORY, text)).toMatch(/a download of/);
-  expect(tooLarge({ ...cost, file: MAX_IN_MEMORY + 1 }, [10, 10, 10], MAX_IN_MEMORY, text)).toMatch(/builds it in memory/);
+  expect(tooLarge({ ...cost, file: MAX_IN_MEMORY + 1 }, [10, 10, 10], MAX_IN_MEMORY, text)).toMatch(/this browser can save/);
   expect(tooLarge(cost, [40000, 10, 10], MAX_IN_MEMORY, text)).toMatch(/32,767 voxels/);
   expect(costly({ file: 2 ** 20, download: 2 ** 30, held: 0 })).toBe(true);
   expect(costly({ file: 2 ** 29, download: 2 ** 30, held: 0 })).toBe(false);

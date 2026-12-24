@@ -134,20 +134,21 @@ export async function predictDownload(chunks: number[][], layout: ChunkLayout, s
 /** What saving at one level takes. */
 export interface Cost {
   file: number;
-  /** Undefined when the server does not say what its pieces take. */
-  download?: number;
+  download: number;
+  /** The server does not say what its pieces take: `download` is the most it can be. */
+  upTo?: boolean;
   /** The most of the image held in memory at once. */
   held: number;
 }
 
 /** Why a save is too large, in words; undefined when it is not.  `most`: the largest file this browser saves. */
 export function tooLarge(cost: Cost, size: readonly number[], most: number, text: (bytes: number) => string): string | undefined {
-  if (size.some((n) => n > MAX_SIDE)) return `more than ${MAX_SIDE.toLocaleString("en-GB")} voxels along one side`;
-  if (cost.file > most) return `a file of ${text(cost.file)}; ${most === MAX_IN_MEMORY ? "this browser builds it in memory, so" : "at most"} ${text(most)} can be saved`;
-  if (cost.download !== undefined && cost.download > MAX_DOWNLOAD) return `a download of ${text(cost.download)}; at most ${text(MAX_DOWNLOAD)} can be`;
+  if (size.some((n) => n > MAX_SIDE)) return `more than ${MAX_SIDE.toLocaleString("en-GB")} voxels along one side, the most a file holds`;
+  if (cost.file > most) return `a file of ${text(cost.file)}, past the ${text(most)} ${most === MAX_IN_MEMORY ? "this browser can save (Chrome and Edge save more)" : "a file may be"}`;
+  if (cost.download > MAX_DOWNLOAD) return `a download of ${text(cost.download)}, past the ${text(MAX_DOWNLOAD)} one save may take`;
   if (cost.held > MAX_HELD) return "more of the image than fits in this browser's memory";
   return undefined;
 }
 
 /** A download worth a word: large, and much more than the file made from it. */
-export const costly = (cost: Cost): boolean => cost.download !== undefined && cost.download > 200 * 2 ** 20 && cost.download > 4 * cost.file;
+export const costly = (cost: Cost): boolean => cost.download > 200 * 2 ** 20 && cost.download > 4 * cost.file;
