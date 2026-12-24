@@ -14,7 +14,8 @@
  *   starting with # in a CSV: pandas, R's read.csv, spreadsheets and
  *   Annotations' own CSV reader take those for the table.  A NIfTI also
  *   says the version and the tool in its description (`makerText`), all its
- *   80 characters have room for;
+ *   80 characters have room for.  Settings › Storage turns these files off
+ *   (src/core/record_files.ts); the two below are kept either way;
  * - in an OME-Zarr, among its attributes, as `ngplatform.record`
  *   (`recordAttributes`), which readers pass over;
  * - in a PNG, as text (`pngWithRecord`), which viewers show or pass over.
@@ -23,6 +24,7 @@
  * setting (src/core/clean_address.ts).
  */
 import { cleanAddress, cleanValue } from "../core/clean_address.js";
+import { recordFiles } from "../core/record_files.js";
 import { crc32 } from "../core/zip.js";
 import { buildInfo } from "../platform/build_info.js";
 import { downloadBlob } from "./dom.js";
@@ -254,9 +256,11 @@ export function recordName(file: string): string {
 /**
  * Saves a record as a file beside the result `file`, which is saved first.
  * It goes to the browser's downloads: a page may not write beside a file
- * chosen in the save dialog.  Never fails: the result is what matters.
+ * chosen in the save dialog.  Not saved when these files are turned off.
+ * Never fails: the result is what matters.
  */
 export async function saveRecord(ctx: { log?: Pick<PlatformContext["log"], "info"> }, record: ResultRecord | Promise<ResultRecord>, file: string): Promise<void> {
+  if (!recordFiles()) return;
   try {
     const name = recordName(file);
     downloadBlob(new Blob([recordText({ result: file, ...(await record) })], { type: "application/json" }), name);

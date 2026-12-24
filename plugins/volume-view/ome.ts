@@ -16,7 +16,7 @@
  * Also a Neuroglancer precomputed scale as a level (`scaleLevel`).
  */
 import type { Scale } from "@ngplatform/sdk/precomputed";
-import { unitMm } from "@ngplatform/sdk/units";
+import { UNIT_MM, unitMm } from "@ngplatform/sdk/units";
 
 /** A 4 × 4 matrix, row-major. */
 export type Mat4 = Float64Array;
@@ -234,6 +234,15 @@ export function parseOmeLevels(url: string, group: any, space?: string): Pyramid
   });
   const description = multiscale.metadata?.description;
   return { levels, space: outputName, name: String(multiscale.name ?? url), description: typeof description === "string" ? description : undefined };
+}
+
+/** A level of an image whose file states no unit, with one step of the file `step` mm long along x, y and z; one that states its unit is as it was. */
+export function withStep(level: VolumeLevel, step: readonly [number, number, number] | undefined): VolumeLevel {
+  const { unitAssumed, ...rest } = level;
+  if (step === undefined || unitAssumed === undefined) return level;
+  const voxelToRas = level.voxelToRas.map((v, i) => (i < 12 ? (v * step[i >> 2]) / UNIT_MM[unitAssumed] : v));
+  const edges = [0, 1, 2].map((c) => Math.hypot(voxelToRas[c], voxelToRas[4 + c], voxelToRas[8 + c]));
+  return { ...rest, voxelToRas, voxelSize: (edges[0] + edges[1] + edges[2]) / 3 };
 }
 
 /**

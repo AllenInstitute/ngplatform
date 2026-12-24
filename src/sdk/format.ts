@@ -118,3 +118,6 @@ export function splitAddress(url: string): { where: string; path: string; name: 
   const cut = trimmed.lastIndexOf("/");
   return { where: schemes + host, path: rest.slice(0, cut + 1), name: rest.slice(cut + 1) + pipeline };
 }
+
+/** Said of a saved image whose voxel size nobody has given: its file has to hold a number. */
+export const UNKNOWN_SIZE = "Its voxel size is a guess: the image states no unit.";

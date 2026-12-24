@@ -29,7 +29,7 @@ export interface Measurement {
   type: string;
   description: string;
   quantity: Quantity;
-  /** mm, mm² or mm³. */
+  /** mm, mm² or mm³; NaN in a space whose unit nobody has given. */
   value: number;
   /** For boxes, each side; for ellipsoids, each radius (mm). */
   sides?: number[];
@@ -83,6 +83,13 @@ export function sectionAxis(a: number[], b: number[]): number {
  * places the layer's coordinates in the global space.
  */
 export function measure(a: AnnotationJson, layer: string, toGlobal: (p: ArrayLike<number>) => number[], space: GlobalSpace): Measurement | undefined {
+  const m = measured(a, layer, toGlobal, space);
+  if (m === undefined || space.noUnit !== true) return m;
+  const { sides: _sides, ...rest } = m;
+  return { ...rest, value: NaN };
+}
+
+function measured(a: AnnotationJson, layer: string, toGlobal: (p: ArrayLike<number>) => number[], space: GlobalSpace): Measurement | undefined {
   const base = { layer, id: a.id, type: a.type, description: a.description ?? "" };
   const mm = (p: ArrayLike<number>) => spatialMm(toGlobal(p), space);
   switch (a.type) {

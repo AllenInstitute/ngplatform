@@ -15,7 +15,8 @@ at the bottom lists each computer's jobs, with **Convert a tractogram…** and
 
 The user guide's page is [docs/guide/local-jobs.md](../docs/guide/local-jobs.md).
 
-This folder is also the `ngplatform` Python package: `pip install ngplatform`
+This folder is also the `ngplatform` Python package: `pip install ./runner`
+(or [from the repository](../docs/guide/local-app.md); it is not on PyPI yet)
 gives the `ngplatform` command, which starts the runner with the app served
 beside it and opens the app in a window of its own, kept level with the
 deployed site (`ngplatform_local/`; the guide's page is
@@ -45,7 +46,7 @@ ngplatform runner 0.1.0 listening on http://127.0.0.1:8765 (PID 41213)
   roots:  /home/me/data
   jobs:   /home/me/.conda/envs/zarr-vectors/bin/python (zarr-vectors-tools 0.2.0)
   ...
-Pair the app with it: open this link (it pairs this browser once)
+Pair the app with it: open this link (again in each new tab)
   https://alleninstitute.github.io/ngplatform/#runner=http%3A%2F%2F127.0.0.1%3A8765&token=…
 ```
 

@@ -69,6 +69,17 @@ describe("Settings", () => {
   const nav = () => [...document.querySelectorAll<HTMLButtonElement>(".settings-nav button")];
   const pressed = () => nav().find((b) => b.getAttribute("aria-selected") === "true")?.textContent;
 
+  it("turns the record beside each saved file off, and on again (Storage)", () => {
+    showSettingsSheet(wb, "storage");
+    const box = document.querySelector<HTMLInputElement>('.sheet input[role="switch"], .sheet .toggle input, .sheet input[type="checkbox"]')!;
+    expect(box.closest("label")!.textContent).toContain("Save a record beside each file");
+    expect(box.checked).toBe(true);
+    box.click();
+    expect(localStorage.getItem("ngplatform.recordFiles")).toBe("0");
+    box.click();
+    expect(localStorage.getItem("ngplatform.recordFiles")).toBeNull();
+  });
+
   it("opens on View, with a button for every section", () => {
     showSettingsSheet(wb);
     const dialog = document.querySelector(".sheet")!;

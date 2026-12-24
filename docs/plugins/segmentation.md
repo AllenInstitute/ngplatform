@@ -183,7 +183,7 @@ Choose **How** in the panel or on the tool bar:
 
 | How | What it does | Model |
 |---|---|---|
-| **Section by section** (first) | Drag a box round the structure in one section, then **Follow** carries it through the sections each way until it ends | MedSAM2, 86 MB |
+| **Section by section** (first) | Drag a box round the structure in one section, then **Follow** carries it through the sections each way until it ends | MedSAM2, 86 MB. **Research and education only** |
 | **In 3-D at once** | Drag a box round it on a section through its middle, or click there | SAM-Med3D, 202 MB |
 | **One section** | A box or clicks, in that section | MobileSAM, 44.7 MB |
 | **By brightness** | A box or a click: what is about as bright | none |
@@ -264,7 +264,7 @@ where nothing is found or the size jumps. ++enter++ paints all the
 sections as one stroke, which one undo takes back.
 
 **Section by section** uses
-[MedSAM2](https://github.com/bowang-lab/MedSAM2) (Apache-2.0), SAM 2 fine-tuned
+[MedSAM2](https://github.com/bowang-lab/MedSAM2), SAM 2 fine-tuned
 on CT, MRI and other medical images. Drag a box round an organ (or click it;
 ++shift++ + click excludes) in a 2-D view: its section is segmented as with
 MobileSAM. Then **Follow** carries it through the sections each way, as MedSAM2 follows an organ
@@ -272,6 +272,10 @@ through a scan: each section is segmented from the memory of the ones before
 it, not from a box, until the object ends or the count (**Sections each
 way**) is reached. ++enter++ paints it all as one stroke.
 
+- **Research and education only.** Its authors'
+  [page for the weights](https://huggingface.co/wanglab/MedSAM2) gives the
+  licence as `cc-by-sa-4.0` and says: "The model weights can only be used for
+  research and education purposes." For other work, choose another way.
 - The model is four ONNX files (86 MB) from
   [Hugging Face](https://huggingface.co/akeenlyside/ngplatform-models), downloaded on first use and kept in this browser.
   To use a copy elsewhere, put its address in localStorage

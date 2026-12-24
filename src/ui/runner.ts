@@ -148,7 +148,7 @@ function pairForm(runner: RunnerService, note?: string, where = "this computer")
       { class: "note runner-start" },
       "Start it with ",
       h("code", {}, START_COMMAND),
-      ", then open the link it prints or enter its address and token. ",
+      ", then open the link it prints or enter its address and token. Closing this tab forgets the pairing. ",
       externalLink(LOCAL_JOBS_GUIDE, "Guide"),
       info("The runner runs long jobs (converting, filtering, density maps) as Python on this computer: start it in the Python that has zarr-vectors-tools.", "About the runner"),
     ),
@@ -313,7 +313,7 @@ export function renderRunnerSection(wb: Workbench, runner: RunnerService, host =
             { class: "row-actions" },
             state !== "connected" ? h("button", { class: "btn small", type: "button", onclick: () => void runner.refresh() }, "Try again") : null,
             state === "connected" ? h("button", { class: "btn small runner-served", type: "button", title: "Files and folders the runner serves to the viewer", onclick: () => void servedDialog(wb, runner, where) }, "Served…") : null,
-            h("button", { class: "btn small runner-unpair", type: "button", title: local ? "Forget this computer's runner in this browser" : `Forget ${host} in this browser`, onclick: () => runner.unpair() }, local ? "Unpair" : "Remove"),
+            h("button", { class: "btn small runner-unpair", type: "button", title: local ? "Forget this computer's runner" : `Forget ${host}`, onclick: () => runner.unpair() }, local ? "Unpair" : "Remove"),
           )
         : h(
             "div",
@@ -389,7 +389,7 @@ export function addHostDialog(wb: Workbench): void {
       "Add a computer",
       [
         field("On this computer, run", h("code", { class: "readout host-command" }, TUNNEL_COMMAND), {
-          info: "A runner on another computer (a workstation, a cluster node), reached through an SSH tunnel. The command opens the tunnel and prints a link that pairs this browser; or enter what it prints below.",
+          info: "A runner on another computer (a workstation, a cluster node), reached through an SSH tunnel. The command opens the tunnel and prints a link that pairs this tab, until it is closed; or enter what it prints below.",
         }),
         externalLink(`${LOCAL_JOBS_GUIDE}#a-gpu-on-another-computer`, "Guide", { class: "guide-link" }),
         h("label", { class: "field" }, h("span", {}, "Name"), name),

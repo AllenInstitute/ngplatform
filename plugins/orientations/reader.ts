@@ -18,7 +18,8 @@
  */
 import { httpJson } from "@ngplatform/sdk/precomputed";
 import { httpAccess, openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
-import { mergeLevels, parseOmeLevels, type VolumeLevel } from "../volume-view/ome.js";
+import { mergeLevels, parseOmeLevels, type VolumeLevel, withStep } from "../volume-view/ome.js";
+import { withoutStep } from "../volume-view/sources.js";
 import { stepsOf, storedOrder } from "../volume-view/volume_reader.js";
 import { type CheckResult, checkReading } from "./check.js";
 import type { GlyphOptions } from "./glyphs.js";
@@ -145,13 +146,14 @@ export class OrientationReader {
 
   constructor(private readonly cacheBytes = 384 * 1024 * 1024) {}
 
-  async open(url: string, signal?: AbortSignal): Promise<Opened> {
+  async open(address: string, signal?: AbortSignal): Promise<Opened> {
+    const { store: url, step } = withoutStep(address);
     const base = url.endsWith("/") ? url : `${url}/`;
     const group = (await httpJson(`${base}zarr.json`, signal)) ?? (await httpJson(`${base}.zattrs`, signal));
     if (group === undefined) throw new Error(`${base}: no zarr.json`);
     const { group: spatial, component, name } = spatialGroup(group);
     const pyramid = parseOmeLevels(base, spatial);
-    const levels = mergeLevels([pyramid]);
+    const levels = mergeLevels([{ ...pyramid, levels: pyramid.levels.map((level) => withStep(level, step)) }]);
     // Zarr v2 arrays (OME-Zarr 0.4) read as v3.
     const plainRead = withZarr2(httpAccess(base).read);
     const shardIndexes = new ShardIndexCache();

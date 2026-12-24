@@ -192,7 +192,8 @@ function buildManifest(): Plugin {
       if (!entries.includes("index.html")) return;
       const info = { ...BUILD, runnerApi: RUNNER_API };
       writeFileSync(join(root, "build.json"), `${JSON.stringify(info, null, 2)}\n`);
-      const files = entries
+      // (build.json is new since `entries` was read, unless the folder held an earlier build.)
+      const files = [...new Set([...entries, "build.json"])]
         .map((f) => f.split(sep).join("/"))
         .filter((f) => statSync(join(root, f)).isFile() && !f.endsWith(".map") && f !== "files.json")
         .sort()

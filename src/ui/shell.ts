@@ -4,7 +4,7 @@
  * itself (that is the WorkspaceStore's) and no panel logic (that is in
  * ui/panels); what remains here is composition and the core commands.
  */
-import { CommandError, CommandRegistry, runsWithoutArgs } from "../core/commands.js";
+import { type Command, CommandError, CommandRegistry, runsWithoutArgs } from "../core/commands.js";
 import { KeybindingTable } from "../core/keybindings.js";
 import { InputError, layerNameFor, neuroglancerLink, parseInput, pasteAction, type FragmentParser, workspaceLink } from "../core/state_io.js";
 import { ContextKeys } from "../core/when.js";
@@ -20,9 +20,11 @@ import { googleTokenTable, sourceWithRules } from "../core/sign_in_rules.js";
 import { applyRulesToNewLayers, type SignInRules } from "../platform/sign_in_rules.js";
 import { JobService } from "../platform/jobs.js";
 import { endingNotices, HostList } from "../platform/hosts.js";
+import { ImageUnits } from "../platform/image_units.js";
 import { RunnerService } from "../platform/runner.js";
 import { fetchRemoteState } from "../platform/deadline.js";
 import { downloadBlob } from "../sdk/dom.js";
+import { visitStorage } from "../sdk/visit_storage.js";
 import { type PieceNotes, PIECES_MESSAGE } from "../sdk/pieces.js";
 import { readAt } from "../engine/kept.js";
 import { UnreadPieces } from "./unread.js";
@@ -49,6 +51,7 @@ import {
   saveThisTab,
   toggle as togglePlugin,
 } from "../platform/plugin_switches.js";
+import { findTools } from "../platform/plugin_search.js";
 import { listNames } from "../platform/plugin_offers.js";
 import { PluginOffers } from "./plugin_offers.js";
 import type { CatalogueEntry } from "../../plugins/index.js";
@@ -73,11 +76,14 @@ import { createPlatformApis } from "./apis.js";
 
 /**
  * Code that only some sessions use, loaded the first time it is: the Python
- * panel (and Python plugins), the capture sheet, the history menu.
+ * panel (and Python plugins), the capture sheet, the history menu, the walk
+ * through the window.
  */
 const pythonPanel = () => import("./panels/python.js");
 const captureSheet = () => import("./capture.js");
 const historyView = () => import("./history_view.js");
+const walkthrough = () => import("./walkthrough.js");
+const unitDialog = () => import("./unit_dialog.js");
 
 /** The code and the guide, linked from Help. */
 const REPOSITORY = "https://github.com/AllenInstitute/ngplatform";
@@ -183,8 +189,9 @@ export class Shell {
       h(
         "div",
         { class: "group" },
-        // On a phone it is in the Help menu.
+        // On a phone, which has no room for them, both are in the Help menu.
         h("a", { class: "btn icon hide-phone", href: REPOSITORY, target: "_blank", rel: "noopener noreferrer", title: "ngplatform on GitHub", "aria-label": "ngplatform on GitHub" }, icon("github")),
+        iconButton("help", "Show me round", () => this.wb.run("help.walkthrough"), { class: "btn icon hide-phone" }),
         iconButton("camera", "Capture", (e) =>
           showMenu(e.currentTarget as HTMLElement, [
             { label: "Picture…", run: () => this.wb.run("view.capture") },
@@ -195,8 +202,9 @@ export class Shell {
           ]),
         ),
         iconButton("settings", "Settings", () => this.wb.run("settings.open")),
-        iconButton("help", "Help", (e) =>
+        iconButton("book", "Help", (e) =>
           showMenu(e.currentTarget as HTMLElement, [
+            { label: "Show me round", run: () => this.wb.run("help.walkthrough") },
             { label: "Keyboard and mouse", run: () => this.wb.run("help.shortcuts") },
             { label: "Guide", external: true, run: () => window.open(GUIDE, "_blank", "noopener") },
             { label: "ngplatform on GitHub", external: true, run: () => window.open(REPOSITORY, "_blank", "noopener") },
@@ -259,8 +267,9 @@ export class Shell {
     const examples = new ExampleRegistry();
     const openHandlers = new OpenHandlerRegistry();
     const jobs = new JobService();
-    const runner = new RunnerService(localStorage);
-    const hosts = new HostList(runner, localStorage);
+    const runner = new RunnerService(visitStorage());
+    const hosts = new HostList(runner, visitStorage());
+    hosts.settings = localStorage;
     const services = new ServiceRegistry();
     const auth = new AuthRegistry(localStorage);
     const authEnvironment = browserAuthEnvironment();
@@ -293,9 +302,11 @@ export class Shell {
       framed,
       log: (message, level) => log.add(message, level),
     });
+    const units = new ImageUnits(engine, store, localStorage, async (about) => (await unitDialog()).askUnit(about));
     const wb: Workbench = {
       engine,
       store,
+      units,
       commands,
       keybindings,
       context: this.context,
@@ -699,9 +710,24 @@ export class Shell {
           (command) => c.available(command.id),
           (command) => command.keys ?? wb.keybindings.keyFor(command.id),
           (command) => wb.run(command.id),
+          (query) => this.offTools(query),
         ),
     });
+    add({
+      id: "image.unit",
+      title: "Unit of an image that states none…",
+      group: "View",
+      hint: "The unit (and voxel size) of an image whose file does not give it",
+      run: async () => {
+        const images = wb.units.unstated();
+        const selected = engine.selectedLayer();
+        const image = selected !== undefined && images.includes(selected) ? selected : (wb.units.missing()[0] ?? images[0]);
+        if (image === undefined) toast("Every image here states its unit.");
+        else await wb.units.change(image);
+      },
+    });
     add({ id: "help.shortcuts", title: "Keyboard and mouse reference", group: "Help", run: () => showShortcutsSheet(wb) });
+    add({ id: "help.walkthrough", title: "Show me round", group: "Help", hint: "A short walk through the window", run: async () => (await walkthrough()).startWalkthrough(wb) });
 
     // Workspace
     add({
@@ -1338,6 +1364,18 @@ export class Shell {
     const panel = manifests.find((m) => m.id === shown[0])?.contributes?.panels?.[0]?.id;
     // Its panel opening says it is on.
     if (panel !== undefined) this.docks.show(panel);
+  }
+
+  /** The tools that are off which a command search finds, each as a command that switches its tool on and opens it. */
+  private offTools(query: string): Command[] {
+    const { catalogue, enabled } = this.wb.pluginSwitches;
+    return findTools(catalogue.filter((e) => !enabled.has(e.manifest.id)), query).map(({ manifest, summary }) => ({
+      id: `plugins.turnOn.${manifest.id}`,
+      title: manifest.name,
+      group: "Tools that are off: choose one to turn it on",
+      hint: summary,
+      run: () => this.turnOnPlugins([manifest.id]),
+    }));
   }
 
   /** A plugin on for this tab only (an example's), kept on in this browser. */

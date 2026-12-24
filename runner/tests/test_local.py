@@ -134,6 +134,17 @@ class UpdateTest(unittest.TestCase):
         # Level now: nothing more to fetch.
         self.assertEqual(app_source.update(home, self.site.url).state, "current")
 
+    def test_a_site_whose_files_json_leaves_out_build_json(self):
+        # As the site's was: the build's description comes from build.json itself.
+        home = Path(self.home.name)
+        make_build(self.site.dir, "new", "2026-11-18T00:00:00Z")
+        manifest = json.loads((self.site.dir / "files.json").read_text())
+        manifest["files"] = [f for f in manifest["files"] if f["path"] != "build.json"]
+        (self.site.dir / "files.json").write_text(json.dumps(manifest))
+        self.assertEqual(app_source.update(home, self.site.url).state, "downloaded")
+        chosen = app_source.choose(home)
+        self.assertEqual((chosen.commit, chosen.date), ("new", "2026-11-18T00:00:00Z"))
+
     def test_keeps_the_newest_builds(self):
         home = Path(self.home.name)
         for i in range(4):
@@ -165,7 +176,7 @@ class UpdateTest(unittest.TestCase):
         make_build(self.site.dir, "future", "2026-11-18T00:00:00Z", runner_api=RUNNER_API + 1)
         result = app_source.update(home, self.site.url)
         self.assertEqual(result.state, "needs-runner")
-        self.assertIn("pip install -U ngplatform", result.message())
+        self.assertIn("guide/local-app", result.message())
         self.assertEqual(app_source.choose(home).commit, "old")
 
     def test_a_manifest_of_another_build_is_refused(self):

@@ -461,10 +461,15 @@ the run's screenshots (`sam_quick.mjs`, kept outside the repository).
 
 **AI 3-D (MedSAM2)** segments a section from a box or clicks, and tracks it
 through the volume with Spread. [MedSAM2](https://github.com/bowang-lab/MedSAM2)
-(Ma et al. 2025, Apache-2.0) is SAM 2.1 Hiera-tiny at 512 × 512 fine-tuned on
+(Ma et al. 2025) is SAM 2.1 Hiera-tiny at 512 × 512 fine-tuned on
 medical images; it tracks an object through a scan as SAM 2 tracks one
 through a video.
 
+- **Research and education only.** The
+  [weights' page](https://huggingface.co/wanglab/MedSAM2) gives the licence as
+  `cc-by-sa-4.0` and says: "The model weights can only be used for research
+  and education purposes." The code is Apache-2.0. The list of ways, the
+  panel and the download say so (`WAYS` in `tools.ts`, `MEDSAM2`).
 - **The model**: four ONNX graphs made by `tools/medsam2/` (its README has
   the export and every check): the image encoder, the memory attention, the
   heads (prompt encoder, mask decoder, object pointers) and the memory

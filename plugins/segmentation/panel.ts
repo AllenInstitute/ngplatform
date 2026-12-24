@@ -31,7 +31,7 @@ import { groupOf, grouped } from "./segment_groups.js";
 import { type SegmentRow, segmentName } from "./segments.js";
 import type { Session } from "./session.js";
 import { edges } from "./toolbar.js";
-import { brushes, type Job, JOBS, PAINT_TOOLS, type Tool, WAYS } from "./tools.js";
+import { brushes, type Job, JOBS, PAINT_TOOLS, type Tool, wayName, WAYS } from "./tools.js";
 import { SAMMED3D, type SamMed3dModel, sammed3dBase } from "./sammed3d_model.js";
 
 /** Past this many items (rows and group heads) the segment list draws only those in view. */
@@ -305,10 +305,12 @@ export class Panel {
     const inPlace = isSegmentation && (this.newStart === "inPlace" || tooLarge);
     const copy = isSegmentation && this.newStart === "copy" && !tooLarge;
     const type = (copy || inPlace) && levels[inPlace ? 0 : this.newLevel] ? labelTypeOf(levels[inPlace ? 0 : this.newLevel].type) : this.newType;
+    const known = this.ctx.viewer.hasUnit?.([this.newLayer]) ?? true;
+    const voxelText = (l: ImageLevel) => (known ? `, ${physical(l.voxelSize)}` : "");
     const levelLabel = (l: ImageLevel, i: number) => {
       const n = l.size[0] * l.size[1] * l.size[2];
       const bytes = n * (type === "uint8" ? 1 : type === "uint16" ? 2 : 4);
-      return `${i}: ${l.size.join(" × ")}, ${physical(l.voxelSize)} (${isSegmentation && this.newStart === "copy" ? (n > MAX_COPY ? "too large to copy: edited in place" : `${fmtBytes(bytes)} at most`) : `${fmtBytes(bytes)} if all painted`})`;
+      return `${i}: ${l.size.join(" × ")}${voxelText(l)} (${isSegmentation && this.newStart === "copy" ? (n > MAX_COPY ? "too large to copy: edited in place" : `${fmtBytes(bytes)} at most`) : `${fmtBytes(bytes)} if all painted`})`;
     };
     const defaultName = copy || inPlace ? `${this.newLayer} (edited)` : "Segmentation";
     const name = el("input", { class: "text-input", type: "text", value: this.newName, placeholder: defaultName, "aria-label": "Name" }) as HTMLInputElement;
@@ -352,7 +354,7 @@ export class Panel {
         }, "Layer")),
         field("Name", name),
         inPlace && !tooLarge
-          ? field("Level", el("span", { class: "readout" }, levels[0] ? `0: ${levels[0].size.join(" × ")}, ${physical(levels[0].voxelSize)} (the finest)` : "…"))
+          ? field("Level", el("span", { class: "readout" }, levels[0] ? `0: ${levels[0].size.join(" × ")}${voxelText(levels[0])} (the finest)` : "…"))
           : field("Level", select(levels.map((l, i) => [String(i), levelLabel(l, i)]), String(this.newLevel), (v) => {
               this.newLevel = Number(v);
               e.changed();
@@ -517,6 +519,11 @@ export class Panel {
 
   // ------------------------------------------------------------ segments
 
+  /** So many voxels as a volume; as voxels while the image they are on has no unit. */
+  private volume(voxels: number, voxelMm3: number): string {
+    return (this.ctx.viewer.hasUnit?.() ?? true) ? volumeText(voxels * voxelMm3) : plural(voxels, "voxel");
+  }
+
   private segmentList(session: Session): HTMLElement {
     const e = this.editor;
     const voxelMm3 = voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
@@ -590,7 +597,7 @@ export class Panel {
         colour,
         el("span", { class: "sg-id" }, String(r.value)),
         name,
-        el("span", { class: "sg-count", title: volumeText(r.voxels * voxelMm3) }, r.voxels.toLocaleString()),
+        el("span", { class: "sg-count", title: this.volume(r.voxels, voxelMm3) }, r.voxels.toLocaleString()),
         el(
           "span",
           { class: "sg-actions" },
@@ -768,7 +775,7 @@ export class Panel {
     const e = this.editor;
     const row = e.rows().find((r) => r.value === e.value);
     const voxels = row?.voxels ?? 0;
-    const mm3 = voxels * voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
+    const voxelMm3 = voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
     const colour = el("input", { type: "color", class: "colour-input", value: row?.colour ?? session.colour(e.value), title: "Its colour", "aria-label": "Colour of the segment painted" }) as HTMLInputElement;
     colour.addEventListener("change", () => e.recolour(e.value, colour.value));
     const name = el("input", { class: "text-input sg-name", type: "text", value: row?.name ?? "", placeholder: `Segment ${e.value}`, title: "Its name", "aria-label": "Name of the segment painted" }) as HTMLInputElement;
@@ -782,7 +789,7 @@ export class Panel {
       el("span", { class: "faint" }, "Painting"),
       colour,
       name,
-      el("span", { class: "sg-count", title: `${plural(voxels, "voxel")}` }, voxels ? volumeText(mm3) : "empty"),
+      el("span", { class: "sg-count", title: `${plural(voxels, "voxel")}` }, voxels ? this.volume(voxels, voxelMm3) : "empty"),
       iconButton("plus", "New segment (C)", () => e.newSegment()),
     );
   }
@@ -817,10 +824,10 @@ export class Panel {
     }
     const size = session.volume.size;
     const voxels = e.pending?.voxels ?? 0;
-    const mm3 = voxels * voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
+    const voxelMm3 = voxelVolume(session.placement()?.voxelToMm ?? session.volume.voxelToRas);
     return stack(
       o.agreement !== undefined && o.agreement < AGREEMENT ? el("p", { class: "hint error" }, "The three directions disagreed: part of the organ may be missing. If it is, click on it, or draw boxes instead.") : null,
-      el("span", { class: "readout" }, `${volumeText(mm3)}, ${((100 * voxels) / (size[0] * size[1] * size[2])).toFixed(0)} % of the image`),
+      el("span", { class: "readout" }, `${this.volume(voxels, voxelMm3)}, ${((100 * voxels) / (size[0] * size[1] * size[2])).toFixed(0)} % of the image`),
       el("p", { class: "hint" }, "Scroll through the sections to check the outline. Click a piece left out to add it; Shift+click one that does not belong to take it away. Or drag a box round it."),
       el("div", { class: "row" }, el("span", { class: "faint" }, "Edge"), edges(e)),
       el(
@@ -956,7 +963,8 @@ export class Panel {
     return el(
       "div",
       { class: "stack" },
-      field("How", select(e.ways().map((x) => [x.id, WAYS[x.id]?.short ?? x.title]), way.id, (v) => e.chooseWay(v), "How to find it")),
+      field("How", select(e.ways().map((x) => [x.id, wayName(x)]), way.id, (v) => e.chooseWay(v), "How to find it")),
+      known?.only ? el("p", { class: "hint" }, `${known.only}: what the authors of its model, ${MEDSAM2.name}, allow.`) : null,
       e.quickStatus ? this.progress(e.quickStatus, () => e.cancelPreview(), "Stop (Escape): nothing is painted") : next ?? el("p", { class: "hint" }, `${said}${first}`),
       e.current?.reference === undefined ? el("p", { class: "hint error" }, "Choose an image under “Image values” first.") : null,
       m?.state === "failed" ? el("p", { class: "hint error" }, modelProblem(way.title.replace(/^AI (3-D )?\((.*)\)$/, "$2"), m.error ?? "")) : null,
@@ -978,7 +986,7 @@ export class Panel {
       this.paintOver(),
     );
     if (id === MOBILE_SAM.id) options.append(this.model(e.sam, { name: MOBILE_SAM.name, bytes: MODEL_BYTES, about: `${MOBILE_SAM.name} (${MOBILE_SAM.licence}): an image encoder and a prompt decoder from Hugging Face (${MOBILE_SAM.files}), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Click to include, Shift+click to exclude, or drag a box: each click refines the mask in its section; the first in a region computes the image's embedding, later ones are quick.` }));
-    else if (id === MEDSAM2.id) options.append(this.model(e.medsam2, { name: MEDSAM2.name, bytes: e.medsam2.bytes, about: `${MEDSAM2.name} (${MEDSAM2.licence}, ${MEDSAM2.home}): SAM 2.1 tiny fine-tuned on medical images, as four ONNX graphs (tools/medsam2/), from ${medsam2Base()} (localStorage ngplatform.medsam2.url sets another address), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Drag a box (or click; Shift+click excludes) in a 2-D view to segment its section; then Spread tracks it section by section, each step remembering the sections before, until the object ends or the count is reached. Each section costs one encoding (about half a second on the CPU, less on WebGPU).` }));
+    else if (id === MEDSAM2.id) options.append(this.model(e.medsam2, { name: MEDSAM2.name, bytes: e.medsam2.bytes, about: `${MEDSAM2.name} (${MEDSAM2.home}). ${MEDSAM2.terms} It is SAM 2.1 tiny fine-tuned on medical images, as four ONNX graphs (tools/medsam2/), from ${medsam2Base()} (localStorage ngplatform.medsam2.url sets another address), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Drag a box (or click; Shift+click excludes) in a 2-D view to segment its section; then Spread tracks it section by section, each step remembering the sections before, until the object ends or the count is reached. Each section costs one encoding (about half a second on the CPU, less on WebGPU).` }));
     else if (id === SAMMED3D.id) options.append(this.model(e.sammed3d, { name: SAMMED3D.name, bytes: e.sammed3d.bytes, about: `${SAMMED3D.name}-turbo (${SAMMED3D.licence}, ${SAMMED3D.home}): a 3-D Segment Anything trained on CT and MRI, as two ONNX graphs (tools/sammed3d/), from ${sammed3dBase()} (localStorage ngplatform.sammed3d.url sets another address), downloaded on first use and kept in this browser. It runs here with ONNX Runtime Web ${ORT_VERSION} (MIT), loaded from jsDelivr. Click on a structure (or drag a box round it) in a 2-D view: it is segmented in 3-D in a 19 cm cube round the click, at 1.5 mm, read from the image's nearest level. Click again in any section to refine it (Shift+click: not wanted); the cube's features are kept, so a click after the first takes the decoder alone. The mask is put on the label volume's grid: a label volume much finer than 1.5 mm makes large masks; one of 0.5–1 mm suits it.` }));
     else if (id === "threshold") {
       options.append(
@@ -1051,7 +1059,7 @@ export class Panel {
         { class: "grid-2" },
         field("Image", select([["", "None"], ...images.map((n): [string, string] => [n, n])], ref?.layer ?? "", (v) => {
           void e.chooseReference(session, v || undefined);
-        }, "Image"), ref ? `Level ${ref.level}: ${physical(ref.levels[ref.level].voxelSize)} voxels` : undefined),
+        }, "Image"), ref ? `Level ${ref.level}${(this.ctx.viewer.hasUnit?.([ref.layer]) ?? true) ? `: ${physical(ref.levels[ref.level].voxelSize)} voxels` : ""}` : undefined),
         field("Range", el("div", { class: "sg-inline" }, numberInput(e.low, (v) => {
           e.low = v;
           e.changed();

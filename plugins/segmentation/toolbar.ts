@@ -12,7 +12,7 @@ import { iconButton } from "./icons.js";
 import { LABEL_MAX } from "./label_volume.js";
 import { type SegmentRow, segmentName } from "./segments.js";
 import { BOXES, LEAST_BOXES } from "./organ_flow.js";
-import { brushes, EDGES, type Job, JOBS, PAINT_TOOLS, type Tool, WAYS } from "./tools.js";
+import { brushes, EDGES, type Job, JOBS, PAINT_TOOLS, type Tool, wayName, WAYS } from "./tools.js";
 
 /** Narrower than this (px), the bar leaves out its hints and shortens the segment's name. */
 const COMPACT = 800;
@@ -191,7 +191,7 @@ export class Toolbar {
       accept.classList.add("sg-accept");
       return [hand, group(el("span", { class: "sg-value sg-wide-only" }, `${e.pending.voxels.toLocaleString()} voxels`), spread, accept, iconButton("close", "Drop it (Escape)", () => e.cancelPreview()))];
     }
-    const ways = select(e.ways().map((m) => [m.id, WAYS[m.id]?.short ?? m.title]), way.id, (v) => e.chooseWay(v), "How to find it");
+    const ways = select(e.ways().map((m) => [m.id, wayName(m)]), way.id, (v) => e.chooseWay(v), "How to find it");
     ways.classList.add("sg-ways");
     ways.title = way.description ?? way.title;
     return [hand, group(ways)];

@@ -5,6 +5,7 @@
  * it is kept: beside a file, or in a PNG.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { recordFiles, setRecordFiles } from "../src/core/record_files.js";
 import { crc32 } from "../src/core/zip.js";
 import { attributesOf, atLevel, citationOf, makerText, makeRecord, pngWithRecord, recordAttributes, type RecordContext, recordName, saveRecord, uniqueUses, voxelSizeOf } from "../src/sdk/record.js";
 import { fakeDocument } from "../src/sdk/testing.js";
@@ -143,6 +144,29 @@ describe("how it is kept", () => {
       await saveRecord({ log: { info } }, makeRecord(context({}), { tool: "t" }), "label_statistics.csv");
       expect(JSON.parse(await saved!.text())).toMatchObject({ result: "label_statistics.csv", tool: "t" });
       expect(info).toHaveBeenCalledWith(expect.stringContaining("label_statistics.record.json"));
+    } finally {
+      vi.restoreAllMocks();
+      dom.restore();
+    }
+  });
+
+  it("is not saved beside a file once that is turned off; a store and a picture keep theirs", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+    const dom = fakeDocument();
+    const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:x");
+    const record = await makeRecord(context({}), { tool: "t" });
+    try {
+      expect(recordFiles()).toBe(true);
+      setRecordFiles(false);
+      expect(kept.get("ngplatform.recordFiles")).toBe("0");
+      const info = vi.fn();
+      await saveRecord({ log: { info } }, record, "label_statistics.csv");
+      expect([made.mock.calls.length, info.mock.calls.length]).toEqual([0, 0]);
+      expect(recordAttributes(record)).toEqual({ ngplatform: { record } });
+      setRecordFiles(true);
+      await saveRecord({ log: { info } }, record, "label_statistics.csv");
+      expect(made).toHaveBeenCalledOnce();
     } finally {
       vi.restoreAllMocks();
       dom.restore();

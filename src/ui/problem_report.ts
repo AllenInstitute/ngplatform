@@ -23,7 +23,7 @@ import { closeSheet, sheet, showSheet, toast } from "./overlays.js";
 import type { Workbench } from "./workbench.js";
 
 /** The settings of the app shown, as this browser keeps them (after `ngplatform.`). */
-const SETTINGS = ["theme", "blackViews", "panelConvention", "momentum", "computed.on", "vectorCacheMB", "tractogramDiskGB", "capture"];
+const SETTINGS = ["theme", "blackViews", "panelConvention", "momentum", "computed.on", "vectorCacheMB", "tractogramDiskGB", "capture", "recordFiles"];
 const PLUGIN_SETTING = "ngplatform.plugin.";
 
 /** The most lines of the log: the last ones. */

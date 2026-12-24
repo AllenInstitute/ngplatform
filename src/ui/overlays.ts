@@ -142,11 +142,17 @@ function groupInOrder(commands: Command[]): Command[] {
 
 const sentenceCase = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+/**
+ * The command search.  `off` gives the tools that are off which the words
+ * typed find: listed after the commands, marked "off", and run as they are
+ * (each switches its tool on).
+ */
 export function showPalette(
   commands: () => Command[],
   available: (command: Command) => boolean,
   keyFor: (command: Command) => string | undefined,
   run: (command: Command) => void,
+  off: (query: string) => Command[] = () => [],
 ): void {
   const input = h("input", {
     class: "palette-input",
@@ -165,16 +171,21 @@ export function showPalette(
   const results = h("ul", { class: "results", role: "listbox", id: "palette-results", "aria-label": "Commands" });
   const box = h("div", { class: "sheet float-surface", role: "dialog", "aria-label": "Commands" }, input, results);
   let matches: Command[] = [];
+  /** Those of the matches that are tools that are off. */
+  let tools: Command[] = [];
   let index = 0;
 
   const render = () => {
-    matches = groupInOrder(matchCommands(commands(), input.value));
+    tools = off(input.value);
+    matches = [...groupInOrder(matchCommands(commands(), input.value)), ...tools];
     index = Math.min(index, Math.max(0, matches.length - 1));
     results.replaceChildren(
       ...(matches.length === 0
         ? [h("li", { class: "result", role: "option", "aria-disabled": "true", "aria-selected": "false" }, h("span", { class: "hint" }, "No command matches."))]
         : matches.flatMap((command, i) => {
-            const key = keyFor(command);
+            const isOff = tools.includes(command);
+            const can = isOff || available(command);
+            const key = isOff ? undefined : keyFor(command);
             // Each group's name once, above its first command (the options are named by their titles).
             const head =
               i === 0 || matches[i - 1].group !== command.group
@@ -183,11 +194,11 @@ export function showPalette(
             return [...head, h(
               "li",
               {
-                class: available(command) ? "result" : "result unavailable",
+                class: can ? "result" : "result unavailable",
                 role: "option",
                 id: `palette-option-${i}`,
                 "aria-selected": String(i === index),
-                "aria-disabled": available(command) ? undefined : "true",
+                "aria-disabled": can ? undefined : "true",
                 onmousemove: () => {
                   if (index !== i) {
                     index = i;
@@ -197,7 +208,7 @@ export function showPalette(
                 onclick: () => choose(i),
               },
               h("span", {}, command.title),
-              key ? h("kbd", {}, keyLabel(key)) : null,
+              isOff ? h("span", { class: "result-off" }, "off") : key ? h("kbd", {}, keyLabel(key)) : null,
               command.hint ? h("span", { class: "hint" }, command.hint) : null,
             )];
           })),
@@ -209,9 +220,11 @@ export function showPalette(
   };
   const choose = (i: number) => {
     const command = matches[i];
-    if (command === undefined || !available(command)) return;
+    const isOff = tools.includes(command);
+    if (command === undefined || !(isOff || available(command))) return;
     closeSheet();
-    run(command);
+    if (isOff) void command.run(undefined);
+    else run(command);
   };
   input.addEventListener("input", () => {
     index = 0;

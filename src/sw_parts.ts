@@ -4,6 +4,7 @@
  * header read, the caches of other versions, and a question put to a page
  * that is given up after a while, its timer cleared once answered.
  */
+import { type GoogleTokenTable, tokenFromTable } from "./core/sign_in_rules.js";
 
 /** The paths under the app (its scope) that the worker answers. */
 export interface Prefixes {
@@ -97,6 +98,16 @@ export function ask<T>(client: { postMessage(message: unknown, transfer: Transfe
   });
   client.postMessage(request, [channel.port2]);
   return answer;
+}
+
+/**
+ * The Google tokens to read a Cloud Storage object with, each once: those of
+ * the tabs named `first` (client ids: the one asking, the one in use), then
+ * the other tabs' (each tab has its own sign-ins).
+ */
+export function googleTokensFor(tabs: ReadonlyMap<string, GoogleTokenTable>, first: (string | undefined)[], bucket: string, object: string): string[] {
+  const ids = new Set([...first.filter((id): id is string => id !== undefined && tabs.has(id)), ...tabs.keys()]);
+  return [...new Set([...ids].map((id) => tokenFromTable(tabs.get(id)!, bucket, object)).filter((t) => t !== null))];
 }
 
 /** What a page answers the worker's `aws-sign`: a signed URL, or why there is none. */

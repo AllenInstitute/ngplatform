@@ -1,12 +1,13 @@
 /**
- * The computers with runners this browser is paired with: This computer
+ * The computers with runners this tab is paired with: This computer
  * (the runner of runner.ts, `ctx.runner`), and others reached through an
  * SSH tunnel (`python -m ngplatform_runner tunnel host` prints a link with
  * `&name=`), each by its name.
  *
  * Each other host is a RunnerService of its own (its jobs, serving,
- * pairing), whose pairing is kept in this browser's list of hosts
- * (`ngplatform.hosts`) instead of `ngplatform.runner`.  A check every 5 s
+ * pairing), whose pairing is kept in this visit's list of hosts
+ * (`ngplatform.hosts`) instead of `ngplatform.runner`.  The one preferred
+ * is a setting, by its name, kept between visits.  A check every 5 s
  * asks each host's runner for its status (its computer, GPUs, services),
  * which marks it up or down; the checks pause while the page is hidden
  * (another tab in front, the window minimised) and start again when it is
@@ -116,6 +117,8 @@ export class HostList {
   private running = false;
   private lastSeen = "";
   private checking: Promise<void> | undefined;
+  /** Where the preferred host's name is kept (the app: localStorage, as a setting); with the pairings unless set. */
+  settings: KeyStore;
   /** The page whose being hidden pauses the checks, and what hears of it. */
   private page: VisiblePage | undefined;
   private onVisibility: (() => void) | undefined;
@@ -123,6 +126,7 @@ export class HostList {
   constructor(
     /** This computer's runner. */
     readonly local: RunnerService,
+    /** Where the pairings are kept: this visit's storage (the tab's). */
     private readonly storage: KeyStore,
     private readonly fetchImpl?: typeof fetch,
     /** ms between checks. */
@@ -134,6 +138,7 @@ export class HostList {
     /** ms a host's service may take to start answering a request (a half-open tunnel never does). */
     private readonly serviceTimeout = SERVICE_TIMEOUT,
   ) {
+    this.settings = storage;
     try {
       const raw = storage.getItem(HOSTS_KEY);
       const list = raw === null ? [] : (JSON.parse(raw) as SavedHost[]);
@@ -202,7 +207,7 @@ export class HostList {
   /**
    * Pairs with the runner at `address` as the host `name` (This computer's
    * name pairs This computer): checks the token first, then keeps it in
-   * this browser.  A host of that name already is paired again.
+   * this tab.  A host of that name already is paired again.
    */
   async add(name: string, address: string, token: string): Promise<RunnerInfo> {
     const key = hostName(name);
@@ -263,13 +268,13 @@ export class HostList {
 
   /** The host chosen for work that can run on any, or undefined (automatic: a GPU host first). */
   preferred(): string | undefined {
-    const name = this.storage.getItem(PREFERRED_KEY);
+    const name = this.settings.getItem(PREFERRED_KEY);
     return name !== null && this.names().includes(name) ? name : undefined;
   }
 
   prefer(name: string | undefined): void {
-    if (name === undefined || name === "") this.storage.removeItem(PREFERRED_KEY);
-    else this.storage.setItem(PREFERRED_KEY, hostName(name));
+    if (name === undefined || name === "") this.settings.removeItem(PREFERRED_KEY);
+    else this.settings.setItem(PREFERRED_KEY, hostName(name));
     this.changed(true);
   }
 

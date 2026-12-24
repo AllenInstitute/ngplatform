@@ -20,17 +20,19 @@
  * - <app>/gcs-google/<bucket>/<object>: Cloud Storage read with the Google
  *   sign-in, for the engine's reader (a `gs+google://` source in a
  *   pipeline): fetched through the JSON API with the token of the bucket's
- *   account, from the tokens the page gives this worker (`google-tokens`:
+ *   account, from the tokens each tab gives this worker (`google-tokens`:
  *   the default account's, and one per sign-in rule naming an account; the
- *   longest rule prefix wins), ranges passed on.  The tokens are kept in
- *   this worker's memory only: when the browser has stopped it and started
- *   it again (it does so with an idle worker), or Google answers 401, it
- *   asks the open tabs for them again (`google-tokens-ask`).
+ *   longest rule prefix wins), ranges passed on.  Each tab has its own
+ *   sign-ins: the asking tab's come first, then the tab in use's, then any
+ *   other's.  The tokens are kept in this worker's memory only: when the
+ *   browser has stopped it and started it again (it does so with an idle
+ *   worker), or Google answers 401, it asks the open tabs for them again
+ *   (`google-tokens-ask`).
  *
  * - <app>/s3-aws/<bucket>/<key>: S3 read with the AWS sign-in, for readers
  *   that use `fetch` (the Zarr Vectors tools, filtered views, meshes): the
- *   worker asks an open tab of the app to sign the request (`aws-sign`;
- *   the tab in use first), then fetches the signed URL, ranges passed on.
+ *   worker asks the open tabs of the app to sign the request (`aws-sign`;
+ *   the tab in use first, until one signed in does), then fetches the signed URL, ranges passed on.
  *   The keys stay in the page; a listing (`?list-type=2&prefix=…`) is
  *   signed the same way.  Keys S3 calls expired are replaced once.
  *
@@ -47,8 +49,8 @@
  * tells the pages its version (`sw-version`).
  */
 import { relay } from "chunkmirage-web/relay";
-import { type GoogleTokenTable, tokenFromTable } from "./core/sign_in_rules.js";
-import { ask, type AwsSignAnswer, awsRouteParts, cacheName, isParentProbe, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
+import type { GoogleTokenTable } from "./core/sign_in_rules.js";
+import { ask, type AwsSignAnswer, awsRouteParts, cacheName, googleTokensFor, isParentProbe, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
 
 declare const self: ServiceWorkerGlobalScope;
 /** This build's version (vite.config.ts): the package's version and when it was built. */
@@ -62,10 +64,10 @@ const SHELL = cacheName(VERSION, self.registration.scope);
 const PREFIXES = prefixesOf(self.registration.scope);
 const PREFIX = PREFIXES.local;
 const GOOGLE_PREFIX = PREFIXES.google;
-/** The Google accounts' access tokens, from the page (none: signed out). */
-let googleTokens: GoogleTokenTable = { default: null, rules: [] };
-/** Whether a page has given this worker its tokens since it started. */
-let tokensGiven = false;
+/** Each open tab's Google access tokens, by its client id. */
+const googleTokens = new Map<string, GoogleTokenTable>();
+/** Whether every open tab has been asked for its tokens since this worker started. */
+let tokensAsked = false;
 /** A request to the pages for their tokens, under way. */
 let askingForTokens: Promise<void> | undefined;
 /** The page (client id) that holds each picked folder or file. */
@@ -101,10 +103,7 @@ self.addEventListener("message", (event) => {
   if (data?.type === "local-claim") event.waitUntil(self.clients.claim());
   if (data?.type === "ngp-active" && source) active = source.id;
   if (data?.type === "sw-version") (event.ports[0] ?? source)?.postMessage({ type: "sw-version", version: VERSION });
-  if (data?.type === "google-tokens") {
-    googleTokens = (data as { tokens?: GoogleTokenTable }).tokens ?? { default: null, rules: [] };
-    tokensGiven = true;
-  }
+  if (data?.type === "google-tokens" && source) googleTokens.set(source.id, (data as { tokens?: GoogleTokenTable }).tokens ?? { default: null, rules: [] });
 });
 
 /** How long a page may take over one read: a large .nii.gz is decompressed on its first. */
@@ -187,7 +186,7 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   const route = routeOf(url.pathname, PREFIXES);
   const reads = request.method === "GET" || request.method === "HEAD";
-  if (route === "google" && reads) event.respondWith(google(request, url));
+  if (route === "google" && reads) event.respondWith(google(request, url, event.clientId));
   else if (route === "aws" && reads) event.respondWith(aws(request, url));
   else if (route === "local" && reads) event.respondWith(local(request, url));
   else if (route === "virtual") event.respondWith(computed(request, url));
@@ -228,62 +227,69 @@ async function asset(request: Request): Promise<Response> {
 }
 
 /**
- * The tokens of the open tabs (the one in use first; the first that has
- * any), asked once at a time; nothing is kept but in this worker's memory.
+ * Asks every open tab for its tokens, once at a time, and forgets those of
+ * tabs since closed; nothing is kept but in this worker's memory.
  */
 function askForTokens(): Promise<void> {
   askingForTokens ??= (async () => {
     const windows = await self.clients.matchAll({ type: "window" });
-    const ordered = [...windows.filter((c) => c.id === active), ...windows.filter((c) => c.id !== active)];
-    for (const client of ordered) {
-      const tokens = await ask<GoogleTokenTable>(client, { type: "google-tokens-ask" }, 5_000);
-      if (tokens === undefined || tokens === null) continue;
-      if (tokens.default !== null || (tokens.rules ?? []).length > 0) {
-        googleTokens = tokens;
-        tokensGiven = true;
-        return;
-      }
-    }
+    for (const id of [...googleTokens.keys()]) if (!windows.some((c) => c.id === id)) googleTokens.delete(id);
+    await Promise.all(
+      windows.map(async (client) => {
+        const tokens = await ask<GoogleTokenTable>(client, { type: "google-tokens-ask" }, 5_000);
+        if (tokens !== undefined && tokens !== null) googleTokens.set(client.id, tokens);
+      }),
+    );
+    tokensAsked = true;
   })().finally(() => (askingForTokens = undefined));
   return askingForTokens;
 }
 
-/** A Cloud Storage object read with its bucket's Google account (401 until a page has that account's token). */
-async function google(request: Request, url: URL): Promise<Response> {
+/** A Cloud Storage object read with its bucket's Google account (401 until a tab has that account's token). */
+async function google(request: Request, url: URL, from: string): Promise<Response> {
   const rest = decodeURIComponent(url.pathname.slice(GOOGLE_PREFIX.length));
   const slash = rest.indexOf("/");
   const bucket = slash === -1 ? rest : rest.slice(0, slash);
   const object = slash === -1 ? "" : rest.slice(slash + 1);
-  // Started again by the browser since the page gave its tokens: ask for them.
-  if (!tokensGiven) await askForTokens();
+  // Started again by the browser since the tabs gave their tokens: ask for them.
+  if (!tokensAsked) await askForTokens();
   const fetchWith = (token: string) => {
     const headers: Record<string, string> = { authorization: `Bearer ${token}` };
     const range = request.headers.get("range");
     if (range !== null) headers.range = range;
     return fetch(`https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(object)}?alt=media`, { method: request.method, headers });
   };
-  const googleToken = tokenFromTable(googleTokens, bucket, object);
-  if (googleToken === null) return new Response("Sign in with Google (Settings → Sign-in) to read this bucket (with the account its sign-in rule names).", { status: 401 });
-  const response = await fetchWith(googleToken);
-  if (response.status !== 401) return response;
-  // An expired token: the page may have a newer one.
-  await askForTokens();
-  const again = tokenFromTable(googleTokens, bucket, object);
-  return again !== null && again !== googleToken ? fetchWith(again) : response;
+  const tried = new Set<string>();
+  let refused: Response | undefined;
+  for (;;) {
+    const token = googleTokensFor(googleTokens, [from, active], bucket, object).find((t) => !tried.has(t));
+    if (token === undefined) break;
+    tried.add(token);
+    const response = await fetchWith(token);
+    if (response.status !== 401) return response;
+    refused = response;
+    // An expired token: a tab may have a newer one.
+    await askForTokens();
+  }
+  return refused ?? new Response("Sign in with Google (Settings → Sign-in) to read this bucket (with the account its sign-in rule names).", { status: 401 });
 }
 
 /** S3's error codes meaning the keys (or the signature's time) are no longer good. */
 const AWS_RENEWABLE = /<Code>(ExpiredToken|InvalidToken|TokenRefreshRequired|RequestExpired|InvalidAccessKeyId)<\/Code>/;
 
-/** A signed URL for an S3 request, from the open tabs (the one in use first). */
+/** A signed URL for an S3 request, from the open tabs: the first signed in, the one in use first. */
 async function awsSigned(parts: { bucket: string; key: string; query: string }, renew: boolean): Promise<AwsSignAnswer> {
   const windows = await self.clients.matchAll({ type: "window" });
   const ordered = [...windows.filter((c) => c.id === active), ...windows.filter((c) => c.id !== active)];
+  let refused: AwsSignAnswer | undefined;
   for (const client of ordered) {
     const answer = await ask<AwsSignAnswer>(client, { type: "aws-sign", ...parts, renew }, 60_000);
-    if (answer !== undefined && answer !== null) return answer;
+    if (answer === undefined || answer === null) continue;
+    if ("url" in answer || answer.status !== 401) return answer;
+    // Not signed in there: another tab may be.
+    refused ??= answer;
   }
-  return { status: 401, message: "No tab of the app is open to sign this AWS request." };
+  return refused ?? { status: 401, message: "No tab of the app is open to sign this AWS request." };
 }
 
 /** An S3 object (or listing) read with the AWS sign-in of an open tab. */

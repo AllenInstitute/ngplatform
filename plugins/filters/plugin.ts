@@ -918,7 +918,7 @@ class Filters {
       const patch = previews.patch;
       whereText.textContent =
         patch !== undefined
-          ? `Voxels of ${sizeText(patch.lengths)}, level ${patch.level + 1} of ${patch.levels}.`
+          ? `${this.ctx.viewer.hasUnit?.() === false ? "Level" : `Voxels of ${sizeText(patch.lengths)}, level`} ${patch.level + 1} of ${patch.levels}.`
           : `No pictures: ${previews.problem}.`;
 
       settingsCard.hidden = !shown || stepwise || purpose === undefined;

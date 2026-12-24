@@ -13,8 +13,10 @@ import { csv } from "@ngplatform/sdk/format";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { type ImageUse, makeRecord, saveRecord, uniqueUses } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
+import { askUnit } from "@ngplatform/sdk/units";
 import { apply, between, invertOr, toVoxel, voxelVolume } from "./geometry.js";
-import { imagePlacement, onSceneChanged, statePart } from "./scene.js";
+import { blank, known } from "./readings.js";
+import { imagePlacement, onSceneChanged, space, statePart } from "./scene.js";
 import type { LabelVolumes } from "../segmentation/editor.js";
 import { corners, levelWithin, type Region, type Summary, voxelBox } from "./statistics.js";
 import { fmt, physical } from "./ui.js";
@@ -95,9 +97,8 @@ export class Statistics {
 
   private async compute(): Promise<void> {
     const image = this.image;
-    const store = layerStore(this.ctx, image);
     const [kind, owner, id] = this.region.split("|");
-    if (store === undefined || !owner) return;
+    if (layerStore(this.ctx, image) === undefined || !owner) return;
     // A new request replaces the one under way.
     this.running?.abort();
     const controller = (this.running = new AbortController());
@@ -105,6 +106,11 @@ export class Statistics {
     const perVoxel = kind === "s" ? 20 : 8;
     const imageSource = layerSourceUrl(this.ctx.viewer.layerSpec(image));
     const maxVoxels = (Number(this.budget) * 2 ** 20) / perVoxel;
+    const asked = askUnit(this.ctx.viewer, [image, ...(kind === "s" ? [owner] : [])]);
+    if (asked) await asked;
+    if (this.running !== controller || controller.signal.aborted) return;
+    const store = layerStore(this.ctx, image);
+    if (store === undefined) return void (this.running = undefined);
     this.setReport("progress", "Reading…");
     try {
       const levels = await this.voxels.levels(store);
@@ -170,12 +176,14 @@ export class Statistics {
       if (box === undefined) throw new Error(`the label is outside ${image}`);
       if (voxelsOf(box) > maxVoxels) throw new Error(`even the coarsest level needs ${Math.round((voxelsOf(box) * perVoxel) / 2 ** 20)} MB: allow more memory`);
       const summary = await this.voxels.stats(store, level, box, region, (done, total) => this.setReport("progress", `Reading: ${Math.round((100 * done) / total)}%`), controller.signal);
-      const volume = summary.count * voxelVolume(placements[level]!.voxelToMm);
+      // Sizes in a unit nobody has given are a guess: left out.
+      const told = (mm: number) => (space(this.ctx).noUnit ? NaN : mm);
+      const volume = told(summary.count * voxelVolume(placements[level]!.voxelToMm));
       if (controller.signal.aborted) {
         if (this.running === controller) this.report = undefined;
         return;
       }
-      this.rows.push({ image, region: title, level, voxelSize: levels[level].voxelSize, volume, used: [{ layer: image, source: imageSource, level, voxelSize: levels[level].voxelSize }, labelled], ...summary });
+      this.rows.push({ image, region: title, level, voxelSize: told(levels[level].voxelSize), volume, used: [{ layer: image, source: imageSource, level, voxelSize: known(told(levels[level].voxelSize)) }, labelled], ...summary });
       this.report = undefined;
     } catch (e) {
       // Cancelled, or replaced by a newer request (which reports for itself).
@@ -218,7 +226,7 @@ export class Statistics {
 
   private exportCsv(): void {
     const head = ["image", "region", "level", "voxel_size_mm", "voxels", "volume_mm3", "mean", "sd", "min", "max", "median", "note"];
-    const rows = this.rows.map((r) => [r.image, r.region, r.level, r.voxelSize, r.count, r.volume, r.mean, r.sd, r.min, r.max, r.median, incomplete(r.unread)]);
+    const rows = this.rows.map((r) => [r.image, r.region, r.level, blank(r.voxelSize), r.count, blank(r.volume), r.mean, r.sd, r.min, r.max, r.median, incomplete(r.unread)]);
     const record = makeRecord(this.ctx, { tool: "Annotations: label statistics", settings: { regions: [...new Set(this.rows.map((r) => r.region))] }, images: uniqueUses(this.rows.flatMap((r) => r.used)) });
     downloadBlob(new Blob([csv([head, ...rows])], { type: "text/csv" }), "label_statistics.csv");
     void saveRecord(this.ctx, record, "label_statistics.csv");
@@ -287,13 +295,13 @@ export class Statistics {
           el(
             "div",
             { class: "an-result" },
-            el("div", { class: "an-result-head" }, el("span", {}, r.region), el("span", { class: "faint" }, `${r.image} · level ${r.level}, ${physical(r.voxelSize)}`)),
+            el("div", { class: "an-result-head" }, el("span", {}, r.region), el("span", { class: "faint" }, `${r.image} · level ${r.level}${known(r.voxelSize) === undefined ? "" : `, ${physical(r.voxelSize)}`}`)),
             el(
               "dl",
               { class: "an-facts" },
               ...([
                 ["Voxels", r.count.toLocaleString()],
-                ["Volume", physical(r.volume, 3)],
+                ...(known(r.volume) === undefined ? [] : [["Volume", physical(r.volume, 3)]]),
                 ["Median", fmt(r.median)],
                 ["Mean", fmt(r.mean)],
                 ["SD", fmt(r.sd)],

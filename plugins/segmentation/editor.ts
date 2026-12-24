@@ -28,16 +28,18 @@
  * segmentation layer that reads it as an OME-Zarr store (./session.ts).
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
+import { UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { downloadBlob, el } from "@ngplatform/sdk/dom";
 import { cleanAddress, type ImageUse, makerText, makeRecord, recordAttributes, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
+import { askUnit } from "@ngplatform/sdk/units";
 import { mmOf, toGlobal, toVoxel, voxelEdges } from "../annotations/geometry.js";
 import { space as spaceOf } from "../annotations/scene.js";
 import { fileName, fmt } from "../annotations/ui.js";
 import { type ImageLevel, layerStore, readableImages, type Voxels } from "../annotations/voxels.js";
 import { zipFiles } from "../registration/volume_io.js";
 import { originalSource } from "../volume-view/masked.js";
-import { storeOf } from "../volume-view/sources.js";
+import { storeOf, withoutStep } from "../volume-view/sources.js";
 import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
@@ -980,9 +982,9 @@ export class Editor implements LabelVolumes {
     try {
       levels = await this.voxels.levels(original.store);
     } catch (e) {
-      throw new Error(`its original, ${original.layer} (${original.store}), cannot be read: ${(e as Error).message}. It may have moved or be gone`);
+      throw new Error(`its original, ${original.layer} (${withoutStep(original.store).store}), cannot be read: ${(e as Error).message}. It may have moved or be gone`);
     }
-    if (size !== undefined && levels[0].size.some((n, k) => n !== size[k])) throw new Error(`its original, ${original.layer} (${original.store}), is now ${levels[0].size.join(" × ")} voxels, not ${size.join(" × ")}`);
+    if (size !== undefined && levels[0].size.some((n, k) => n !== size[k])) throw new Error(`its original, ${original.layer} (${withoutStep(original.store).store}), is now ${levels[0].size.join(" × ")} voxels, not ${size.join(" × ")}`);
     const volume: CowVolume = new CowVolume(levels, labelTypeOf(levels[0].type), original, async (level, lo, extent, signal) => {
       const unread = { count: 0 };
       const data = await this.voxels.labels(original.store, level, lo, extent, undefined, signal, unread);
@@ -1044,6 +1046,12 @@ export class Editor implements LabelVolumes {
     if (this.organ !== undefined) {
       await this.askEndOrgan();
       if (this.organ !== undefined) return false;
+    }
+    // A label image has its size in millimetres: on an image without a unit it would not lie on it.
+    const asked = askUnit(this.ctx.viewer, [spec.layer]);
+    if (asked && !(await asked)) {
+      this.ctx.ui.toast(`Not made: a label image needs the size of its voxels, and “${spec.layer}” has no unit. Give it under the layer's data source.`, "error");
+      return false;
     }
     const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), true)) ?? layerStore(this.ctx, spec.layer);
     if (store === undefined) return false;
@@ -2434,7 +2442,7 @@ export class Editor implements LabelVolumes {
         }
       }
       this.markSaved(session, before, where);
-      this.saved(`Saved ${session.layer} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.`);
+      this.saved(`Saved ${session.layer} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.${this.guessed(session.layer)}`);
     } catch (e) {
       this.saveFailed(`Could not save: ${(e as Error).message}`);
     }
@@ -2489,7 +2497,7 @@ export class Editor implements LabelVolumes {
         const files = await editsZarr(volume, description, (done, total) => this.saveProgress(`Writing the edits: ${Math.round((100 * done) / total)}%`), labels, record);
         const where = await writeFolder(files, folder, name);
         this.markSaved(session, before, where);
-        this.saved(`Saved the edits of ${session.layer} as ${where}: ${volume.chunkCount} chunks of 64³ over ${original.layer} (${original.store}).`);
+        this.saved(`Saved the edits of ${session.layer} as ${where}: ${volume.chunkCount} chunks of 64³ over ${original.layer} (${withoutStep(original.store).store}).`);
       } catch (e) {
         this.saveFailed(`Could not save: ${(e as Error).message}`);
       }
@@ -2522,7 +2530,7 @@ export class Editor implements LabelVolumes {
         return n;
       });
       this.markSaved(session, before, where);
-      this.saved(`Saved ${session.layer} (the whole volume) as ${where}: ${n.toLocaleString()} chunks.`);
+      this.saved(`Saved ${session.layer} (the whole volume) as ${where}: ${n.toLocaleString()} chunks.${this.guessed(session.layer)}`);
     } catch (e) {
       this.saveFailed(`Could not save the whole volume: ${(e as Error).message}`);
     }
@@ -2591,6 +2599,11 @@ export class Editor implements LabelVolumes {
   private saveDrawn = -Infinity;
 
   /** A save done: said in a toast and in Activity; the status line clears. */
+  /** What a saved label image's voxel size is worth, when nobody has given its unit. */
+  private guessed(layer: string): string {
+    return this.ctx.viewer.hasUnit?.([layer]) === false || this.ctx.viewer.hasUnit?.() === false ? ` ${UNKNOWN_SIZE}` : "";
+  }
+
   private saved(text: string): void {
     this.saveStatus = undefined;
     this.ctx.ui.toast(text);

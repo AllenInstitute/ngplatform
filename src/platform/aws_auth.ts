@@ -5,8 +5,8 @@
  * keys that read one invited folder each, for `s3+aws://` data
  * (src/engine/aws_s3.ts).  No AWS SDK: a few HTTPS requests.
  *
- * Kept in this browser (localStorage), so every tab is signed in and stays
- * so after a reload: the email, the refresh token and the ID token
+ * Kept in this tab until it is closed (src/sdk/visit_storage.ts), a reload
+ * included: the email, the refresh token and the ID token
  * (docs/dev/security.md).  Keys are kept in memory only, one set per
  * invited folder, and asked for again after a reload.
  *
@@ -19,6 +19,7 @@ import type { AwsCredentials } from "../engine/aws_s3.js";
 import { presign, signingTime } from "../engine/aws_sigv4.js";
 import { listingUrl, parseListing } from "../engine/s3_listing.js";
 import type { AuthProvider, AuthStatus, Disposer } from "../sdk/types.js";
+import { visitStorage } from "../sdk/visit_storage.js";
 import { RETURN_CHANNEL, RETURN_MESSAGE, RETURN_PAGE } from "./aws_return.js";
 
 /** Where the sign-in is: none of it is secret. */
@@ -40,7 +41,7 @@ export const CONFIG_FIELDS: { key: keyof AwsConfig; label: string; env: string }
   { key: "keyServiceUrl", label: "Key service", env: "VITE_AWS_KEY_SERVICE_URL" },
 ];
 
-/** Where this browser keeps its sign-in, and a configuration set here. */
+/** Where this tab keeps its sign-in, and this browser a configuration set here. */
 export const SESSION_KEY = "ngplatform.aws.session";
 export const CONFIG_KEY = "ngplatform.aws.config";
 /** A token this close to expiry is renewed first. */
@@ -68,7 +69,10 @@ export class AwsSignInNeeded extends Error {
 
 /** What the AWS sign-in needs from the browser; tests give fakes. */
 export interface AwsEnvironment {
+  /** Where the sign-in is kept: this visit's storage (the tab's). */
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** Where a configuration set here is kept: the browser's localStorage. */
+  settings: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   fetch: typeof fetch;
   now(): number;
   /** This page's origin, and the address Cognito returns to. */
@@ -84,7 +88,8 @@ export interface AwsEnvironment {
 
 export function browserAwsEnvironment(): AwsEnvironment {
   return {
-    storage: localStorage,
+    storage: visitStorage(),
+    settings: localStorage,
     fetch: (input, init) => fetch(input, init),
     now: () => Date.now(),
     origin: location.origin,
@@ -168,10 +173,8 @@ export class AwsSignIn {
     readonly builtIn: Partial<AwsConfig> = {},
   ) {
     env.onStorage((key) => {
-      if (key === null || key === SESSION_KEY || key === CONFIG_KEY) {
-        if (this.session()?.email !== this.invited?.email) this.forgetKeys();
-        this.changed();
-      }
+      // Another tab changed the configuration (each tab has its own sign-in).
+      if (key === null || key === CONFIG_KEY) this.changed();
     });
     env.onMessage((event) => this.onReturn(event));
   }
@@ -180,7 +183,7 @@ export class AwsSignIn {
 
   configSetting(): Partial<AwsConfig> {
     try {
-      return JSON.parse(this.env.storage.getItem(CONFIG_KEY) ?? "{}") ?? {};
+      return JSON.parse(this.env.settings.getItem(CONFIG_KEY) ?? "{}") ?? {};
     } catch {
       return {};
     }
@@ -196,8 +199,8 @@ export class AwsSignIn {
   async setConfig(config: Partial<AwsConfig>): Promise<void> {
     const kept = Object.fromEntries(Object.entries(config).filter(([, v]) => typeof v === "string" && v.trim() !== ""));
     await this.signOut();
-    if (Object.keys(kept).length === 0) this.env.storage.removeItem(CONFIG_KEY);
-    else this.env.storage.setItem(CONFIG_KEY, JSON.stringify(kept));
+    if (Object.keys(kept).length === 0) this.env.settings.removeItem(CONFIG_KEY);
+    else this.env.settings.setItem(CONFIG_KEY, JSON.stringify(kept));
     this.changed();
   }
 

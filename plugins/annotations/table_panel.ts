@@ -7,6 +7,7 @@
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, el, emptyState, icon, select } from "@ngplatform/sdk/dom";
+import { askUnit } from "@ngplatform/sdk/units";
 import type { Annotate, Selected } from "./annotate.js";
 import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
 import { commentControls, valueControls } from "./editor.js";
@@ -42,6 +43,14 @@ export class TablePanel {
     private readonly ctx: PlatformContext,
     private readonly model: Annotate,
   ) {}
+
+  /** Saves the rows found as CSV. */
+  private async save(): Promise<void> {
+    const asked = askUnit(this.ctx.viewer);
+    if (asked) await asked;
+    const v = this.view();
+    saveCsv(this.ctx, v.rows, v.layers);
+  }
 
   /** The layers shown, their rows (found and sorted) and columns. */
   private view(): { layers: TableLayer[]; rows: Row[]; all: number; columns: Column[]; fields: Field[] } {
@@ -81,10 +90,7 @@ export class TablePanel {
       layerSlot,
       count,
       el("span", { class: "spacer" }),
-      button("Save CSV", () => {
-        const v = this.view();
-        saveCsv(this.ctx, v.rows, v.layers);
-      }, "The rows found, as CSV: values, sizes, comments and coordinates"),
+      button("Save CSV", () => void this.save(), "The rows found, as CSV: values, sizes, comments and coordinates"),
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       button("Delete found…", () => void this.deleteFound(), "Delete every annotation the query finds"),
       file,
@@ -185,7 +191,7 @@ export class TablePanel {
     const body = el("tbody", {});
     for (const r of v.rows.slice(0, MAX_ROWS)) {
       const cells = v.columns.map((c) => {
-        if (c.key === "size") return el("td", { class: "num" }, r.size ? physical(r.size.value, POWER[r.size.quantity]) : "");
+        if (c.key === "size") return el("td", { class: "num" }, r.size && Number.isFinite(r.size.value) ? physical(r.size.value, POWER[r.size.quantity]) : "");
         if (c.key === "comments") return el("td", { class: "num", title: r.comments.map((x) => x.text).join("\n") }, r.comments.length ? String(r.comments.length) : "");
         if (c.key === "type") return el("td", { class: "faint" }, c.text(r));
         if (c.number) return el("td", { class: "num" }, c.text(r));
@@ -221,7 +227,7 @@ export class TablePanel {
         "div",
         { class: "an-editor-head" },
         el("strong", {}, rowName(row)),
-        el("span", { class: "faint" }, `${row.size ? physical(row.size.value, POWER[row.size.quantity]) + " · " : ""}${name}`),
+        el("span", { class: "faint" }, `${row.size && Number.isFinite(row.size.value) ? physical(row.size.value, POWER[row.size.quantity]) + " · " : ""}${name}`),
       ),
       el(
         "div",

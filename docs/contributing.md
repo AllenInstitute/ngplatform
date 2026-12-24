@@ -127,6 +127,19 @@ runner gained, raise `MIN_RUNNER_VERSION` in `src/platform/runner.ts` to
 that runner's version: older runners are then reported in Activity and
 Settings › About, with what to do.
 
+### The name on PyPI
+
+`ngplatform` is not registered on [PyPI](https://pypi.org) yet, so the guide
+installs from the repository: `pip install ngplatform` would fetch whatever
+someone else put there under that name. Once the name is registered and a
+release is uploaded, put these back:
+
+- `pip install ngplatform`, `pip install "ngplatform[gpu]"` and, to update,
+  `pip install -U ngplatform`, in [ngplatform on your
+  computer](guide/local-app.md) and `runner/README.md`;
+- the same in what the commands print: `INSTALL` in
+  `runner/ngplatform_local/app_source.py`, and `runner/ngplatform_filters/server.py`.
+
 ## These docs
 
 The docs are Markdown in `docs/`, built with MkDocs:

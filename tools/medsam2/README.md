@@ -1,7 +1,9 @@
 # MedSAM2 in the browser: the prototype
 
 [MedSAM2](https://github.com/bowang-lab/MedSAM2) is a box on one slice of a 3-D medical image, segmented there and
-tracked through the volume (SAM 2.1 Hiera-tiny, 512 x 512, fine-tuned on medical images; Apache-2.0). These
+tracked through the volume (SAM 2.1 Hiera-tiny, 512 x 512, fine-tuned on medical images). Its code is
+Apache-2.0; its [weights](https://huggingface.co/wanglab/MedSAM2) are `cc-by-sa-4.0` and "can only be used for
+research and education purposes", and so are the files made here. These
 scripts make it four ONNX graphs that onnxruntime-web runs, and check each step against MedSAM2's own PyTorch.
 
 ## The graphs

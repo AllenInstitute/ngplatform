@@ -57,9 +57,9 @@ describe("Settings › Compute", () => {
   beforeEach(() => {
     localStorage.clear();
     const { fetchImpl } = fakeRunner();
-    runner = new RunnerService(localStorage, fetchImpl, 60_000);
+    runner = new RunnerService(sessionStorage, fetchImpl, 60_000);
     // Checks that never come round during a test: the panel is driven by the pairing.
-    const hosts = new HostList(runner, localStorage, fetchImpl, 60_000, 1000);
+    const hosts = new HostList(runner, sessionStorage, fetchImpl, 60_000, 1000);
     const wb = { hosts, docks: { show: vi.fn() }, run: vi.fn() } as unknown as Workbench;
     host = document.body.appendChild(document.createElement("div"));
     dispose = renderRemotePanel(host, wb);
@@ -91,11 +91,11 @@ describe("Settings › Compute", () => {
     field("runner-token").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await vi.waitFor(() => expect(connection().textContent).toBe("connected"));
     expect(section().textContent).toContain("Runner 0.1.0 at http://127.0.0.1:8765 (PID 4242)");
-    expect(JSON.parse(localStorage.getItem("ngplatform.runner")!)).toEqual({ address: "http://127.0.0.1:8765", token: TOKEN });
+    expect(JSON.parse(sessionStorage.getItem("ngplatform.runner")!)).toEqual({ address: "http://127.0.0.1:8765", token: TOKEN });
 
     host.querySelector<HTMLButtonElement>(".runner-unpair")!.click();
     expect(connection().textContent).toBe("not paired");
-    expect(localStorage.getItem("ngplatform.runner")).toBeNull();
+    expect(sessionStorage.getItem("ngplatform.runner")).toBeNull();
     expect(field("runner-token")).not.toBeNull();
   });
 });

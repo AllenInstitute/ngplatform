@@ -4,6 +4,10 @@ Ten minutes, from an empty window to a measured, shared picture. Nothing to
 install and no account: [open ngplatform](https://alleninstitute.github.io/ngplatform/)
 in Chrome or Edge (Firefox and Safari work too).
 
+The window starts empty. For a short walk through it, choose the **?** beside
+the GitHub logo at the top right (on a phone, **Help → Show me round**). It
+ends with two examples to open, or the page as it is. ++escape++ leaves it.
+
 ## 1. Open some data
 
 Choose **Open** at the top left, then one of the **examples**, such as the
@@ -35,8 +39,8 @@ is at that address, or it is not a dataset.
 
 ## 3. Measure something
 
-1. In the **Plugins** panel, turn on **Annotations**. Its panel opens beside
-   the layers.
+1. In the **Plugins** panel, turn on **Annotations** (or press ++ctrl+k++,
+   type *measure* and choose it). Its panel opens beside the layers.
 2. Choose **Line**, then click the two ends in a view. The length appears on
    the line and in the panel.
 3. **Save CSV** saves every measurement as a table, in millimetres.

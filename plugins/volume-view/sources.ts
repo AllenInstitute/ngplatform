@@ -1,5 +1,6 @@
 /** Which image sources the volume view reads, kept apart from the readers so the main thread loads no decoders. */
 import { precomputedUrl, signedAddress } from "@ngplatform/sdk/sources";
+import { stepOf } from "@ngplatform/sdk/units";
 import { needSignIn } from "./signed_reads.js";
 
 export { precomputedUrl };
@@ -7,6 +8,21 @@ export { precomputedUrl };
 /** A store given to the reader as `precomputed:<url>` is a Neuroglancer precomputed image, `n5:<url>` an N5 pyramid; others are OME-Zarr. */
 export const PRECOMPUTED = "precomputed:";
 export const N5 = "n5:";
+
+/** After a store's address, one step of its file in mm along x, y and z, for one that states no unit and was given one. */
+const STEP = "#mm=";
+
+/** A store's address and the step given with it (`storeOf`), apart. */
+export function withoutStep(store: string): { store: string; step?: [number, number, number] } {
+  const at = store.lastIndexOf(STEP);
+  return at === -1 ? { store } : { store: store.slice(0, at), step: store.slice(at + STEP.length).split(",").map(Number) as [number, number, number] };
+}
+
+/** A store's address with the step its layer's image was given, if its file states no unit. */
+export function withStepOf(store: string, source: string | undefined): string {
+  const step = stepOf(source);
+  return step === undefined ? store : `${store}${STEP}${step.mm.join(",")}`;
+}
 
 /** The OME-Zarr store an image layer's source names, as an http(s) URL; undefined for other formats. */
 export function omeZarrUrl(source: string | undefined): string | undefined {
@@ -31,14 +47,17 @@ export function storeHttpUrl(address: string): string | undefined {
 /**
  * The store the reader opens for an image layer: an OME-Zarr URL or `precomputed:<url>`; undefined for formats it does
  * not read.  A private one is given at the address the app reads it at, its sign-in noted for the reads (./signed_reads.ts).
+ * One whose file states no unit has the step the user gave after it, so what is kept by store is read again for another
+ * (`withoutStep`; the volume reader takes it off).
  */
 export function storeOf(source: string | undefined): string | undefined {
   const m = /^((?:zarr[23]?|n5|precomputed):\/\/)?(.+)$/i.exec(source?.trim() ?? "");
   if (m === null) return undefined;
   const { address, signIn } = signedAddress(m[2]);
   const store = storeAt(`${m[1] ?? ""}${address}`);
-  if (store !== undefined && signIn !== undefined) needSignIn(signIn);
-  return store;
+  if (store === undefined) return undefined;
+  if (signIn !== undefined) needSignIn(signIn);
+  return store.startsWith(PRECOMPUTED) ? store : withStepOf(store, source);
 }
 
 function storeAt(source: string): string | undefined {

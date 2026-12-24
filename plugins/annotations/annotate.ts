@@ -412,7 +412,7 @@ export class Annotate {
     if (l === undefined || a === undefined) return "";
     if (a.description) return a.description;
     const m = measure(a, target.layer, toGlobalOf(this.ctx, target.layer, rankOf(a)), space(this.ctx));
-    return m ? physical(m.value, powerOf(m.quantity)) : "Point";
+    return m !== undefined && Number.isFinite(m.value) ? physical(m.value, powerOf(m.quantity)) : (TYPE_NAMES[a.type] ?? a.type);
   }
 
   /** Where an annotation is: the middle of its points, in global coordinates. */
@@ -584,7 +584,7 @@ export class Annotate {
     this.tip.replaceChildren(
       el("strong", {}, row.description || (TYPE_NAMES[row.type] ?? row.type)),
       row.groupPath ? el("div", { class: "faint" }, row.groupPath) : "",
-      row.size ? el("div", { class: "faint" }, physical(row.size.value, powerOf(row.size.quantity))) : "",
+      row.size && Number.isFinite(row.size.value) ? el("div", { class: "faint" }, physical(row.size.value, powerOf(row.size.quantity))) : "",
       ...facts.map(([k, v]) => el("div", {}, el("span", { class: "faint" }, `${k}: `), v)),
       ...row.comments.slice(-3).map((c) => el("div", { class: "an-tip-comment" }, `“${c.text}”`, el("span", { class: "faint" }, ` ${c.time.slice(0, 16).replace("T", " ")}`))),
       row.comments.length > 3 ? el("div", { class: "faint" }, `and ${row.comments.length - 3} more`) : "",

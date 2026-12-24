@@ -23,7 +23,7 @@ import { space } from "../annotations/scene.js";
 import { axisOrder } from "../registration/manual.js";
 import { withSharedChunks } from "../volume-view/chunk_host.js";
 import { type MaskedInfo, registerMasked } from "../volume-view/masked.js";
-import { storeOf } from "../volume-view/sources.js";
+import { storeOf, withoutStep } from "../volume-view/sources.js";
 import { CowVolume } from "./cow_volume.js";
 import type { Vec3 } from "./kernels.js";
 import { layerWindow } from "./sam.js";
@@ -245,7 +245,7 @@ export class Masks {
       if (!any) throw new Error(value === 0 ? "nothing is painted yet" : `segment ${value} has nothing painted yet`);
       const { hidden } = await rpc.request<{ hidden: number }>({ type: "side", affines: toMask });
       const moved = ras.some((r, i) => r!.some((v, k) => Math.abs(v - levels[i].voxelToRas[k]) > 1e-6 * (1 + Math.abs(v))));
-      const made = new MaskedStore(levels.map((l, i) => ({ size: l.size, voxelToRas: ras[i]! })), levels[0].type, layer, hidden, { of: store, range }, layerWindow(spec), async (level, c) => {
+      const made = new MaskedStore(levels.map((l, i) => ({ size: l.size, voxelToRas: ras[i]! })), levels[0].type, layer, hidden, { of: withoutStep(store).store, range }, layerWindow(spec), async (level, c) => {
         const { data } = await rpc.request<{ data?: ArrayBuffer }>({ type: "chunk", level, chunk: c });
         return data === undefined ? undefined : new Uint8Array(data);
       });

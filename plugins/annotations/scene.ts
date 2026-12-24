@@ -14,7 +14,8 @@ export interface AnnotationLayer {
 }
 
 export function space(ctx: PlatformContext): GlobalSpace {
-  return globalSpace({ dimensions: statePart(ctx, "dimensions") } as Json);
+  const space = globalSpace({ dimensions: statePart(ctx, "dimensions") } as Json);
+  return ctx.viewer.hasUnit?.() === false ? { ...space, noUnit: true } : space;
 }
 
 /**
@@ -48,7 +49,7 @@ export function statePart<T = unknown>(ctx: PlatformContext, key: string): T | u
 export function onSceneChanged(ctx: PlatformContext, callback: () => void): Disposer {
   const keyNow = () => {
     const generation = ctx.viewer.layersGeneration?.();
-    return generation === undefined ? undefined : JSON.stringify([generation, statePart(ctx, "selection") ?? null, statePart(ctx, "selectedLayer") ?? null, statePart(ctx, "dimensions") ?? null]);
+    return generation === undefined ? undefined : JSON.stringify([generation, statePart(ctx, "selection") ?? null, statePart(ctx, "selectedLayer") ?? null, statePart(ctx, "dimensions") ?? null, ctx.viewer.hasUnit?.()]);
   };
   // As the caller has drawn it.
   let last = keyNow();

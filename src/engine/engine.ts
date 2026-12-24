@@ -39,6 +39,7 @@ import { keptBy, readAgain, reopenFailed } from "./kept.js";
 import { addMomentum } from "./momentum.js";
 import { mountInspector, mountSource } from "./inspector/index.js";
 import { sizeMemoryLimits } from "./memory.js";
+import type { SourceSpace } from "../core/image_units.js";
 import { VIEW_MARGIN, VIEW_OUTLINE } from "../core/view_defaults.js";
 import { ViewBackgrounds, type ViewGround } from "./backgrounds.js";
 import { type ChunkSourceStatistics, chunkStatistics, mountViewSettings } from "./view_settings.js";
@@ -65,7 +66,11 @@ interface WatchableTransformLike {
     outputSpace: { names: readonly string[]; scales: Float64Array; units: readonly string[]; bounds?: { lowerBounds: Float64Array; upperBounds: Float64Array } };
     transform: Float64Array;
   };
-  defaultTransform: { transform: Float64Array; outputSpace?: { names: readonly string[]; scales: Float64Array } };
+  defaultTransform: {
+    transform: Float64Array;
+    inputSpace?: { scales: Float64Array; units: readonly string[] };
+    outputSpace?: { names: readonly string[]; scales: Float64Array; units: readonly string[] };
+  };
   transform: Float64Array;
 }
 
@@ -243,6 +248,53 @@ async function packedColour(spec: Json): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** What the engine reads of a loaded source: one that failed to load has no transform. */
+interface LoadedSourceLike {
+  transform?: WatchableTransformLike;
+  /** An N5 volume's own attributes among its parts. */
+  dataSource?: { subsources?: { subsource?: { volume?: { multiscaleMetadata?: { attributes?: Json } } } }[] };
+}
+
+/** A source's transform as plain data; `sized`: the user may have said how large its file's steps are. */
+function transformInfo(t: WatchableTransformLike, sized: boolean): LayerTransformInfo {
+  const { rank, inputSpace, outputSpace, transform } = t.value;
+  const space = (s: { names: readonly string[]; scales: Float64Array; units: readonly string[] }) => ({ names: [...s.names], scales: Array.from(s.scales), units: [...s.units] });
+  const { lowerBounds, upperBounds } = inputSpace.bounds;
+  const bounds = Array.from(lowerBounds).every(Number.isFinite) && Array.from(upperBounds).every(Number.isFinite) ? { lower: Array.from(lowerBounds), upper: Array.from(upperBounds) } : undefined;
+  // The source's own transform, in the output space's scales as the current one is: Neuroglancer
+  // keeps it in the source's (a 2 mm image's translation in 2 mm steps), and rescales only the
+  // translation between them (coordinate_transform.ts, convertTransformOutputScales).
+  const defaultMatrix = Float64Array.from(t.defaultTransform.transform);
+  const { outputSpace: own, inputSpace: ownInput } = t.defaultTransform;
+  const n = rank + 1;
+  for (let r = 0; r < rank && own !== undefined; ++r) {
+    if (own.names[r] !== outputSpace.names[r] || !(own.scales[r] > 0) || !(outputSpace.scales[r] > 0)) continue;
+    // An image given a unit or a voxel size its file does not state is that much larger, its offset with it.
+    let along = 0;
+    for (let i = 1; i < rank; ++i) if (Math.abs(defaultMatrix[n * i + r]) > Math.abs(defaultMatrix[n * along + r])) along = i;
+    const larger = sized && ownInput !== undefined && ownInput.scales[along] > 0 ? inputSpace.scales[along] / ownInput.scales[along] : 1;
+    defaultMatrix[n * rank + r] *= (own.scales[r] * larger) / outputSpace.scales[r];
+  }
+  return { rank, input: { ...space(inputSpace), ...(bounds ? { bounds } : {}) }, output: space(outputSpace), matrix: Float64Array.from(transform), defaultMatrix };
+}
+
+/**
+ * The metres Neuroglancer takes one step of a file for that states no unit
+ * for x, y and z: one, or a nanometre for an N5 image, which it gives that
+ * unit itself (datasource/n5/frontend.ts).  Undefined when the file states one.
+ */
+function noUnitOf({ transform, dataSource }: LoadedSourceLike): number | undefined {
+  const space = transform?.defaultTransform.outputSpace;
+  const units = space?.names.flatMap((name, i) => (/^[xyz]$/.test(name) ? [space.units[i]] : [])) ?? [];
+  if (units.length === 0) return undefined;
+  if (units.every((unit) => unit === "")) return 1;
+  for (const { subsource } of dataSource?.subsources ?? []) {
+    const attributes = subsource?.volume?.multiscaleMetadata?.attributes;
+    if (attributes !== undefined) return attributes.units === undefined && attributes.pixelResolution === undefined ? 1e-9 : undefined;
+  }
+  return undefined;
 }
 
 function layerSources(managed: ManagedUserLayer): string[] {
@@ -1412,27 +1464,19 @@ export class Engine {
 
   /** A layer's first source's transform (see the SDK's ViewerApi.layerTransform). */
   layerTransform(name: string): LayerTransformInfo | undefined {
-    const t = this.transformOf(name);
-    if (t === undefined) return undefined;
-    const { rank, inputSpace, outputSpace, transform } = t.value;
-    const space = (s: { names: readonly string[]; scales: Float64Array; units: readonly string[] }) => ({ names: [...s.names], scales: Array.from(s.scales), units: [...s.units] });
-    const { lowerBounds, upperBounds } = inputSpace.bounds;
-    const bounds = Array.from(lowerBounds).every(Number.isFinite) && Array.from(upperBounds).every(Number.isFinite) ? { lower: Array.from(lowerBounds), upper: Array.from(upperBounds) } : undefined;
-    // The source's own transform, in the output space's scales as the current one is: Neuroglancer
-    // keeps it in the source's (a 2 mm image's translation in 2 mm steps), and rescales only the
-    // translation between them (coordinate_transform.ts, convertTransformOutputScales).
-    const defaultMatrix = Float64Array.from(t.defaultTransform.transform);
-    const own = t.defaultTransform.outputSpace;
-    for (let r = 0; r < rank && own !== undefined; ++r) {
-      if (own.names[r] === outputSpace.names[r] && own.scales[r] > 0 && outputSpace.scales[r] > 0) defaultMatrix[rank * (rank + 1) + r] *= own.scales[r] / outputSpace.scales[r];
-    }
-    return {
-      rank,
-      input: { ...space(inputSpace), ...(bounds ? { bounds } : {}) },
-      output: space(outputSpace),
-      matrix: Float64Array.from(transform),
-      defaultMatrix,
-    };
+    const loaded = this.loadedSource(name);
+    return loaded?.transform && transformInfo(loaded.transform, noUnitOf(loaded) !== undefined);
+  }
+
+  /** Each loaded source of a layer: where it is put, and what its own file says of its axes (src/core/image_units.ts). */
+  sourceSpaces(name: string): SourceSpace[] {
+    return (this.managed(name)?.layer?.dataSources ?? []).flatMap((source, index) => {
+      const loaded = source.loadState as unknown as LoadedSourceLike | undefined;
+      const own = loaded?.transform?.defaultTransform.inputSpace;
+      if (own === undefined) return [];
+      const noUnit = noUnitOf(loaded!);
+      return [{ index, url: source.spec.url, transform: transformInfo(loaded!.transform!, noUnit !== undefined), stated: { scales: Array.from(own.scales), units: [...own.units] }, noUnit }];
+    });
   }
 
   setLayerTransform(name: string, matrix: Float64Array): void {
@@ -1440,10 +1484,12 @@ export class Engine {
     if (t !== undefined) t.transform = Float64Array.from(matrix);
   }
 
+  private loadedSource(name: string): LoadedSourceLike | undefined {
+    return this.viewer.layerManager.getLayerByName(name)?.layer?.dataSources[0]?.loadState as unknown as LoadedSourceLike | undefined;
+  }
+
   private transformOf(name: string) {
-    const loaded = this.viewer.layerManager.getLayerByName(name)?.layer?.dataSources[0]?.loadState;
-    // A source that failed to load has no transform.
-    return (loaded as unknown as { transform?: WatchableTransformLike } | undefined)?.transform;
+    return this.loadedSource(name)?.transform;
   }
 
   /** A layer's resolution histogram for the cross-sections (image and segmentation layers). */

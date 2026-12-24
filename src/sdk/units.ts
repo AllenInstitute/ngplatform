@@ -2,6 +2,7 @@
  * Units of length by name, for every reader of an image's or a store's own metadata.  The runner has the same table
  * (runner/ngplatform_render/units.py); runner/tests/data/reader_vectors.json holds it for both sides' tests.
  */
+import type { ViewerApi } from "./types.js";
 
 /** SI prefixes: as spelled out (OME-NGFF), as a symbol (N5), and the power of ten. */
 const PREFIXES: [string, string, number][] = [
@@ -60,4 +61,37 @@ export function unitMm(unit: string, what: string): number {
   const mm = knownUnitMm(unit);
   if (mm === undefined) throw new Error(`${what} is in "${unit}", which is not a unit of length known here (such as millimeter, micrometer or nm), so its size cannot be told`);
   return mm;
+}
+
+// ------------------------------------------------ images that state no unit
+
+/**
+ * Before a length is measured or saved: asks for the unit of each image that
+ * states none (`ViewerApi.askUnit`).  Undefined when every length can
+ * already be told, so that nothing waits; else true once they can.
+ */
+export function askUnit(viewer: Pick<ViewerApi, "hasUnit" | "askUnit">, layers?: readonly string[]): Promise<boolean> | undefined {
+  return viewer.hasUnit?.(layers) === false ? viewer.askUnit?.(layers) : undefined;
+}
+
+/** What one step of an image's own file is, for an image whose file states no unit. */
+interface Step {
+  /** In mm along x, y and z: as the user said, or as Neuroglancer shows it until they do. */
+  mm: readonly [number, number, number];
+  /** What the readers here take it for by themselves, in mm: 1, or a micrometre for an N5 image. */
+  taken: number;
+}
+
+/** By the image's address, as its layer has it.  The page's alone: a worker is told with the store's address (plugins/volume-view/sources.ts). */
+const steps = new Map<string, Step>();
+const stepKey = (source: string) => source.trim().replace(/\/+$/, "");
+
+/** Notes a file's step (src/platform/image_units.ts); undefined: nobody has said. */
+export function noteStep(source: string, step: Step | undefined): void {
+  if (step === undefined) steps.delete(stepKey(source));
+  else steps.set(stepKey(source), step);
+}
+
+export function stepOf(source: string | undefined): Step | undefined {
+  return source === undefined ? undefined : steps.get(stepKey(source));
 }

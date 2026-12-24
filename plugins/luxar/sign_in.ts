@@ -3,30 +3,25 @@
  * layer's source names (`@ngplatform/sdk/sources`' `meshSourceOf`), as the
  * header its reads carry in Luxar's reading worker, which cannot reach the
  * page's storage.  A Google sign-in needs none (the app's own route adds
- * the token); a middleauth one is the token Neuroglancer keeps for the
- * data server's sign-in server, sent only to the servers that one lists;
+ * the token); a middleauth one is the token kept this visit for the data
+ * server's sign-in server, sent only to the servers that one lists;
  * an ngauth one is a token its server hands out for the bucket.  No token
  * yet: no header, and the server's refusal says to sign in.
  */
 import type { SourceSignInNeed } from "@ngplatform/sdk/sources";
+import { visitStorage } from "@ngplatform/sdk/visit_storage";
 import type { AuthHeader } from "./precomputed_meshes.js";
 
-/** Neuroglancer's key for a middleauth sign-in server's token. */
+/** The key a middleauth sign-in server's token is kept under (src/platform/auth.ts), as Neuroglancer names it. */
 const MIDDLEAUTH_TOKEN_PREFIX = "auth_token_v2_";
 
 export interface SignInEnvironment {
   fetch: typeof fetch;
-  storage: Pick<Storage, "getItem"> | undefined;
+  storage: Pick<Storage, "getItem">;
 }
 
 export function browserSignIn(): SignInEnvironment {
-  let storage: Storage | undefined;
-  try {
-    storage = globalThis.localStorage;
-  } catch {
-    storage = undefined;
-  }
-  return { fetch: (input, init) => fetch(input, init), storage };
+  return { fetch: (input, init) => fetch(input, init), storage: visitStorage() };
 }
 
 /** A server's address as Settings › Sign-in keeps it: origin and path, without a trailing slash. */
@@ -49,7 +44,7 @@ export async function signInHeaders(need: SourceSignInNeed | undefined, env: Sig
       const r = await env.fetch(`${need.app}/auth_info`);
       if (!r.ok) return [];
       const server = serverOf(String((await r.json())?.login_url ?? ""));
-      const raw = server === undefined ? null : (env.storage?.getItem(MIDDLEAUTH_TOKEN_PREFIX + server) ?? null);
+      const raw = server === undefined ? null : (env.storage.getItem(MIDDLEAUTH_TOKEN_PREFIX + server) ?? null);
       const token = raw === null ? undefined : JSON.parse(raw);
       if (typeof token?.accessToken !== "string") return [];
       // Only to a server the sign-in server lists, as Neuroglancer has it: `auth_info` is the data server's own word, so

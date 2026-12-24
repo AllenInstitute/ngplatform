@@ -121,7 +121,7 @@ export function checkWords(result: CheckResult, voxelSize: number): { text: stri
   }
   if (mend.length > 0) return { text: said.join(" "), mend: mend.join(" and "), fine: false };
   const next = Math.max(runsOn.x, runsOn.y, runsOn.z);
-  const at = `in a block of ${mmText(voxelSize)} voxels`;
+  const at = Number.isFinite(voxelSize) ? `in a block of ${mmText(voxelSize)} voxels` : "in a block of voxels";
   // As sure of "right" as it would have to be of "wrong".
   if (runsOn.none > 1.04 * next) return { text: `Nothing looks wrong: directions run on from voxel to voxel better as they are (${score(runsOn.none)}) than with any axis mirrored (${score(next)} at best), ${at}.`, fine: true };
   return { text: `Cannot tell whether an axis is mirrored: directions run on as well either way here (${score(runsOn.none)} and ${score(next)}), ${at}.${negative.length > 0 ? " Their order or basis looks right." : ""}`, fine: true };
@@ -406,7 +406,7 @@ export function renderPanel(host: HTMLElement, act: PanelActions): { sync(): voi
   const syncVoxel = () => {
     const { voxel: v, sides } = act.model();
     where.textContent =
-      v === undefined ? "Reading…" : `${mmText(v.voxelSize)} voxel ${v.voxel.join(", ")} ${v.where === "pointer" ? "under the pointer" : "at the crosshair"}`;
+      v === undefined ? "Reading…" : `${Number.isFinite(v.voxelSize) ? `${mmText(v.voxelSize)} voxel` : "Voxel"} ${v.voxel.join(", ")} ${v.where === "pointer" ? "under the pointer" : "at the crosshair"}`;
     top.textContent = v?.look === undefined ? "" : sideWord(Array.from(v.look.down, (x) => -x), sides);
     right.textContent = v?.look === undefined ? "" : sideWord(v.look.right, sides);
     if (v?.set !== painted || v?.set === undefined) paint(canvas, v?.set, v?.look);

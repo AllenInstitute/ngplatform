@@ -9,8 +9,9 @@ import { downloadBlob } from "@ngplatform/sdk/dom";
 import { csv } from "@ngplatform/sdk/format";
 import { incomplete, type Unread } from "@ngplatform/sdk/pieces";
 import { type ImageUse, makeRecord, saveRecord, uniqueUses } from "@ngplatform/sdk/record";
+import { askUnit } from "@ngplatform/sdk/units";
 import { invertOr, multiply, type Placement, toVoxel, voxelVolume } from "./geometry.js";
-import { type AnnotationJson, measure, measureAll, powerOf, sampleCount, samplePath, sectionAxis } from "./measure.js";
+import { type AnnotationJson, measureAll, pathLength, powerOf, sampleCount, samplePath, sectionAxis } from "./measure.js";
 import { annotationFromGlobal, annotationLayers, imagePlacement, rankOf, space, statePart, toGlobalOf } from "./scene.js";
 import { corners, levelWithin, type Region, type Summary, voxelBox } from "./statistics.js";
 import { fileName, fmt } from "./ui.js";
@@ -46,9 +47,11 @@ interface PointReading extends Read {
   /** NaN outside the image. */
   value: number;
 }
-interface ProfileReading extends Read {
+export interface ProfileReading extends Read {
   kind: "profile";
   method: Method;
+  /** The distances are in no unit: for the plot's shape alone. */
+  noUnit?: boolean;
   distances: number[];
   values: Float64Array;
   /** Where each sample is: global positions, and the image's voxels. */
@@ -120,7 +123,10 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
   };
   const level = (auto: () => number) => (ask.level !== undefined && ask.level < levels.length ? ask.level : auto());
   const unread: Unread = { count: 0 };
-  const base = (n: number, choices: LevelChoice[]) => ({ image, level: n, voxelSize: levels[n].voxelSize, choices });
+  const global = space(ctx);
+  // Sizes in a unit nobody has given are a guess: left out.
+  const told = (mm: number) => (global.noUnit ? NaN : mm);
+  const base = (n: number, choices: LevelChoice[]) => ({ image, level: n, voxelSize: told(levels[n].voxelSize), choices: choices.map((c) => ({ ...c, voxelSize: told(c.voxelSize) })) });
 
   if (a.type === "axis_aligned_bounding_box" || a.type === "ellipsoid") {
     if (rankOf(a) !== 3) throw new Error("only shapes with three coordinates are read");
@@ -136,7 +142,7 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
     if (ask.unasked && ask.level === undefined && counts[n] > AUTO_VOXELS) throw new TooMuch(counts[n], n);
     const summary = await voxels.stats(store, n, box, region, progress, signal);
     const choices = levels.map((l, i) => ({ level: i, voxelSize: l.voxelSize, voxels: counts[i] })).filter((c) => c.voxels <= MAX_VOXELS);
-    return { kind: "shape", ...base(n, choices), ...summary, volume: summary.count * voxelVolume(placements[n].voxelToMm) };
+    return { kind: "shape", ...base(n, choices), ...summary, volume: told(summary.count * voxelVolume(placements[n].voxelToMm)) };
   }
 
   // The view's position along dimensions the shape does not have.
@@ -148,21 +154,26 @@ export async function read(ctx: PlatformContext, voxels: Voxels, layer: string, 
     const values = await voxels.points(store, n, Float64Array.from(toVoxel(placedAt(levels[n]), path[0])), "nearest", signal, unread);
     return { kind: "point", ...base(n, []), value: values[0], unread: unread.count };
   }
-  const length = measure(a, layer, toGlobalOf(ctx, layer, rankOf(a)), space(ctx))?.value ?? 0;
+  const length = pathLength(path, global);
   // Half a voxel apart where values are taken between voxels.
   const samples = (i: number) => sampleCount(length, levels[i].voxelSize / (ask.method === "linear" ? 2 : 1), Infinity);
   const n = level(() => levelWithin(levels.length, samples, AUTO_SAMPLES));
-  const { positions, distances } = samplePath(path, Math.min(MAX_SAMPLES, samples(n)), space(ctx));
+  const { positions, distances } = samplePath(path, Math.min(MAX_SAMPLES, samples(n)), global);
   const placed = placedAt(levels[n]);
   const at = positions.map((p) => toVoxel(placed, p));
   const values = await voxels.points(store, n, Float64Array.from(at.flat()), ask.method, signal, unread);
-  return { kind: "profile", method: ask.method, ...base(n, levels.map((l, i) => ({ level: i, voxelSize: l.voxelSize }))), distances, values, positions, voxels: at, unread: unread.count };
+  return { kind: "profile", method: ask.method, ...base(n, levels.map((l, i) => ({ level: i, voxelSize: l.voxelSize }))), distances, ...(global.noUnit ? { noUnit: true } : {}), values, positions, voxels: at, unread: unread.count };
 }
 
 // ---------------------------------------------------------------- files
 
 /** The images shown now: what the annotations were drawn over, for the record of a file of them. */
 export const drawnOver = (ctx: PlatformContext): ImageUse[] => ctx.viewer.layers().filter((l) => l.visible && l.type === "image").map((l) => ({ layer: l.name }));
+
+/** A number in a table, or nothing where there is none to give. */
+export const blank = (v: number): number | string => (Number.isFinite(v) ? v : "");
+/** A voxel size for a record: left out when no unit was given. */
+export const known = (mm: number): number | undefined => (Number.isFinite(mm) ? mm : undefined);
 
 /** Saves a table, and the record of what it was read from. */
 function save(ctx: PlatformContext, rows: (string | number)[][], name: string, what: string, images: ImageUse[], settings?: Record<string, unknown>): void {
@@ -176,15 +187,17 @@ export function saveProfile(ctx: PlatformContext, p: ProfileReading, name: strin
   // A column of its own, only when there is something to say.
   const note = incomplete(p.unread);
   if (note) rows[0].push("note");
-  p.distances.forEach((d, i) => rows.push([d, ...p.positions[i], ...p.voxels[i].map((v) => Number(v.toFixed(3))), p.values[i], ...(note ? [note] : [])]));
-  save(ctx, rows, `${fileName(name)}_profile.csv`, "profile", [{ layer: p.image, level: p.level, voxelSize: p.voxelSize }], { along: name, samples: p.distances.length, values_from: p.method });
+  p.distances.forEach((d, i) => rows.push([p.noUnit ? "" : d, ...p.positions[i], ...p.voxels[i].map((v) => Number(v.toFixed(3))), p.values[i], ...(note ? [note] : [])]));
+  save(ctx, rows, `${fileName(name)}_profile.csv`, "profile", [{ layer: p.image, level: p.level, voxelSize: known(p.voxelSize) }], { along: name, samples: p.distances.length, values_from: p.method });
 }
 
 /** Every line, polyline, box and ellipsoid with its length, area or volume. */
-export function saveMeasurements(ctx: PlatformContext): void {
+export async function saveMeasurements(ctx: PlatformContext): Promise<void> {
+  const asked = askUnit(ctx.viewer);
+  if (asked) await asked;
   const rows: (string | number)[][] = [["layer", "id", "description", "type", "quantity", "value", "unit", "sides_or_radii_mm"]];
   for (const m of measureAll(annotationLayers(ctx), (layer, rank) => toGlobalOf(ctx, layer, rank), space(ctx))) {
-    rows.push([m.layer, m.id, m.description, m.type, m.quantity, m.value, ["mm", "mm2", "mm3"][powerOf(m.quantity) - 1], (m.sides ?? []).map((v) => fmt(v, 6)).join(" ")]);
+    rows.push([m.layer, m.id, m.description, m.type, m.quantity, blank(m.value), Number.isFinite(m.value) ? ["mm", "mm2", "mm3"][powerOf(m.quantity) - 1] : "", (m.sides ?? []).map((v) => fmt(v, 6)).join(" ")]);
   }
   save(ctx, rows, "measurements.csv", "measurements", drawnOver(ctx), { layers: annotationLayers(ctx).map((l) => l.name) });
 }
@@ -197,6 +210,8 @@ export function readableShapes(ctx: PlatformContext): { layer: string; a: Annota
 /** The image's statistics inside every box and ellipsoid, one after another, as a CSV; each says the level read, or why it has none. */
 export async function saveStatistics(ctx: PlatformContext, voxels: Voxels, image: string, progress: (done: number, total: number) => void, signal: AbortSignal): Promise<void> {
   const rows: (string | number)[][] = [["layer", "id", "description", "type", "image", "level", "voxel_size_mm", "voxels", "volume_mm3", "mean", "sd", "min", "max", "median", "note"]];
+  const asked = askUnit(ctx.viewer, [image]);
+  if (asked) await asked;
   const shapes = readableShapes(ctx);
   const used: ImageUse[] = [];
   for (const [i, { layer, a }] of shapes.entries()) {
@@ -204,8 +219,8 @@ export async function saveStatistics(ctx: PlatformContext, voxels: Voxels, image
     const head = [layer, a.id, a.description ?? "", a.type, image];
     try {
       const r = (await read(ctx, voxels, layer, a, { image, method: "nearest" }, undefined, signal)) as ShapeReading;
-      used.push({ layer: image, level: r.level, voxelSize: r.voxelSize });
-      rows.push([...head, r.level, r.voxelSize, r.count, r.volume, ...[r.mean, r.sd, r.min, r.max, r.median].map((v) => (Number.isFinite(v) ? v : "")), incomplete(r.unread)]);
+      used.push({ layer: image, level: r.level, voxelSize: known(r.voxelSize) });
+      rows.push([...head, r.level, blank(r.voxelSize), r.count, blank(r.volume), ...[r.mean, r.sd, r.min, r.max, r.median].map(blank), incomplete(r.unread)]);
     } catch (e) {
       if (signal.aborted) throw e;
       rows.push([...head, "", "", "", "", "", "", "", "", "", (e as Error).message]);

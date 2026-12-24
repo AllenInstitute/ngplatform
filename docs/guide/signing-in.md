@@ -1,9 +1,18 @@
 # Signing in
 
 Data behind a sign-in is read with the sign-ins in **Settings › Sign-in**
-(the gear icon in the top bar). Sign-ins and rules are kept in this browser, never in the link: a
-link someone else opens asks them to sign in themselves, and never names
-your accounts.
+(the gear icon in the top bar).
+
+**A sign-in lasts until you close the tab.** Reloading the page keeps it; a
+new tab, or the next visit, asks you to sign in again. The app shares its
+web address with other sites, which can read what a browser keeps for that
+address between visits, so it keeps no sign-in there. The first time you
+open this version, sign-ins that earlier versions kept are removed.
+
+Your rules and the servers you added are kept in this browser for the next
+visit; they hold no passwords or tokens (a rule that names a Google account
+holds its email address). None of this is in the link: a link someone else
+opens asks them to sign in themselves, and never names your accounts.
 
 Settings › Sign-in has these cards:
 
@@ -44,7 +53,7 @@ The rest of a source is kept as it is: a prefix such as `precomputed://` or
 
 ### Google
 
-Signs this browser in to Google with Google's own sign-in window, for the
+Signs this tab in to Google with Google's own sign-in window, for the
 Google Cloud Storage buckets your accounts can read. Several accounts can
 be signed in at once (a work and a personal account, say). It asks for:
 
@@ -74,9 +83,9 @@ expires; data it reads waits until you sign it in again: the status line
 under the views names the account, with a button that signs it in. A
 sign-in window opens only when you click.
 
-The accounts apply to every tab of this site in this browser, and to data
-already open: a layer waiting for an account loads as soon as it is signed
-in.
+The accounts are this tab's, and are forgotten when it is closed. They apply
+to data already open: a layer waiting for an account loads as soon as it is
+signed in.
 
 ### AWS
 
@@ -99,9 +108,9 @@ Once you are signed in, the card shows:
 
 Each folder is read with its own keys, which last an hour and are renewed
 by themselves while you stay signed in, so datasets from several
-invitations open side by side. The sign-in itself lasts 30 days on this
-browser (every tab, and after a reload), then shows **Expired** with **Sign
-in again**; data waits for it, as it does for Google, with a **Sign in to
+invitations open side by side. The sign-in lasts until you close the tab,
+and at most 30 days, when it shows **Expired** with **Sign in again**; data
+waits for it, as it does for Google, with a **Sign in to
 AWS** button in the status line.
 
 A link to a folder you are not invited to opens with the layer marked as
@@ -112,9 +121,10 @@ already given last until they expire, at most an hour.
 ### Middleauth (CAVE, CATMAID)
 
 Middleauth is the Google-backed sign-in that CAVE servers, and CATMAID
-servers set up for it, use. Its tokens are kept where Neuroglancer keeps
-them, so a sign-in made in Settings › Sign-in is the one the viewer uses and the
-other way round.
+servers set up for it, use. A sign-in made in Settings › Sign-in is the one
+the viewer uses, and the other way round. It is kept until you close the
+tab. Plain Neuroglancer keeps these sign-ins in the browser for good; this
+app, and the Neuroglancer page it opens on its own site, do not.
 
 A data server names its sign-in server at `/auth_info`. To sign in before
 opening its data, type the data server's address (a CAVE or CATMAID site)
@@ -132,7 +142,12 @@ Cloud Storage buckets it serves. Add it by its address with **ngauth**
 chosen (pasting a whole `gs+ngauth+https://…` source chooses it for you),
 or open data that names it. **Sign in** opens the server's login window,
 as Neuroglancer does. The server must allow this site's address; when it
-does not, the card says so. Signing out is done on the server's own page.
+does not, the card says so.
+
+The app keeps nothing of this sign-in, but the server itself remembers you
+after the tab is closed. While it does, it also answers other sites at the
+app's web address, which it cannot tell from the app. Sign out on the
+server's own page when you have finished.
 
 ### Plugins
 

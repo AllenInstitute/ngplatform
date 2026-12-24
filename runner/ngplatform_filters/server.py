@@ -477,7 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         filters = Filters(Sources.from_env(allowed=args.allow_source), threads=max(1, args.threads), processes=max(1, args.processes),
                           cache=int(args.memory * GB), source_cache=int(args.source_memory * GB), allow_code=args.allow_code)
     except ImportError as e:
-        print(f"the filter service needs {e.name or e}: pip install 'ngplatform[filters]' in this Python, or start it with one that has it", flush=True)
+        print(f"the filter service needs {e.name or e}: pip install './runner[filters]' in this Python, from ngplatform's source, or start it with one that has it", flush=True)
         return 1
     server = FilterServer(args.port, token, filters)
     if os.environ.get("NGP_SERVICE_TOKEN"):

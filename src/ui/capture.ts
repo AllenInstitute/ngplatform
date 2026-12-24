@@ -14,6 +14,7 @@
  */
 import { captureName, evenBox, frameName, sweepFrames, trimBox, turntableFrames, unionBox, type Box, type CaptureFrame } from "../core/capture.js";
 import { GifEncoder } from "../core/gif.js";
+import { recordFiles } from "../core/record_files.js";
 import { encodeMp4 as encodeFrames } from "../sdk/video.js";
 import { zipStore } from "../core/zip.js";
 import { checkbox, downloadBlob } from "../sdk/dom.js";
@@ -388,7 +389,7 @@ async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDir
           encoding(i);
           await write(frameName("frame_", i, kept.length), await pngOf(kept[i]));
         }
-        await write(`${name}.record.json`, records.recordText(await record!));
+        if (recordFiles()) await write(`${name}.record.json`, records.recordText(await record!));
         break;
       }
       default:

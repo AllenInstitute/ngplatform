@@ -9,16 +9,21 @@
  * Providers also say how a layer reads its data with their sign-in (a URL
  * scheme: see ../core/source_auth.ts), for the drop-down per layer there.
  *
- * Tokens are kept where Neuroglancer keeps them, so a sign-in here is the
- * one the viewer uses, and one the viewer asked for shows here.
+ * Middleauth tokens are kept for the visit (src/sdk/visit_storage.ts), where
+ * the viewer's own credentials read them too (src/engine/
+ * middleauth_credentials.ts), so a sign-in here is the one the viewer uses,
+ * and one the viewer asked for shows here.
  */
+import type { MiddleAuthToken, MiddleAuthTokens } from "../engine/middleauth_credentials.js";
 import { MIDDLEAUTH_SIGN_IN, ngauthSignIn, PUBLIC_GS, PUBLIC_HTTP, PUBLIC_S3 } from "../core/source_auth.js";
 import type { AuthProvider, AuthService, AuthStatus, Disposer, SourceSignIn } from "../sdk/types.js";
+import { type VisitStorage, visitStorage } from "../sdk/visit_storage.js";
 
 /** What the providers need from the browser; tests give fakes. */
 export interface AuthEnvironment {
   fetch: typeof fetch;
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+  /** Where the tokens are kept: this visit's storage (the tab's). */
+  storage: VisitStorage;
   /** Opens the sign-in window (synchronously, from the click). */
   openWindow(url: string): Window | null;
   /** Messages posted to this window. */
@@ -30,7 +35,7 @@ export interface AuthEnvironment {
 export function browserAuthEnvironment(): AuthEnvironment {
   return {
     fetch: (input, init) => fetch(input, init),
-    storage: localStorage,
+    storage: visitStorage(),
     openWindow: (url) => {
       const width = 420;
       const height = 650;
@@ -170,17 +175,11 @@ export function normaliseServer(text: string): string | undefined {
 
 // ------------------------------------------------------------ middleauth
 
-/** Neuroglancer's key for a middleauth server's token. */
+/** A middleauth server's token is kept under this and the server's address, as Neuroglancer names it. */
 export const MIDDLEAUTH_TOKEN_PREFIX = "auth_token_v2_";
 
-interface MiddleAuthToken {
-  tokenType: string;
-  accessToken: string;
-  url: string;
-  appUrls: string[];
-}
-
-function readToken(storage: AuthEnvironment["storage"], server: string): MiddleAuthToken | undefined {
+/** The token kept this visit for a sign-in server, if any. */
+export function middleauthToken(storage: Pick<Storage, "getItem">, server: string): MiddleAuthToken | undefined {
   try {
     const raw = storage.getItem(MIDDLEAUTH_TOKEN_PREFIX + server);
     const token = raw === null ? undefined : JSON.parse(raw);
@@ -203,6 +202,40 @@ export function middleauthApps(sources: string[]): string[] {
     }
   }
   return [...apps];
+}
+
+/**
+ * Signs in to a middleauth server through its window (call it from a
+ * click), and keeps its token for the visit: for Settings › Sign-in and for
+ * the viewer (src/engine/middleauth_credentials.ts).
+ */
+export async function middleauthSignIn(env: AuthEnvironment, server: string, signal?: AbortSignal): Promise<MiddleAuthToken> {
+  let token: MiddleAuthToken | undefined;
+  await signInWindow(
+    env,
+    `${server}/api/v1/authorize`,
+    (event) => {
+      const data = event.data as { token?: unknown; app_urls?: unknown };
+      if (typeof data?.token !== "string") return new Error("The sign-in window answered without a token.");
+      token = { tokenType: "Bearer", accessToken: data.token, url: server, appUrls: Array.isArray(data.app_urls) ? data.app_urls.map(String) : [] };
+      env.storage.setItem(MIDDLEAUTH_TOKEN_PREFIX + server, JSON.stringify(token));
+      return true;
+    },
+    signal,
+  );
+  return token!;
+}
+
+/**
+ * The middleauth sign-ins as the viewer uses them, each server under the
+ * address Settings › Sign-in keeps it by.
+ */
+export function middleauthTokens(env: AuthEnvironment): MiddleAuthTokens {
+  const key = (server: string) => normaliseServer(server) ?? server;
+  return {
+    token: (server) => middleauthToken(env.storage, key(server)),
+    signIn: (server, signal) => middleauthSignIn(env, key(server), signal),
+  };
 }
 
 /**
@@ -235,7 +268,7 @@ export function middleauthProvider(env: AuthEnvironment): AuthProvider {
     detail: users.length > 0 ? `Sign-in for ${users.join(", ")}` : server,
     manual,
     async status(signal) {
-      const token = readToken(env.storage, server);
+      const token = middleauthToken(env.storage, server);
       if (token === undefined) return { state: "signed-out" };
       const unverified = users.filter((app) => app !== server && !token.appUrls.includes(app));
       const note = unverified.length > 0 ? `not yet approved for ${unverified.join(", ")}` : undefined;
@@ -251,20 +284,7 @@ export function middleauthProvider(env: AuthEnvironment): AuthProvider {
         return { state: "signed-in", detail: [`Signed in; could not check with the server (${(e as Error).message})`, note].filter(Boolean).join("; ") };
       }
     },
-    signIn() {
-      return signInWindow(env, `${server}/api/v1/authorize`, (event) => {
-        const data = event.data as { token?: unknown; app_urls?: unknown };
-        if (typeof data?.token !== "string") return new Error("The sign-in window answered without a token.");
-        const token: MiddleAuthToken = {
-          tokenType: "Bearer",
-          accessToken: data.token,
-          url: server,
-          appUrls: Array.isArray(data.app_urls) ? data.app_urls.map(String) : [],
-        };
-        env.storage.setItem(MIDDLEAUTH_TOKEN_PREFIX + server, JSON.stringify(token));
-        return true;
-      });
-    },
+    signIn: () => middleauthSignIn(env, server).then(() => {}),
     async signOut() {
       env.storage.removeItem(MIDDLEAUTH_TOKEN_PREFIX + server);
     },
@@ -319,9 +339,9 @@ export function middleauthProvider(env: AuthEnvironment): AuthProvider {
  * `answer` takes each message from the window: true when signed in, an
  * Error when the sign-in failed, false to keep waiting.  The window is
  * opened before anything is awaited, so the browser counts it as the
- * click's.
+ * click's.  `signal` gives up waiting, and closes it.
  */
-function signInWindow(env: AuthEnvironment, url: string, answer: (event: MessageEvent) => boolean | Error): Promise<void> {
+function signInWindow(env: AuthEnvironment, url: string, answer: (event: MessageEvent) => boolean | Error, signal?: AbortSignal): Promise<void> {
   const popup = env.openWindow(url);
   if (popup === null) return Promise.reject(new Error("The sign-in window was blocked: allow pop-ups for this site and try again."));
   return new Promise<void>((resolve, reject) => {
@@ -331,6 +351,7 @@ function signInWindow(env: AuthEnvironment, url: string, answer: (event: Message
       finished = true;
       off();
       clearInterval(poll);
+      signal?.removeEventListener("abort", stop);
       if (error) reject(error);
       else resolve();
     };
@@ -344,6 +365,11 @@ function signInWindow(env: AuthEnvironment, url: string, answer: (event: Message
     const poll = setInterval(() => {
       if (popup.closed) done(new Error("The sign-in window was closed before signing in."));
     }, 500);
+    const stop = () => {
+      popup.close();
+      done(new Error("The sign-in was given up."));
+    };
+    signal?.addEventListener("abort", stop, { once: true });
   });
 }
 

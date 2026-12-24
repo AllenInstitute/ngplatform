@@ -5,6 +5,7 @@
  */
 import { logFileName } from "../core/errors.js";
 import { shortcutRows } from "../core/keybindings.js";
+import { recordFiles, setRecordFiles } from "../core/record_files.js";
 import { InputError, layerCount, parseInput } from "../core/state_io.js";
 import { layerNameFor, withFormat } from "../core/state_io.js";
 import { closeSheet, sheet, showSheet, toast } from "./overlays.js";
@@ -513,6 +514,10 @@ const SECTION_RENDER: Record<SettingsSection, (host: HTMLElement, wb: Workbench)
         h("span", {}, "Storage per tractogram (GB, empty = 4)"),
         disk,
       ),
+      h("h3", { class: "section-title" }, "Files you save"),
+      toggle("Save a record beside each file", recordFiles(), setRecordFiles, {
+        info: "A small file, <name>.record.json: the version, the tool and its settings, and each image's address and voxel size. OME-Zarr and PNG files hold theirs inside, on or off. Kept in this browser.",
+      }),
     );
     return undefined;
   },

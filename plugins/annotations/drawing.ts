@@ -10,6 +10,7 @@
  */
 import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { el, svgEl } from "@ngplatform/sdk/dom";
+import { askUnit } from "@ngplatform/sdk/units";
 import type { Annotate, Frame } from "./annotate.js";
 import { clicksOf, keepOutOf, mmPerCoordinate, outline, placeReadout, shapeOf, sidesOf, sizeText } from "./draw.js";
 import { unprojector } from "./geometry.js";
@@ -22,6 +23,8 @@ import { fmt, lengthUnit } from "./ui.js";
 /** A shape's size as shown beside it: a box's or ellipsoid's sides, then its area or volume. */
 function sizeWords(ctx: PlatformContext, a: AnnotationJson, toGlobal: (p: ArrayLike<number>) => number[], rank: number): string {
   const global = space(ctx);
+  // Nothing beside a shape whose size cannot be told.
+  if (global.noUnit) return "";
   const m = measure(a, "", toGlobal, global);
   const sides = sidesOf(a, mmPerCoordinate(rank, toGlobal, global))?.filter((v) => v > 0);
   const size = sizeText(m);
@@ -106,6 +109,8 @@ export class Drawing {
       this.stop = undefined;
     } else if (this.stop === undefined) this.stop = this.listen();
     this.changed();
+    // A shape is drawn with its size beside it: the unit of an image that states none is asked for first (once).
+    if (next !== undefined && next !== "point" && next !== "label") void askUnit(this.ctx.viewer);
   }
 
   /** Drops the shape begun; the tool stays on. */

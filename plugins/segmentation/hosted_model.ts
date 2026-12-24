@@ -12,8 +12,8 @@ type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
 type Reply = { id: number; op: "progress"; loaded: number; total: number } | ({ id: number; ok: true } & Record<string, unknown>) | { id: number; ok: false; error: string };
 
 /**
- * Where the models' files are published (Hugging Face, Apache-2.0 like the models; tools/medsam2/ and
- * tools/sammed3d/ make them): a folder for each model, with its manifest.json.
+ * Where the models' files are published (Hugging Face; tools/medsam2/ and tools/sammed3d/ make them): a
+ * folder for each model, with its manifest.json, under the model's own licence (docs/notices.md).
  */
 export const MODELS_HOME = "https://huggingface.co/akeenlyside/ngplatform-models/resolve/main/";
 

@@ -71,7 +71,7 @@ function fakeWorkbench(datasets: { id: string; name: string; layers: string[] }[
   const localData = { base: "https://app/", parse: () => undefined, list: () => [], restored: false, has: () => false, onChange: off };
   const offers = { list: () => [], onChange: off };
   const signIns = { rules: { list: () => [] }, google: { accounts: () => [], defaultAccount: () => undefined }, auth: { list: () => [], sourceSignIns: () => [] } };
-  const wb = { store, engine, localData, offers, run: vi.fn(), ...signIns } as unknown as Workbench;
+  const wb = { store, engine, localData, offers, units: { about: () => undefined, onChanged: off }, run: vi.fn(), ...signIns } as unknown as Workbench;
   return { wb, store, changed, layers, engine, unmount };
 }
 
@@ -204,7 +204,7 @@ describe("Layers panel: the list", () => {
     expect(engine.mountLayerControls).toHaveBeenCalledTimes(1);
     expect(engine.mountLayerControls.mock.calls[0][2]).toEqual(["source"]);
     const body = dom.find<HTMLElement>(cards()[0], ".ds-body");
-    expect([...body.children].map((e) => e.className)).toEqual(["ng-host layer-source-host", "layer-sign-in-host", "ng-host layer-controls-host"]);
+    expect([...body.children].map((e) => e.className)).toEqual(["ng-host layer-source-host", "layer-unit-host", "layer-sign-in-host", "ng-host layer-controls-host"]);
     expect(dom.text(body.children[0] as HTMLElement)).toBe("brain");
     expect(cards()[0].className.split(" ")).toEqual(expect.arrayContaining(["open", "selected"]));
     expect(cards()[0].querySelector(".sub")).toBeNull();

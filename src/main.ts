@@ -10,12 +10,15 @@ import { Engine } from "./engine/engine.js";
 import { watchGpuMemory } from "./engine/memory.js";
 import { registerAwsCredentials } from "./engine/aws_credentials.js";
 import { registerGoogleCredentials } from "./engine/google_credentials.js";
+import { registerMiddleauthCredentials } from "./engine/middleauth_credentials.js";
 import { urlSafeParse } from "./engine/neuroglancer.js";
 import { loadDataTypePlugins } from "./engine/plugins.js";
 import { revalidateFetches } from "./engine/workers/plugins.js";
 import { exposeForDebugging } from "./platform/debug.js";
+import { browserAuthEnvironment, middleauthTokens } from "./platform/auth.js";
 import { AwsSignIn, browserAwsEnvironment, builtInAwsConfig, serveServiceWorker } from "./platform/aws_auth.js";
 import { browserGoogleEnvironment, GoogleSignIn, googleTokens } from "./platform/google_auth.js";
+import { forgetSavedSignIns } from "./platform/saved_sign_ins.js";
 import { SignInRules } from "./platform/sign_in_rules.js";
 import { loadChoices, loadThisTab, resolveEnabled, returningVisitor } from "./platform/plugin_switches.js";
 import { CATALOGUE } from "../plugins/index.js";
@@ -41,6 +44,8 @@ const reloadForStaleChunk = (error: unknown): boolean => {
   reloading = isStaleChunkError(error) && reloadOnceForStaleChunk(tabStorage, import.meta.url, () => location.reload());
   return reloading;
 };
+// Sign-ins an earlier version kept between visits: removed before anything reads or shows them.
+forgetSavedSignIns();
 // The theme (Settings › View): public/theme.js set it before the page was drawn; this follows its changes.
 pageTheme();
 const errors = new ErrorReporting(window, reloadForStaleChunk);
@@ -88,6 +93,9 @@ async function boot(): Promise<void> {
   const aws = new AwsSignIn(browserAwsEnvironment(), builtInAwsConfig());
   registerAwsCredentials(aws);
   serveServiceWorker(aws);
+
+  // The middleauth sign-ins (CAVE), kept for the visit rather than where Neuroglancer keeps them.
+  registerMiddleauthCredentials(middleauthTokens(browserAuthEnvironment()));
 
   const shell = new Shell(document.getElementById("app")!);
   const engine = new Engine(shell.engineHost);

@@ -834,7 +834,7 @@ kbd {
 /* The source, part of the card itself: a band above the tabs. */
 .ds-body .layer-source-host { padding-bottom: var(--sp-4); border-bottom: 1px solid var(--line); }
 .ins-source-part { gap: var(--sp-2); }
-.layer-controls-host:empty, .layer-source-host:empty, .layer-sign-in-host:empty { display: none; }
+.layer-controls-host:empty, .layer-source-host:empty, .layer-sign-in-host:empty, .layer-unit-host:empty { display: none; }
 
 /* plugins, jobs, log */
 .panel-intro { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-5); margin-bottom: var(--sp-6); }
@@ -942,6 +942,9 @@ kbd {
 .layer-sign-in { display: flex; align-items: flex-start; gap: var(--sp-4); flex-basis: 100%; font-size: var(--fs-body); color: var(--muted); }
 .layer-sign-in > span { white-space: nowrap; line-height: var(--ctl-h); }
 .layer-sign-in > .auth-layer-control { flex: 1; }
+.layer-sign-in > .layer-unit-text { flex: 1; min-width: 0; white-space: normal; color: var(--text); }
+.unit-sizes { flex-wrap: nowrap; }
+.unit-sizes > input { flex: 1 1 0; min-width: 0; }
 .layer-sign-in .auth-select { flex: 1 1 140px; min-width: 0; color: var(--text); }
 
 .jobs { display: grid; gap: var(--sp-4); }
@@ -1341,6 +1344,17 @@ textarea.ins-grow.ins-clipped {
 .note-inline { color: var(--muted); font-size: var(--fs-body); align-self: center; }
 .sheet-foot .detected.bad { color: var(--err); }
 
+/* The walk through the window (src/ui/walkthrough.ts): a ring round the control a step is about, the rest dimmed by
+   the ring's shadow, and a card beside it, placed by the script. */
+.scrim.walk:not(.walk-plain) { background: none; }
+.walk-veil { position: absolute; inset: 0; }
+.walk-ring { box-sizing: border-box; position: fixed; border: 2px solid var(--focus); box-shadow: 0 0 0 200vmax var(--scrim); pointer-events: none; }
+.walk-ring[hidden] { display: none; }
+.sheet.walk-card { box-sizing: border-box; position: fixed; width: min(360px, calc(100vw - 16px)); max-height: calc(100vh - 16px); }
+.walk-card .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.walk-card .sheet-foot .detected { font-variant-numeric: tabular-nums; }
+.walk-text { margin: 0; line-height: 1.5; }
+
 textarea.state-input {
   width: 100%; box-sizing: border-box; min-height: 120px; resize: vertical;
   padding: var(--sp-5); border-radius: var(--r); border: 1px solid var(--line-control);
@@ -1380,6 +1394,9 @@ textarea.state-input.tall { min-height: 50vh; }
 .result-group:first-child { padding-top: var(--sp-2); }
 .result .hint { grid-column: 1; color: var(--muted); font-size: var(--fs-body); }
 .result.unavailable { opacity: 0.45; }
+/* A tool that is off, among the answers. */
+.result-off { color: var(--muted); font-size: var(--fs-body); }
+.result[aria-selected="true"] .result-off { color: var(--accent-ink); }
 
 .menu {
   position: fixed; z-index: 130; min-width: 190px; padding: var(--sp-2); display: grid;

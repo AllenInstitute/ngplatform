@@ -23,20 +23,31 @@ export interface GlobalSpace {
   names: string[];
   scales: number[];
   units: string[];
+  /**
+   * No length can be told in it: an image in it states no unit and nobody
+   * has given one, or no dimension is a length.  Its lengths are still
+   * worked out, a step for a millimetre, to choose levels and samples by;
+   * they are never shown or saved.
+   */
+  noUnit?: boolean;
 }
+
+/** Whether a dimension is one of length: in metres, or x, y or z of a space without a unit. */
+const isLength = (space: GlobalSpace, i: number) => space.units[i] === "m" || (space.noUnit === true && space.units[i] === "" && /^[xyz]$/.test(space.names[i]));
 
 export function globalSpace(ng: Json): GlobalSpace {
   const dims = (ng.dimensions ?? {}) as Record<string, [number, string]>;
   const entries = Object.entries(dims);
-  return { names: entries.map(([n]) => n), scales: entries.map(([, [s]]) => s), units: entries.map(([, [, u]]) => u) };
+  const units = entries.map(([, [, u]]) => u);
+  return { names: entries.map(([n]) => n), scales: entries.map(([, [s]]) => s), units, ...(units.includes("m") ? {} : { noUnit: true }) };
 }
 
-/** Distance between two global positions, in millimetres, over the spatial dimensions (those in metres). */
+/** Distance between two global positions, in millimetres, over the spatial dimensions. */
 export function distanceMm(a: ArrayLike<number>, b: ArrayLike<number>, space: GlobalSpace): number {
   let s = 0;
   space.names.forEach((_, i) => {
-    if (space.units[i] !== "m") return;
-    const d = (a[i] - b[i]) * mmOf(space.scales[i], "m");
+    if (!isLength(space, i)) return;
+    const d = (a[i] - b[i]) * mmOf(space.scales[i], space.units[i]);
     if (Number.isFinite(d)) s += d * d;
   });
   return Math.sqrt(s);
@@ -202,11 +213,11 @@ export function annotationToGlobal(t: LayerTransform | undefined, space: GlobalS
   };
 }
 
-/** A global position's spatial part in millimetres, as a vector over the dimensions in metres. */
+/** A global position's spatial part in millimetres, as a vector over the spatial dimensions. */
 export function spatialMm(global: ArrayLike<number>, space: GlobalSpace): number[] {
   const out: number[] = [];
   space.names.forEach((_, i) => {
-    if (space.units[i] === "m") out.push(global[i] * mmOf(space.scales[i], "m"));
+    if (isLength(space, i)) out.push(global[i] * mmOf(space.scales[i], space.units[i]));
   });
   return out;
 }

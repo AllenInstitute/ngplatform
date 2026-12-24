@@ -13,6 +13,12 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Security
 
+- A sign-in lasts until you close the tab. The app's web address is shared
+  with other sites, which can read what a browser keeps for it, so Google,
+  AWS and CAVE (middleauth) sign-ins and the pairings with runners are no
+  longer kept between visits, and those kept before are removed at the first
+  start. A reload keeps them; each new tab signs in, or opens the runner's
+  link, again.
 - Luxar's segment meshes send a CAVE (middleauth) token only to the data
   servers its sign-in server lists, as Neuroglancer does. Before, a server
   that named that sign-in server as its own could be sent the token.
@@ -80,6 +86,16 @@ The production polish: the work of an audit of every panel and plugin
 - Private images (`gs+google://`, `s3+aws://`, ngauth and middleauth) can be
   measured, segmented and registered.
 
+### Images that state no unit
+
+- The first time you measure on an image whose file gives no unit (or save
+  something that needs a length), you are asked for it, and for the voxel size
+  if that is missing too. It is remembered for that image, and can be changed
+  under the layer's data source. Until then no length is shown; a line used to
+  read 0 mm.
+- An N5 image without a unit was in micrometres to the tools and in nanometres
+  to Neuroglancer. It is asked about like any other, and both use the answer.
+
 ### Pieces of an image that could not be read
 
 A lost connection or a server in trouble is no longer taken for an empty
@@ -88,17 +104,43 @@ parts missing and how many, with **Try again**. Numbers and saved images made
 with pieces the server refused (403) are marked as incomplete; when it
 refused them all, or the connection was lost, they fail and say why.
 
+### Licence
+
+ngplatform now has its licence text, Apache-2.0, in `LICENSE`, and a `NOTICE`.
+The guide's *Licences and notices* page lists the software, fonts, colour maps,
+label tables and models it uses, each with its own licence. Settings › About
+links to it, and the copy for your own computer carries all three.
+
+MedSAM2, the first model in Segmentation, is marked **Research and education
+only** where it is chosen and when it is downloaded: that is what its authors
+allow the weights for. We had called it Apache-2.0, which only its code is.
+
+### Installing ngplatform on your computer
+
+- The guide installs it from the repository. It said `pip install ngplatform`,
+  but that name is not registered on PyPI yet, so it could one day have
+  fetched someone else's package.
+- `ngplatform update` works. It refused every deployed app it downloaded.
+
 ### Where a result came from
 
 A saved table, tractogram, transform, image, picture or movie has a record of
 its app version, time (UTC), tool and settings, and each image's address
 (never its sign-in), level, voxel size and, when its store says, DOI, licence
 and citation: in `<name>.record.json` beside it, or inside an OME-Zarr or PNG.
+Settings › Storage turns the files beside off.
 Settings › Developer › **Save problem report…** writes the facts for a bug
 report, shown first and sent nowhere.
 
 ### First use
 
+- **Show me round**, a short walk through the window, from the **?** beside
+  the GitHub logo. Each step points at the control it describes, and the last
+  opens an example or leaves the page as it is. It never starts by itself.
+  The Help menu now has a book icon.
+- **Commands** (Ctrl+K) also finds the tools that are off, for what is typed:
+  *measure* finds Annotations, marked **off**, and choosing it turns it on and
+  opens it.
 - A link that does not open says why, once: the server did not answer or
   refused, nothing is at the address, it is a web page, or it does not let
   other sites read it. Zarr Vectors links open without naming their format.
@@ -460,13 +502,13 @@ correctly.
 - Interface: quiet surfaces instead of all black, so the parts read as parts: the views stay black, the bars and docks a step lighter, each card (and a dataset's open settings) a step lighter again with a slight shadow, its head lighter still, and fields dark wells inside them; menus and sheets above all of it. In the light theme a white chrome with light grey cards and white fields in them. Cards in the side columns (and a dataset's open settings) sit 6 px in from the column's edges, their content on its usual edge. The error red is a step lighter to stay legible on them. (DESIGN.md has the new rule.)
 - Segmentation: **Grow**, **Shrink** and **Smooth** the active segment (dilate, erode, and a Gaussian of σ), by a distance in millimetres, in 3-D or in the section in view; under the segment list and in the command palette, one undo each. Done in tiles, so a segment of any size (on a 0.1 mm volume, a 24 mm structure grown by 1 mm in about a second).
 - Plan for 3-D AI segmentation (`plans/ai-3d-segmentation.md`): a MobileSAM volume protocol built on Spread, and nnInteractive on the render computer, after SAM-Med3D and MedSAM2 underperformed on SRB 2026a.
-- Segmentation: the AI models' files (SAM-Med3D, MedSAM2) are published on Hugging Face ([akeenlyside/ngplatform-models](https://huggingface.co/akeenlyside/ngplatform-models), Apache-2.0 as the models) and download from there on first use; localStorage `ngplatform.sammed3d.url` / `ngplatform.medsam2.url` still point elsewhere.
+- Segmentation: the AI models' files (SAM-Med3D, MedSAM2) are published on Hugging Face ([akeenlyside/ngplatform-models](https://huggingface.co/akeenlyside/ngplatform-models)) and download from there on first use; localStorage `ngplatform.sammed3d.url` / `ngplatform.medsam2.url` still point elsewhere.
 - Open no longer closes the scenes open: a link, a state or an example opens as new scenes beside them (into an empty workspace, in its place), with its plugins' state and datasets; a state of several scenes adds them all. **Beside the open scenes** (on by default) in the Open sheet, or **Replace** when pasting a link, replaces the workspace as before.
 - The repository clones on every system: the Zarr Vectors test store no longer has the columns `length` and `Length` side by side (a case-insensitive file system, as on macOS and Windows, kept only one, which broke forks); the case-only collision is tested in memory instead. A test (`tests/repo_paths.test.ts`) fails on paths that differ only in case, names Windows refuses, paths over 180 characters and files over 100 MB. The unused test store `pyr_zstd` is gone.
 - Segmentation: the tool bar's tools are in two groups, **Draw** (Move, Brush, Erase, Lasso, Fill, Pick segment, Quick select by threshold) and **AI segmentation**: the new **AI segment** tool (++a++), which runs a model in the page (SAM-Med3D, MedSAM2 or MobileSAM, chosen on the bar or in the panel). Quick select keeps the threshold method.
 - Segmentation: **AI 3-D (SAM-Med3D)**, AI segment's default model, segments a structure in 3-D at once from a box or a click in a 2-D view, in a 19 cm cube at 1.5 mm, and refines it with more clicks in any section. SAM-Med3D-turbo (Apache-2.0) runs in the page as two ONNX graphs (tools/sammed3d/ makes them and checks them against PyTorch). It does well when the cube is centred on the structure, so draw the box on a slice through the structure's middle (on an abdominal CT, mean Dice 0.65 over 15 organs so, against 0.71 for SAM-Med3D's own pipeline). The model files (202 MB) download from Hugging Face on first use.
-- Segmentation: **AI 3-D (MedSAM2)**, a quick select method that segments a section from a box or clicks and, with Spread (Track), follows it through the volume as MedSAM2 follows an organ through a scan. MedSAM2 (Apache-2.0) runs in the page as four ONNX graphs on ONNX Runtime Web (tools/medsam2/ makes them and checks each against MedSAM2's PyTorch; the tracker matches MedSAM2's own to a voxel in tens of thousands). The model files (86 MB) download from Hugging Face on first use. Quick select methods may now give `propagate`, which Spread uses.
-- ngplatform on your computer (docs/guide/local-app.md): `pip install ngplatform`, then `ngplatform [FILE …]` opens the app in a window of its own (Chrome, Chromium or Edge in app mode), served by its runner at `http://127.0.0.1:8766/app/` with the CUDA renderer when `ngplatform[gpu]` is installed; the files named open as layers. It follows the deployed site: each build now writes `build.json` and `files.json`, and `ngplatform` downloads a newer deployed build (each file checked) for its next start, or now with `ngplatform update`, unless that build needs a newer runner (`RUNNER_API`). The Python package is now named `ngplatform` and versioned with the app; the Deploy workflow builds its wheel from the deployed build.
+- Segmentation: **AI 3-D (MedSAM2)**, a quick select method that segments a section from a box or clicks and, with Spread (Track), follows it through the volume as MedSAM2 follows an organ through a scan. MedSAM2 runs in the page as four ONNX graphs on ONNX Runtime Web (tools/medsam2/ makes them and checks each against MedSAM2's PyTorch; the tracker matches MedSAM2's own to a voxel in tens of thousands). The model files (86 MB) download from Hugging Face on first use. Quick select methods may now give `propagate`, which Spread uses.
+- ngplatform on your computer (docs/guide/local-app.md): installed from the repository, `ngplatform [FILE …]` opens the app in a window of its own (Chrome, Chromium or Edge in app mode), served by its runner at `http://127.0.0.1:8766/app/` with the CUDA renderer when it is installed; the files named open as layers. It follows the deployed site: each build now writes `build.json` and `files.json`, and `ngplatform` downloads a newer deployed build (each file checked) for its next start, or now with `ngplatform update`, unless that build needs a newer runner (`RUNNER_API`). The Python package is now named `ngplatform` and versioned with the app; the Deploy workflow builds its wheel from the deployed build.
 - The browser path tracer's batches of GPU work are kept short and sent one at a time, and a lost WebGL context is said as such. Debugging switches: `localStorage ngplatform.gputiming` logs each batch's GPU time, `ngplatform.gpucut` leaves parts of the trace out; `npm run e2e:gpu-timing` times the surface traversal alone (it uses the hardware GPU: not on a GPU that drives a display you are using).
 - With WebGPU, an image with geometry layers (EM and its cells, say) gets its path-traced picture at rest from the WebGPU tracer, with the surfaces in it.
 - Surfaces less than opaque are drawn whole: blended front to back while the view moves (they showed as a dither of specks), and path-traced at their opacity without rays dropping through them by chance.

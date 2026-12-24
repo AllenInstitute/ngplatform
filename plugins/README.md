@@ -507,7 +507,7 @@ active scene has a drop-down of the sign-ins its data can be read with.
 Built in are Google (one or more accounts for the browser, read as
 `gs+google://`, with rules choosing the account per bucket), middleauth
 (the Google sign-in CAVE-style servers use, for `middleauth+https://` data,
-with its tokens where Neuroglancer keeps them, so either can sign in for the
+with one set of tokens for the app and the viewer, so either can sign in for the
 other) and ngauth (`gs+ngauth+https://`). A plugin adds another with an
 `AuthProvider`:
 
@@ -533,6 +533,9 @@ ctx.auth.register({
 `signIn` is called straight from the click, so a window it opens before its
 first `await` is not blocked. Data that a viewer layer already opened keeps
 the sign-in it had; Settings › Sign-in offers a reload, which keeps the workspace.
+Keep a token with `visitStorage()` (`@ngplatform/sdk/visit_storage`), which lasts
+until the tab is closed, never in localStorage: other sites share the app's
+address and can read that.
 
 A provider whose sign-in a layer chooses by its source's scheme (as
 Neuroglancer chooses credentials) adds `sourceSignIns`, which the layers'

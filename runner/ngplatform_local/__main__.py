@@ -150,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"ngplatform {__version__}: the app {build.describe()}")
     print(f"  at:     {base}/app/")
     print(f"  roots:  {', '.join(str(r) for r in roots)}")
-    print(f"  render: {'the CUDA render service' if specs else 'in the window only (no CUDA render service' + (': --no-gpu)' if args.no_gpu else ': pip install ngplatform[gpu])')}")
+    print(f"  render: {'the CUDA render service' if specs else 'in the window only (no CUDA render service' + (': --no-gpu)' if args.no_gpu else f': to add it, {app_source.INSTALL})')}")
     if not args.offline:
         threading.Thread(target=_update, args=(home, site, True), daemon=True).start()
 

@@ -32,8 +32,10 @@ function environment(answer: (call: Call) => Response) {
   let listener: Parameters<AwsEnvironment["onMessage"]>[0] = () => {};
   let opened: string | undefined;
   let clock = Date.UTC(2026, 11, 4, 12);
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) };
   const env: AwsEnvironment = {
-    storage: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) },
+    storage,
+    settings: storage,
     fetch: (async (url: string, init?: RequestInit) => {
       const call = { url: String(url), init };
       calls.push(call);

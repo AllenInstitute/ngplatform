@@ -20,6 +20,7 @@ import { incomplete } from "@ngplatform/sdk/pieces";
 import { makeRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { Lru } from "@ngplatform/sdk/virtual";
+import { askUnit } from "@ngplatform/sdk/units";
 import { apply, globalSpace, placement } from "../annotations/geometry.js";
 import { storeOf } from "../volume-view/sources.js";
 import { Atlas, KIND_TEXT, type Region, type Side } from "./hierarchy.js";
@@ -99,8 +100,9 @@ export function volumeUnit(largest: number): { name: string; size: number } {
 }
 
 /** A volume (mm³) in a list's unit, to about three figures. */
-export function volumeText(mm3: number, unit: { size: number }): string {
+export function volumeText(mm3: number, unit: { name?: string; size: number }): string {
   const v = mm3 / unit.size;
+  if (unit.name === "voxels") return Math.round(v).toLocaleString("en-GB");
   if (v === 0) return "0";
   if (v < 0.01) return "<0.01";
   return v >= 1e6 ? v.toExponential(1).replace("e+", "e") : v >= 1000 ? Math.round(v).toLocaleString("en-GB") : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2);
@@ -304,7 +306,8 @@ export class AtlasPanel {
     this.sides = atlas.sides(voxels);
     let largest = 0;
     for (const n of this.totals.values()) largest = Math.max(largest, n);
-    this.unit = volumeUnit(largest * counted.voxelVolume);
+    // An image whose file states no unit is counted in voxels until it is given one.
+    this.unit = this.ctx.viewer.hasUnit?.([this.layer]) === false ? { name: "voxels", size: counted.voxelVolume } : volumeUnit(largest * counted.voxelVolume);
   }
 
   /**
@@ -660,17 +663,25 @@ export class AtlasPanel {
     }
   }
 
-  private saveCsv(): void {
+  private async saveCsv(): Promise<void> {
+    const asked = askUnit(this.ctx.viewer, [this.layer]);
+    if (asked && (await asked)) {
+      // Its voxels have another size now: read again.
+      this.sync();
+      await this.load();
+      await this.count();
+    } else if (asked) this.ctx.ui.toast(`“${this.layer}” has no unit: its regions are saved in voxels, without volumes.`);
     const { atlas, counted, totals, sides } = this;
     if (atlas === undefined || counted === undefined || totals === undefined) return;
     const own = this.voxelsPerValue(counted);
-    const mm3 = counted.voxelVolume;
+    const known = this.unit.name !== "voxels";
+    const volume = (voxels: number) => (known ? voxels * counted.voxelVolume : "");
     const rows: (string | number)[][] = [["value", "acronym", "name", "path", "voxels", "volume_mm3", "voxels_with_descendants", "volume_with_descendants_mm3", "level_counted", "left_mm3", "right_mm3"]];
     for (const r of atlas.all()) {
       const total = totals.get(r) ?? 0;
       const n = r.value === undefined ? 0 : (own.get(r.value) ?? 0);
       const s = sides?.get(r);
-      rows.push([r.value?.toString() ?? "", r.acronym ?? "", r.name, atlas.pathText(r, " > "), n, n * mm3, total, total * mm3, counted.level, s ? s.left * mm3 : "", s ? s.right * mm3 : ""]);
+      rows.push([r.value?.toString() ?? "", r.acronym ?? "", r.name, atlas.pathText(r, " > "), n, volume(n), total, volume(total), counted.level, s ? volume(s.left) : "", s ? volume(s.right) : ""]);
     }
     // A column of its own, only when there is something to say.
     const note = incomplete(counted.unread);
@@ -679,7 +690,7 @@ export class AtlasPanel {
     const record = makeRecord(this.ctx, {
       tool: "Atlas: region volumes",
       settings: { regions: rows.length - 1, left_and_right: sides !== undefined },
-      images: [{ layer: this.layer, level: counted.level, voxelSize: voxelSizeOf(counted.voxelToRas) }],
+      images: [{ layer: this.layer, level: counted.level, voxelSize: known ? voxelSizeOf(counted.voxelToRas) : undefined }],
     });
     downloadBlob(new Blob([csv(rows)], { type: "text/csv" }), name);
     void saveRecord(this.ctx, record, name);
@@ -860,7 +871,7 @@ export class AtlasPanel {
     );
 
     const grid = el("p", { class: "hint at-grow" });
-    const saveCsv = button("Save CSV", () => this.saveCsv(), "Every region's voxels and volume, its own, with everything under it, and by side");
+    const saveCsv = button("Save CSV", () => void this.saveCsv(), "Every region's voxels and volume, its own, with everything under it, and by side");
     const countStatus = statusLine();
     const largeText = el("span", { class: "hint at-grow" });
     const large = el("div", { class: "row" }, largeText, button("Count them all", () => void (this.countState.kind === "large" && this.count(this.countState.level))));
@@ -1057,7 +1068,7 @@ export class AtlasPanel {
       el(
         "p",
         { class: "hint" },
-        part ? `Read from ${part.join(" × ")} voxels in the middle of level ${level} (${size.join(" × ")}), which is too large to read whole.` : level > 0 ? `Read at level ${level} (${physicalText(Math.cbrt(look.voxelVolume))} voxels): regions smaller than that may be missing.` : "",
+        part ? `Read from ${part.join(" × ")} voxels in the middle of level ${level} (${size.join(" × ")}), which is too large to read whole.` : level > 0 ? `Read at level ${level}${this.ctx.viewer.hasUnit?.([this.layer]) === false ? "" : ` (${physicalText(Math.cbrt(look.voxelVolume))} voxels)`}: regions smaller than that may be missing.` : "",
         clear ? "" : `${part || level > 0 ? " " : ""}A table of your own: in the layer’s Rendering tab, File… beside Lookup table.`,
       ),
     );
@@ -1400,12 +1411,14 @@ export class AtlasPanel {
       p.chosenVolume.textContent = c.level > 0 ? `Not seen at level ${c.level}: it may be smaller than a voxel there.` : "Not in this image.";
       return;
     }
-    const size = (voxels: number) => `${Number(((voxels * c.voxelVolume) / this.unit.size).toPrecision(4))} ${this.unit.name}`;
+    const known = this.unit.name !== "voxels";
+    const size = (voxels: number) => (known ? `${Number(((voxels * c.voxelVolume) / this.unit.size).toPrecision(4))} ${this.unit.name}` : `${voxels.toLocaleString("en-GB")} voxel${voxels === 1 ? "" : "s"}`);
+    const inVoxels = known ? ` (${n.toLocaleString()} voxel${n === 1 ? "" : "s"})` : "";
     const difference = s && differenceText(s);
     const larger = !both || s.left === s.right ? "" : ` The ${s.right > s.left ? "right" : "left"} is larger by ${difference!.slice(1)} of their mean.`;
     p.chosenVolume.textContent = both
-      ? `Left ${size(s.left)}, right ${size(s.right)}.${difference === "0%" ? " The same to 0.1%." : larger} ${s.left + s.right < n ? "With what is on neither side" : "Together"} ${size(n)} (${n.toLocaleString()} voxels).`
-      : `${size(n)} (${n.toLocaleString()} voxel${n === 1 ? "" : "s"}).`;
+      ? `Left ${size(s.left)}, right ${size(s.right)}.${difference === "0%" ? " The same to 0.1%." : larger} ${s.left + s.right < n ? "With what is on neither side" : "Together"} ${size(n)}${inVoxels}.`
+      : `${size(n)}${inVoxels}.`;
   }
 
   private drawGoing(): void {
@@ -1429,7 +1442,7 @@ export class AtlasPanel {
     if (s.kind === "large") p.largeText.textContent = `No volumes yet: the smallest level of this image has ${millions(s.voxels)} voxels.`;
     const c = this.counted;
     const finest = c?.sizes && voxelsOf(c.sizes[0]);
-    p.grid.textContent = c ? `Measured at level ${c.level}${c.level === 0 ? ", the finest" : ", not the finest"}: ${c.size.join(" × ")} voxels of ${physicalText(Math.cbrt(c.voxelVolume))}. ${incomplete(c.unread)}`.trimEnd() : "";
+    p.grid.textContent = c ? `Measured at level ${c.level}${c.level === 0 ? ", the finest" : ", not the finest"}: ${c.size.join(" × ")} voxels${this.unit.name === "voxels" ? "" : ` of ${physicalText(Math.cbrt(c.voxelVolume))}`}. ${incomplete(c.unread)}`.trimEnd() : "";
     p.saveCsv.disabled = c === undefined || this.totals === undefined;
     p.cancelCount.hidden = s.kind !== "counting" && s.kind !== "refining";
     p.fullCount.hidden = c === undefined || c.level === 0;

@@ -40,11 +40,12 @@ import {
   statusLine,
   toggle,
 } from "@ngplatform/sdk/dom";
-import { mmText } from "@ngplatform/sdk/format";
+import { mmText, UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { atLevel, makerText, makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
+import { askUnit } from "@ngplatform/sdk/units";
 import { storeOf } from "../volume-view/sources.js";
 import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
 import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
@@ -590,6 +591,8 @@ export class Registration {
     const name = this.layer();
     const stays = this.stays();
     if (name === undefined || stays === undefined || this.cannotAlign() !== undefined) return;
+    const asked = askUnit(this.ctx.viewer, [name, stays]);
+    if (asked) await asked;
     const moving = this.relative(name);
     const fixed = this.relative(stays);
     if (moving === undefined || fixed === undefined) return;
@@ -907,6 +910,11 @@ export class Registration {
     return { name, t, move: unpermute(multiply4(p, invert4(d)), axisOrder(t.output.names)) };
   }
 
+  /** The unit written after a length; none while the moving layer, or the one that stays, has none. */
+  private get mm(): "mm" | "" {
+    return this.ctx.viewer.hasUnit?.([this.layer(), this.stays()].filter((layer) => layer !== undefined)) === false ? "" : "mm";
+  }
+
   private worker(): SaveWorker {
     return (this.client ??= this.makeWorker());
   }
@@ -937,6 +945,9 @@ export class Registration {
 
   /** Freeview's Save Reg: the moving layer's placement (relative to its file's) as a transform file. */
   private async exportFile(format: "plain" | "itk" | "lta"): Promise<void> {
+    const images = [this.layer(), this.stays()].filter((layer) => layer !== undefined);
+    // The file is in millimetres: with no unit it would say something nobody knows.
+    if ((await askUnit(this.ctx.viewer, images)) === false) return this.ctx.ui.toast(`Not saved: a transform file is in millimetres, and ${images.length > 1 ? "one of the images" : `“${images[0]}”`} has no unit. Give it under the layer's data source.`, "error");
     const r = this.relative();
     if (!r) return;
     let text: string;
@@ -999,6 +1010,8 @@ export class Registration {
    * image's), or its voxels kept with the new placement in the header.
    */
   private async saveImage(): Promise<void> {
+    const moves = this.layer();
+    const known = moves === undefined || ((await askUnit(this.ctx.viewer, [moves])) ?? true);
     const r = this.relative();
     if (!r) return;
     const store = this.storeOf(r.name);
@@ -1095,8 +1108,8 @@ export class Registration {
       }
       this.settle("image");
       // Said once, as a toast: the status line reports progress and errors only.
-      const level = saved.level > 0 ? `, level ${saved.level} (${mmText(saved.voxelSize)}): the finest that fits in memory` : "";
-      const said = `Saved ${where}: ${saved.size.join(" × ")}${level}.`;
+      const level = saved.level > 0 ? `, level ${saved.level}${known ? ` (${mmText(saved.voxelSize)})` : ""}: the finest that fits in memory` : "";
+      const said = `Saved ${where}: ${saved.size.join(" × ")}${level}.${known ? "" : ` ${UNKNOWN_SIZE}`}`;
       if (saved.unread) {
         // Kept in Activity too, for the file outlives the toast.
         const marked = `${said} ${incomplete(true)}`;
@@ -1312,9 +1325,9 @@ export class Registration {
     const values = readoutRows(
       order.map((k) => names[k]),
       [
-        { label: "Fixed", unit: "mm", chosen: role === "fixed" },
-        { label: "Moving", unit: "mm", chosen: role === "moving" },
-        { label: "Error", unit: "mm", wide: true },
+        { label: "Fixed", unit: this.mm, chosen: role === "fixed" },
+        { label: "Moving", unit: this.mm, chosen: role === "moving" },
+        { label: "Error", unit: this.mm, wide: true },
       ],
     );
     const sync = () => {
@@ -1480,7 +1493,7 @@ export class Registration {
     const axes = named ? ["x", "y", "z"] : (t?.output.names ?? ["x", "y", "z"]);
     const values = readoutRows(axes, [
       { label: "Rotation", unit: "°" },
-      { label: "Translation", unit: "mm" },
+      { label: "Translation", unit: this.mm },
       { label: "Scale", unit: "×" },
     ]);
     const flips = [0, 1, 2].map((k) =>
@@ -1584,7 +1597,7 @@ export class Registration {
       if (key === null) return null;
       const { result, levels } = key.answer;
       const { found } = key;
-      const level = ({ level, of, voxelSize }: AlignAnswer["levels"]["fixed"]) => readout(fmt(voxelSize), of > 1 ? `mm, level ${level + 1} of ${of}` : "mm");
+      const level = ({ level, of, voxelSize }: AlignAnswer["levels"]["fixed"]) => readout(fmt(voxelSize), of > 1 ? `${this.mm && `${this.mm}, `}level ${level + 1} of ${of}` : this.mm);
       const row = (label: string, ...values: HTMLElement[]) => [el("span", { class: "rg-label" }, label), el("span", { class: "rg-values" }, ...values)];
       return el(
         "div",
@@ -1593,9 +1606,9 @@ export class Registration {
         el(
           "div",
           { class: "rg-lead" },
-          ...row("Moved", readout(fmt(found.shifted), "mm"), readout(found.turned.toFixed(1), "°"), readout(found.scale.toFixed(3), "× size")),
+          ...row("Moved", readout(fmt(found.shifted), this.mm), readout(found.turned.toFixed(1), "°"), readout(found.scale.toFixed(3), "× size")),
           ...row("Match", readout(`${result.before.toFixed(2)} → ${found.after.toFixed(2)}`, "of 1")),
-          ...row("Two searches", readout(fmt(found.repeat), "mm apart")),
+          ...row("Two searches", readout(fmt(found.repeat), `${this.mm} apart`.trim())),
           ...(JSON.stringify(levels.moving) === JSON.stringify(levels.fixed) ? row("Voxels read", level(levels.fixed)) : [...row("Voxels, moves", level(levels.moving)), ...row("Voxels, stays", level(levels.fixed))]),
         ),
         key.answer.unread ? el("p", { class: "hint" }, incomplete(true)) : null,
@@ -1649,7 +1662,7 @@ export class Registration {
       for (const [id, body] of Object.entries(bodies)) body.hidden = id !== this.tab;
     };
     /** The tabs' controls, for the moving layer: drawn again only when the layer (its axes, its size) changes. */
-    const transform = region((key: { enabled: boolean; labels: string[]; ranges: { max: number; step: number }[] }) => {
+    const transform = region((key: { enabled: boolean; labels: string[]; mm: string; ranges: { max: number; step: number }[] }) => {
       const disabled = !key.enabled;
       /** One axis: the slider moves the layer as it is dragged; a typed value may go beyond its ends. */
       const axis = (k: number, tab: string, o: { min: number; max: number; step: number; unit: string; get: (m: Manual) => number; set: (m: Manual, v: number) => Manual | undefined }) => {
@@ -1699,7 +1712,7 @@ export class Registration {
         translate: el(
           "div",
           { class: "stack", role: "tabpanel" },
-          ...[0, 1, 2].map((k) => axis(k, "Translate", { min: -key.ranges[k].max, max: key.ranges[k].max, step: key.ranges[k].step, unit: "mm", get: (m) => m.translate[k], set: set("translate", k) })),
+          ...[0, 1, 2].map((k) => axis(k, "Translate", { min: -key.ranges[k].max, max: key.ranges[k].max, step: key.ranges[k].step, unit: key.mm, get: (m) => m.translate[k], set: set("translate", k) })),
           el("div", { class: "row" }, centre),
         ),
         // Scale: 0.5 to 2 on the slider (Freeview's range), any value above 0 typed.
@@ -2011,7 +2024,7 @@ export class Registration {
         const step = translationStep(extent);
         return { max: Number((Math.ceil(extent / step) * step).toPrecision(6)), step };
       });
-      transform.update({ enabled: t !== undefined, labels, ranges });
+      transform.update({ enabled: t !== undefined, mm: this.mm, labels, ranges });
       for (const a of axes) a.slider.set(a.get(saved.manual));
       flips.forEach((f, k) => f.set(saved.manual.flip[k]));
       around?.set(saved.manual.around);
@@ -2061,7 +2074,7 @@ export class Registration {
             ? { text: r.error, error: true }
             : (() => {
                 const { determinant, scales } = describe(r.matrix);
-                return { text: `RMS ${fmt(r.rms)} mm, largest ${fmt(r.max)} mm · scales ${scales.map((s) => s.toFixed(3)).join(", ")}${determinant < 0 ? " · mirrored" : ""}`, error: false };
+                return { text: `RMS ${`${fmt(r.rms)} ${this.mm}`.trim()}, largest ${`${fmt(r.max)} ${this.mm}`.trim()} · scales ${scales.map((s) => s.toFixed(3)).join(", ")}${determinant < 0 ? " · mirrored" : ""}`, error: false };
               })(),
       );
       apply.disabled = !has || saved.live || r === undefined || "error" in r;

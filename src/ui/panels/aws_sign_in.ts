@@ -41,7 +41,7 @@ export function awsCard(wb: Workbench, aws: AwsSignIn, openSetup: () => void): {
     "AWS",
     {
       open: true,
-      info: "For private S3 folders you have been invited to (s3+aws://), read-only. Kept in this browser, never in the link. Each folder is read with its own keys, which last an hour and are renewed by themselves.",
+      info: "For private S3 folders you have been invited to (s3+aws://), read-only. Kept until this tab is closed, never in the link. Each folder is read with its own keys, which last an hour and are renewed by themselves.",
     },
     body,
   );
