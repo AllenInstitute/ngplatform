@@ -2,16 +2,14 @@
 
 A keyframe is a view, as the page sends it to a session, with a time in
 seconds; its ``orbit_center`` (the viewer's position, which its 3-D view
-turns about) is the point the camera moves around.  Between two
-keyframes the camera moves along the orbit around its target (the inverse view-projection is taken apart into eye, target,
-up and field of view, interpolated, and put together again), clip planes, crop boxes
-and numbers of the look (the preset's overrides, light, aperture) change
-linearly, and everything else is the earlier keyframe's.
+turns about) is the point the camera moves around.  Between
+keyframes the camera, the clip planes, the crop boxes and the numbers of the look (the preset's overrides, light,
+aperture) follow smooth curves that pass through each keyframe without stopping (motion.py).
 
-Layers switched on or off between two keyframes (the image, the labels and each of their regions, the objects) and
-their settings (the labels' tint, the objects' surfaces and tint) change as the blend says (``BLENDS``): the movie's
-``blend``, or the earlier keyframe's own for the way to the next. A layer fades by its opacity: the image's density,
-a region's, the objects' surfaces.
+What cannot be in between changes as the blend says (``BLENDS``; the movie's ``blend``, or the earlier keyframe's own
+for the way to the next): the image, the labels, a region of them or the objects switched on or off, another preset or
+light map. A frame part way is two pictures, one of each, dissolved: a view with ``dissolve``, {"view": the other,
+"weight": how much of it}. The labels' tint fades by itself, and takes one picture.
 
 A movie plan (``PLAN_FORMAT``) holds a movie's request with the scene a session opens, so another computer can render
 it (``python -m ngplatform_render.movie render plan.json --out movie.mp4``)::
@@ -40,7 +38,9 @@ from typing import Any
 
 import numpy as np
 
-from .camera import Camera, interpolate_cameras
+from . import motion
+from .camera import Camera
+from .presets import builtin
 from .renderer import look_at
 
 
@@ -144,6 +144,8 @@ PLAN_FORMAT = "ngplatform-movie"
 #: In a folder of frames (render --into): what they are of.
 FRAMES_FILE = "movie.json"
 FRAMES_FORMAT = "ngplatform-movie-frames"
+#: Raised when the same keyframes come to move otherwise: a folder of frames drawn before is not gone on with.
+MOTION = 2
 PLAN_VERSION = 1
 
 
@@ -199,60 +201,69 @@ def _colours(a: Any, b: Any, w: float) -> Any:
     return {k: (_lerp(a[k], b[k], w) if k in a and k in b else (a[k] if k in a else b[k])) for k in {**a, **b}}
 
 
-def _ends(a: Any, b: Any, w: float) -> Any:
-    """A layer as one keyframe gives it: `a` at 0, `b` at 1, else the nearer."""
-    return a if w < 0.5 else b
+def _without(part: Any, *keys: str) -> dict[str, Any]:
+    return {k: v for k, v in (part or {}).items() if k not in keys}
 
 
-def blend_volume(a: dict[str, Any], b: dict[str, Any], w: float) -> dict[str, Any] | None:
-    """The image between two views (shown, at an opacity): None when neither says."""
-    va, vb = a.get("volume"), b.get("volume")
-    if w <= 0.0 or w >= 1.0 or va is None and vb is None:
-        return _ends(va, vb, w)
-    op = lambda v: (min(1.0, max(0.0, _num(v, "opacity", 1.0))) if _shown(v, True) else 0.0)  # noqa: E731
-    o = op(va) + (op(vb) - op(va)) * w
-    return {**((vb if w >= 0.5 else va) or {}), "show": o > 0.0, "opacity": o}
+def blend_volume(a: Any, b: Any, w: float) -> tuple[Any, Any]:
+    """The image in each of the two pictures between two views: as each has it, at an opacity between theirs when both
+    show it."""
+    if a is None and b is None or not (_shown(a, True) and _shown(b, True)):
+        return a, b
+    o = _num(a, "opacity", 1.0) * (1 - w) + _num(b, "opacity", 1.0) * w
+    return {**(a or {}), "show": True, "opacity": o}, {**(b or {}), "show": True, "opacity": o}
 
 
-def blend_labels(a: dict[str, Any], b: dict[str, Any], w: float) -> dict[str, Any] | None:
-    """The labels between two views: their tint, and each region hidden in either faded (`alphas`)."""
-    la, lb = a.get("labels"), b.get("labels")
-    on_a, on_b = _shown(la, False), _shown(lb, False)
-    if w <= 0.0 or w >= 1.0 or not on_a and not on_b:
-        return _ends(la, lb, w)
-    # What cannot be blended (the regions left in place by cuts), from the keyframe nearer that shows them.
-    base = lb if on_b and (w >= 0.5 or not on_a) else la
-    mix = (_num(la, "mix", LABEL_MIX) if on_a else 0.0) * (1 - w) + (_num(lb, "mix", LABEL_MIX) if on_b else 0.0) * w
-    hid_a = {int(k) for k in (la.get("hidden") or [])} if on_a else set()
-    hid_b = {int(k) for k in (lb.get("hidden") or [])} if on_b else set()
-    alphas = {str(k): (0.0 if k in hid_a else 1.0) * (1 - w) + (0.0 if k in hid_b else 1.0) * w for k in sorted(hid_a | hid_b)}
-    out = {**base, "show": True, "mix": mix, "hidden": [], "alphas": alphas}
-    if on_a and on_b and (la.get("colors") or lb.get("colors")):
-        out["colors"] = _colours(la.get("colors"), lb.get("colors"), w)
-    return out
+def blend_labels(a: Any, b: Any, w: float) -> tuple[Any, Any]:
+    """The labels in each of the two pictures: their tint and colours between the two views' in both (none where a view
+    has no labels), the regions hidden, or kept by cuts, as each has them."""
+    on_a, on_b = _shown(a, False), _shown(b, False)
+    if not on_a and not on_b:
+        return a, b
+    mix = (_num(a, "mix", LABEL_MIX) if on_a else 0.0) * (1 - w) + (_num(b, "mix", LABEL_MIX) if on_b else 0.0) * w
+    both = {"show": True, "mix": mix}
+    if on_a and on_b and (a.get("colors") or b.get("colors")):
+        both["colors"] = _colours(a.get("colors"), b.get("colors"), w)
+    # Where a view has no labels, the other's with nothing hidden or kept.
+    first = {**_without(a if on_a else b, *(() if on_a else ("hidden", "keep", "alphas"))), **both}
+    second = {**_without(b if on_b else a, *(() if on_b else ("hidden", "keep", "alphas"))), **both}
+    return first, second
 
 
-def blend_objects(a: dict[str, Any], b: dict[str, Any], w: float) -> dict[str, Any] | None:
-    """The objects between two views: their surfaces and tint faded; the image within them drawn as the nearer
-    keyframe that shows them says (from halfway to one that does not)."""
-    oa, ob = a.get("objects"), b.get("objects")
-    on_a, on_b = _shown(oa, True), _shown(ob, True)
-    if w <= 0.0 or w >= 1.0 or not on_a and not on_b or oa is None and ob is None:
-        return _ends(oa, ob, w)
-    base = (ob if on_b and (w >= 0.5 or not on_a) else oa) or {}
-    surface = (_num(oa, "surface", OBJECT_SURFACE) if on_a else 0.0) * (1 - w) + (_num(ob, "surface", OBJECT_SURFACE) if on_b else 0.0) * w
-    mix = (_num(oa, "mix", OBJECT_MIX) if on_a else 0.0) * (1 - w) + (_num(ob, "mix", OBJECT_MIX) if on_b else 0.0) * w
-    image = bool(base.get("image", True)) and ((on_a and on_b) or (w >= 0.5) == on_b)
-    out = {**base, "show": True, "surface": surface, "mix": mix, "image": image}
-    if on_a and on_b and (oa.get("colors") or ob.get("colors")):
-        out["colors"] = _colours(oa.get("colors"), ob.get("colors"), w)
-    return out
+def blend_objects(a: Any, b: Any, w: float) -> tuple[Any, Any]:
+    """The objects in each of the two pictures: their surfaces, tint and colours between the two views' when both show
+    them, everything else as each has it."""
+    if a is None and b is None or not (_shown(a, True) and _shown(b, True)):
+        return a, b
+    a, b = a or {}, b or {}
+    both: dict[str, Any] = {"show": True, "surface": _lerp(_num(a, "surface", OBJECT_SURFACE), _num(b, "surface", OBJECT_SURFACE), w),
+                            "mix": _lerp(_num(a, "mix", OBJECT_MIX), _num(b, "mix", OBJECT_MIX), w)}
+    if a.get("colors") or b.get("colors"):
+        both["colors"] = _colours(a.get("colors"), b.get("colors"), w)
+    return {**a, **both}, {**b, **both}
 
 
-def blend_layers(a: dict[str, Any], b: dict[str, Any], w: float) -> dict[str, Any]:
-    """The layers of a view `w` of the way (as blend_weight gives it) from view `a` to view `b`: each key's value, None
-    where the view leaves the layer out (0: `a`'s own, 1: `b`'s)."""
-    return {key: f(a, b, w) for key, f in (("volume", blend_volume), ("labels", blend_labels), ("objects", blend_objects))}
+#: What a layer does when a view does not say, so that a view that says it and one that does not are drawn alike.
+_UNSAID = {"volume": {"show": True, "opacity": 1.0}, "labels": {"show": True, "hidden": [], "keep": [], "alphas": {}},
+           "objects": {"show": True, "image": True, "cut": True}}
+
+
+def _same_layer(key: str, a: Any, b: Any) -> bool:
+    """Whether a layer is drawn alike in two views."""
+    on = [_shown(x, key != "labels") for x in (a, b)]
+    if not on[0] or not on[1]:
+        return on[0] == on[1]
+    return {**_UNSAID[key], **(a or {})} == {**_UNSAID[key], **(b or {})}
+
+
+def blend_layers(a: dict[str, Any], b: dict[str, Any], w: float) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """The layers `w` of the way (as blend_weight gives it) from view `a` to view `b`, each key None where a view leaves
+    the layer out: those of the picture to draw, and those of a second to dissolve it into, when one will not do."""
+    if w <= 0.0 or w >= 1.0:
+        return {k: (a if w <= 0.0 else b).get(k) for k in _UNSAID}, None
+    both = {k: f(a.get(k), b.get(k), w) for k, f in (("volume", blend_volume), ("labels", blend_labels), ("objects", blend_objects))}
+    first, second = {k: v[0] for k, v in both.items()}, {k: v[1] for k, v in both.items()}
+    return first, None if all(_same_layer(k, first[k], second[k]) for k in both) else second
 
 
 def _lerp(a, b, u):
@@ -260,46 +271,147 @@ def _lerp(a, b, u):
         return a + (b - a) * u
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
         return [_lerp(x, y, u) for x, y in zip(a, b)]
-    if isinstance(a, dict) and isinstance(b, dict):
-        return {k: (_lerp(a[k], b[k], u) if k in b else a[k]) for k in a}
     return a
 
 
+# ------------------------------------------------------------------ the frames between keyframes
+
+
+def _numbers(v: Any) -> bool:
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)) or (
+        isinstance(v, (list, tuple)) and len(v) > 0 and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v))
+
+
+class _Look:
+    """The look along the keyframes: every number on its own curve while the preset, the light map and whether the light
+    turns with the camera stay the same; where they change, each side keeps its own look, and the two are dissolved."""
+
+    def __init__(self, times: list[float], views: list[dict[str, Any]]):
+        presets = builtin()
+        self.views = views
+        self.looks: list[dict[str, dict[str, Any]]] = []
+        kind = []
+        for v in views:
+            pr = v.get("preset") or "HiP-CT brain"
+            preset = pr if isinstance(pr, dict) else (presets[pr].to_dict() if pr in presets else {})
+            over = {k: x for k, x in (v.get("overrides") or {}).items() if x is not None}
+            # A number only some keyframes set is the preset's own in the others.
+            named = {k for w in views for k in (w.get("overrides") or {})}
+            over.update({k: preset[k] for k in named if k not in over and _numbers(preset.get(k))})
+            env, light = dict(v.get("environment") or {}), dict(v.get("light") or {})
+            self.looks.append({"overrides": over, "environment": env, "light": light})
+            still = {part: {k: x for k, x in d.items() if not _numbers(x)} for part, d in self.looks[-1].items()}
+            still["overrides"].update({k: None for k in named if k not in over})
+            kind.append(json.dumps([pr, still, sorted(over)], sort_keys=True))
+        self.same = [a == b for a, b in zip(kind, kind[1:])]
+        self.tracks: dict[tuple[str, str], motion.Track] = {}
+        for part in ("overrides", "environment", "light"):
+            for k in sorted({k for look in self.looks for k, x in look[part].items() if _numbers(x)}):
+                values = [look[part].get(k) for look in self.looks]
+                values = [v if _numbers(v) else None for v in values]
+                if (part, k) == ("environment", "rotation"):
+                    values = _unwound(values)
+                self.tracks[part, k] = motion.Track(times, values, self.same, together=k == "direction")
+
+    def at(self, k: int, u: float, side: int) -> dict[str, Any]:
+        """The look `u` of the way along stretch `k`, for the picture of its start (`side` 0) or its end (1)."""
+        own = self.looks[k + side]
+        out = {part: dict(d) for part, d in own.items()}
+        if self.same[k]:
+            for (part, key), track in self.tracks.items():
+                v = track.at(k, u)
+                if v is not None and key in out[part]:
+                    out[part][key] = v.tolist() if isinstance(own[part][key], (list, tuple)) else float(v[0])
+        view = self.views[k + side]
+        given = {p: d for p, d in out.items() if d or p in view}
+        return {**({"preset": view["preset"]} if "preset" in view else {}), **given}
+
+
+def _unwound(degrees: list[Any]) -> list[Any]:
+    """Angles by the shorter way round from each to the next."""
+    out: list[Any] = []
+    for d in degrees:
+        last = next((x for x in reversed(out) if x is not None), None)
+        out.append(d if d is None or last is None else last + (float(d) - last + 180) % 360 - 180)
+    return out
+
+
+def _seen(cams: list[tuple[Camera, float, float, float]]) -> np.ndarray:
+    """The corners of a box about what the keyframes look at, for cuts to wait outside when the volume is not given."""
+    lo, hi = [], []
+    for cam, asp, _, _ in cams:
+        r = float(np.linalg.norm(cam.eye - cam.target)) * np.tan(np.radians(cam.fovy) / 2) * max(asp, 1.0)
+        lo.append(cam.target - r)
+        hi.append(cam.target + r)
+    a, b = np.min(lo, axis=0), np.max(hi, axis=0)
+    return np.array([[x, y, z] for x in (a[0], b[0]) for y in (a[1], b[1]) for z in (a[2], b[2])])
+
+
 def frames_for(keyframes: list[dict[str, Any]], fps: int, easing: str = "smooth", aspect: float | None = None,
-               blend: Any = None) -> list[dict[str, Any]]:
-    """The view of every frame, at `aspect` (the movie's width / height; the keyframes' own by default);
-    `easing` "smooth" slows the camera into and out of each keyframe, "linear" does not; `blend` (blend_spec), how
-    layers switched on or off change, unless the earlier keyframe gives its own."""
+               blend: Any = None, corners: np.ndarray | None = None) -> list[dict[str, Any]]:
+    """The view of every frame, at `aspect` (the movie's width / height; the keyframes' own by default). Everything
+    moves through the keyframes without stopping (motion.py); `easing` "smooth" starts and ends the movie from rest,
+    "linear" does not. `blend` (blend_spec): how what cannot be in between changes, unless the earlier keyframe gives
+    its own. `corners`: the volume's, in the world (8, 3): cuts drift in and out from outside it. Two keyframes at one
+    time are a jump."""
     kf = sorted(keyframes, key=lambda k: float(k.get("time", 0)))
     if len(kf) == 1:
         return [kf[0]["view"]]
-    t0 = float(kf[0].get("time", 0))
+    times = [float(k.get("time", 0)) for k in kf]
+    views = [k["view"] for k in kf]
     n = keyframe_count(kf, fps)
-    cams = [camera_from_inverse(k["view"]["inv_view_projection"], k["view"].get("orbit_center")) for k in kf]
+    cams = [camera_from_inverse(v["inv_view_projection"], v.get("orbit_center")) for v in views]
+    turning = motion.Turning(times, [_orientation(c[0]) for c in cams])
+    flight = motion.Flight(times, [c[0].target for c in cams], [float(np.linalg.norm(c[0].eye - c[0].target)) for c in cams])
+    lens = motion.Track(times, [[c[0].fovy, np.log(c[2]), np.log(c[3])] for c in cams])
+    look = _Look(times, views)
+    numbers = {k: motion.Track(times, [v.get(k) if _numbers(v.get(k)) else None for v in views]) for k in ("aperture", "focus")}
+    cuts = motion.Cuts(times, [v.get("clips") or [] for v in views], [v.get("clip_ids") for v in views], corners if corners is not None else _seen(cams))
+    crops = motion.Crops(times, [v.get("boxes") or [] for v in views])
     out = []
     for i in range(n):
-        t = t0 + i / fps
-        j = max(0, min(len(kf) - 2, int(np.searchsorted([float(k.get("time", 0)) for k in kf], t, side="right")) - 1))
-        a, b = kf[j], kf[j + 1]
-        ta, tb = float(a.get("time", 0)), float(b.get("time", 0))
-        u = 0.0 if tb <= ta else min(1.0, max(0.0, (t - ta) / (tb - ta)))
-        (ca, asp, na, fa), (cb, _, nb, fb) = cams[j], cams[j + 1]
-        cam = interpolate_cameras(ca, cb, u, ease=easing != "linear")
-        near = na + (nb - na) * u
-        far = fa + (fb - fa) * u
-        vp = look_at(cam.eye, cam.target, cam.up, cam.fovy, aspect or asp, near, far)
-        view = dict(a["view"])
-        for k in ("overrides", "light", "aperture", "focus", "clips", "boxes", "environment"):
-            if k in a["view"] and k in b["view"]:
-                view[k] = _lerp(a["view"][k], b["view"][k], u)
-        for k, v in blend_layers(a["view"], b["view"], blend_weight(u, blend_spec(a.get("blend", blend)))).items():
-            if v is None:
-                view.pop(k, None)
-            else:
-                view[k] = v
-        view["inv_view_projection"] = np.linalg.inv(vp).T.ravel().tolist()
+        t = times[0] + i / fps
+        j = max(0, min(len(kf) - 2, int(np.searchsorted(times, t, side="right")) - 1))
+        ta, tb = times[j], times[j + 1]
+        u = 1.0 if tb <= ta else min(1.0, max(0.0, (t - ta) / (tb - ta)))
+        s = motion.eased(u, j, len(kf) - 1) if easing != "linear" else u
+        _, up, back = motion.axes(turning.at(j, s))
+        target, distance = flight.at(j, s)
+        fovy, near, far = lens.at(j, s)  # type: ignore[misc]
+        vp = look_at(target + back * distance, target, up, fovy, aspect or cams[j][1], np.exp(near), np.exp(far))
+        moving: dict[str, Any] = {"inv_view_projection": np.linalg.inv(vp).T.ravel().tolist()}
+        if views[j].get("orbit_center") is not None:
+            moving["orbit_center"] = target.tolist()
+        for k, track in numbers.items():
+            v = track.at(j, s)
+            if v is not None:
+                moving[k] = float(v[0])
+        if any("clips" in v for v in views):
+            moving["clips"] = cuts.at(j, s)
+        if any("boxes" in v for v in views):
+            moving["boxes"] = crops.at(j, s)
+        w = blend_weight(u, blend_spec(kf[j].get("blend", blend)))
+        first, second = blend_layers(views[j], views[j + 1], w)
+        if second is None and 0.0 < w < 1.0 and not look.same[j]:
+            second = first
+
+        def picture(side: int, layers: dict[str, Any]) -> dict[str, Any]:
+            v = {k: x for k, x in views[j + side].items() if k not in ("clip_ids", *layers)}  # noqa: B023
+            return {**v, **moving, **look.at(j, s, side), **{k: x for k, x in layers.items() if x is not None}}  # noqa: B023
+
+        view = picture(1 if w >= 1.0 else 0, first)
+        if second is not None:
+            view["dissolve"] = {"view": picture(1, second), "weight": w}
         out.append(view)
     return out
+
+
+def _orientation(cam: Camera) -> np.ndarray:
+    back = cam.eye - cam.target
+    back = back / np.linalg.norm(back)
+    right = np.cross(cam.up, back)
+    right /= np.linalg.norm(right)
+    return motion.quaternion(right, np.cross(back, right), back)
 
 
 # ------------------------------------------------------------------ movie plans
@@ -403,7 +515,7 @@ def part_frames(frames: int, part: int, parts: int) -> range:
 def made_of(plan: dict[str, Any], voxels: int | None, streaming: float | None) -> str:
     """A digest of all that decides a movie's pictures. Not its name, nor how much memory its pages may take."""
     movie = {k: v for k, v in (plan.get("movie") or {}).items() if k not in ("name", "format", "crf")}
-    what = [plan.get("scene"), plan.get("keyframes"), movie, voxels, streaming is not None]
+    what = [plan.get("scene"), plan.get("keyframes"), movie, voxels, streaming is not None, MOTION]
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
 
 
@@ -519,6 +631,9 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
         if (plan.get("movie") or {}).get("format", "mp4") != "png":
             raise RuntimeError("a later first frame needs PNG frames (--format png)")
         movie_spec["first_frame"] = int(first_frame) - 1
+    if part is not None:
+        # The frames are what is asked for: an MP4 would take their place, and the folder with them.
+        movie_spec["format"] = "png"
     ffmpeg = shutil.which("ffmpeg")
     try:
         spec = server.session_spec(json.loads(json.dumps(plan["scene"])))

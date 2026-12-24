@@ -1976,6 +1976,7 @@ class Movie(Job):
     def _run(self) -> None:
         from PIL import Image
 
+        from .motion import corners_of
         from .movie import frames_for, rotation_frames
 
         S = self.session
@@ -1988,7 +1989,9 @@ class Movie(Job):
             r = sp["rotation"]
             views = rotation_frames(sp["keyframes"][0]["view"], r.get("axis", "vertical"), float(r.get("degrees", 360)), float(r.get("step", 2)), aspect=width / height)
         else:
-            views = frames_for(sp["keyframes"], pl["fps"], sp.get("easing", "smooth"), aspect=width / height, blend=sp.get("blend"))
+            wfp = _wfp_of(sp["keyframes"][0]["view"])
+            views = frames_for(sp["keyframes"], pl["fps"], sp.get("easing", "smooth"), aspect=width / height, blend=sp.get("blend"),
+                               corners=corners_of(wfp @ S.loaded.affine, S.loaded.data.shape))
         # The mesh pieces every frame needs (their cameras together: one set for the movie).
         self.objects, self.objects_meta = S.objects_for([{**v, "width": width, "height": height} for v in views[int(sp.get("first_frame") or 0):]], self)
         # A renderer of its own, so the interactive view goes on.
@@ -1999,13 +2002,10 @@ class Movie(Job):
         background = sp.get("background", (0.08, 0.08, 0.09))
         first = int(sp.get("first_frame") or 0)  # movie.render_plan going on with a movie stopped part way
         wanted = [i for i in range(first, len(views)) if self.wanted is None or i in self.wanted]
-        for done, i in enumerate(wanted, 1):
-            if self.cancelled:
-                raise RuntimeError("cancelled")
-            view = views[i]
-            view = dict(view)
-            view["width"], view["height"], view["scale"] = width, height, 1.0
-            R.set_view(self.state(view, R))
+
+        def drawn(i: int, view: dict[str, Any], first: bool) -> np.ndarray:
+            """One picture of frame `i`, over the background."""
+            R.set_view(self.state({**view, "width": width, "height": height, "scale": 1.0}, R))
             # Its random numbers by its place in the movie: new grain in every frame, and the same frame however often,
             # and in whatever part, it is drawn.
             R.number_passes_from(i * samples)
@@ -2013,15 +2013,27 @@ class Movie(Job):
             up0, t0 = (pool.stats.uploaded if pool is not None else 0), time.time()
             # Frames after the job's first find their pages in a few rounds (MOVIE_FIND_ROUNDS): the pool holds most of what
             # they read, and the pixels whose samples miss a page are taken again once it is there (renderer.still).
-            self.take_samples(R, samples, rounds=24 if done == 1 else MOVIE_FIND_ROUNDS)
+            self.take_samples(R, samples, rounds=24 if first else MOVIE_FIND_ROUNDS)
             if pool is not None:
                 f = self.stream_found or {}
                 self.frame_pages.append({"frame": i, "asked": f.get("asked"), "loaded": pool.stats.uploaded - up0, "tiles": f.get("tiles"),
                                          "misses": f.get("misses"), "redone_pixels": f.get("redone_pixels"), "find_s": f.get("seconds"),
                                          "rounds": f.get("rounds"), "seconds": round(time.time() - t0, 1)})
+            return flatten(R.image(), background)
+
+        for done, i in enumerate(wanted, 1):
+            if self.cancelled:
+                raise RuntimeError("cancelled")
+            view = views[i]
+            # Part way between two things that cannot be in between (a layer shown and not): both, dissolved.
+            other = view.get("dissolve")
+            image = drawn(i, view, done == 1)
+            if other:
+                w = float(other["weight"])
+                image = np.rint(image * (1 - w) + drawn(i, other["view"], done == 1) * w).astype(np.uint8)
             # Under its own name only once it is whole: a job stopped here leaves no half of a frame.
             part = frames / f".{i:05d}.{os.getpid()}.png"
-            Image.fromarray(flatten(R.image(), background)).save(part)
+            Image.fromarray(image).save(part)
             part.replace(frames / f"{i:05d}.png")
             self.progress = done / len(wanted) * (0.97 if mp4 else 1.0)
             self.message = f"frame {i + 1} of {len(views)}"

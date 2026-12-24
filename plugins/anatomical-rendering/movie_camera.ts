@@ -1,17 +1,16 @@
 /**
  * The cameras of a movie made in this browser, as the render computer makes
  * them (runner/ngplatform_render/movie.py frames_for and rotation_frames,
- * camera.py interpolate_cameras, renderer.py look_at), so a movie moves the
- * same here as there: each keyframe's inverse view-projection taken apart
- * into eye, target (level with the point the view turns about), up and
- * field of view; between two keyframes the target and up linearly, the eye
- * along the orbit about the target (its direction by spherical
- * interpolation, its distance geometrically), eased into and out of each
- * keyframe ("smooth") or not ("linear").
+ * renderer.py look_at), so a movie moves the same here as there: each
+ * keyframe's inverse view-projection taken apart into eye, target (level
+ * with the point the view turns about), up and field of view, moved along
+ * smooth curves through the keyframes (movie_motion.ts), and put together
+ * again.
  *
  * Matrices are column-major, as Frame3d's and a view spec's.
  */
 import { invert4 } from "./draw.js";
+import { axes, eased, Flight, quaternion, Track, Turning } from "./movie_motion.js";
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -91,23 +90,6 @@ export function lookAt(c: MovieCamera, aspect: number, near: number, far: number
   return out;
 }
 
-const smooth = (u: number) => u * u * (3 - 2 * u);
-
-/** Between two cameras at `u` (0..1). */
-export function interpolateCameras(a: MovieCamera, b: MovieCamera, u: number, ease = true): MovieCamera {
-  u = Math.min(Math.max(u, 0), 1);
-  if (ease) u = smooth(u);
-  const target = add(a.target, scale(sub(b.target, a.target), u));
-  const va = sub(a.eye, a.target), vb = sub(b.eye, b.target);
-  const ra = norm(va), rb = norm(vb);
-  const da = scale(va, 1 / ra), db = scale(vb, 1 / rb);
-  const om = Math.acos(Math.min(1, Math.max(-1, dot(da, db))));
-  const d = om < 1e-6 ? da : add(scale(da, Math.sin((1 - u) * om) / Math.sin(om)), scale(db, Math.sin(u * om) / Math.sin(om)));
-  const r = ra * (rb / ra) ** u;
-  const up = unit(add(a.up, scale(sub(b.up, a.up), u)));
-  return { eye: add(target, scale(d, r)), target, up, fovy: a.fovy + (b.fovy - a.fovy) * u };
-}
-
 const view = (vp: Float32Array): MovieView => ({ viewProjection: vp, invViewProjection: invert4(vp) });
 
 /** How many frames keyframes spanning `times` make at `fps`. */
@@ -115,24 +97,43 @@ export function keyframeCount(times: readonly number[], fps: number): number {
   return times.length < 2 ? 1 : Math.max(1, Math.round((Math.max(...times) - Math.min(...times)) * fps) + 1);
 }
 
+/** Where a frame lies: which stretch between two keyframes, and how far along it. */
+export interface MovieMoment {
+  stretch: number;
+  u: number;
+}
+
+/** Every frame's place along keyframes at `times` (in order); "smooth" starts and ends the movie from rest. */
+export function momentsFor(times: readonly number[], fps: number, easing: "smooth" | "linear"): MovieMoment[] {
+  return Array.from({ length: keyframeCount(times, fps) }, (_, i) => {
+    const t = times[0] + i / fps;
+    let j = 0;
+    while (j < times.length - 2 && times[j + 1] <= t) ++j;
+    const ta = times[j], tb = times[j + 1];
+    const u = !(tb > ta) ? 1 : Math.min(1, Math.max(0, (t - ta) / (tb - ta)));
+    return { stretch: j, u: easing === "linear" ? u : eased(u, j, times.length - 1) };
+  });
+}
+
 /** Every frame's view along the keyframes, at `aspect` (the movie's width / height). */
 export function framesFor(keys: readonly MovieKey[], fps: number, easing: "smooth" | "linear", aspect: number): MovieView[] {
   const kf = [...keys].sort((p, q) => p.time - q.time);
   const cams = kf.map((k) => cameraFromInverse(k.inv, k.center));
   if (kf.length === 1) return [view(lookAt(cams[0].camera, aspect, cams[0].near, cams[0].far))];
-  const n = keyframeCount(kf.map((k) => k.time), fps);
-  const out: MovieView[] = [];
-  for (let i = 0; i < n; ++i) {
-    const t = kf[0].time + i / fps;
-    let j = 0;
-    while (j < kf.length - 2 && kf[j + 1].time <= t) ++j;
-    const ta = kf[j].time, tb = kf[j + 1].time;
-    const u = tb <= ta ? 0 : Math.min(1, Math.max(0, (t - ta) / (tb - ta)));
-    const a = cams[j], b = cams[j + 1];
-    const cam = interpolateCameras(a.camera, b.camera, u, easing !== "linear");
-    out.push(view(lookAt(cam, aspect, a.near + (b.near - a.near) * u, a.far + (b.far - a.far) * u)));
-  }
-  return out;
+  const times = kf.map((k) => k.time);
+  const turning = new Turning(times, cams.map(({ camera: c }) => {
+    const back = unit(sub(c.eye, c.target)), right = unit(cross(c.up, back));
+    return quaternion(right, cross(back, right), back);
+  }));
+  const flight = new Flight(times, cams.map((c) => c.camera.target), cams.map((c) => norm(sub(c.camera.eye, c.camera.target))));
+  const lens = new Track(times, cams.map((c) => [c.camera.fovy, Math.log(c.near), Math.log(c.far)]));
+  return momentsFor(times, fps, easing).map(({ stretch, u }) => {
+    const { up, back } = axes(turning.at(stretch, u));
+    const { target, distance } = flight.at(stretch, u);
+    const [fovy, near, far] = lens.at(stretch, u)!;
+    const t = target as V3;
+    return view(lookAt({ eye: add(t, scale(back as V3, distance)), target: t, up: up as V3, fovy }, aspect, Math.exp(near), Math.exp(far)));
+  });
 }
 
 /** How many frames a turn of `degrees` by `step` has (a full circle leaves out its last, the first again). */

@@ -37,26 +37,25 @@ def test_blend_weights():
             movie.blend_spec(bad)
 
 
-def test_layers_fade_and_keyframes_stay_their_own():
+def test_layers_dissolve_and_keyframes_stay_their_own():
     a = {"labels": {"show": True, "mix": 0.8, "hidden": [3], "keep": [5]}, "objects": {"show": False}}
     b = {"labels": {"show": False}, "objects": {"show": True, "surface": 0.6, "image": True}, "volume": {"show": False}}
-    # At the keyframes, each one's own layers.
-    assert movie.blend_layers(a, b, 0) == {"volume": None, "labels": a["labels"], "objects": a["objects"]}
-    assert movie.blend_layers(a, b, 1) == {"volume": b["volume"], "labels": b["labels"], "objects": b["objects"]}
-    mid = movie.blend_layers(a, b, 0.25)
-    # The image fades out, the labels' tint and hidden region 3 fade back, the objects' surfaces fade in.
-    assert mid["volume"] == {"show": True, "opacity": 0.75}
-    assert mid["labels"]["mix"] == pytest.approx(0.6) and mid["labels"]["alphas"] == {"3": 0.25} and mid["labels"]["hidden"] == []
-    assert mid["labels"]["keep"] == [5]
-    assert mid["objects"]["surface"] == pytest.approx(0.15) and mid["objects"]["show"]
-    # The image within the objects: drawn from halfway to the keyframe that draws it.
-    assert not mid["objects"]["image"] and movie.blend_layers(a, b, 0.5)["objects"]["image"]
-    # A view without labels has none (as the service reads it); one without objects shows them.
-    assert movie.blend_layers({}, {"labels": {"show": True, "mix": 1}}, 0.5)["labels"]["mix"] == pytest.approx(0.5)
-    assert movie.blend_layers({}, {"objects": {"show": False}}, 0.5)["objects"]["surface"] == pytest.approx(0.15)
-    # Colours both keyframes give are blended.
-    c = movie.blend_layers({"labels": {"colors": {"1": [0, 0, 0, 1]}}}, {"labels": {"colors": {"1": [1, 1, 1, 1], "2": [1, 0, 0, 1]}}}, 0.5)["labels"]["colors"]
-    assert c == {"1": [0.5, 0.5, 0.5, 1.0], "2": [1, 0, 0, 1]}
+    # At the keyframes, each one's own layers, in one picture.
+    assert movie.blend_layers(a, b, 0) == ({"volume": None, "labels": a["labels"], "objects": a["objects"]}, None)
+    assert movie.blend_layers(a, b, 1) == ({"volume": b["volume"], "labels": b["labels"], "objects": b["objects"]}, None)
+    # Between them, one picture with the image and without the objects, one the other way; the tint fades in both.
+    first, second = movie.blend_layers(a, b, 0.25)
+    assert first["volume"] is None and second["volume"] == {"show": False}
+    assert first["objects"] == {"show": False} and second["objects"] == b["objects"]
+    assert first["labels"]["mix"] == second["labels"]["mix"] == pytest.approx(0.6)
+    assert first["labels"]["hidden"] == [3] and first["labels"]["keep"] == [5] and "hidden" not in second["labels"]
+    # What can be in between takes one picture: the tint, the objects' surfaces, colours, the image's opacity.
+    first, second = movie.blend_layers({}, {"labels": {"show": True, "mix": 1}}, 0.5)
+    assert first["labels"]["mix"] == pytest.approx(0.5) and second is None
+    first, second = movie.blend_layers({"objects": {"surface": 0.2}, "volume": {"opacity": 0.5}}, {"objects": {"surface": 0.6}}, 0.5)
+    assert first["objects"]["surface"] == pytest.approx(0.4) and first["volume"]["opacity"] == pytest.approx(0.75) and second is None
+    c, _ = movie.blend_layers({"labels": {"colors": {"1": [0, 0, 0, 1]}}}, {"labels": {"colors": {"1": [1, 1, 1, 1], "2": [1, 0, 0, 1]}}}, 0.5)
+    assert c["labels"]["colors"] == {"1": [0.5, 0.5, 0.5, 1.0], "2": [1, 0, 0, 1]}
 
 
 def test_frames_blend_layers_by_the_movie_or_the_keyframe():
@@ -65,12 +64,26 @@ def test_frames_blend_layers_by_the_movie_or_the_keyframe():
     kf = [{"time": 0, "view": on}, {"time": 1, "view": off}]
     frames = movie.frames_for(kf, 4, blend="linear")
     assert [f["labels"].get("mix") if f["labels"]["show"] else None for f in frames] == [1.0, 0.75, 0.5, 0.25, None]
-    # Crop boxes move between keyframes too.
-    assert frames[2]["boxes"][0]["lo"] == [0.25, 0, 0]
+    # Crop boxes move between keyframes too (the first crops nothing).
+    assert frames[0]["boxes"] == [] and frames[2]["boxes"][0]["lo"] == [0.25, 0, 0]
     # The keyframe's own blend wins over the movie's.
     cut = movie.frames_for([{**kf[0], "blend": "cut"}, kf[1]], 4, blend="linear")
     assert [f["labels"]["show"] for f in cut] == [True, True, True, True, False]
     assert all(f["labels"].get("mix") == 1.0 for f in cut[:4])
+
+
+def test_a_layer_switched_off_is_dissolved():
+    kf = [{"time": 0, "view": _view()}, {"time": 1, "view": _view({"volume": {"show": False}}, 40)}]
+    frames = movie.frames_for(kf, 4, blend="linear")
+    assert [f.get("dissolve", {}).get("weight") for f in frames] == [None, 0.25, 0.5, 0.75, None]
+    for f in frames[1:4]:
+        # Two pictures from one camera: with the image, and without.
+        assert "volume" not in f and f["dissolve"]["view"]["volume"] == {"show": False}
+        assert f["dissolve"]["view"]["inv_view_projection"] == f["inv_view_projection"]
+    assert frames[4]["volume"] == {"show": False}
+    # Switched halfway, or at the next keyframe: one picture a frame.
+    for how in ("midpoint", "cut"):
+        assert not any("dissolve" in f for f in movie.frames_for(kf, 4, blend=how))
 
 
 def test_plans_are_checked(tmp_path):
@@ -126,16 +139,18 @@ def test_a_plan_renders_here_the_image_fading_out(tmp_path, monkeypatch):
     view = {"inv_view_projection": np.linalg.inv(cam.view_projection(64, 48)).T.ravel().tolist(), "width": 64, "height": 48,
             "orbit_center": ((lo + hi) / 2).tolist()}
     plan = {"format": movie.PLAN_FORMAT, "version": 1, "scene": {"volume": {"url": url}},
-            "movie": {"fps": 4, "width": 64, "height": 48, "samples": 4, "format": "png", "blend": "linear", "name": "fade"},
+            "movie": {"fps": 4, "width": 64, "height": 48, "samples": 64, "format": "png", "blend": "linear", "name": "fade"},
             "keyframes": [{"time": 0, "view": view}, {"time": 1, "view": {**view, "volume": {"show": False}}}]}
     said: list[str] = []
     out = movie.render_plan(movie.read_plan(plan), tmp_path / "frames", say=said.append)
     frames = sorted(Path(out).glob("*.png"))
     assert len(frames) == 5 and any("scene open" in s for s in said)
     cover = [float((np.asarray(Image.open(f))[..., :3].max(axis=2) > 40).mean()) for f in frames]
-    # The ball shows at first, less as it fades, and not at all at the end.
+    # The ball shows at first, and not at all at the end.
     assert cover[0] > 0.03 and cover[-1] == 0.0
-    assert all(x >= y - 1e-3 for x, y in zip(cover, cover[1:]))
+    # In between it fades by even steps: its middle loses a quarter of its light over the background's in each frame.
+    middle = np.array([np.asarray(Image.open(f))[20:28, 28:36, :3].mean() for f in frames])
+    assert np.allclose((middle - middle[-1]) / (middle[0] - middle[-1]), [1, 0.75, 0.5, 0.25, 0], atol=0.06)
 
 
 def test_a_turn_about_a_world_axis_keeps_the_specimen_upright():
@@ -256,6 +271,10 @@ def test_a_movie_in_parts_is_the_movie(tmp_path, monkeypatch):
     assert movie.main(["render", str(f), "--into", str(into)]) == 0
     assert {p.name: p.stat().st_mtime_ns for p in into.glob("*.png") if p.name != "00001.png"} == kept
     assert len(read(into)) == 5
+    # A part keeps its frames when the plan asks for an MP4 too, which would take their place.
+    mp4 = json.loads(json.dumps({**plan, "movie": {**plan["movie"], "format": "mp4"}}))
+    kept_too = movie.render_plan(mp4, tmp_path / "mp4", say=lambda *_: None, part=(2, 2))
+    assert sorted(p.name for p in kept_too.glob("*.png")) == ["00002.png", "00003.png", "00004.png"]
 
 
 @needs_gpu
