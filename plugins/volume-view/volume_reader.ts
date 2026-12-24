@@ -26,12 +26,15 @@
 import { joinBaseUrlAndPath } from "neuroglancer/unstable/kvstore/url.js";
 import { openZarrArray, ShardIndexCache, type ZarrArrayRead, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
 import { coalesceRangeReads } from "../zarr-vectors/src/zarr_array.js";
-import { type Asked, readFile, RefusedError, type Unread, type UnreadError, unlessAborted } from "@ngplatform/sdk/pieces";
+import { type Asked, noneRead, readFile, RefusedError, type Unread, type UnreadError, unlessAborted } from "@ngplatform/sdk/pieces";
+import { withChoices, withoutChoices } from "@ngplatform/sdk/choices";
+import { type Examined, lookAtN5, numbersOf } from "@ngplatform/sdk/examine";
+import { chunkFaults, isDamaged, openExamined, readingAs } from "@ngplatform/sdk/examined";
 import { httpJson, PrecomputedScale, readInfo, type Scale } from "@ngplatform/sdk/precomputed";
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import { type MaskedInfo, maskedInfo } from "./masked.js";
 import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel, withStep } from "./ome.js";
-import { type ChunkPart, chunkSource, isRefused, levelKey, REFUSED } from "./shared_chunks.js";
+import { type ChunkPart, chunkSource, DAMAGED, isDamage, isRefused, levelKey, REFUSED } from "./shared_chunks.js";
 import { N5, PRECOMPUTED, withoutStep } from "./sources.js";
 import { withZarr2 } from "./zarr2.js";
 import { decodeN5Block, type N5Array, n5BlockKey, readN5Levels } from "./n5.js";
@@ -186,12 +189,13 @@ async function each<T>(items: T[], limit: number, signal: AbortSignal, work: (it
   if (failure !== undefined) throw failure.error;
 }
 
-/** A level's chunk reads with one the server refused (403) as {@link REFUSED}, to be kept and counted like any other. */
+/** A level's chunk reads with one the server refused (403), or one that is damaged, as {@link REFUSED}, to be kept and counted like any other. */
 const orRefused =
   (raw: RawLevel["raw"]): RawLevel["raw"] =>
   (index) =>
     raw(index).catch((error: unknown) => {
       if (error instanceof RefusedError) return REFUSED;
+      if (isDamaged(error)) return DAMAGED;
       throw error;
     });
 
@@ -235,11 +239,13 @@ const NUMERIC = {
   float64: Float64Array,
 } as const;
 
-/** 64-bit integer labels are read as 32-bit ones (labels past 2^32 are refused, not wrapped). */
-const NARROWED = { uint64: "uint32", int64: "int32" } as const;
+/** 64-bit integer labels are read as 32-bit ones (labels past 2^32 are refused, not wrapped), 16-bit fractions as 32-bit ones, and true and false as 1 and 0. */
+const NARROWED = { uint64: "uint32", int64: "int32", float16: "float32", bool: "uint8" } as const;
 
-/** A chunk of 64-bit integers (little-endian) as 32-bit ones; an error if one does not fit. */
-export function narrow(bytes: Uint8Array, type: "uint64" | "int64"): Uint8Array {
+/** A chunk of such numbers (little-endian) as the type they are read as; an error if one does not fit. */
+export function narrow(bytes: Uint8Array, type: keyof typeof NARROWED): Uint8Array {
+  if (type === "bool") return bytes;
+  if (type === "float16") return new Uint8Array(Float32Array.from(numbersOf(bytes, "float16", false)).buffer);
   const n = Math.floor(bytes.byteLength / 8);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const out = type === "uint64" ? new Uint32Array(n) : new Int32Array(n);
@@ -538,9 +544,12 @@ export type StoreAccess = { read: ZarrArrayRead; shardIndexes: ShardIndexCache }
  * {@link mergeLevels}): its array's metadata, and how its chunks are read.
  * `accesses` holds one read per store, opened as needed.
  */
-export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number): Promise<RawLevel> {
+export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number, seen?: Examined): Promise<RawLevel> {
   let store = accesses.get(level.url);
-  if (store === undefined) accesses.set(level.url, (store = { read: storeRead(level.url, gap), shardIndexes: new ShardIndexCache() }));
+  if (store === undefined) {
+    const read = storeRead(level.url, gap);
+    accesses.set(level.url, (store = { read: seen === undefined ? read : readingAs(seen, read), shardIndexes: new ShardIndexCache() }));
+  }
   const { shardIndexes } = store;
   const where = `${level.url}${level.path}`;
   // Zarr v2 arrays (OME-Zarr 0.4) read as v3.
@@ -566,7 +575,7 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
   const dimOf = [0, 1, 2].map((k) => axes.indexOf("xyz"[k])) as [number, number, number];
   const type = (wide === undefined ? array.elementType : NARROWED[wide]) as keyof typeof NUMERIC;
   const info: LevelInfo = { ...level, axes, shape, chunk: chunkShape, size: [shape[dimOf[0]], shape[dimOf[1]], shape[dimOf[2]]], type };
-  const reader = new ZarrArrayReader(array, read, shardIndexes);
+  const reader = new ZarrArrayReader(array, read, shardIndexes, chunkFaults(level.url, stored?.keyOf));
   const fill = fillOf(array.fillValue, type);
   if (wide !== undefined && fill !== Number(array.fillValue ?? 0)) throw new Error(`${where}: a fill value of ${array.fillValue} is past what 32 bits hold`);
   // A chunk's index and bytes with the size-1 axes put back and taken out again.
@@ -652,7 +661,7 @@ export function openPrecomputedScale(url: string, scale: Scale, stored: string, 
  */
 export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
   const stored = array.dataType;
-  const wide = stored in NARROWED ? (stored as keyof typeof NARROWED) : undefined;
+  const wide = /64$/.test(stored) && stored in NARROWED ? (stored as keyof typeof NARROWED) : undefined;
   if (!(stored in NUMERIC) && wide === undefined) throw new Error(`${level.url}${level.path}: ${stored} values cannot be read`);
   const type = (wide === undefined ? stored : NARROWED[wide]) as keyof typeof NUMERIC;
   const width = wide !== undefined ? 8 : NUMERIC[stored as keyof typeof NUMERIC].BYTES_PER_ELEMENT;
@@ -660,9 +669,13 @@ export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
   const chunk = [...array.blockSize].reverse();
   const dimOf = [0, 1, 2].map((k) => level.axes.indexOf("xyz"[k])) as [number, number, number];
   const info: LevelInfo = { ...level, shape, chunk, size: [shape[dimOf[0]], shape[dimOf[1]], shape[dimOf[2]]], type };
+  const packing = { raw: "none", gzip: array.compression.useZlib ? "zlib" : "gzip" }[array.compression.type ?? "raw"] ?? array.compression.type!;
   const raw = async (index: number[]) => {
-    const read = await readFile(`${level.url}${level.path}/${n5BlockKey(array, index)}`);
+    const key = `${level.path}/${n5BlockKey(array, index)}`;
+    const read = await readFile(level.url + key);
     if (read === undefined) return undefined;
+    const seen = await lookAtN5(read.bytes, { packings: packing === "none" ? [] : [packing], width }, key);
+    if (seen.state === "bad" || seen.state === "other") chunkFaults(level.url).tell(key, seen.problem);
     const bytes = await decodeN5Block(read.bytes, array, width);
     return wide === undefined ? bytes : narrow(bytes, wide);
   };
@@ -730,18 +743,20 @@ export class VolumeReader {
    */
   private counting(level: OpenLevel, read: OpenLevel["readChunk"], signal: AbortSignal): { read: OpenLevel["readChunk"]; end(unread?: Unread): void } {
     let refused = 0;
+    let damaged = 0;
     return {
       read: async (index, keep, part) => {
         const data = await unlessAborted(read(index, keep, part), signal);
         if (isRefused(data)) {
           ++refused;
+          if (isDamage(data)) ++damaged;
           return undefined;
         }
         this.answered = true;
         return data;
       },
       end: (unread) => {
-        if (refused > 0 && !this.answered) throw new Error(`${level.info.url}${level.info.path}: the server refused access to every piece asked for (403)`);
+        if (refused > 0 && !this.answered) throw new Error(noneRead(`${level.info.url}${level.info.path}`, refused - damaged, damaged));
         if (unread !== undefined) unread.count += refused;
       },
     };
@@ -793,17 +808,19 @@ export class VolumeReader {
   async open(stores: string[], space: string | undefined, signal?: AbortSignal, full = false): Promise<{ levels: LevelInfo[]; name: string; description?: string; window: [number, number]; masked?: MaskedInfo }> {
     if (stores.length === 1 && stores[0].startsWith(PRECOMPUTED)) return this.openPrecomputed(stores[0].slice(PRECOMPUTED.length), signal, full);
     if (stores.length === 1 && stores[0].startsWith(N5)) {
-      const { store, step } = withoutStep(stores[0]);
-      return this.openN5(store.slice(N5.length), signal, full, step);
+      const { store, step, choices } = withoutStep(stores[0]);
+      return this.openN5(withChoices(store.slice(N5.length), choices), signal, full, step);
     }
     let masked: MaskedInfo | undefined;
+    const found = new Map<string, Examined>();
     const pyramids = await Promise.all(
       stores.map(async (given) => {
-        const { store, step } = withoutStep(given);
+        const { store, step, choices } = withoutStep(given);
         const url = store.endsWith("/") ? store : `${store}/`;
-        // Zarr v3's zarr.json, or a v2 group's .zattrs (OME-Zarr 0.4).
-        const group = (await httpJson(`${url}zarr.json`, signal)) ?? (await httpJson(`${url}.zattrs`, signal));
-        if (group === undefined) throw new Error(`${url}: no zarr.json or .zattrs`);
+        // Zarr v3's zarr.json, or a v2 group's .zattrs (OME-Zarr 0.4), put right where its files show it wrong.
+        const seen = await openExamined(withChoices(url, choices), "zarr", signal);
+        found.set(url, seen);
+        const { group } = seen;
         // Colour voxels packed in a uint32 (this app's RGB TIFF and NIfTI): not intensities to window.
         if ((group.attributes ?? group)?.ngplatform?.rendering === "rgb") throw new Error(`${url}: a colour (RGB) image; the image reader reads one value per voxel`);
         masked ??= maskedInfo(group.attributes ?? group);
@@ -814,7 +831,7 @@ export class VolumeReader {
     const merged = mergeLevels(pyramids);
     // One read (and shard-index cache) per store.
     const accesses = new Map<string, StoreAccess>();
-    const opened = await Promise.all(merged.map((level) => openOmeLevel(level, accesses, signal, this.gap)));
+    const opened = await Promise.all(merged.map((level) => openOmeLevel(level, accesses, signal, this.gap, found.get(level.url))));
     this.levels = opened.map((level) => this.adopt(level));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
@@ -883,7 +900,8 @@ export class VolumeReader {
    * of its coarsest scale.
    */
   private async openPrecomputed(url: string, signal?: AbortSignal, full = false): Promise<{ levels: LevelInfo[]; name: string; window: [number, number] }> {
-    const info = await readInfo(url, undefined, signal);
+    const seen = await openExamined(url, "precomputed", signal);
+    const info = await readInfo(url, seen.files.has("info") ? async () => new TextEncoder().encode(JSON.stringify(seen.files.get("info"))) : undefined, signal);
     if (info.type !== "image" && info.type !== "segmentation") throw new Error(`${url}: a precomputed ${info.type ?? "source"}, not an image or segmentation`);
     const labels = info.type === "segmentation";
     const stored = info.data_type;
@@ -896,9 +914,11 @@ export class VolumeReader {
   }
 
   /** An N5 pyramid (./n5.ts): its levels, finest first, drawn through the window of its coarsest. */
-  private async openN5(url: string, signal?: AbortSignal, full = false, step?: [number, number, number]): Promise<{ levels: LevelInfo[]; name: string; window: [number, number] }> {
+  private async openN5(address: string, signal?: AbortSignal, full = false, step?: [number, number, number]): Promise<{ levels: LevelInfo[]; name: string; window: [number, number] }> {
+    const { store: url, choices } = withoutChoices(address);
     const base = url.endsWith("/") ? url : `${url}/`;
-    const { levels, arrays, name } = await readN5Levels(base, signal);
+    const seen = await openExamined(withChoices(base, choices), "n5", signal);
+    const { levels, arrays, name } = await readN5Levels(base, signal, (path) => (seen.files.has(path) ? Promise.resolve(seen.files.get(path)) : httpJson(base + path, signal)));
     this.levels = levels.map((level, i) => this.adopt(openN5Level(withStep(level, step), arrays[i])));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];

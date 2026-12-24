@@ -16,7 +16,10 @@
  * in a byte-bounded cache, so panning a little reads nothing again.  The
  * worker runs this; it is plain code, tested without one.
  */
-import { httpJson } from "@ngplatform/sdk/precomputed";
+import { withChoices } from "@ngplatform/sdk/choices";
+import { BadData } from "@ngplatform/sdk/data_problems";
+import { noteProblem } from "@ngplatform/sdk/pieces";
+import { chunkFaults, isDamaged, openExamined, readingAs } from "@ngplatform/sdk/examined";
 import { httpAccess, openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
 import { mergeLevels, parseOmeLevels, type VolumeLevel, withStep } from "../volume-view/ome.js";
 import { withoutStep } from "../volume-view/sources.js";
@@ -24,6 +27,7 @@ import { stepsOf, storedOrder } from "../volume-view/volume_reader.js";
 import { type CheckResult, checkReading } from "./check.js";
 import type { GlyphOptions } from "./glyphs.js";
 import { spatialGroup } from "./ome4.js";
+import { lmaxOf } from "./sh.js";
 import { strengthOf } from "./shader.js";
 import { applyAffine, invert4 } from "./view.js";
 import { type Sides, sidesOf } from "./words.js";
@@ -147,15 +151,15 @@ export class OrientationReader {
   constructor(private readonly cacheBytes = 384 * 1024 * 1024) {}
 
   async open(address: string, signal?: AbortSignal): Promise<Opened> {
-    const { store: url, step } = withoutStep(address);
+    const { store: url, step, choices } = withoutStep(address);
     const base = url.endsWith("/") ? url : `${url}/`;
-    const group = (await httpJson(`${base}zarr.json`, signal)) ?? (await httpJson(`${base}.zattrs`, signal));
-    if (group === undefined) throw new Error(`${base}: no zarr.json`);
+    const seen = await openExamined(withChoices(base, choices), "zarr", signal);
+    const { group } = seen;
     const { group: spatial, component, name } = spatialGroup(group);
     const pyramid = parseOmeLevels(base, spatial);
     const levels = mergeLevels([{ ...pyramid, levels: pyramid.levels.map((level) => withStep(level, step)) }]);
     // Zarr v2 arrays (OME-Zarr 0.4) read as v3.
-    const plainRead = withZarr2(httpAccess(base).read);
+    const plainRead = withZarr2(readingAs(seen, httpAccess(base).read));
     const shardIndexes = new ShardIndexCache();
     const axesWithComponent = (axes: string[]) => {
       const out = [...axes];
@@ -181,7 +185,8 @@ export class OrientationReader {
         // Any other axis is read at index 0: only when it is size 1.
         const other = axes.findIndex((_, d) => !dimOf.includes(d) && d !== componentDim && array.shape[d] !== 1);
         if (other !== -1) throw new Error(`${where} has ${stepsOf(axes[other], array.shape[other])} beside its components; one is needed`);
-        if (array.shape[componentDim] < 2) throw new Error(`${where}: one value per voxel; orientations need 3 components or more`);
+        const each = array.shape[componentDim];
+        if (each % 3 !== 0 && lmaxOf(each) === undefined) throw new BadData({ code: "components-count", found: String(each) });
         const chunk = array.readChunkShape;
         const fill = Number(array.fillValue ?? 0);
         return {
@@ -194,7 +199,7 @@ export class OrientationReader {
             chunk,
             componentChunk: chunk[componentDim],
           },
-          reader: new ZarrArrayReader(array, read, shardIndexes),
+          reader: new ZarrArrayReader(array, read, shardIndexes, chunkFaults(base, stored?.keyOf)),
           dimOf,
           componentDim,
           rank,
@@ -206,6 +211,8 @@ export class OrientationReader {
     this.cache.clear();
     this.sizes.clear();
     this.cached = 0;
+    this.packed = undefined;
+    await this.lookAtDirections(base);
     const attributes = group.attributes ?? group;
     const metadata = attributes?.orientations as OrientationMetadata | undefined;
     const nifti = attributes?.nifti as { intent_code?: unknown; tensor_order?: unknown } | undefined;
@@ -224,6 +231,45 @@ export class OrientationReader {
     };
   }
 
+  /** Directions stored as whole numbers: what a number is taken off and multiplied by, to lie between -1 and 1. */
+  private packed: { less: number; times: number } | undefined;
+
+  /**
+   * One file from the middle of the coarsest level, which the views ask for
+   * first: whether there is anything in it, and whether directions stored as
+   * whole numbers are of length 1 once brought back to between -1 and 1
+   * (others, a colour image say, are left as they are).
+   */
+  private async lookAtDirections(base: string): Promise<void> {
+    const level = this.levels.at(-1);
+    if (level === undefined || level.grid[level.componentDim] !== 1) return;
+    const values = await this.chunk(level, level.grid.map((n) => Math.floor(n / 2))).catch(() => undefined);
+    if (values === undefined) return;
+    if (values.every((v) => v === 0 || Number.isNaN(v))) {
+      noteProblem(base, { code: "values-zero" });
+      return;
+    }
+    const { type, components, chunk } = level.info;
+    const by = ({ uint8: { less: 127.5, times: 1 / 127.5 }, int8: { less: 0, times: 1 / 127 }, uint16: { less: 32767.5, times: 1 / 32767.5 }, int16: { less: 0, times: 1 / 32767 } } as Record<string, { less: number; times: number }>)[type];
+    if (by === undefined || components !== 3) return;
+    const stride = chunk.slice(level.componentDim + 1).reduce((n, s) => n * s, 1);
+    let some = 0;
+    let unit = 0;
+    for (let i = 0; i < values.length; ++i) {
+      if (Math.floor(i / stride) % 3 !== 0) continue;
+      const v = [values[i], values[i + stride], values[i + 2 * stride]];
+      if (v.every((c) => c === 0)) continue;
+      ++some;
+      if (Math.abs(Math.hypot(...v.map((c) => (c - by.less) * by.times)) - 1) < 0.1) ++unit;
+    }
+    if (some === 0 || unit < 0.8 * some) return;
+    this.packed = by;
+    this.cache.clear();
+    this.sizes.clear();
+    this.cached = 0;
+    noteProblem(base, { code: "components-packed", said: type, found: "directions" });
+  }
+
   private chunk(level: OpenLevel, index: number[]): Promise<Float32Array | undefined> {
     const key = `${level.info.url}${level.info.path}|${index.join(".")}`;
     const hit = this.cache.get(key);
@@ -235,12 +281,31 @@ export class OrientationReader {
     const array = level.reader.array;
     const pending = level.reader.readChunk(index).then((bytes) => {
       const data = bytes === undefined ? undefined : toFloat(bytes, array.elementType as keyof typeof NUMERIC, array.bigEndian);
+      if (data !== undefined && this.packed !== undefined) {
+        const { less, times } = this.packed;
+        const { componentDim, info } = level;
+        const stride = info.chunk.slice(componentDim + 1).reduce((n, s) => n * s, 1);
+        const three = info.chunk[componentDim] === 3;
+        for (let i = 0; i < data.length; ++i) {
+          if (three && Math.floor(i / stride) % 3 !== 0) continue;
+          const all = three ? [i, i + stride, i + 2 * stride] : [i];
+          // (0 in all three is a voxel with nothing stored, not the direction -1, -1, -1.)
+          const none = three && all.every((k) => data[k] === 0);
+          for (const k of all) data[k] = none ? 0 : (data[k] - less) * times;
+        }
+      }
       this.remember(key, data?.byteLength ?? 0);
       return data;
     });
-    pending.catch(() => this.cache.delete(key));
-    this.cache.set(key, pending);
-    return pending;
+    // A damaged file has been told of (src/sdk/examined.ts): nothing is drawn there.
+    const shown = pending.catch((error: unknown) => {
+      if (isDamaged(error)) return undefined;
+      this.cache.delete(key);
+      throw error;
+    });
+    shown.catch(() => undefined);
+    this.cache.set(key, shown);
+    return shown;
   }
 
   private remember(key: string, bytes: number): void {

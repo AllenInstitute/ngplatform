@@ -319,7 +319,7 @@ describe("the Atlas panel", () => {
     await open();
     counter.counts[0].answer.resolve({ ...countedOf(counter.counts[0].store), unread: 2 });
     await settle();
-    const note = "Incomplete: the server refused 2 pieces (403), counted as empty.";
+    const note = "Incomplete: 2 pieces of the image could not be read (refused by the server, or damaged), and are counted as empty.";
     expect(dom.text(card("atlas.regions"))).toContain(`voxels of 1 mm. ${note}`);
     let saved: Blob | undefined;
     const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => ((saved = b as Blob), "blob:x"));

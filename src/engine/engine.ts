@@ -35,7 +35,7 @@ import {
 } from "./neuroglancer.js";
 import { looksAnatomical, type PanelConvention, panelRotations, standardView } from "./anatomical.js";
 import { applyLookupTable, layerLookupSource } from "./lookup_tables.js";
-import { keptBy, readAgain, reopenFailed } from "./kept.js";
+import { keptBy, readAgain, reopen, reopenFailed } from "./kept.js";
 import { addMomentum } from "./momentum.js";
 import { mountInspector, mountSource } from "./inspector/index.js";
 import { sizeMemoryLimits } from "./memory.js";
@@ -667,6 +667,12 @@ export class Engine {
   /** Reads the pieces of the images whose address contains `url` again: those shown, and those that failed. */
   reloadData(url: string): void {
     readAgain(keptBy(this.viewer.chunkManager), url);
+  }
+
+  /** Opens an image's sources again in their layers, its description read anew. */
+  reopen(source: string): number {
+    const sources = this.viewer.layerManager.managedLayers.flatMap((managed) => managed.layer?.dataSources ?? []);
+    return reopen(sources, keptBy(this.viewer.chunkManager), source);
   }
 
   onStateChanged(callback: () => void): Disposer {

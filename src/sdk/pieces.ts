@@ -16,7 +16,7 @@
  * not read ({@link passOnPieces}), for the page to say so by image
  * (src/ui/unread.ts).
  */
-
+import type { Problem } from "./data_problems.js";
 /** How many times a failed read is tried again, and the wait before the first of them (doubled each time). */
 export const TRIES = { again: 3, waitMs: 300 };
 
@@ -248,7 +248,13 @@ export interface Unread {
 
 /** What to say beside a number, or in its row of a table, worked out with `unread` pieces refused (true: some, not counted one by one); "" with none. */
 export const incomplete = (unread: number | boolean = 0): string =>
-  unread ? `Incomplete: the server refused ${unread === true ? "some of the pieces read" : `${unread.toLocaleString("en-GB")} piece${unread === 1 ? "" : "s"}`} (403), counted as empty.` : "";
+  unread ? `Incomplete: ${unread === true ? "some pieces" : `${unread.toLocaleString("en-GB")} piece${unread === 1 ? "" : "s"}`} of the image could not be read (refused by the server, or damaged), and ${unread === 1 ? "is" : "are"} counted as empty.` : "";
+
+/** The error for an image of which no piece asked for could be read: `refused` by the server, or `damaged`. */
+export const noneRead = (where: string, refused: number, damaged: number): string =>
+  damaged === 0
+    ? `${where}: the server refused access to every piece asked for (403)`
+    : `${where}: none of the pieces asked for could be read: ${refused === 0 ? "their files are damaged" : "the server refused some (403), and the files of the others are damaged"}`;
 
 // ------------------------------------------------------------ telling the page
 
@@ -260,6 +266,10 @@ export interface PieceNotes {
   refused: string[];
   /** Read (or found not to be there) after failing or being refused before. */
   read: string[];
+  /** Read, and damaged: what is wrong with each. */
+  damaged: [string, Problem][];
+  /** What is wrong with a store as a whole, by its address. */
+  problems: [string, Problem][];
   /** Folders something was read from, each told once: a server that refuses some of an image but not the rest. */
   folders: string[];
 }
@@ -290,12 +300,39 @@ export function sendPieceNotes(to: ((notes: PieceNotes) => void) | undefined): v
   send = to;
 }
 
-const none = (): PieceNotes => ({ failed: [], refused: [], read: [], folders: [] });
+const none = (): PieceNotes => ({ failed: [], refused: [], read: [], damaged: [], problems: [], folders: [] });
 let notes = none();
 let timer: ReturnType<typeof setTimeout> | undefined;
 /** Pieces told of as unread, to tell when one is read after all. */
 const unread = new Set<string>();
 const folders = new Set<string>();
+
+/** Tells the page of a file that was read and is damaged; once for each. */
+export function noteDamaged(url: string, problem: Problem): void {
+  const key = bare(url);
+  if (send === undefined || damaged.has(key)) return;
+  damaged.add(key);
+  notes.damaged.push([key, problem]);
+  tellSoon();
+}
+
+const damaged = new Set<string>();
+
+/** Tells the page of something wrong with a store as a whole. */
+export function noteProblem(store: string, problem: Problem): void {
+  if (send === undefined) return;
+  notes.problems.push([store, problem]);
+  tellSoon();
+}
+
+function tellSoon(): void {
+  timer ??= setTimeout(() => {
+    timer = undefined;
+    const now = notes;
+    notes = none();
+    send?.(now);
+  }, GATHER_MS);
+}
 
 function note(what: "failed" | "refused" | "read", key: string): void {
   if (send === undefined) return;
@@ -312,12 +349,7 @@ function note(what: "failed" | "refused" | "read", key: string): void {
   }
   // Nothing to say while every piece is read.
   if (unread.size === 0 && notes.read.length === 0) return;
-  timer ??= setTimeout(() => {
-    timer = undefined;
-    const now = notes;
-    notes = none();
-    send?.(now);
-  }, GATHER_MS);
+  tellSoon();
 }
 
 function noteFailure(error: unknown, key: string): void {

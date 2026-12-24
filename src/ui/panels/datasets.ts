@@ -16,6 +16,7 @@
  * control that had the keyboard keeps it.
  */
 import { shortFailure } from "../../core/load_failure.js";
+import { told } from "../../sdk/data_problems.js";
 import { evaluateWhen } from "../../core/when.js";
 import type { LayerInfo } from "../../engine/engine.js";
 import { checkbox, emptyState, type OnOff } from "../../sdk/dom.js";
@@ -35,15 +36,35 @@ function visibility(label: string, visible: boolean, onChange: (value: boolean) 
 }
 
 /** The mark of a dataset's or a view's load state, after its name: none when ready, a turning ring loading, a red triangle failed (its error on hover). */
-type Status = { state: "ok" | "busy" | "err"; text: string };
+type Status = { state: "ok" | "busy" | "err" | "look" | "put-right"; text: string; source?: string };
 
-function statusOf(layers: LayerInfo[]): Status {
+/** What the layers of a dataset are at, and what is wrong with their data (`wb.data`): the more serious of the two. */
+function statusOf(wb: Pick<Workbench, "data">, layers: LayerInfo[]): Status {
+  const source = layers[0]?.sources[0];
+  const [first, ...more] = wb.data.of(source).filter((p) => told(p).level !== "note");
+  const about = first === undefined ? undefined : { level: told(first).level, text: `${told(first).what}${more.length > 0 ? ` And ${more.length} more.` : ""}`, source };
   const error = layers.find((l) => l.error !== undefined)?.error;
-  if (error !== undefined) return { state: "err", text: shortFailure(error) };
-  return layers.every((l) => l.ready) ? { state: "ok", text: "Ready" } : { state: "busy", text: "Loading" };
+  if (error !== undefined) return about?.level === "stopped" || about?.level === "missing" ? { state: "err", text: about.text, source } : { state: "err", text: shortFailure(error) };
+  if (!layers.every((l) => l.ready)) return { state: "busy", text: "Loading" };
+  if (about === undefined) return { state: "ok", text: "Ready" };
+  return { state: about.level === "stopped" || about.level === "missing" ? "err" : about.level === "unsure" ? "look" : "put-right", text: about.text, source };
 }
 
-const statusDot = (status: Status) => h("span", { class: `dot ${status.state}`, title: status.text });
+/** Its mark; for a problem with the data, one that opens what is known of it. */
+const statusDot = (wb: Pick<Workbench, "showData">, { state, text, source }: Status) =>
+  source === undefined
+    ? h("span", { class: `dot ${state}`, title: text })
+    : h("button", {
+        class: `dot ${state}`,
+        type: "button",
+        title: `${text} Click for more.`,
+        "aria-label": `About its data: ${text}`,
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          wb.showData(source);
+        },
+        onkeydown: (e: Event) => e.stopPropagation(),
+      });
 
 /** A dataset's source URL, whether stored as a string or as Neuroglancer's {url, …}. */
 function sourceText(source: unknown): string {
@@ -167,17 +188,17 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
         visible: layers.some((l) => l.visible),
         selected: selected !== undefined && entry.layers.includes(selected),
         expanded: expanded.has(dataset.id),
-        status: statusOf(layers),
+        status: statusOf(wb, layers),
         // Only where the data lives when that is this computer: the type is plain from the views.
         where: where(url),
         url,
-        sub: layers[0]?.error !== undefined ? shortFailure(layers[0].error) : sourceName(url),
+        sub: layers[0]?.error !== undefined ? statusOf(wb, layers).text : sourceName(url),
         number: numberOf.get(entry.layers[0]),
         kind: kindTag(where(url), layerKind(layers[0])),
         views:
           entry.layers.length <= 1
             ? []
-            : layers.map((layer) => ({ name: layer.name, number: numberOf.get(layer.name), visible: layer.visible, selected: layer.name === selected, status: statusOf([layer]), kind: kindTag(where(layer.sources[0] ?? ""), layerKind(layer)) })),
+            : layers.map((layer) => ({ name: layer.name, number: numberOf.get(layer.name), visible: layer.visible, selected: layer.name === selected, status: statusOf(wb, [layer]), kind: kindTag(where(layer.sources[0] ?? ""), layerKind(layer)) })),
       };
     });
   };
@@ -209,6 +230,8 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
       );
   };
 
+  const entrySource = (layer: string) => engine.layers().find((l) => l.name === layer)?.sources[0];
+
   /** A dataset's menu, from the state when it is opened. */
   const menu = (id: string, anchor: HTMLElement | { x: number; y: number }) => {
     const entries = store.sceneDatasets();
@@ -227,6 +250,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
         },
       },
       { label: "Rename…", run: () => void rename(id) },
+      { label: "Check its data…", detail: wb.data.of(entrySource(entries[index].layers[0])).length > 0 ? "something to see" : undefined, run: () => wb.showData(entrySource(entries[index].layers[0]) ?? "") },
       { label: "Add another view of it", run: () => store.addLayerView(id, entries[index].layers[0]) },
       // Always listed, so that nobody looks for it elsewhere.
       canExport(wb, dataset)
@@ -410,7 +434,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
       },
       arrow,
       shown,
-      h("span", { class: "ds-name-cell" }, layerChip(row.number), h("span", { class: "ds-name" }, row.name), statusDot(row.status)),
+      h("span", { class: "ds-name-cell" }, layerChip(row.number), h("span", { class: "ds-name" }, row.name), statusDot(wb, row.status)),
       h("span", { class: "layer-kind" }, row.kind),
       focusKey(
         iconButton("more", "More actions", (e) => {
@@ -440,7 +464,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
               oncontextmenu: (e: Event) => viewMenu(row.id, view.name, at(e)),
             },
             viewShown,
-            h("span", { class: "ds-name-cell" }, layerChip(view.number), h("span", { class: "ds-name" }, view.name), statusDot(view.status)),
+            h("span", { class: "ds-name-cell" }, layerChip(view.number), h("span", { class: "ds-name" }, view.name), statusDot(wb, view.status)),
             h("span", { class: "layer-kind" }, view.kind),
           ),
           `view:${view.name}`,
@@ -450,7 +474,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
     return h("div", { class: "ds-group" }, head, views);
   };
 
-  const offs = [store.onChange(render), engine.onLayersChanged(render), engine.onSelectionChanged(render), wb.localData.onChange(render)];
+  const offs = [store.onChange(render), engine.onLayersChanged(render), engine.onSelectionChanged(render), wb.localData.onChange(render), wb.data.onChange(render)];
   render();
   return () => {
     offs.forEach((off) => off());

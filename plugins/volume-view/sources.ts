@@ -1,5 +1,6 @@
 /** Which image sources the volume view reads, kept apart from the readers so the main thread loads no decoders. */
 import { precomputedUrl, signedAddress } from "@ngplatform/sdk/sources";
+import { type Choices, choicesOf, withChoices, withoutChoices } from "@ngplatform/sdk/choices";
 import { stepOf } from "@ngplatform/sdk/units";
 import { needSignIn } from "./signed_reads.js";
 
@@ -12,16 +13,18 @@ export const N5 = "n5:";
 /** After a store's address, one step of its file in mm along x, y and z, for one that states no unit and was given one. */
 const STEP = "#mm=";
 
-/** A store's address and the step given with it (`storeOf`), apart. */
-export function withoutStep(store: string): { store: string; step?: [number, number, number] } {
+/** A store's address, and what was said of it (`storeOf`), apart: the step of its file, and how it is to be read. */
+export function withoutStep(address: string): { store: string; step?: [number, number, number]; choices?: Choices } {
+  const { store, choices } = withoutChoices(address);
   const at = store.lastIndexOf(STEP);
-  return at === -1 ? { store } : { store: store.slice(0, at), step: store.slice(at + STEP.length).split(",").map(Number) as [number, number, number] };
+  const chosen = choices === undefined ? {} : { choices };
+  return at === -1 ? { store, ...chosen } : { store: store.slice(0, at), step: store.slice(at + STEP.length).split(",").map(Number) as [number, number, number], ...chosen };
 }
 
 /** A store's address with the step its layer's image was given, if its file states no unit. */
 export function withStepOf(store: string, source: string | undefined): string {
   const step = stepOf(source);
-  return step === undefined ? store : `${store}${STEP}${step.mm.join(",")}`;
+  return withChoices(step === undefined ? store : `${store}${STEP}${step.mm.join(",")}`, choicesOf(source));
 }
 
 /** The OME-Zarr store an image layer's source names, as an http(s) URL; undefined for other formats. */

@@ -27,6 +27,9 @@ const ENTRY_BYTES = 64;
  * between workers: one of no bytes, which no stored chunk is.
  */
 export const REFUSED = new Uint8Array(0);
+/** One whose file is damaged: as a refused one to all but the error for an image of which nothing could be read. Told apart by its kind of array, which a message to another worker keeps. */
+export const DAMAGED = new Uint8ClampedArray(0) as unknown as Uint8Array<ArrayBuffer>;
+export const isDamage = (data: ArrayBufferView | undefined): boolean => data instanceof Uint8ClampedArray && data.length === 0;
 export const isRefused = (data: Uint8Array | undefined): boolean => data?.byteLength === 0;
 
 /**

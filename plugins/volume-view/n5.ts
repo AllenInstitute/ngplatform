@@ -28,9 +28,9 @@ export interface N5Array {
 
 const DEFAULT_AXES = ["x", "y", "z", "t", "c"];
 
-/** The pyramid's levels (finest first) and each one's array attributes, read from the store at `url` (ending "/"). */
-export async function readN5Levels(url: string, signal?: AbortSignal): Promise<{ levels: VolumeLevel[]; arrays: N5Array[]; name: string }> {
-  const top = (await httpJson(`${url}attributes.json`, signal)) as Record<string, unknown> | undefined;
+/** The pyramid's levels (finest first) and each one's array attributes, read from the store at `url` (ending "/") by `json`. */
+export async function readN5Levels(url: string, signal?: AbortSignal, json: (path: string) => Promise<unknown> = (path) => httpJson(url + path, signal)): Promise<{ levels: VolumeLevel[]; arrays: N5Array[]; name: string }> {
+  const top = (await json("attributes.json")) as Record<string, unknown> | undefined;
   if (top === undefined) throw new Error(`${url}: no attributes.json (not an N5 store)`);
   const pixel = top.pixelResolution as { dimensions?: number[]; unit?: string } | undefined;
   // (n5-viewer's attributes, `pixelResolution` and `scales`, before the others, as Neuroglancer has them.)
@@ -41,7 +41,7 @@ export async function readN5Levels(url: string, signal?: AbortSignal): Promise<{
   const arrays: N5Array[] = [];
   for (let k = 0; k < factors.length; ++k) {
     const path = `s${k}`;
-    const a = (await httpJson(`${url}${path}/attributes.json`, signal)) as (Partial<N5Array> & { compressionType?: string }) | undefined;
+    const a = (await json(`${path}/attributes.json`)) as (Partial<N5Array> & { compressionType?: string }) | undefined;
     if (a === undefined || a.dimensions === undefined || a.blockSize === undefined) break;
     const rank = a.dimensions.length;
     const axes = (top.axes as string[] | undefined) ?? DEFAULT_AXES.slice(0, rank);

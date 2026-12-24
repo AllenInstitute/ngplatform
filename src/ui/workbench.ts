@@ -12,6 +12,7 @@ import type { AuthRegistry } from "../platform/auth.js";
 import type { AwsSignIn } from "../platform/aws_auth.js";
 import type { GoogleSignIn } from "../platform/google_auth.js";
 import type { SignInRules } from "../platform/sign_in_rules.js";
+import type { ImageProblems } from "../platform/image_problems.js";
 import type { ImageUnits } from "../platform/image_units.js";
 import type { JobService } from "../platform/jobs.js";
 import type { HostList } from "../platform/hosts.js";
@@ -33,6 +34,10 @@ export interface Workbench {
   store: WorkspaceStore;
   /** The units of images whose files state none. */
   units: ImageUnits;
+  /** What is wrong with the images that are open, and how each is to be read. */
+  data: ImageProblems;
+  /** Opens the sheet of an image's data: what is wrong with it, and how it is read. */
+  showData(source: string): void;
   commands: CommandRegistry;
   keybindings: KeybindingTable;
   context: ContextKeys;

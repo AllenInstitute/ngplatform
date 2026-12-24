@@ -847,11 +847,20 @@ interface VlenElement {
   elementInChunk: number;
 }
 
+/** What a reader does with a chunk that is not as its array describes it. Both are given its key and its bytes as stored. */
+export interface ChunkFaults {
+  /** Its bytes end with a CRC-32C (which the decoders take off unread): an error when it is not theirs. */
+  sum(key: string, stored: Uint8Array): void;
+  /** It could not be decoded (`cause`), or not to the size of its numbers. Throws what is wrong with it. */
+  explain(key: string, stored: Uint8Array, packings: string[], elementBytes: number, elements: number, cause?: unknown): Promise<never>;
+}
+
 export class ZarrArrayReader {
   constructor(
     readonly array: ZarrArray,
     private readonly read: ZarrArrayRead,
     private readonly shardIndexes: ShardIndexCache,
+    private readonly faults?: ChunkFaults,
   ) {}
 
   get rank() {
@@ -955,12 +964,24 @@ export class ZarrArrayReader {
   ): Promise<Uint8Array | undefined> {
     const location = await this.locate(chunkIndex, signal);
     if (location === undefined) return undefined;
-    const encoded = await this.read(location.key, {
-      signal,
-      byteRange: location.range,
-    });
+    const stored = () => this.read(location.key, { signal, byteRange: location.range });
+    const encoded = await stored();
     if (encoded === undefined) return undefined;
-    return this.decodeStored(encoded, signal);
+    const { faults, array } = this;
+    if (faults === undefined || array.elementBytes === 0) return this.decodeStored(encoded, signal);
+    const packings = array.codecs[CodecKind.bytesToBytes].map((c) => c.name);
+    if (packings.at(-1) === "crc32c") faults.sum(location.key, encoded);
+    const elements = array.readChunkShape.reduce((n, s) => n * s, 1);
+    // Decoding takes the bytes over: to say what is wrong with them they are read again.
+    const explain = async (cause?: unknown) => faults.explain(location.key, (await stored()) ?? new Uint8Array(0), packings, array.elementBytes, elements, cause);
+    let decoded: Uint8Array;
+    try {
+      decoded = await this.decodeStored(encoded, signal);
+    } catch (error) {
+      signal?.throwIfAborted();
+      return explain(error);
+    }
+    return decoded.length === elements * array.elementBytes ? decoded : explain();
   }
 
   /** A stored chunk's bytes decoded by the array's codecs. */

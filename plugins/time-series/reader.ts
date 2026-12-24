@@ -15,8 +15,9 @@
  * A chunk that could not be read is an error; one the server refused (403) is
  * the fill value, and counted ({@link Unread}), as in ../volume-view/volume_reader.ts.
  */
-import { RefusedError, type Unread } from "@ngplatform/sdk/pieces";
-import { httpJson } from "@ngplatform/sdk/precomputed";
+import { noneRead, RefusedError, type Unread } from "@ngplatform/sdk/pieces";
+import { withChoices, withoutChoices } from "@ngplatform/sdk/choices";
+import { chunkFaults, isDamaged, openExamined, readingAs } from "@ngplatform/sdk/examined";
 import { openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
 import { type LevelCurves, prepare, takenOff } from "./correlate.js";
 import { withZarr2 } from "../volume-view/zarr2.js";
@@ -293,12 +294,16 @@ export class SeriesReader {
   private answered = false;
   info: SeriesInfo | undefined;
 
+  /** Whether a piece of it is damaged, not only refused. */
+  private damaged = false;
+
   constructor(private readonly cache = new ChunkCache()) {}
 
-  async open(url: string, signal?: AbortSignal): Promise<SeriesInfo> {
+  async open(address: string, signal?: AbortSignal): Promise<SeriesInfo> {
+    const { store: url, choices } = withoutChoices(address);
     const base = url.endsWith("/") ? url : `${url}/`;
-    const group = (await httpJson(`${base}zarr.json`, signal)) ?? (await httpJson(`${base}.zattrs`, signal));
-    if (group === undefined) throw new Error(`${base}: no zarr.json`);
+    const seen = await openExamined(withChoices(base, choices), "zarr", signal);
+    const { group } = seen;
     const attributes = group.attributes ?? group;
     const multiscale = (attributes.ome ?? attributes)?.multiscales?.[0];
     if (multiscale === undefined) throw new Error(`${base}: not an OME-Zarr image (no multiscales)`);
@@ -309,7 +314,7 @@ export class SeriesReader {
     if (datasets[0]?.path === undefined) throw new Error(`${base}: the image has no datasets`);
     const names = axes.map((a) => a.name);
     // Zarr v2 arrays (OME-Zarr 0.4) read as v3; chunks stored transposed (a NIfTI read in place) in their stored order.
-    const plain = withZarr2(storeRead(base));
+    const plain = withZarr2(readingAs(seen, storeRead(base)));
     const openLevel = async (path: string): Promise<LevelArray & { shape: number[]; type: string }> => {
       const stored = await storedOrder(plain, path, names, signal);
       const read = stored?.read ?? plain;
@@ -322,7 +327,7 @@ export class SeriesReader {
       const chunk = array.readChunkShape;
       const fill = Number(array.fillValue ?? 0);
       return {
-        reader: new ZarrArrayReader(array, read, new ShardIndexCache()),
+        reader: new ZarrArrayReader(array, read, new ShardIndexCache(), chunkFaults(base, stored?.keyOf)),
         dimOf,
         chunk,
         grid: array.shape.map((s, d) => Math.ceil(s / chunk[d])),
@@ -377,8 +382,9 @@ export class SeriesReader {
     try {
       bytes = await reader.readChunk(index, signal);
     } catch (error) {
-      if (error instanceof RefusedError) return REFUSED;
-      throw error;
+      if (isDamaged(error)) this.damaged = true;
+      else if (!(error instanceof RefusedError)) throw error;
+      return REFUSED;
     }
     this.answered = true;
     return bytes === undefined ? undefined : toFloat(bytes, reader.array.elementType as keyof typeof NUMERIC, reader.array.bigEndian);
@@ -570,7 +576,7 @@ export class SeriesReader {
 
   /** Adds a read's refused chunks to `unread`; an error when the server refused everything asked for. */
   private tell(refused: number, unread?: Unread): void {
-    if (refused > 0 && !this.answered) throw new Error(`${this.info!.url}: the server refused access to every piece asked for (403)`);
+    if (refused > 0 && !this.answered) throw new Error(noneRead(this.info!.url, this.damaged ? 0 : refused, this.damaged ? refused : 0));
     if (unread !== undefined) unread.count += refused;
   }
 

@@ -7,9 +7,10 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PieceNotes } from "../src/sdk/pieces.js";
 import { ActivityLog } from "../src/ui/panels/activity.js";
-import { addressOf, UnreadPieces } from "../src/ui/unread.js";
+import { addressOf } from "../src/core/image_address.js";
+import { UnreadPieces } from "../src/ui/unread.js";
 
-const notes = (n: Partial<PieceNotes>): PieceNotes => ({ failed: [], refused: [], read: [], folders: [], ...n });
+const notes = (n: Partial<PieceNotes>): PieceNotes => ({ failed: [], refused: [], read: [], damaged: [], problems: [], folders: [], ...n });
 const pieces = (at: string, from: number, to: number) => Array.from({ length: to - from }, (_, i) => `${at}/0/c/${from + i}`);
 
 const A = "https://a.test/brain.ome.zarr";

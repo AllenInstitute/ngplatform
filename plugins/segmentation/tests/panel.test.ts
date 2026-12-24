@@ -155,7 +155,7 @@ describe("the Segmentation panel", () => {
     const { host } = draw(fakeEditor(s));
     expect(dom.text(host)).not.toContain("Incomplete");
     s.volume!.unread = true;
-    expect(dom.text(draw(fakeEditor(s)).host)).toContain("Incomplete: the server refused some of the pieces read (403), counted as empty.");
+    expect(dom.text(draw(fakeEditor(s)).host)).toContain("Incomplete: some pieces of the image could not be read (refused by the server, or damaged), and are counted as empty.");
   });
 
   it("shows a failed save in its status line, and saves again from there", () => {
