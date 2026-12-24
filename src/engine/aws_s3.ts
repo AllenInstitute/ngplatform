@@ -86,7 +86,8 @@ export function fetchWithAws(provider: CredentialsProvider<AwsCredentials>, now:
         credentials = await provider.get({ generation: credentials.generation, credentials: { ...c, refused: "stale" } }, options);
       }
       const keys = credentials.credentials;
-      const url = await presign(regional(plain, keys.region), keys, { time: signingTime(now()) });
+      // A signature is for one method: Neuroglancer asks with HEAD whether an object is there.
+      const url = await presign(regional(plain, keys.region), keys, { time: signingTime(now()), method: init.method });
       try {
         return await fetchOk(url, init);
       } catch (error) {

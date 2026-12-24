@@ -423,12 +423,12 @@ export class AwsSignIn {
   }
 
   /**
-   * A signed URL for one S3 request (`key` in `bucket`, with `query` as sent:
-   * a listing's), with the keys of the invited folder holding it; `renew`
+   * A signed URL for one S3 request, good for `method` only (`key` in
+   * `bucket`, with `query` as sent: a listing's), with the keys of the invited folder holding it; `renew`
    * replaces keys S3 called expired.  For the service worker's
    * `<app>/s3-aws/` route (src/sw.ts).
    */
-  async signedUrl(bucket: string, key: string, query = "", renew = false): Promise<string> {
+  async signedUrl(bucket: string, key: string, query = "", renew = false, method: "GET" | "HEAD" = "GET"): Promise<string> {
     const params = new URLSearchParams(query);
     const path = key === "" && params.has("prefix") ? params.get("prefix")! : key.replace(/[^/]*$/, "");
     const folder = `s3://${bucket}/${path}`;
@@ -436,7 +436,7 @@ export class AwsSignIn {
     if (renew) keys = await this.keysFor(folder, undefined, { ...keys, refused: "expired" });
     const host = bucket.includes(".") ? `https://s3.${keys.region}.amazonaws.com/${bucket}/` : `https://${bucket}.s3.${keys.region}.amazonaws.com/`;
     const encoded = key.split("/").map(encodeURIComponent).join("/");
-    return presign(`${host}${encoded}${query === "" ? "" : `?${query}`}`, keys, { time: signingTime(this.env.now()) });
+    return presign(`${host}${encoded}${query === "" ? "" : `?${query}`}`, keys, { time: signingTime(this.env.now()), method });
   }
 
   /**
@@ -514,10 +514,10 @@ export class AwsSignIn {
 export function serveServiceWorker(aws: AwsSignIn): void {
   if (!("serviceWorker" in navigator)) return;
   navigator.serviceWorker.addEventListener("message", (e: MessageEvent) => {
-    const data = e.data as { type?: string; bucket?: string; key?: string; query?: string; renew?: boolean } | null;
+    const data = e.data as { type?: string; bucket?: string; key?: string; query?: string; method?: string; renew?: boolean } | null;
     const port = e.ports[0];
     if (data?.type !== "aws-sign" || port === undefined || typeof data.bucket !== "string") return;
-    aws.signedUrl(data.bucket, data.key ?? "", data.query ?? "", data.renew === true).then(
+    aws.signedUrl(data.bucket, data.key ?? "", data.query ?? "", data.renew === true, data.method === "HEAD" ? "HEAD" : "GET").then(
       (url) => port.postMessage({ url }),
       (error: Error) => port.postMessage({ status: error.name === "AwsSignInNeeded" ? 401 : 403, message: error.message }),
     );
