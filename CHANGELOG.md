@@ -80,6 +80,9 @@ The production polish: the work of an audit of every panel and plugin
   invitations, key service) and checks it (`check_sign_in.py`).
 - A layer from a bucket whose name contains "zarr-vectors" is no longer
   tagged "vectors" unless it is a Zarr Vectors store.
+- Private data opens again: a request is signed for its own method. S3
+  refused the `HEAD` requests that ask whether an object is there, as they
+  were signed as `GET`.
 
 ### Multiscale from what the camera sees
 

@@ -276,11 +276,11 @@ async function google(request: Request, url: URL): Promise<Response> {
 const AWS_RENEWABLE = /<Code>(ExpiredToken|InvalidToken|TokenRefreshRequired|RequestExpired|InvalidAccessKeyId)<\/Code>/;
 
 /** A signed URL for an S3 request, from the open tabs (the one in use first). */
-async function awsSigned(parts: { bucket: string; key: string; query: string }, renew: boolean): Promise<AwsSignAnswer> {
+async function awsSigned(parts: { bucket: string; key: string; query: string }, method: string, renew: boolean): Promise<AwsSignAnswer> {
   const windows = await self.clients.matchAll({ type: "window" });
   const ordered = [...windows.filter((c) => c.id === active), ...windows.filter((c) => c.id !== active)];
   for (const client of ordered) {
-    const answer = await ask<AwsSignAnswer>(client, { type: "aws-sign", ...parts, renew }, 60_000);
+    const answer = await ask<AwsSignAnswer>(client, { type: "aws-sign", ...parts, method, renew }, 60_000);
     if (answer !== undefined && answer !== null) return answer;
   }
   return { status: 401, message: "No tab of the app is open to sign this AWS request." };
@@ -293,7 +293,7 @@ async function aws(request: Request, url: URL): Promise<Response> {
   const range = request.headers.get("range");
   if (range !== null) headers.range = range;
   for (let attempt = 0; ; attempt++) {
-    const signed = await awsSigned(parts, attempt > 0);
+    const signed = await awsSigned(parts, request.method, attempt > 0);
     if (!("url" in signed)) return new Response(signed.message, { status: signed.status });
     const response = await fetch(signed.url, { method: request.method, headers });
     if (attempt > 0 || (response.status !== 400 && response.status !== 403)) return response;

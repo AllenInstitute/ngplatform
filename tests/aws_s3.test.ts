@@ -7,6 +7,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AwsCredentials, bucketBaseUrl, fetchWithAws, regional, RENEW_BEFORE_MS } from "../src/engine/aws_s3.js";
 import { AwsCredentialsProvider, type AwsKeySource } from "../src/engine/aws_credentials.js";
+import { presign, signingTime } from "../src/engine/aws_sigv4.js";
 import { HttpError } from "neuroglancer/unstable/util/http_request.js";
 
 const NOW = Date.UTC(2026, 11, 4, 12);
@@ -57,6 +58,18 @@ describe("fetchWithAws", () => {
     expect(url.searchParams.get("X-Amz-Credential")).toMatch(/^ASIA1\/20261204\/eu-north-1\/s3\/aws4_request$/);
     expect(url.searchParams.get("X-Amz-Security-Token")).toBe("token1");
     expect([...new Headers(fetch.mock.calls[0][1]!.headers).keys()]).toEqual(["range"]);
+  });
+
+  it("signs for the method it asks with: S3 refuses a HEAD signed as a GET", async () => {
+    const fetch = vi.fn(async (_url: RequestInfo, _init?: RequestInit) => new Response(null));
+    vi.stubGlobal("fetch", fetch);
+    const { s } = source(keys(1));
+    const url = "https://b.s3.amazonaws.com/private/A/x.zarr/zarr.json";
+    await fetchWithAws(provider(s), () => NOW)(url, { method: "HEAD" });
+    await fetchWithAws(provider(s), () => NOW)(url);
+    const signed = (method: string) => presign(regional(url, "eu-north-1"), keys(1), { time: signingTime(NOW), method });
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([await signed("HEAD"), await signed("GET")]);
+    expect(await signed("HEAD")).not.toBe(await signed("GET"));
   });
 
   it("renews keys S3 calls expired and tries again", async () => {
