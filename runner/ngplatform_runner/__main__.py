@@ -23,6 +23,7 @@ from . import DEFAULT_APP, __version__
 from .idle import clock, seconds
 from .jobs import JobManager
 from .kinds import kinds_for
+from .own_account import private_folder
 from .paths import Roots
 from .private_socket import check_path
 from .server import RunnerServer, public_netlocs
@@ -110,7 +111,8 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as e:
         p.error(str(e))
     state_dir = Path(os.path.expanduser(args.state_dir)).resolve()
-    state_dir.mkdir(parents=True, exist_ok=True)
+    if not state_dir.exists():
+        private_folder(state_dir)
     token = _token(state_dir, args.new_token)
     tools = _tools_version(args.python)
     manager = JobManager(state_dir, kinds_for(args.test_kinds), python=args.python, max_running=max(1, args.max_jobs))
@@ -144,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  state:  {state_dir}")
     for name, service in services.services.items():
         print(f"  service {name}: {' '.join(service.argv)}  (log: {service.log_path})")
+    if not server.socket_path and not server.own_account_only:
+        print("  note:   this computer does not say which account a connection comes from: other people who use it are kept out by the token alone (see --socket)")
     if idle_stop:
         print(f"  stops by itself after {clock(idle_stop)} without use")
     if args.stop_at:

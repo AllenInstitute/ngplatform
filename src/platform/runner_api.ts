@@ -5,4 +5,5 @@
  * The build writes it into build.json, so a local app (runner/ngplatform_local)
  * does not switch to a deployed app that its runner is too old for.
  */
-export const RUNNER_API = 1;
+// 2: GET /proof names the runner's run, and requests carry a key made from the token and that run.
+export const RUNNER_API = 2;

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .kinds import BadRequest, Kind, Plan, plan_serve, progress_line
+from .own_account import private_folder, write_private
 
 STATES = ("queued", "running", "done", "failed", "cancelled")
 FINISHED = ("done", "failed", "cancelled")
@@ -35,8 +36,7 @@ def _package_path(state_dir: Path) -> Path:
     The package's own parent may be a whole site-packages, which must not
     leak into a job run with another Python (``--python``).
     """
-    folder = state_dir / "pkg"
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = private_folder(state_dir / "pkg")
     link = folder / "ngplatform_runner"
     try:
         if link.is_symlink() and link.resolve() == PACKAGE_DIR:
@@ -108,8 +108,8 @@ class JobManager:
         on_change: Callable[[], None] | None = None,
     ):
         self.state_dir = Path(state_dir)
-        self.jobs_dir = self.state_dir / "jobs"
-        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        # Logs and settings of jobs, and in the state file the addresses that open the files served.
+        self.jobs_dir = private_folder(self.state_dir / "jobs")
         self.state_file = self.state_dir / "state.json"
         self.package_path = _package_path(self.state_dir)
         self.kinds = kinds
@@ -170,9 +170,7 @@ class JobManager:
         self.last_saved = now
         self.dirty = False
         data = {"version": 1, "next_id": self.next_id, "jobs": list(self.jobs.values()), "extra": self.extra}
-        tmp = self.state_file.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(data, indent=1))
-        os.replace(tmp, self.state_file)
+        write_private(self.state_file, json.dumps(data, indent=1))
 
     def save_extra(self, key: str, value: Any) -> None:
         with self.lock:

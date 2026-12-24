@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .paths import PathRefused, Roots, is_store
+from .tasks.serve_file import SECRET
 
 TRACTOGRAMS = (".trk", ".tck", ".trx")
 STORES = (".zarr", ".zarrvectors", ".zv")
 NIFTI = (".nii", ".nii.gz")
-# What zvtools virtual serve reads.
+# What tasks/serve_file.py reads (zarr-vectors-tools' virtual stores).
 SERVABLE = (".trk", ".tck", ".trx", ".obj", ".stl", ".ply", ".gii", ".swc", ".csv", ".tsv", ".xyz")
 
 PROGRESS = re.compile(r"^\[progress\]\s+([0-9.]+)\s*(.*)$")
@@ -246,12 +247,14 @@ def plan_sleep(roots: Roots, args: dict) -> Plan:
     return Plan("ngplatform_runner.tasks.sleep", argv, f"Sleep {seconds:g} s", outputs, shown={"seconds": seconds, "steps": steps})
 
 
-def plan_serve(path: Path, port: int) -> Plan:
+def plan_serve(path: Path, port: int, key: str) -> Plan:
+    """Serves a file at ``http://127.0.0.1:<port>/<key>/<its name>/``: the key goes in a file of the job's folder."""
     return Plan(
-        module="zarr_vectors_tools",
-        argv=["virtual", "serve", str(path), "--host", "127.0.0.1", "--port", str(port)],
+        module="ngplatform_runner.tasks.serve_file",
+        argv=[str(path), "--port", str(port)],
         title=f"Serve {path.name}",
         outputs=[],
+        files={SECRET: key},
         shown={"path": str(path)},
     )
 

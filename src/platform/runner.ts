@@ -3,7 +3,7 @@
  * ngplatform_runner`): its HTTP API, and the pairing kept in this browser.
  *
  * The runner listens on 127.0.0.1 only and answers requests that carry its
- * pairing token.  The address and token are kept in localStorage, never in
+ * pairing token, or rather a key made from it (RunnerClient).  The address and token are kept in localStorage, never in
  * the link: a pairing outlasts the tab, as a runner left running is meant
  * to (docs/dev/security.md weighs this).  A runner older than this app
  * needs (MIN_RUNNER_VERSION) is reported in Settings › Compute and About.  While something watches (the Activity dock or Settings › Compute) or a job is running,
@@ -159,8 +159,37 @@ export function pairingFromHash(hash: string): Pairing | undefined {
   }
 }
 
-/** The runner's API, for one address and token. */
+/** How long what answers at the address is taken to be the runner that proved itself there (ms). */
+const PROOF_HOLDS = 15_000;
+
+/** What only a holder of `token` can work out from `text`: an HMAC-SHA256, in hexadecimal. */
+async function digest(token: string, text: string): Promise<string> {
+  const utf8 = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", utf8.encode(token), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8.encode(text))));
+}
+
+const hex = (bytes: Uint8Array): string => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/** What the runner with `token`, listening at `at`, answers to `nonce` (proof_of in runner/ngplatform_runner/server.py). */
+export const proofOf = (token: string, at: string, nonce: string): Promise<string> => digest(token, `ngplatform-runner\n${at}\n${nonce}`);
+
+/** The key requests carry in place of the token, while the runner's run named `run` lasts (run_key, there). */
+export const runKey = (token: string, run: string): Promise<string> => digest(token, `ngplatform-run\n${run}`);
+
+/**
+ * The runner's API, for one address and token.
+ *
+ * The token itself is never sent.  On a computer others use, another person's
+ * program can take the port the moment a runner ends, and would be handed
+ * what the page sends next.  So the runner first proves that it has the token
+ * and names its run; requests then carry a key made from both, which is worth
+ * nothing once that run has ended.
+ */
 export class RunnerClient {
+  private known: { key: string; at: number } | undefined;
+  private asking: Promise<string> | undefined;
+
   constructor(
     readonly address: string,
     readonly token: string,
@@ -176,20 +205,65 @@ export class RunnerClient {
     return this.name === undefined ? `The runner at ${this.address}` : `${this.name} (${this.address})`;
   }
 
+  /** The key for this run of the runner, once what answers at the address has proved to be it. */
+  private async key(signal: AbortSignal): Promise<string> {
+    if (this.known !== undefined && Date.now() - this.known.at < PROOF_HOLDS) return this.known.key;
+    // One question serves every request waiting; each stops waiting by its own signal.
+    this.asking ??= this.askWho().finally(() => (this.asking = undefined));
+    signal.throwIfAborted();
+    let stop = (): void => undefined;
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => reject(signal.reason);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+    return Promise.race([this.asking, stopped]).finally(() => signal.removeEventListener("abort", stop));
+  }
+
+  private async askWho(): Promise<string> {
+    this.known = undefined;
+    const nonce = hex(crypto.getRandomValues(new Uint8Array(24)));
+    const response = await this.fetchImpl(`${this.address}/proof?nonce=${nonce}`, { method: "GET", signal: withDeadline(this.timeout), cache: "no-store" });
+    const value = (await response.json().catch(() => undefined)) as { proof?: unknown; at?: unknown; run?: unknown; error?: string } | undefined;
+    const there = this.name === undefined ? this.address : `${this.name} (${this.address})`;
+    if (response.status === 403 && value?.error !== undefined) throw new RunnerError(value.error, 403);
+    if (!response.ok || typeof value?.proof !== "string" || typeof value.at !== "string" || typeof value.run !== "string") {
+      throw new RunnerError(`What answers at ${there} is not an ngplatform runner, or is one older than this app needs: update and restart it. The pairing token was not sent.`, 403);
+    }
+    if (value.proof !== (await proofOf(this.token, value.at, nonce))) {
+      throw new RunnerError(`What answers at ${there} does not have this pairing token, so it was not sent: pair again with the token your runner prints.`, 401);
+    }
+    this.known = { key: await runKey(this.token, value.run), at: Date.now() };
+    return this.known.key;
+  }
+
+  /** A request to the runner, with its run's key: asked once more when the runner has been started again since. */
+  async send(path: string, init: RequestInit, signal: AbortSignal): Promise<Response> {
+    for (let again = false; ; again = true) {
+      const headers = new Headers(init.headers);
+      headers.set("Authorization", `Bearer ${await this.key(signal)}`);
+      let response: Response;
+      try {
+        response = await this.fetchImpl(`${this.address}${path}`, { cache: "no-store", ...init, headers, signal });
+      } catch (e) {
+        // Who answers there next must say who it is.
+        if ((e as Error).name !== "AbortError") this.known = undefined;
+        throw e;
+      }
+      if (response.status !== 401 || again) return response;
+      this.known = undefined;
+    }
+  }
+
   async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     let response: Response;
     let text: string;
     try {
-      response = await this.fetchImpl(`${this.address}${path}`, {
-        method,
-        headers: { Authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        // A tunnel that is half open never answers: the request is given up after a while.
-        signal: withDeadline(this.timeout, signal),
-        cache: "no-store",
-      });
+      const init = { method, ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) };
+      // A tunnel that is half open never answers: the request is given up after a while.
+      response = await this.send(path, init, withDeadline(this.timeout, signal));
       text = await response.text();
     } catch (e) {
+      if (e instanceof RunnerError) throw e;
       if (timedOut(e)) throw new RunnerError(`${this.who()} did not answer in ${seconds(this.timeout)}: is the runner running${this.name === undefined ? "" : " and the tunnel open"}?`, 0);
       if ((e as Error).name === "AbortError") throw e;
       throw new RunnerError(
@@ -216,7 +290,9 @@ export class RunnerClient {
     return this.request("GET", "/status", undefined, signal);
   }
   async jobs(signal?: AbortSignal): Promise<RunnerJob[]> {
-    return (await this.request<{ jobs: RunnerJob[] }>("GET", "/jobs", undefined, signal)).jobs;
+    const jobs = (await this.request<{ jobs: RunnerJob[] } | undefined>("GET", "/jobs", undefined, signal))?.jobs;
+    if (!Array.isArray(jobs)) throw new RunnerError(`${this.who()} did not answer as a runner does`, 0);
+    return jobs;
   }
   job(id: string): Promise<RunnerJob> {
     return this.request("GET", `/jobs/${encodeURIComponent(id)}`);

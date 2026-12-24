@@ -106,6 +106,8 @@ starts the time again.
   **root**: inputs to read, outputs to write, folders to list, files to
   serve. An output that exists is refused unless the request says
   `overwrite`.
+- On Linux it answers only programs of the account it runs under, and
+  root's ([more](#on-a-computer-others-use-too)).
 - Files it serves to the viewer (`/stores/<id>/…`) do not need the token,
   since Neuroglancer cannot send one. Each served path gets a random id of
   128 bits, which only the app that asked for it learns. Stop serving one
@@ -161,7 +163,7 @@ and `/stores/` needs the token.
 | Request | Answer |
 |---|---|
 | `GET /status`, `GET /info` | Version, PID, `address` (the one this request reached), `publicUrl`, roots, the jobs' Python and its zarr-vectors-tools version, the job kinds; the computer's `hostname` and `platform`; `gpus` (`[{index, name, memoryTotal, memoryUsed, memoryFree, busId, ok, problem?}]`, memory in MiB, from `nvidia-smi`, at most 10 s old; empty without it; a card that "requires reset" or does not answer has `ok: false`); `services` (`{name: {ready, error, pid}}`); `idleStop` (`{after, left}`, in seconds, with `--idle-stop`; else null); `stopAt` (seconds since 1970, with `--stop-at`; else null) |
-| `GET /proof?nonce=` | Proof that this runner knows its token, without giving it: an HMAC-SHA256 with the token over the port and the nonce. No token needed; the `tunnel` command asks for it before it sends any |
+| `GET /proof?nonce=` | Proof that this runner knows its token, without giving it: an HMAC-SHA256 with the token over the port and the nonce. It says where the runner listens (`at`, its port or socket) and names its run (`run`): the key for requests is the HMAC-SHA256 with the token over `ngplatform-run`, a newline and `run`. No token needed |
 | `GET /jobs` | `{jobs: [...]}`, newest first: `id, kind, title, args, pid, state` (queued, running, done, failed, cancelled), `created, started, finished` (seconds since 1970), `progress` (0–1 or null), `message, outputs` (`[{path, type}]`), `returncode` |
 | `POST /jobs` `{kind, args}` | The job, started or queued (201). An `input` that is a URL this runner serves is read as its file. |
 | `GET /jobs/<id>` | One job |
@@ -612,14 +614,32 @@ asks up to three times.
 
 ### On a computer others use too
 
-Every user of a computer can reach a port of its 127.0.0.1. Without the
-token your runner refuses them, and `tunnel` checks that it is your runner
-before it sends the token. But if the runner ends while the page is open,
-another user's program could take the port, and the page would send it the
-token.
+Every user of a computer can reach a port of its 127.0.0.1. What keeps them
+out:
 
-A socket closes that gap. It is a file, and it must be in a folder of yours
-that nobody else may write to:
+- On Linux the runner looks up which account each connection comes from
+  (`/proc/net/tcp`) and answers only yours and root's: not the API, and not
+  the files it serves either. A connection through `ssh` counts as the
+  account you signed in with. macOS and Windows do not say, so there the
+  token, and the random part of a served file's address, are what keep
+  others out, and the runner says so when it starts.
+- If the runner ends, another user's program could take its port at once. So
+  the page never sends the token. The runner first proves that it has it and
+  names its run (`/proof`); requests then carry a key made from the token and
+  that run, which no later run accepts. The page asks for the proof again
+  every 15 seconds and after any request that fails, so a program in the
+  runner's place is found out. `tunnel` asks for the proof too.
+- A process that serves one file (a `.trk`, a table) answers only addresses
+  that start with a key the runner gave it in a private file.
+- The folders of jobs and services, and the list of files served, can be
+  read by your account only.
+- `ngplatform` starts its browser with an address that opens the app once,
+  not with the token: other users can list the command lines of your
+  programs.
+
+A socket in place of a port keeps other users from connecting at all, on
+macOS too, and is the better choice on a cluster. It is a file, and it must
+be in a folder of yours that nobody else may write to:
 
 ```
 mkdir -m 700 -p ~/run

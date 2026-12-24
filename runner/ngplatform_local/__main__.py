@@ -30,6 +30,7 @@ from ngplatform_runner import RUNNER_API, __version__
 from ngplatform_runner.__main__ import _token, _tools_version
 from ngplatform_runner.jobs import JobManager
 from ngplatform_runner.kinds import kinds_for
+from ngplatform_runner.own_account import private_folder
 from ngplatform_runner.paths import Roots
 from ngplatform_runner.server import RunnerServer
 from ngplatform_runner.services import Services, parse_spec
@@ -129,8 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     if port and not _free(port):
         print(f"note: port {port} is taken (another ngplatform?); using another, so this window starts with the app's default settings")
         port = 0
-    state_dir = home / "runner"
-    state_dir.mkdir(parents=True, exist_ok=True)
+    state_dir = private_folder(home / "runner")
     token = _token(state_dir, False)
     manager = JobManager(state_dir, kinds_for(False), python=sys.executable)
     specs = [] if args.no_gpu or not _render_available() else [parse_spec(f"render={sys.executable} -m ngplatform_render.server")]
@@ -167,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
             while True:
                 time.sleep(3600)
         browser = window.find_browser(args.browser)
-        proc = window.open_window(url, home / "browser", browser)
+        proc = window.open_window(server.opens_once(url), home / "browser", browser)
         if proc is None:
             print("No Chrome, Chromium or Edge found: opened in the default browser. Ctrl-C here stops the app.", flush=True)
             while True:

@@ -43,6 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from .jobs import _package_path
+from .own_account import private_folder
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 READY = re.compile(r"ready (http://127\.0\.0\.1:(\d+))")
@@ -107,7 +108,7 @@ class Service:
         self.thread = threading.Thread(target=self._supervise, name=f"service-{name}", daemon=True)
 
     def start(self) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
+        private_folder(self.folder)
         self.thread.start()
 
     def info(self) -> dict[str, Any]:

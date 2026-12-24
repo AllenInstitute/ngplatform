@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { fetchRemoteState } from "../src/platform/deadline.js";
 import { endingNotices, HostList, hostStatusLine, LOCAL_HOST } from "../src/platform/hosts.js";
-import { pairingFromHash, RunnerClient, RunnerService } from "../src/platform/runner.js";
+import { pairingFromHash, proofOf, runKey, RunnerClient, RunnerService } from "../src/platform/runner.js";
 import type { HostGpu, HostInfo } from "../src/sdk/types.js";
 
 function memory() {
@@ -34,11 +34,15 @@ interface FakeHost {
 function fakeHosts(hosts: Record<string, Partial<FakeHost>>) {
   const all = new Map<string, FakeHost>(Object.entries(hosts).map(([address, h]) => [address, { token: "token-0123456789abcdef", hostname: "box", gpus: [], services: {}, down: false, hung: false, ...h }]));
   const calls: { url: string; auth: string | null; method: string; headers: Headers; body?: unknown }[] = [];
+  const proofs: string[] = [];
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const address = url.match(/^http:\/\/[^/]+/)![0];
     const headers = new Headers(init?.headers);
-    calls.push({ url, auth: headers.get("Authorization"), method: init?.method ?? "GET", headers, body: init?.body });
+    const nonce = /\/proof\?nonce=(\w+)$/.exec(url)?.[1];
+    // Asked to prove itself, without the token: kept apart from the requests made of it.
+    if (nonce !== undefined) proofs.push(address);
+    else calls.push({ url, auth: headers.get("Authorization"), method: init?.method ?? "GET", headers, body: init?.body });
     const host = all.get(address);
     if (host === undefined || host.down) throw new TypeError("Failed to fetch");
     if (host.hung) {
@@ -49,7 +53,8 @@ function fakeHosts(hosts: Record<string, Partial<FakeHost>>) {
       });
     }
     const reply = (status: number, value: unknown) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-    if (headers.get("Authorization") !== `Bearer ${host.token}`) return reply(401, { error: "the pairing token is missing or wrong" });
+    if (nonce !== undefined) return reply(200, { name: "ngplatform-runner", at: "8765", run: "run1", proof: await proofOf(host.token, "8765", nonce) });
+    if (headers.get("Authorization") !== `Bearer ${await runKey(host.token, "run1")}`) return reply(401, { error: "the pairing token is missing or wrong" });
     const path = url.slice(address.length);
     if (path === "/status")
       return reply(200, { name: "ngplatform-runner", version: "0.1.0", pid: 1, address, roots: ["/data"], python: "python", tools: null, maxRunning: 2, kinds: [], idleStop: host.idleStop, stopAt: host.stopAt, hostname: host.hostname, platform: "Linux", gpus: host.gpus, services: host.services });
@@ -67,7 +72,7 @@ function fakeHosts(hosts: Record<string, Partial<FakeHost>>) {
     }
     return reply(404, { error: `no ${path}` });
   }) as typeof fetch;
-  return { fetchImpl, calls, hosts: all };
+  return { fetchImpl, calls, proofs, hosts: all };
 }
 
 const WS = "http://localhost:7000";
@@ -210,15 +215,16 @@ describe("HostList", () => {
     await hosts.add("workstation", WS, TOKEN);
     fake.hosts.get(WS)!.down = true;
     await hosts.check();
-    const asked = fake.calls.length;
+    const asked = () => fake.calls.length + fake.proofs.length;
+    const before = asked();
     await hosts.check();
     await hosts.check();
-    expect(fake.calls.length).toBe(asked);
+    expect(asked()).toBe(before);
     await hosts.check(true);
-    expect(fake.calls.length).toBe(asked + 1);
+    expect(asked()).toBe(before + 1);
   });
 
-  it("picks a host with a GPU and a ready service, and fetches from its services with the token", async () => {
+  it("picks a host with a GPU and a ready service, and fetches from its services with its run's key", async () => {
     const fake = fakeHosts({
       [LOCAL]: { hostname: "laptop" },
       [WS]: { hostname: "czi001", gpus: [A6000], services: { render: { ready: true, error: null, pid: 9 } } },
@@ -261,7 +267,7 @@ describe("HostList", () => {
     expect(response.headers.get("X-Session")).toBe("s1");
     expect(await response.text()).toBe("/svc/render/sessions?x=1 done");
     const call = fake.calls.at(-1)!;
-    expect(call).toMatchObject({ url: `${WS}/svc/render/sessions?x=1`, auth: `Bearer ${TOKEN}`, method: "POST", body: "{}" });
+    expect(call).toMatchObject({ url: `${WS}/svc/render/sessions?x=1`, auth: `Bearer ${await runKey(TOKEN, "run1")}`, method: "POST", body: "{}" });
     expect(call.headers.get("X-Session")).toBe("s1");
     await ws.fetch("/render/a");
     expect(fake.calls.at(-1)!.url).toBe(`${WS}/svc/render/a`);
