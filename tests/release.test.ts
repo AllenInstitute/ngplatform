@@ -179,3 +179,21 @@ describe("the build's facts", () => {
     if (check.ciPin !== undefined) expect(check.ciPin).toBe(check.pin);
   });
 });
+
+describe("the licence", () => {
+  const pkg = JSON.parse(read("package.json")) as { license: string; dependencies: Record<string, string> };
+
+  it("is the one package.json and the runner state, with its notice", () => {
+    expect(pkg.license).toBe("Apache-2.0");
+    expect(read("runner/pyproject.toml")).toContain('license = { text = "Apache-2.0" }');
+    expect(read("LICENSE")).toMatch(/Apache License\s+Version 2\.0, January 2004/);
+    expect(read("NOTICE")).toBe("Copyright 2026 The ngplatform authors\n");
+  });
+
+  it("the notices list what the app depends on", () => {
+    const notices = read("docs/notices.md").toLowerCase();
+    // The Zarr Vectors plugin is this repository's own.
+    const others = Object.keys(pkg.dependencies).filter((name) => name !== "neuroglancer-zarr-vectors");
+    expect(others.filter((name) => !notices.includes(name))).toEqual([]);
+  });
+});

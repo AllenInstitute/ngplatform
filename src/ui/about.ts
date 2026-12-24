@@ -13,6 +13,7 @@ import type { Workbench } from "./workbench.js";
 
 const REPOSITORY = "https://github.com/AllenInstitute/ngplatform";
 const NEUROGLANCER_REPOSITORY = "https://github.com/Andrew-Keenlyside/neuroglancer";
+const NOTICES = "https://ngplatform.readthedocs.io/en/latest/notices/";
 
 /** A commit as a link to it (one with uncommitted changes, or unknown, as text). */
 function commitLink(repository: string, commit: string): Node {
@@ -72,7 +73,9 @@ export function renderAbout(host: HTMLElement, wb: Workbench): () => void {
         { class: "note" },
         "What changed in each version: ",
         h("a", { href: `${REPOSITORY}/blob/main/CHANGELOG.md`, target: "_blank", rel: "noopener" }, "the changelog"),
-        ". The fonts are Source Sans 3 and Source Code Pro (SIL Open Font License); Python runs Pyodide, loaded from cdn.jsdelivr.net when the Python panel first opens.",
+        ". ngplatform is licensed under the Apache License 2.0. What it is made with, and the models it can use, have ",
+        h("a", { href: NOTICES, target: "_blank", rel: "noopener" }, "licences of their own"),
+        ".",
       ),
     ),
   );

@@ -70,6 +70,13 @@ parts missing and how many, with **Try again**. Numbers and saved images made
 with pieces the server refused (403) are marked as incomplete; when it
 refused them all, or the connection was lost, they fail and say why.
 
+### Licence
+
+ngplatform now has its licence text, Apache-2.0, in `LICENSE`, and a `NOTICE`.
+The guide's *Licences and notices* page lists the software, fonts, colour maps,
+label tables and models it uses, each with its own licence. Settings › About
+links to it, and the copy for your own computer carries all three.
+
 ### Where a result came from
 
 A saved table, tractogram, transform, image, picture or movie has a record of

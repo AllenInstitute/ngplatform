@@ -76,3 +76,9 @@ each edit.
 
 The full guide, with the manifest, the `ctx` API and examples:
 [`plugins/README.md`](plugins/README.md).
+
+## Licence
+
+[Apache License 2.0](LICENSE), Copyright 2026 The ngplatform authors. The
+software, label tables and models it uses have licences of their own:
+[Licences and notices](docs/notices.md).

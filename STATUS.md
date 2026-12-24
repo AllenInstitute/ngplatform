@@ -185,9 +185,6 @@ it, work asked for or agreed and not built yet (this replaces `TODO.md`):
 
 **Waiting on decisions**
 
-- A licence file: `package.json` says Apache-2.0 (Neuroglancer's licence,
-  the suggestion) but there is no licence text; the Allen Institute may
-  have its own policy.
 - Commit attribution: older commits on `main` and some `gh-pages` deploys
   carry an email GitHub links to another account; move that email to the
   account, or rewrite and force-push (with the fork's

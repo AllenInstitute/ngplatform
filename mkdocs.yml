@@ -68,6 +68,7 @@ nav:
       - Page template: plugins/template.md
       - SDK reference: plugins/sdk.md
   - Contributing: contributing.md
+  - Licences and notices: notices.md
   - Development:
       - "Audit, part 1: platform and seven plugins": dev/audit.md
       - "Audit, part 2: annotations to capture": dev/audit-2.md
