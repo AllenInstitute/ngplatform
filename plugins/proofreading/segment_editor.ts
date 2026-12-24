@@ -9,7 +9,7 @@ import type { Edit, EditResult, ObjectSummary, Picked, SplitPreview } from "./cl
 import type { Drawing } from "./overlay.js";
 import type { Session } from "./session.js";
 import { distance } from "./skeleton.js";
-import { labelOf } from "./values.js";
+import { labelOf } from "@ngplatform/sdk/selected_value";
 
 export type Mode = "off" | "look" | "merge" | "split" | "path";
 export type Side = "red" | "blue";

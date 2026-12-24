@@ -8,7 +8,7 @@ import type { Edit, EditResult, Step, Vec3 } from "./client.js";
 import { type Drawing, type Look, under } from "./overlay.js";
 import type { Session } from "./session.js";
 import { CLOSED, ENDS, Skeleton } from "./skeleton.js";
-import { labelOf } from "./values.js";
+import { labelOf } from "@ngplatform/sdk/selected_value";
 
 export type Mode = "off" | "select" | "add" | "insert" | "join";
 

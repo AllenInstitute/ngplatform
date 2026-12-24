@@ -18,6 +18,7 @@ import { button, card, checkbox, downloadBlob, el, emptyState, field, icon, safe
 import { csv, physicalText } from "@ngplatform/sdk/format";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { makeRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
+import { labelOf } from "@ngplatform/sdk/selected_value";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { Lru } from "@ngplatform/sdk/virtual";
 import { askUnit } from "@ngplatform/sdk/units";
@@ -81,15 +82,6 @@ const COUNTS_KEPT = 4;
 
 /** Without a table, at most this many values are listed, the largest. */
 const VALUES_LISTED = 1000;
-
-/** A segment id from Neuroglancer's selected value of a segmentation layer. */
-export function labelOf(selected: unknown): bigint | undefined {
-  let v = (selected as { value?: unknown } | undefined)?.value;
-  if (typeof v === "object" && v !== null) v = (v as { value?: unknown; key?: unknown }).value ?? (v as { key?: unknown }).key;
-  if (typeof v === "string" && /^\d+$/.test(v)) return BigInt(v);
-  if (typeof v === "number" && Number.isInteger(v) && v >= 0) return BigInt(v);
-  return undefined;
-}
 
 /**
  * The unit for a list of volumes (mm³), so that they can be compared down a

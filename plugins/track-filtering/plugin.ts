@@ -29,6 +29,7 @@ import type { DatasetInfo, Disposer, Json, PlatformContext, PluginModule, Runner
 import { type Attrs, button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, select, type Settable, slider, statusLine } from "@ngplatform/sdk/dom";
 import { mmText } from "@ngplatform/sdk/format";
 import { makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
+import { labelOf } from "@ngplatform/sdk/selected_value";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
 import { annotationGeometry, annotationMeets } from "./annotation_regions.js";
 import { addDensity, defaultVoxel, densityGrid, displayMax, niftiFile } from "./density.js";
@@ -109,14 +110,6 @@ export const faintAlpha = (objects: number): number => Number(Math.min(0.1, Math
 export interface Engines {
   roi(url: string): RoiEngine;
   labels(url: string): LabelsEngine;
-}
-
-/** A segment id from the value Neuroglancer shows for a segmentation layer under the mouse. */
-export function labelOf(shown: unknown): bigint | undefined {
-  let v = (shown as { value?: unknown } | undefined)?.value;
-  if (typeof v === "object" && v !== null) v = (v as { value?: unknown; key?: unknown }).value ?? (v as { key?: unknown }).key;
-  if (typeof v === "string" && /^\d+$/.test(v)) return BigInt(v);
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 ? BigInt(v) : undefined;
 }
 
 /** A place or a size got with the mouse, no finer than a region of `size` needs: short numbers, and a short link. */

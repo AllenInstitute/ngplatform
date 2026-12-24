@@ -13,7 +13,8 @@ import { parseLookupTable } from "@ngplatform/sdk/lookup";
 import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
 import { type Counted, LargeImage } from "../label_client.js";
 import { countingLevel, LabelCounter } from "../labels.js";
-import { AtlasPanel, type Counter, differenceText, labelOf, volumeText, volumeUnit } from "../plugin.js";
+import { labelOf } from "@ngplatform/sdk/selected_value";
+import { AtlasPanel, type Counter, differenceText, volumeText, volumeUnit } from "../plugin.js";
 
 const ALLEN = "lut://AllenCCF2017";
 const allen = parseLookupTable(readFileSync(new URL("./fixtures/allen_structure_graph.json", import.meta.url), "utf8"));

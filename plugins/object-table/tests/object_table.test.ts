@@ -183,7 +183,7 @@ describe("what the views are given", () => {
   });
   it("knows the object under the mouse", () => {
     const { model, hover } = setUp();
-    for (const [value, row] of [["12", 1], ["720575940379283651", 3], [{ key: "13", value: "x" }, 2], ["12 basket", 1], ["7", undefined], [null, undefined]] as const) {
+    for (const [value, row] of [[{ value: "12" }, 1], [{ value: { key: "720575940379283651", label: "cell 1 #basket" } }, 3], [{ value: { key: "99", value: "13" } }, 2], [{ value: "7" }, undefined], [undefined, undefined], [null, undefined]] as const) {
       hover(value);
       expect(model.underMouse(), String(value)).toBe(row);
     }

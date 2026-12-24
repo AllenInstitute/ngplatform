@@ -9,7 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json } from "@ngplatform/sdk";
 import { colourLookOf } from "@ngplatform/sdk/colour_by";
 import { fakeDocument } from "@ngplatform/sdk/testing";
-import { labelOf, OWN_COLOUR_SHADER, TrackGroups } from "../plugin.js";
+import { labelOf } from "@ngplatform/sdk/selected_value";
+import { OWN_COLOUR_SHADER, TrackGroups } from "../plugin.js";
 import { INFO, sphereGroup, world } from "./fake_context.js";
 
 /** Long enough for a count to be asked for. */

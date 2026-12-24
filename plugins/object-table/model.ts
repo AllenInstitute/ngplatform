@@ -6,6 +6,7 @@
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
+import { labelOf } from "@ngplatform/sdk/selected_value";
 import { find, joined, matchIds, type ObjectTable, parseQuery, sortRows, tableCsv, type TableColumn, type Wanted } from "@ngplatform/sdk/table";
 import { colouring } from "./colours.js";
 import { type Dimensions, globalPosition, layerTable } from "./sources.js";
@@ -190,10 +191,8 @@ export class Objects {
     const layer = this.layer();
     const table = this.table();
     if (layer === undefined || table?.ids === undefined) return undefined;
-    const value = this.ctx.viewer.cursor().values[layer];
-    const said = Array.isArray(value) ? value[0] : typeof value === "object" && value !== null ? (value as { value?: unknown; key?: unknown }).key ?? (value as { value?: unknown }).value : value;
-    const digits = /^\s*(\d{1,20})\b/.exec(String(said ?? ""))?.[1];
-    if (digits === undefined) return undefined;
+    const id = labelOf(this.ctx.viewer.cursor().values[layer]);
+    if (id === undefined) return undefined;
     this.places ??= new WeakMap();
     let rows = this.places.get(table);
     if (rows === undefined) {
@@ -201,7 +200,7 @@ export class Objects {
       for (let i = table.rows - 1; i >= 0; --i) rows.set(table.ids[i], i);
       this.places.set(table, rows);
     }
-    return rows.get(BigInt(digits));
+    return rows.get(id);
   }
   private places: WeakMap<ObjectTable, Map<bigint, number>> | undefined;
 

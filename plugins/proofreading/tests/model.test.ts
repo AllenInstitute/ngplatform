@@ -5,7 +5,7 @@ import { under } from "../overlay.js";
 import { readSaved } from "../session.js";
 import { Skeleton } from "../skeleton.js";
 import { lengthText, spaceOf } from "../space.js";
-import { labelOf } from "../values.js";
+import { labelOf } from "@ngplatform/sdk/selected_value";
 import { skeletonData, storage } from "./fixtures.js";
 
 /** 1 - 2 - 3 - 5, with 4 on 2. */
