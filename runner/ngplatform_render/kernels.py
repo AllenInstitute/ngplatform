@@ -1301,6 +1301,14 @@ __device__ __forceinline__ float streamgscale(const Scene& S) {
   return S.P[P_STREAM] > 0.f ? S.slv[SLV * S.foot->k + 25] : S.P[P_DETAIL_GSCALE];
 }
 
+// The majorant where level k's page is not on the GPU: at least one that has a camera ray sample the page about twice on
+// its way through, so that it is asked for. What a coarser level holds there (m) cannot say it is empty: a thin vessel
+// is averaged away in it, and was drawn or not by whether a page beside it happened to be there. Camera rays only
+// (Foot.hold is 0): what they see is what must not depend on the pool. None in a brick that is skipped (smaj 0).
+__device__ __forceinline__ float seek(const Scene& S, int k, int b, float m) {
+  return S.foot->hold > 0.f || S.smaj[b] <= 0.f ? m : fmaxf(m, 2.f / (16.f * S.slv[SLV * k + 24]));
+}
+
 // The majorant for samples of level k at world point w (in coarse brick b): the cell holding w of level k's page on
 // the GPU, or of the nearest coarser level's page that is, or brick b's; 0 in a page known empty (not asked for here:
 // streamat asks for the pages samples read). *ek: what level k's table holds for the page (its slot, PG_EMPTY, ...).
@@ -1314,11 +1322,12 @@ __device__ float cellmaj(const Scene& S, int k, V3 w, int b, int* ek) {
     if (e >= 0) {
       int cx = min(3, max(0, (int)floorf((l.x + 0.5f) * 0.25f))), cy = min(3, max(0, (int)floorf((l.y + 0.5f) * 0.25f))),
           cz = min(3, max(0, (int)floorf((l.z + 0.5f) * 0.25f)));
-      return S.cmaj[(u64)e * 64 + (cz * 4 + cy) * 4 + cx];
+      float m = S.cmaj[(u64)e * 64 + (cz * 4 + cy) * 4 + cx];
+      return *ek == PG_NOT_LOADED ? seek(S, k, b, m) : m;
     }
-    if (e == PG_EMPTY) return 0.f;
+    if (e == PG_EMPTY) return *ek == PG_NOT_LOADED ? seek(S, k, b, 0.f) : 0.f;
   }
-  return S.maj[b];
+  return *ek == PG_NOT_LOADED ? seek(S, k, b, S.maj[b]) : S.maj[b];
 }
 
 // FOOT_HIT, at a path's collision (before its shadow ray and bounce move Foot): the level the collision read (the

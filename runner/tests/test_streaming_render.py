@@ -552,3 +552,54 @@ def test_pixels_whose_samples_missed_pages_are_done_again_and_no_others(image, g
     same = np.all(after[missed] == whole[missed], axis=-1).mean()
     print("taken again: identical to the complete still", round(same, 4), "largest difference", np.abs(after[missed] - whole[missed]).max())
     assert same > 0.9 and np.abs(after[missed] - whole[missed]).max() < 0.05
+
+
+def test_a_thread_the_coarse_level_averages_away_is_drawn(gpu, tmp_path, monkeypatch):
+    """A thread one voxel thick, in fluid the preset hides, beside a ball: at the coarse level it is just under what the
+    preset shows, so its bricks look empty there. It is drawn as with level 0 whole, whether or not the pool holds the
+    ball too; without looking into such bricks (SEEK_MARGIN) it is not."""
+    from zarr.codecs import BloscCodec
+
+    x, y, z = np.meshgrid(*(np.arange(N),) * 3, indexing="ij")
+    l0 = np.full((N, N, N), 25500, np.uint16)
+    l0[(x - 14) ** 2 + (y - 32) ** 2 + (z - 32) ** 2 < 100] = 40000
+    l0[50, 32, 6:58] = 27800
+    l1 = np.rint(l0.reshape(N // 2, 2, N // 2, 2, N // 2, 2).astype(np.float64).mean(axis=(1, 3, 5))).astype(np.uint16)
+    st = zarr.storage.LocalStore(str(tmp_path))
+    arr = zarr.create_array(store=st, name="0", shape=l0.shape, chunks=(32, 32, 32), shards=(64, 64, 64), dtype="uint16", fill_value=0,
+                            dimension_names=("x", "y", "z"), compressors=BloscCodec(cname="zstd", clevel=3, shuffle="shuffle"))
+    arr[...] = l0
+    grey = (0.8, 0.8, 0.8)
+    shown = presets.Preset("thread", domain="data", density=40.0, stops=[presets.Stop(65535.0 * v, grey, o) for v, o in ((0.0, 0.0), (0.4, 0.0), (0.41, 1.0), (1.0, 1.0))])
+    # From the side: the ball on the left, the thread on the right.
+    cam = orbit(np.array([16.0, 16.0, 16.0]), 46.0, 0, 0, front=(0, 1, 0))
+    view = renderer.RenderState(np.linalg.inv(cam.view_projection(96, 72)), 96, 72, shown, denoise=False)
+    assert l1[25, 16, 10] < 0.4 * 65535 < l0[50, 32, 20]
+
+    def drawn(slots: int | None) -> np.ndarray:
+        """How much of each pixel is covered; `slots`: the pool's, None for level 0 whole."""
+        R, pool = renderer.Renderer(0), None if slots is None else pool_of(tmp_path, slots)
+        try:
+            R.set_volume(volume_of(l1))
+            if pool is None:
+                R.set_detail(renderer.Detail(np.ascontiguousarray(l0.transpose(2, 1, 0)), affine(0)))
+            else:
+                R.set_streamed(renderer.Streamed(pool, [affine(0)], coarse=1, ratio=0.0))
+            R.set_view(view)
+            R.step(64) if pool is None else R.still(64)
+            return R.image()[..., 3].astype(np.float64)
+        finally:
+            R.close()
+            if pool is not None:
+                pool.close()
+
+    whole = drawn(None)
+    columns = whole.sum(0) > 0
+    gap = np.flatnonzero(columns)[np.argmax(np.diff(np.flatnonzero(columns)))]  # the ball ends; the thread is past it
+    part = np.s_[:, gap + 1:] if whole[:, :gap + 1].sum() > whole[:, gap + 1:].sum() else np.s_[:, :gap + 1]
+    thread = whole[part].sum()
+    assert thread > 1000
+    for slots in (128, 12):
+        assert drawn(slots)[part].sum() == pytest.approx(thread, rel=0.1)
+    monkeypatch.setattr(renderer, "SEEK_MARGIN", 0.0)
+    assert drawn(128)[part].sum() < 0.1 * thread

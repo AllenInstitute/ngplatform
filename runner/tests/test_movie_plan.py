@@ -4,6 +4,7 @@ rendered on this computer without the service (the render needs CuPy and a CUDA 
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -155,3 +156,124 @@ def test_a_turn_about_a_world_axis_keeps_the_specimen_upright():
     assert max(abs(e[2] - eye[2]) for e in tilted) > 1.0
     with pytest.raises(ValueError):
         movie.rotation_frames(view, [0, 0, 0], 360, 90)
+
+
+def _folder(tmp_path, n=6, **changed):
+    """A folder of frames as `render --into` leaves it, all drawn."""
+    from PIL import Image
+
+    made = {"frames": n, "fps": 4, "width": 64, "height": 48, "crf": 18, "name": "turn", "made_of": "abc", **changed}
+    into = movie.frames_folder(tmp_path / "turn", made)
+    for i in range(n):
+        Image.fromarray(np.full((48, 64, 3), 40 * i, np.uint8)).save(into / f"{i:05d}.png")
+    return into
+
+
+def test_parts_cover_every_frame_once():
+    for frames, parts in ((10, 3), (7, 7), (1000, 16), (5, 1)):
+        each = [list(movie.part_frames(frames, k, parts)) for k in range(1, parts + 1)]
+        assert sum(each, []) == list(range(frames))
+        assert max(map(len, each)) - min(map(len, each)) <= 1
+    for k, parts in ((0, 3), (4, 3), (1, 0), (1, 11)):
+        with pytest.raises(ValueError):
+            movie.part_frames(10, k, parts)
+
+
+def test_a_folder_holds_the_frames_of_one_movie(tmp_path):
+    into = _folder(tmp_path)
+    # Asked for again by another part, or to go on: the same folder, its frames kept.
+    made = json.loads((into / movie.FRAMES_FILE).read_text())
+    assert movie.frames_folder(into, {k: v for k, v in made.items() if k not in ("format", "version")}) == into
+    assert len(list(into.glob("*.png"))) == 6
+    with pytest.raises(ValueError, match="another movie"):
+        movie.frames_folder(into, {**made, "made_of": "other"})
+    # A folder of something else is not written into.
+    (tmp_path / "photos").mkdir()
+    (tmp_path / "photos" / "00001.png").write_text("mine")
+    with pytest.raises(ValueError, match="other files"):
+        movie.frames_folder(tmp_path / "photos", made)
+    assert (tmp_path / "photos" / "00001.png").read_text() == "mine"
+
+
+def test_what_a_movie_is_made_of():
+    plan = {"scene": {"volume": {"url": "a"}}, "movie": {"fps": 4, "name": "x", "format": "mp4"}, "keyframes": [{"time": 0, "view": {}}]}
+    same = {**plan, "movie": {"fps": 4, "name": "y", "format": "png"}}
+    assert movie.made_of(plan, None, 0.0) == movie.made_of(same, None, 20.0)  # its name, and the pages' memory, change no pixel
+    for other in ({**plan, "scene": {"volume": {"url": "b"}}}, {**plan, "movie": {"fps": 4, "samples": 8}}, {**plan, "keyframes": [{"time": 1, "view": {}}]}):
+        assert movie.made_of(other, None, 0.0) != movie.made_of(plan, None, 0.0)
+    assert movie.made_of(plan, None, None) != movie.made_of(plan, None, 0.0)
+    assert movie.made_of(plan, 1000, 0.0) != movie.made_of(plan, None, 0.0)
+
+
+def test_joining_says_what_is_missing(tmp_path, capsys):
+    into = _folder(tmp_path)
+    for i in (1, 2, 5):
+        (into / f"{i:05d}.png").unlink()
+    assert movie.main(["join", str(into)]) == 1
+    assert "3 of 6 frames are not drawn yet: 2-3, 6" in capsys.readouterr().err
+    assert not list(tmp_path.glob("*.mp4"))
+    assert movie.main(["join", str(tmp_path)]) == 1  # not a folder of frames
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_joining(tmp_path):
+    from PIL import Image
+
+    into = _folder(tmp_path)
+    assert movie.main(["join", str(into), "--out", str(tmp_path / "turn.mp4")]) == 0
+    assert (tmp_path / "turn.mp4").stat().st_size > 500 and len(list(into.glob("*.png"))) == 6
+    # A frame of another size, as a copy cut short would be.
+    Image.fromarray(np.zeros((10, 10, 3), np.uint8)).save(into / "00003.png")
+    assert movie.main(["join", str(into), "--out", str(tmp_path / "b.mp4")]) == 1
+
+
+@needs_gpu
+def test_a_movie_in_parts_is_the_movie(tmp_path, monkeypatch):
+    from PIL import Image
+
+    monkeypatch.setenv("NGP_RENDER_CACHE", str(tmp_path / "cache"))
+    url = write_store(tmp_path / "s.ome.zarr", ball(48), levels=1)
+    A = np.diag([0.5, 0.5, 0.5, 1.0])
+    lo, hi = bounds(A, (48, 48, 48))
+    cam = orbit((lo + hi) / 2, framing_radius(lo, hi, 30), 0, 0)
+    view = {"inv_view_projection": np.linalg.inv(cam.view_projection(64, 48)).T.ravel().tolist(), "width": 64, "height": 48,
+            "orbit_center": ((lo + hi) / 2).tolist()}
+    plan = {"format": movie.PLAN_FORMAT, "version": 1, "scene": {"volume": {"url": url}},
+            "movie": {"fps": 4, "width": 64, "height": 48, "samples": 4, "format": "png", "blend": "linear", "name": "fade"},
+            "keyframes": [{"time": 0, "view": view}, {"time": 1, "view": {**view, "volume": {"opacity": 0.4}}}]}
+    f = tmp_path / "plan.json"
+    f.write_text(json.dumps(plan))
+    whole, into = tmp_path / "whole", tmp_path / "parts"
+    assert movie.main(["render", str(f), "--out", str(whole), "--format", "png"]) == 0
+    assert movie.main(["render", str(f), "--into", str(into), "--part", "2/2"]) == 0
+    assert sorted(p.name for p in into.glob("*.png")) == ["00002.png", "00003.png", "00004.png"]
+    assert movie.main(["render", str(f), "--into", str(into), "--part", "1/2"]) == 0
+    read = lambda d: [np.asarray(Image.open(p)) for p in sorted(d.glob("*.png"))]  # noqa: E731
+    assert len(read(into)) == 5 and all(np.array_equal(a, b) for a, b in zip(read(whole), read(into)))
+    # Again: only the frame that is not there is drawn.
+    kept = {p.name: p.stat().st_mtime_ns for p in into.glob("*.png") if p.name != "00001.png"}
+    (into / "00001.png").unlink()
+    assert movie.main(["render", str(f), "--into", str(into)]) == 0
+    assert {p.name: p.stat().st_mtime_ns for p in into.glob("*.png") if p.name != "00001.png"} == kept
+    assert len(read(into)) == 5
+
+
+@needs_gpu
+def test_the_pages_take_their_share_of_the_memory(tmp_path, monkeypatch):
+    """Neither --streaming with no size nor a plan's own streaming leaves the pages with the least there is."""
+    url = write_store(tmp_path / "s.ome.zarr", ball(48), levels=1)
+    given = {"format": movie.PLAN_FORMAT, "version": 1, "scene": {"volume": {"url": url, "streaming": {}}}, "movie": {"format": "png", "width": 64, "height": 48},
+             "keyframes": [{"time": 0, "view": _view()}]}
+    asked = []
+
+    def session(sid, spec, *_):
+        asked.append(spec["volume"]["streaming"])
+        raise RuntimeError("far enough")
+
+    monkeypatch.setattr(server, "Session", session)
+    for streaming in (None, 0.0, 1.0):
+        with pytest.raises(RuntimeError, match="far enough"):
+            movie.render_plan(movie.read_plan(given), tmp_path / "f", say=lambda m: None, streaming=streaming)
+    assert asked[0]["pool_bytes"] > 4 * server.STREAM_GPU_MIN and asked[1]["pool_bytes"] > 4 * server.STREAM_GPU_MIN
+    assert asked[2]["gpu_bytes"] == 1 << 30
+

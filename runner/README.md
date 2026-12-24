@@ -384,10 +384,14 @@ every level (the box of detail too).
   misses) and the pages loaded per frame at the end. A frame asks for no
   pages where the loaded level is already the finest its pixels justify
   (voxel at least 0.7 of a pixel's footprint). `--from-frame N` (PNG frames)
-  goes on with a movie stopped part way, its frames keeping their numbers.
+  goes on with a movie stopped part way, its frames keeping their numbers;
+  `--into FOLDER` does so by itself (Movie plans, below).
 - **A live view** asks for the pages its passes' samples read (a page is
   asked for where a sample reads it, not wherever a ray crosses it) and
-  starts its mean again when pages arrive. Once the pool overflows in a
+  starts its mean again when pages it lacked have come and more than a small
+  share of its samples were drawn without them; each time it does, the share
+  needed grows, so every view comes to rest. While a still or movie is made,
+  a view at rest waits at 32 samples. Once the pool overflows in a
   view it stops asking until the view changes. The session's
   `detail.streaming` says how many pages are held, asked for, empty and
   evicted.
@@ -480,6 +484,20 @@ python -m ngplatform_render.movie render heart.movie.json --out heart.mp4 \
 computer that made the plan could. The stores must be readable there:
 http(s), `gs://` and `s3://` as given, a path on disk at the same path.
 `check` marks those it cannot find.
+
+A long movie, or one shared between GPUs, keeps its frames as they are drawn:
+
+```bash
+python -m ngplatform_render.movie render heart.movie.json --into frames/heart --part 2/8 --streaming
+python -m ngplatform_render.movie join frames/heart --out heart.mp4      # ffmpeg, no GPU
+```
+
+`--into` writes each PNG once it is whole, and draws only those not there
+yet: the same command goes on with a movie that was stopped. `--part K/N`
+draws the Kth of N runs of frames. A frame's grain is its own, whichever part
+draws it. The folder is for one movie with one set of settings: another is refused.
+`join` says which frames are missing, if any. For a cluster,
+`python -m ngplatform_runner cluster movie` writes the job (below).
 
 **Disk.** A job is refused (507, with the space free and needed) when it
 would leave less than 1 GB free where it writes. A movie's frames are
@@ -648,6 +666,27 @@ It also stops, and frees the GPU, after 30 minutes without use
 (`idle_stop` in the settings; empty for never). Those minutes run from the
 start of the job, so one that starts while you are away ends too. See
 [Stopping when not used](#stopping-when-not-used).
+
+#### A movie on a cluster
+
+A movie needs no browser and no runner: `cluster movie` writes a job that
+renders a movie plan (Save plan… in the Movie card) in parts, a GPU each.
+
+```bash
+python -m ngplatform_runner cluster movie ucl heart.movie.json --parts 8 --dry-run > heart.sh
+```
+
+The script holds the plan, so it is the one file to copy. It is an array
+job: try one part first (`qsub -t 1 heart.sh`), whose log gives the seconds
+each frame took, then submit the others. Frames go into
+`STATE/movies/NAME` as they are drawn. A part that its wall time stops keeps
+them; the same script submitted again draws what is missing. Then join them
+(Movie plans, above), on any computer with ffmpeg.
+
+What is read of the image is kept on the node's own disk (`scratch` in the
+settings, else `$TMPDIR`; at most `--disk-cache` GB, 50 by default) and goes
+with the job. An image on the internet needs GPU nodes that can reach it.
+`--at-once M` limits the parts running at a time.
 
 ### What the browser sees
 

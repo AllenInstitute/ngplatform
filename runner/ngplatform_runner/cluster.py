@@ -316,6 +316,14 @@ def main(argv: list[str] | None = None) -> int:
     start.add_argument("name", metavar="NAME", help=f"the cluster's settings: {SETTINGS}/NAME.ini, or the path of a file")
     start.add_argument("--dry-run", action="store_true", help="print the script; submit nothing (submitting is not built yet)")
     start.add_argument("--app", help="the app's address, when it is not the public site")
+    film = sub.add_parser("movie", help="write the job script that renders a movie plan, in parts on several GPUs")
+    film.add_argument("name", metavar="NAME", help="the cluster's settings, as for start")
+    film.add_argument("plan", metavar="PLAN", help="the movie plan (Save plan in the app's Movie card), on this computer")
+    film.add_argument("--parts", type=int, default=1, metavar="N", help="the GPUs to share the frames between (default 1)")
+    film.add_argument("--at-once", type=int, default=0, metavar="M", help="at most this many parts running at a time (default: as many as the cluster gives)")
+    film.add_argument("--streaming", type=float, default=0.0, metavar="GB", help="GPU memory for the finer levels (default: a share of what is free)")
+    film.add_argument("--disk-cache", type=int, default=50, metavar="GB", help="room on the node's own disk for what is read (default 50)")
+    film.add_argument("--dry-run", action="store_true", help="print the script; submit nothing (submitting is not built yet)")
     sub.add_parser("example", help="print a settings file to start from")
     args = p.parse_args(argv)
     if args.what == "example":
@@ -327,6 +335,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         settings = read_settings(path.stem, path.read_text())
+        if args.what == "movie":
+            from . import movie_job
+
+            script, said = movie_job.main(settings, args)
+        else:
+            script, said = job_script(settings, args.app), notes(settings)
     except OSError as e:
         print(f"error: cannot read {path}: {os.strerror(e.errno or 0)}. Start one with: python -m ngplatform_runner cluster example > {path}", file=sys.stderr)
         return 1
@@ -334,6 +348,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {path}: {e}", file=sys.stderr)
         return 1
     # The script alone on standard output, so that it can be kept in a file.
-    print(job_script(settings, args.app), end="")
-    print(notes(settings), file=sys.stderr)
+    print(script, end="")
+    print(said, file=sys.stderr)
     return 0

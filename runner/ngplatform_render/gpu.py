@@ -250,6 +250,7 @@ class Gpu:
             total = int(free * DEFAULT_FRACTION) if free else 1 << 62  # no GPU: nothing to count
         self.budget = Budget(total)
         self.textures = Textures(self.budget)
+        self.jobs = 0  # stills, movies and splats running now (a live view at rest waits for them: server.BESIDE_JOB)
 
     def info(self) -> dict[str, Any]:
         return {**self.budget.info(), "uploads": self.textures.info()}

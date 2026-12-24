@@ -80,6 +80,15 @@ STREAM_GPU_SHARE = 0.6
 STREAM_GPU_MIN = 256 << 20
 STREAM_GPU_MAX = 32 << 30
 STREAM_HOST_BYTES = 8 << 30
+# A live view on pages starts again when pages it lacked have come and more than this share of its samples were drawn
+# without theirs (from a coarser level): the first loads, not the few pages rare paths go on asking for in every pass
+# (a close view of a whole hemisphere: 1.5 % of the pixels after 8 s, under 0.1 % after 25 s, and never none). Each time
+# it starts again the share needed grows by STREAM_AGAIN_GROWTH, so a view always comes to rest.
+STREAM_AGAIN = 0.002
+STREAM_AGAIN_GROWTH = 1.5
+# While a still, movie or splat runs, a live view whose camera is at rest stops at this many samples and goes on after
+# the job (each pass of its own holds the job's up).
+BESIDE_JOB = 32
 
 
 # What one request may ask of the GPU (beside the service's budget, gpu.py): a frame's side in pixels, samples
@@ -498,8 +507,11 @@ class Session:
         self.stream_coarse = 0
         self.stream_finest = 0
         self.stream_error: str | None = None
-        self._stream_seen: tuple[int, int] | None = None
+        self._stream_seen: tuple[int, int, int] | None = None
         self._stream_full = False
+        self._stream_drawn = 0  # samples of the live view's mean, and how many of them (in shares of a frame) lacked pages
+        self._stream_lacked = 0.0
+        self._stream_again = STREAM_AGAIN
         # The thread that holds the GPU for the session: the load, then the loop; the last to run tears down.
         self._worker = threading.Thread(target=self._load, daemon=True)
         self._worker.start()
@@ -829,25 +841,36 @@ class Session:
                                   "host_bytes", "frozen", "queued")} | {"levels": self.stream_coarse, "finest": self.stream_finest,
                                                                          "full": self._stream_full}
 
-    def _stream_pass(self, R, version: int) -> bool:
-        """After a live view's passes: the pages they asked for asked of the pool (until the pool overflows in this view:
-        then the view keeps what is there rather than evicting what it uses); True when the pool's pages changed since
-        the view's accumulation started (it starts again, with them)."""
+    def _stream_pass(self, R, version: int, passes: int = 1) -> bool:
+        """After a live view's passes (`passes` of them): the pages they asked for asked of the pool (until the pool
+        overflows in this view: then the view keeps what is there rather than evicting what it uses); True when the view
+        should start again: pages have come, and more than STREAM_AGAIN of its samples were drawn without theirs. Pages
+        that come for a few rare paths are used from the next pass on, the samples so far kept."""
         pool = R.streamed.pool
         keys = R.take_requests()
         info = pool.info()
         seen = self._stream_seen
-        if seen is None or seen[0] != version:
+        fresh = seen is None or seen[0] != version
+        if fresh:
             seen = self._stream_seen = (version, pool.version, info["overflow"])
             self._stream_full = False
+            self._stream_again = STREAM_AGAIN
+            self._stream_drawn, self._stream_lacked = 0, 0.0
+        self._stream_drawn += passes
+        self._stream_lacked += passes * R.take_missed()
         if info["overflow"] > seen[2]:
             self._stream_full = True
-        if len(keys) and not self._stream_full:
+        # What an earlier pass of this view asked for may still wait its turn: asked again only once it has been taken.
+        if len(keys) and not self._stream_full and (fresh or not info["queued"]):
             pool.request(keys)
-        if pool.version != seen[1]:
-            self._stream_seen = (version, pool.version, seen[2])
-            return True
-        return False
+        if pool.version == seen[1]:
+            return False
+        self._stream_seen = (version, pool.version, seen[2])
+        if self._stream_lacked <= self._stream_again * self._stream_drawn:
+            return False
+        self._stream_again *= STREAM_AGAIN_GROWTH
+        self._stream_drawn, self._stream_lacked = 0, 0.0
+        return True
 
     def _take_detail(self, R) -> bool:
         """Hold the region read last, if one is waiting; True when the view should start again with it."""
@@ -1264,7 +1287,7 @@ class Session:
         while not self.closed:
             with self.cond:
                 while not self.closed and (self._unwatched() or (self._detail_pending is None and self._objects_pending is None and self._meshes_pending is None and (
-                        self.view is None or (self.applied_version == self.view_version and R.samples >= self.max_samples)))):
+                        self.view is None or (self.applied_version == self.view_version and R.samples >= self._samples_now())))):
                     self.cond.wait(timeout=1.0)
                 if self.closed:
                     return
@@ -1326,9 +1349,9 @@ class Session:
                         still_fast = False
                 dt = (time.time() - t) / done
                 self.passes_ms = dt * 1000
-                if getattr(R, "streamed", None) is not None and self._stream_pass(R, version) and not changed():
-                    # Pages came (or went): the mean starts again with them; the frame shown stays until the new
-                    # image has a few samples, as when finer detail comes.
+                if getattr(R, "streamed", None) is not None and self._stream_pass(R, version, done) and not changed():
+                    # Pages came that much of the picture lacked: the mean starts again with them; the frame shown stays
+                    # until the new image has a few samples, as when finer detail comes.
                     R.reset()
                     shown = self._shown
                     if shown is not None:
@@ -1361,6 +1384,10 @@ class Session:
                     self.applied_version = version
                     self.max_samples = 0
         return None
+
+    def _samples_now(self) -> int:
+        """The samples the live view goes to: those asked for, or BESIDE_JOB while a job runs on the same GPU."""
+        return min(self.max_samples, BESIDE_JOB) if self.gpu is not None and self.gpu.jobs else self.max_samples
 
     def _publish(self, version: int, R=None, view: dict[str, Any] | None = None) -> None:
         from PIL import Image
@@ -1698,6 +1725,8 @@ class Job:
 
         def said(msg: str) -> None:
             self.message = msg
+            if progress:
+                self.progress = 0.95 * R.still_done
 
         self._froze = True
         out = R.still(n, cancelled=lambda: self.cancelled, progress=said, rounds=rounds)
@@ -1752,7 +1781,11 @@ class Job:
             self.message = "starting"
             self.started = time.time()
             self.reserve(self.gpu_need, f"a {self.kind}")
-            self._run()
+            self.gpu.jobs += 1
+            try:
+                self._run()
+            finally:
+                self.gpu.jobs -= 1
         except Exception as e:  # noqa: BLE001 - reported in the job's status
             self.status = "cancelled" if self.cancelled else "failed"
             self.error = gpu_failure(e) or f"{type(e).__name__}: {e}"
@@ -1934,6 +1967,10 @@ class Movie(Job):
         # Streamed: per frame, the pages its find asked for and those loaded for it (the pool is kept between frames,
         # so a moving camera mostly finds its pages there; the least recently used leave when it is full).
         self.frame_pages: list[dict[str, Any]] = []
+        # Set by movie.render_plan, never by a request: a folder of its own for the frames, which stay there as they are
+        # drawn, and the frames to draw (all, when None).
+        self.into: Path | None = None
+        self.wanted: set[int] | None = None
         super().__init__(mid, session, out_dir, plan["width"], plan["height"])
 
     def _run(self) -> None:
@@ -1956,30 +1993,37 @@ class Movie(Job):
         self.objects, self.objects_meta = S.objects_for([{**v, "width": width, "height": height} for v in views[int(sp.get("first_frame") or 0):]], self)
         # A renderer of its own, so the interactive view goes on.
         R = self.renderer()
-        frames = self.out_dir / "frames"
-        frames.mkdir(parents=True)  # the job's own folder: nothing of another's is overwritten
+        frames = self.into or self.out_dir / "frames"
+        if self.into is None:
+            frames.mkdir(parents=True)  # the job's own folder: nothing of another's is overwritten
         background = sp.get("background", (0.08, 0.08, 0.09))
         first = int(sp.get("first_frame") or 0)  # movie.render_plan going on with a movie stopped part way
-        for i, view in enumerate(views):
+        wanted = [i for i in range(first, len(views)) if self.wanted is None or i in self.wanted]
+        for done, i in enumerate(wanted, 1):
             if self.cancelled:
                 raise RuntimeError("cancelled")
-            if i < first:
-                continue
+            view = views[i]
             view = dict(view)
             view["width"], view["height"], view["scale"] = width, height, 1.0
             R.set_view(self.state(view, R))
+            # Its random numbers by its place in the movie: new grain in every frame, and the same frame however often,
+            # and in whatever part, it is drawn.
+            R.number_passes_from(i * samples)
             pool = self.pool_share.upload if self.pool_share is not None and getattr(R, "streamed", None) is not None else None
             up0, t0 = (pool.stats.uploaded if pool is not None else 0), time.time()
             # Frames after the job's first find their pages in a few rounds (MOVIE_FIND_ROUNDS): the pool holds most of what
             # they read, and the pixels whose samples miss a page are taken again once it is there (renderer.still).
-            self.take_samples(R, samples, rounds=24 if i == first else MOVIE_FIND_ROUNDS)
+            self.take_samples(R, samples, rounds=24 if done == 1 else MOVIE_FIND_ROUNDS)
             if pool is not None:
                 f = self.stream_found or {}
                 self.frame_pages.append({"frame": i, "asked": f.get("asked"), "loaded": pool.stats.uploaded - up0, "tiles": f.get("tiles"),
                                          "misses": f.get("misses"), "redone_pixels": f.get("redone_pixels"), "find_s": f.get("seconds"),
                                          "rounds": f.get("rounds"), "seconds": round(time.time() - t0, 1)})
-            Image.fromarray(flatten(R.image(), background)).save(frames / f"{i:05d}.png")
-            self.progress = (i + 1) / len(views) * (0.97 if mp4 else 1.0)
+            # Under its own name only once it is whole: a job stopped here leaves no half of a frame.
+            part = frames / f".{i:05d}.{os.getpid()}.png"
+            Image.fromarray(flatten(R.image(), background)).save(part)
+            part.replace(frames / f"{i:05d}.png")
+            self.progress = done / len(wanted) * (0.97 if mp4 else 1.0)
             self.message = f"frame {i + 1} of {len(views)}"
         self.close_renderer()
         if mp4:
@@ -1991,14 +2035,15 @@ class Movie(Job):
             self.file = frames
         self.progress = 1.0
         self.status = "done"
-        self.message = f"{len(views)} frames of {width} x {height} in {time.time() - self.started:.0f} s"
+        self.message = f"{len(wanted)} frames of {width} x {height} in {time.time() - self.started:.0f} s"
 
     def _encode(self, frames: Path) -> Path:
         """The frames as an MP4 (H.264); ffmpeg's own words when it fails."""
+        from .movie import encoding
+
         pl = self.plan
         out = self.out_dir / f"{safe_name(self.spec.get('name'))}.mp4"
-        cmd = [self.ffmpeg or "ffmpeg", "-y", "-loglevel", "error", "-framerate", str(pl["fps"]), "-i", str(frames / "%05d.png"),
-               "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(pl["crf"]), str(out)]
+        cmd = encoding(self.ffmpeg or "ffmpeg", frames, pl["fps"], pl["crf"], out)
         if self.cancelled:
             raise RuntimeError("cancelled")
         self.proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
