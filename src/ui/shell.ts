@@ -23,6 +23,9 @@ import { HostList } from "../platform/hosts.js";
 import { RunnerService } from "../platform/runner.js";
 import { fetchRemoteState } from "../platform/deadline.js";
 import { downloadBlob } from "../sdk/dom.js";
+import { type PieceNotes, PIECES_MESSAGE } from "../sdk/pieces.js";
+import { readAt } from "../engine/kept.js";
+import { UnreadPieces } from "./unread.js";
 import { linkTooLong, workspaceFile } from "./export.js";
 import { ComputedImages } from "../virtual/computed.js";
 import { collectDropped, LocalData } from "../virtual/local_data.js";
@@ -55,7 +58,7 @@ import { asTool, describeSize, followDrag, type DockTab, DockManager, prefs } fr
 import { addStatusItem, statusItems } from "./statusbar.js";
 import { h, icon, iconButton, isMac, keyLabel, mark } from "./dom.js";
 import { closeSheet, confirmDialog, copyText, formDialog, offer, promptDialog, sheet, sheetIsOpen, showMenu, showPalette, showSheet, toast } from "./overlays.js";
-import { ActivityLog, WARNING_EVENT, warningLine } from "./panels/activity.js";
+import { ActivityLog, type LogAction, WARNING_EVENT, warningLine } from "./panels/activity.js";
 import { layerTarget } from "./panels/layer.js";
 import { renderLayersPanel } from "./panels/layers.js";
 import { renderJobsPanel, renderPluginsPanel } from "./panels/misc.js";
@@ -107,6 +110,8 @@ export class Shell {
   /** Over an empty scene's views: opening a file, pasting a link (the examples are in the Open sheet and the palette). */
   /** In the Activity dock's head, also while it is collapsed: the running job, else the last message. */
   private readonly activityLine = h("button", { class: "dock-status", type: "button", title: "Show the activity" });
+  /** What the message on the activity line offers to do about it (Try again). */
+  private readonly activityAction = h("button", { class: "btn small dock-status-action", type: "button" });
   private readonly undoButton = iconButton("undo", "Undo", () => this.wb.run("edit.undo"));
   private readonly redoButton = iconButton("redo", "Redo", () => this.wb.run("edit.redo"));
   private readonly historyButton: HTMLButtonElement = iconButton("more", "History of changes", () => this.showHistory());
@@ -134,6 +139,7 @@ export class Shell {
   /** Activates the plugins with state in the workspace and refreshes the shell (set in attach). */
   private activateWithState: () => void = () => {};
   private lastHashSeen = "";
+  private unread: UnreadPieces | undefined;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -515,8 +521,9 @@ export class Shell {
     };
     // The activity line: a running job and its progress, else the last message.  A message
     // that is not an error fades from the line after a few seconds (it stays in Activity);
-    // an error stays until another message takes its place.
-    let last: { message: string; level: string } | undefined;
+    // an error, or one with something to do about it, stays until another message takes its place.
+    let last: { message: string; level: string; action?: LogAction } | undefined;
+    this.activityAction.addEventListener("click", () => last?.action?.run());
     let fade: ReturnType<typeof setTimeout> | undefined;
     const line = () => {
       const running = jobs.list().filter((j) => j.state === "running");
@@ -527,13 +534,20 @@ export class Shell {
         job !== undefined
           ? `${job.title}${job.progress !== undefined ? ` ${Math.round(job.progress * 100)}%` : "…"}${running.length > 1 ? ` (+${running.length - 1})` : ""}`
           : (last?.message ?? "");
+      const action = job === undefined ? last?.action : undefined;
+      this.activityAction.textContent = action?.label ?? "";
+      if (action === undefined) {
+        // Pressed from the keyboard, it hands the focus to the message.
+        if (document.activeElement === this.activityAction) this.activityLine.focus();
+        this.activityAction.remove();
+      } else if (this.activityAction.parentElement === null) this.activityLine.after(this.activityAction);
     };
-    log.onAdd((message, level) => {
-      last = { message, level };
+    log.onAdd((message, level, action) => {
+      last = { message, level, action };
       clearTimeout(fade);
       this.activityLine.classList.remove("fading");
       line();
-      if (level === "error") return;
+      if (level === "error" || action !== undefined) return;
       const shown = last;
       fade = setTimeout(() => {
         if (last !== shown) return;
@@ -552,6 +566,16 @@ export class Shell {
       const warning = warningLine((e as CustomEvent).detail);
       if (warning !== undefined) log.add(warning.message, "info", warning.source);
     });
+    // Pieces of images that could not be read: a line for each image, with Try again, and the status at the top.
+    const unread = (this.unread = new UnreadPieces({
+      layers: () => engine.layers(),
+      say: (...said) => {
+        log.say(...said);
+        this.updateStatus();
+      },
+      readAgain: (source) => engine.reloadData(readAt(source)),
+    }));
+    window.addEventListener(PIECES_MESSAGE, (e) => unread.note((e as CustomEvent<PieceNotes>).detail));
     jobs.onChange(line);
     store.onChange(refresh);
     // A plugin with state in the workspace (a filter in a shared link, say)
@@ -1717,10 +1741,12 @@ export class Shell {
       [this.wb.runner, ...this.wb.hosts.others().map((name) => this.wb.hosts.runner(name))].reduce((n, r) => n + (r?.jobs().filter((j) => j.state === "running" && j.kind !== "serve").length ?? 0), 0);
     const failed = layers.filter((l) => l.error !== undefined).length;
     const loading = layers.filter((l) => !l.ready && l.error === undefined).length;
+    const unread = this.unread?.failing() ?? 0;
     const n = layersOf(this.wb.store.ng()).length;
     if (n === 0 && jobs === 0) this.setStatus("idle", "Empty scene");
     else if (failed > 0) this.setStatus("err", `${failed} of ${layers.length} failed to load`);
     else if (loading > 0) this.setStatus("busy", `Loading ${loading} of ${layers.length}`);
+    else if (unread > 0) this.setStatus("err", `Parts of ${unread} image${unread === 1 ? "" : "s"} not read`);
     else if (jobs > 0) this.setStatus("busy", `${jobs} job${jobs === 1 ? "" : "s"} running`);
     else this.setStatus("ok", `${layers.length} layer${layers.length === 1 ? "" : "s"} ready`);
   }

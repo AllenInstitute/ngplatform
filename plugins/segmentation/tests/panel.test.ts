@@ -149,6 +149,14 @@ describe("the Segmentation panel", () => {
     expect(([...host.querySelectorAll("button.sg-choice")] as HTMLButtonElement[]).every((c) => c.disabled)).toBe(true);
   });
 
+  it("marks the volumes of a copy the server refused pieces of", () => {
+    const s = session();
+    const { host } = draw(fakeEditor(s));
+    expect(dom.text(host)).not.toContain("Incomplete");
+    s.volume!.unread = true;
+    expect(dom.text(draw(fakeEditor(s)).host)).toContain("Incomplete: the server refused some of the pieces read (403), counted as empty.");
+  });
+
   it("shows a failed save in its status line, and saves again from there", () => {
     const e = fakeEditor(session());
     const { host } = draw(e);

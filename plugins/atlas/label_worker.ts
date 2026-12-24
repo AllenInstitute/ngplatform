@@ -8,7 +8,7 @@
  *      { type: "look", id, store }  (which values the image has: a small level, or a box in the middle of the smallest)
  *      { type: "nearest", id, store, level, labels, point, lo, hi }
  *      { type: "cancel", id }
- * Out: { type: "counted", id, level, size, sizes, voxelToRas, labels, counts, sums, bounds }  (sizes: every level's, finest first; `part` the box's size when a look read only the middle)
+ * Out: { type: "counted", id, level, size, sizes, voxelToRas, labels, counts, sums, bounds, unread }  (sizes: every level's, finest first; `part` the box's size when a look read only the middle; `unread`: pieces the server refused, counted as empty)
  *      { type: "large", id, level, size }
  *      { type: "nearest", id, voxel }
  *      { type: "progress", id, done, total }
@@ -50,10 +50,11 @@ self.onmessage = (event: MessageEvent) => {
       }
       const part = msg.type === "look" && voxels > LOOK_WHOLE ? middleBox(sizes[level]) : undefined;
       const counter = new LabelCounter();
-      await reader.eachRawChunk(level, signal, (values, box) => counter.add(values, box), progress, part);
+      const unread = { count: 0 };
+      await reader.eachRawChunk(level, signal, (values, box) => counter.add(values, box), progress, part, unread);
       const r = counter.result();
       const { size, voxelToRas } = levels[level];
-      postMessage({ type: "counted", id: msg.id, level, size, sizes, part: part?.hi.map((h, k) => h - part.lo[k]), voxelToRas: Array.from(voxelToRas), ...r }, { transfer: [r.labels.buffer, r.counts.buffer, r.sums.buffer, r.bounds.buffer] });
+      postMessage({ type: "counted", id: msg.id, level, size, sizes, part: part?.hi.map((h, k) => h - part.lo[k]), voxelToRas: Array.from(voxelToRas), unread: unread.count, ...r }, { transfer: [r.labels.buffer, r.counts.buffer, r.sums.buffer, r.bounds.buffer] });
     } else if (msg.type === "nearest") {
       const nearest = new NearestVoxel(new Set(msg.labels as number[]), msg.point);
       await reader.eachRawChunk(msg.level, signal, (values, box) => nearest.add(values, box), progress, { lo: msg.lo, hi: msg.hi });

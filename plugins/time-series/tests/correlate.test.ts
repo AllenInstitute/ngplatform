@@ -92,7 +92,7 @@ describe("a level's curves", () => {
       const steps: number[] = [];
       const curves = await reader.curves(0, [0, 1, 0, 0], true, new AbortController().signal, (done, total) => steps.push(done / total));
       const { parts: _parts, ...counts } = curves;
-      expect(counts).toEqual({ points: 12, voxels: 18, flat: 3, missing: 1 });
+      expect(counts).toEqual({ points: 12, voxels: 18, flat: 3, missing: 1, unread: 0 });
       expect(steps.at(-1)).toBe(1);
       // Only the channel asked for: 3 chunks along time, 2 × 2 in space.
       expect(read).toBe(12);

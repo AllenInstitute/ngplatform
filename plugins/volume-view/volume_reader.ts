@@ -14,6 +14,11 @@
  * {@link storeRead}).  The volume worker runs this; it is plain code, so it
  * is tested without one.
  *
+ * A piece that could not be read is never taken for an empty one
+ * (src/sdk/pieces.ts): the read fails, or, for pieces the server refused
+ * (403, which some answer for a piece never stored), counts them
+ * ({@link Unread}) for the caller to say so beside what it works out.
+ *
  * OME-Zarr is read in Zarr v3 or v2 (0.4, through ./zarr2.ts), and as one
  * 3-D image: size-1 t and c axes (bioformats2raw's tczyx) are read at index
  * 0, and a real time series or several channels are refused.
@@ -21,14 +26,15 @@
 import { joinBaseUrlAndPath } from "neuroglancer/unstable/kvstore/url.js";
 import { openZarrArray, ShardIndexCache, type ZarrArrayRead, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
 import { coalesceRangeReads } from "../zarr-vectors/src/zarr_array.js";
+import { type Asked, readFile, RefusedError, type Unread, type UnreadError, unlessAborted } from "@ngplatform/sdk/pieces";
 import { httpJson, PrecomputedScale, readInfo, type Scale } from "@ngplatform/sdk/precomputed";
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import { type MaskedInfo, maskedInfo } from "./masked.js";
 import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel } from "./ome.js";
-import { type ChunkPart, chunkSource, levelKey } from "./shared_chunks.js";
+import { type ChunkPart, chunkSource, isRefused, levelKey, REFUSED } from "./shared_chunks.js";
 import { N5, PRECOMPUTED } from "./sources.js";
 import { withZarr2 } from "./zarr2.js";
-import { decodeN5Block, type N5Array, readN5Levels } from "./n5.js";
+import { decodeN5Block, type N5Array, n5BlockKey, readN5Levels } from "./n5.js";
 
 export interface LevelInfo extends VolumeLevel {
   /** The array's shape and read-chunk shape, in its axis order. */
@@ -153,6 +159,15 @@ async function each<T>(items: T[], limit: number, signal: AbortSignal, work: (it
   signal.throwIfAborted();
   if (failure !== undefined) throw failure.error;
 }
+
+/** A level's chunk reads with one the server refused (403) as {@link REFUSED}, to be kept and counted like any other. */
+const orRefused =
+  (raw: RawLevel["raw"]): RawLevel["raw"] =>
+  (index) =>
+    raw(index).catch((error: unknown) => {
+      if (error instanceof RefusedError) return REFUSED;
+      throw error;
+    });
 
 /**
  * The box `from` … `to` (array dimensions) of the chunk at `origin`, as a
@@ -338,9 +353,13 @@ export async function storedOrder(read: ZarrArrayRead, path: string, axes: strin
  * reader.  Ranges of one key asked for together are merged, as the Zarr
  * Vectors reader merges them.  A read from a server that gets no bytes for
  * STALL_MS fails (and may be asked for again) rather than waiting forever.
+ * Lost connections and refusals are as src/sdk/pieces.ts has them.
  */
 export function storeRead(storeUrl: string): ZarrArrayRead {
+  /** Shards the server refused: their other chunks are not asked for. */
+  const refused = new Map<string, RefusedError>();
   return coalesceRangeReads(async (path, { signal, byteRange }) => {
+    if (refused.has(path)) throw refused.get(path)!;
     // Cloud Storage through its JSON API, which answers pages whatever the bucket's CORS settings.
     const url = gcsReadable(joinBaseUrlAndPath(storeUrl, path));
     let init: RequestInit = { signal };
@@ -348,18 +367,12 @@ export function storeRead(storeUrl: string): ZarrArrayRead {
       const range = "suffixLength" in byteRange ? `bytes=-${byteRange.suffixLength}` : `bytes=${byteRange.offset}-${byteRange.offset + byteRange.length - 1}`;
       init = { headers: { Range: range }, signal, cache: "no-store" };
     }
-    const watched = onServer(url);
-    const get = () => (watched ? fetchWatched(url, init, signal) : fetch(url, init).then(async (r) => ({ response: r, body: () => r.arrayBuffer().then((b) => new Uint8Array(b)) })));
-    let { response, body } = await get();
-    // A store still being made from a file on this computer answers 503 for a while: ask again.
-    for (let attempt = 0; response.status === 503 && attempt < 120; ++attempt) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(10_000, 500 * 2 ** attempt)));
-      signal?.throwIfAborted();
-      ({ response, body } = await get());
-    }
-    if (response.status === 404 || response.status === 403) return undefined;
-    if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
-    const bytes = await body();
+    const read = await readFile(url, init, () => (onServer(url) ? fetchWatched(url, init, signal) : fetchMade(url, init))).catch((error: unknown) => {
+      if (error instanceof RefusedError && byteRange !== undefined) refused.set(path, error);
+      throw error;
+    });
+    if (read === undefined) return undefined;
+    const { response, bytes } = read;
     if (byteRange === undefined) return bytes;
     // A server may ignore the range and send the whole key (200): keep only what was asked for.
     let from: number;
@@ -377,6 +390,17 @@ export function storeRead(storeUrl: string): ZarrArrayRead {
   });
 }
 
+/** A file of this app's own: a store still being made from a file on this computer answers 503 for a while, and is asked again. */
+async function fetchMade(url: string, init: RequestInit): Promise<Asked> {
+  let response = await fetch(url, init);
+  for (let attempt = 0; response.status === 503 && attempt < 120; ++attempt) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(10_000, 500 * 2 ** attempt)));
+    init.signal?.throwIfAborted();
+    response = await fetch(url, init);
+  }
+  return { response, body: () => response.arrayBuffer().then((b) => new Uint8Array(b)) };
+}
+
 /** How long a read from a server may go without a byte before it is given up (the connection stalled). */
 export const STALL_MS = 30_000;
 
@@ -385,7 +409,7 @@ export const STALL_MS = 30_000;
  * while its body comes): an error, not an abort, so the read may be tried
  * again.  `signal` still aborts it.
  */
-async function fetchWatched(url: string, init: RequestInit, signal: AbortSignal | null | undefined): Promise<{ response: Response; body: () => Promise<Uint8Array> }> {
+async function fetchWatched(url: string, init: RequestInit, signal: AbortSignal | null | undefined): Promise<Asked> {
   signal?.throwIfAborted();
   const stop = new AbortController();
   const outer = () => stop.abort(signal?.reason);
@@ -446,7 +470,7 @@ async function fetchWatched(url: string, init: RequestInit, signal: AbortSignal 
       done();
     }
   };
-  // An answer not read (an error, or 503 asked again): let go.
+  // An answer not read (an error, or one asked for again): let go.
   if (!response.ok) {
     done();
     void response.body?.cancel().catch(() => undefined);
@@ -508,13 +532,13 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
   };
   // A chunk thicker than 1 along a size-1 axis (chunks may pass the array's edge) holds padding there.
   const thick = array.readChunkShape.some((s, d) => !kept.includes(d) && s !== 1);
-  const raw = async (index: number[]) => {
+  const raw = orRefused(async (index: number[]) => {
     let bytes = await reader.readChunk(whole(index));
     if (bytes === undefined) return undefined;
     if (thick) bytes = spatialBlock(bytes, array.readChunkShape, kept, array.elementBytes);
     if (array.bigEndian && array.elementBytes > 1) bytes = swapped(bytes, array.elementBytes);
     return wide === undefined ? bytes : narrow(bytes, wide);
-  };
+  });
   return {
     info,
     ref: {
@@ -558,7 +582,7 @@ export function openPrecomputedScale(url: string, scale: Scale, stored: string, 
   return {
     info,
     ref: { kind: "precomputed", url, scale, stored, labels, stamp: JSON.stringify([scale, stored, labels]) },
-    raw,
+    raw: orRefused(raw),
     type,
     fill: 0,
     dimOf: [2, 1, 0],
@@ -568,8 +592,9 @@ export function openPrecomputedScale(url: string, scale: Scale, stored: string, 
 }
 
 /**
- * A level of an N5 pyramid (./n5.ts) as an array in z, y, x order: its blocks read at `<path>/<x>/<y>/<z>`,
- * decoded, swapped to little-endian and padded to the full block; values as their type (64-bit ones narrowed).
+ * A level of an N5 pyramid (./n5.ts) as an array of its spatial axes, the store's order turned round (z, y, x for
+ * most): its blocks read (at `<path>/<x>/<y>/<z>`), decoded, swapped to little-endian and padded to the full block;
+ * values as their type (64-bit ones narrowed).
  */
 export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
   const stored = array.dataType;
@@ -577,25 +602,25 @@ export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
   if (!(stored in NUMERIC) && wide === undefined) throw new Error(`${level.url}${level.path}: ${stored} values cannot be read`);
   const type = (wide === undefined ? stored : NARROWED[wide]) as keyof typeof NUMERIC;
   const width = wide !== undefined ? 8 : NUMERIC[stored as keyof typeof NUMERIC].BYTES_PER_ELEMENT;
-  const [sx, sy, sz] = array.dimensions;
-  const [bx, by, bz] = array.blockSize;
-  const info: LevelInfo = { ...level, shape: [sz, sy, sx], chunk: [bz, by, bx], size: [sx, sy, sz], type };
-  const raw = async ([z, y, x]: number[]) => {
-    const response = await fetch(`${level.url}${level.path}/${x}/${y}/${z}`);
-    if (response.status === 404 || response.status === 403) return undefined;
-    if (!response.ok) throw new Error(`${level.url}${level.path}/${x}/${y}/${z}: ${response.status} ${response.statusText}`);
-    const bytes = await decodeN5Block(new Uint8Array(await response.arrayBuffer()), array, width);
+  const shape = [...array.dimensions].reverse();
+  const chunk = [...array.blockSize].reverse();
+  const dimOf = [0, 1, 2].map((k) => level.axes.indexOf("xyz"[k])) as [number, number, number];
+  const info: LevelInfo = { ...level, shape, chunk, size: [shape[dimOf[0]], shape[dimOf[1]], shape[dimOf[2]]], type };
+  const raw = async (index: number[]) => {
+    const read = await readFile(`${level.url}${level.path}/${n5BlockKey(array, index)}`);
+    if (read === undefined) return undefined;
+    const bytes = await decodeN5Block(read.bytes, array, width);
     return wide === undefined ? bytes : narrow(bytes, wide);
   };
   return {
     info,
     ref: { kind: "n5", level, array, stamp: JSON.stringify(array) },
-    raw,
+    raw: orRefused(raw),
     type,
     fill: 0,
-    dimOf: [2, 1, 0],
-    grid: [Math.ceil(sz / bz), Math.ceil(sy / by), Math.ceil(sx / bx)],
-    chunkBytes: bx * by * bz * width,
+    dimOf,
+    grid: shape.map((s, d) => Math.ceil(s / chunk[d])),
+    chunkBytes: chunk[0] * chunk[1] * chunk[2] * width,
   };
 }
 
@@ -633,6 +658,34 @@ export class VolumeReader {
     const what = region ? `A box of ${size.join(" × ")} voxels of level ${index}` : `Level ${index} (${size.join(" × ")} voxels)`;
     const advice = fits.length > 0 ? `read a coarser level (${fits.length > 1 ? `levels ${fits.join(", ")}` : `level ${fits[0]}`} fit)${region ? " or a smaller box" : ""}` : region ? "read a smaller box" : "read a box of it";
     throw new Error(`${what} is ${sizeText(bytes)}, past the ${sizeText(this.maxReadBytes)} one read may take: ${advice}`);
+  }
+
+  /** Whether the server gave (or said it does not have) any piece asked for: then one it refuses may be one it does not have. */
+  private answered = false;
+
+  /**
+   * One read's chunks, by `read`: cancelled at once, and one the server
+   * refused (403) is as one not stored, but counted.  `end`, once all are
+   * read, adds the count to `unread`; every piece refused is no access
+   * to the image, so an error.
+   */
+  private counting(level: OpenLevel, read: OpenLevel["readChunk"], signal: AbortSignal): { read: OpenLevel["readChunk"]; end(unread?: Unread): void } {
+    let refused = 0;
+    return {
+      read: async (index, keep, part) => {
+        const data = await unlessAborted(read(index, keep, part), signal);
+        if (isRefused(data)) {
+          ++refused;
+          return undefined;
+        }
+        this.answered = true;
+        return data;
+      },
+      end: (unread) => {
+        if (refused > 0 && !this.answered) throw new Error(`${level.info.url}${level.info.path}: the server refused access to every piece asked for (403)`);
+        if (unread !== undefined) unread.count += refused;
+      },
+    };
   }
 
   /** The levels this reader has opened (their keys in the shared cache). */
@@ -711,27 +764,33 @@ export class VolumeReader {
     const chunks: number[][] = [];
     for (let a = 0; a < level.grid[0]; ++a) for (let b = 0; b < level.grid[1]; ++b) for (let c = 0; c < level.grid[2]; ++c) chunks.push([a, b, c]);
     const step = Math.max(1, Math.floor(chunks.length / 64));
-    for (let i = 0; i < chunks.length; i += step) {
-      signal?.throwIfAborted();
-      // A chunk that cannot be read as numbers (a label past 32 bits) is left out of the sample.
-      const raw = await level.rawChunk?.(chunks[i], false).catch(() => undefined);
-      if (raw === undefined) continue;
+    let unread: Error | undefined;
+    // Several at once: with the connection gone, each takes seconds to fail.
+    await each(chunks.filter((_, i) => i % step === 0), this.concurrency(level), signal ?? new AbortController().signal, async (at) => {
+      // A chunk that cannot be read, or not as numbers (a label past 32 bits), is left out of the sample.
+      const raw = await level.rawChunk?.(at, false).catch((error: Error) => {
+        if ((error.cause as UnreadError | undefined)?.tried) unread = error;
+        return undefined;
+      });
+      if (raw === undefined || isRefused(raw)) return;
+      this.answered = true;
       const v = values(raw, level.type);
       // A chunk at the image's edge is stored whole, filled past the edge: only the image's own voxels are sampled.
       const { shape, chunk } = level.info;
-      const within = chunk.map((c, d) => Math.min(c, shape[d] - chunks[i][d] * c));
+      const within = chunk.map((c, d) => Math.min(c, shape[d] - at[d] * c));
       const count = within.reduce((n, w) => n * w, 1);
       const stride = Math.max(1, Math.floor(count / 20000));
       for (let k = 0; k < count; k += stride) {
-        let at = 0;
+        let place = 0;
         for (let d = 0, rest = k, below = count; d < chunk.length; ++d) {
           below /= within[d];
-          at = at * chunk[d] + Math.floor(rest / below);
+          place = place * chunk[d] + Math.floor(rest / below);
           rest %= below;
         }
-        if (Number.isFinite(v[at])) sample.push(v[at]);
+        if (Number.isFinite(v[place])) sample.push(v[place]);
       }
-    }
+    });
+    if (sample.length === 0 && unread !== undefined) throw unread;
     if (sample.length === 0) return [0, 1];
     sample.sort((x, y) => x - y);
     const at = (q: number) => sample[Math.round(q * (sample.length - 1))];
@@ -786,7 +845,7 @@ export class VolumeReader {
   }
 
   /** A level, or the `region` of it, x fastest. */
-  async volume(index: number, signal: AbortSignal, progress?: Progress, region?: Region): Promise<{ data: Uint8Array; size: [number, number, number] }> {
+  async volume(index: number, signal: AbortSignal, progress?: Progress, region?: Region, unread?: Unread): Promise<{ data: Uint8Array; size: [number, number, number] }> {
     const level = this.levels[index];
     const { chunk: cs, shape } = level.info;
     const { dimOf } = level;
@@ -812,12 +871,13 @@ export class VolumeReader {
     const indices: number[][] = [];
     for (let a = first[0]; a <= last[0]; ++a) for (let b = first[1]; b <= last[1]; ++b) for (let c = first[2]; c <= last[2]; ++c) indices.push([a, b, c]);
     let done = 0;
+    const chunks = this.counting(level, level.readChunk, signal);
     await each(indices, this.concurrency(level), signal, async (ci) => {
       const origin = [0, 1, 2].map((d) => ci[d] * cs[d]);
       const from = [0, 1, 2].map((d) => Math.max(origin[d], aLo[d]));
       const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], aHi[d]));
       const part = chunkPartOf(level, origin, from, to);
-      const data = await level.readChunk(ci, true, part);
+      const data = await chunks.read(ci, true, part);
       if (data !== undefined) {
         // The box read, or the whole chunk.
         const base = part ? from : origin;
@@ -837,6 +897,7 @@ export class VolumeReader {
       }
       progress?.(++done, indices.length);
     });
+    chunks.end(unread);
     return { data: out, size };
   }
 
@@ -844,7 +905,7 @@ export class VolumeReader {
    * A whole level's own values (not windowed to 0..255), x fastest, as
    * little-endian bytes of its element type: for writing it out.
    */
-  async rawVolume(index: number, signal: AbortSignal, progress?: Progress): Promise<{ data: Uint8Array; size: [number, number, number]; type: keyof typeof NUMERIC; fill: number }> {
+  async rawVolume(index: number, signal: AbortSignal, progress?: Progress, unread?: Unread): Promise<{ data: Uint8Array; size: [number, number, number]; type: keyof typeof NUMERIC; fill: number }> {
     const level = this.levels[index];
     const { chunk: cs, shape, size } = level.info;
     const { dimOf, type } = level;
@@ -855,12 +916,12 @@ export class VolumeReader {
     const stride = [0, 0, 0];
     const outStride = [1, size[0], size[0] * size[1]];
     for (let k = 0; k < 3; ++k) stride[dimOf[k]] = outStride[k];
-    const read = level.rawChunk ?? level.readChunk;
+    const chunks = this.counting(level, level.rawChunk ?? level.readChunk, signal);
     const indices: number[][] = [];
     for (let a = 0; a < level.grid[0]; ++a) for (let b = 0; b < level.grid[1]; ++b) for (let c = 0; c < level.grid[2]; ++c) indices.push([a, b, c]);
     let done = 0;
     await each(indices, this.concurrency(level), signal, async (ci) => {
-      const data = await read(ci, false);
+      const data = await chunks.read(ci, false);
       if (data !== undefined) {
         const origin = [0, 1, 2].map((d) => ci[d] * cs[d]);
         const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], shape[d]));
@@ -879,6 +940,7 @@ export class VolumeReader {
       }
       progress?.(++done, indices.length);
     });
+    chunks.end(unread);
     return { data: out, size, type, fill: level.fill };
   }
 
@@ -897,6 +959,7 @@ export class VolumeReader {
     visit: (values: ArrayLike<number>, box: { lo: [number, number, number]; hi: [number, number, number]; start: number; stride: [number, number, number] }) => void,
     progress?: Progress,
     region?: Region,
+    unread?: Unread,
   ): Promise<void> {
     const level = this.levels[index];
     const { chunk: cs, shape, size } = level.info;
@@ -912,14 +975,14 @@ export class VolumeReader {
     if (aLo.some((v, d) => v >= aHi[d])) return;
     const steps = [cs[1] * cs[2], cs[2], 1];
     const stride = [0, 1, 2].map((k) => steps[dimOf[k]]) as [number, number, number];
-    const read = level.rawChunk ?? level.readChunk;
+    const chunks = this.counting(level, level.rawChunk ?? level.readChunk, signal);
     const first = [0, 1, 2].map((d) => Math.floor(aLo[d] / cs[d]));
     const last = [0, 1, 2].map((d) => Math.ceil(aHi[d] / cs[d]) - 1);
     const indices: number[][] = [];
     for (let a = first[0]; a <= last[0]; ++a) for (let b = first[1]; b <= last[1]; ++b) for (let c = first[2]; c <= last[2]; ++c) indices.push([a, b, c]);
     let done = 0;
     await each(indices, this.concurrency(level), signal, async (ci) => {
-      const bytes = await read(ci, false);
+      const bytes = await chunks.read(ci, false);
       if (bytes !== undefined && !signal.aborted) {
         const data = values(bytes, level.rawChunk ? type : "uint8");
         const from = [0, 1, 2].map((d) => Math.max(ci[d] * cs[d], aLo[d]));
@@ -934,6 +997,7 @@ export class VolumeReader {
       }
       progress?.(++done, indices.length);
     });
+    chunks.end(unread);
   }
 
   /**
@@ -941,8 +1005,8 @@ export class VolumeReader {
    * voxels outside the level are NaN.  For measuring: line profiles, label
    * statistics, a brush limited to an intensity range.
    */
-  rawRegion(index: number, region: Region, signal: AbortSignal, progress?: Progress): Promise<{ data: Float32Array; size: [number, number, number] }> {
-    return this.region(index, region, signal, progress, 4, (n) => new Float32Array(n));
+  rawRegion(index: number, region: Region, signal: AbortSignal, progress?: Progress, unread?: Unread): Promise<{ data: Float32Array; size: [number, number, number] }> {
+    return this.region(index, region, signal, progress, unread, 4, (n) => new Float32Array(n));
   }
 
   /**
@@ -951,11 +1015,11 @@ export class VolumeReader {
    * them): labels read for copying, where 32-bit floats would round those
    * above 2^24.  Voxels outside the level are NaN.
    */
-  exactRegion(index: number, region: Region, signal: AbortSignal, progress?: Progress): Promise<{ data: Float64Array; size: [number, number, number] }> {
-    return this.region(index, region, signal, progress, 8, (n) => new Float64Array(n));
+  exactRegion(index: number, region: Region, signal: AbortSignal, progress?: Progress, unread?: Unread): Promise<{ data: Float64Array; size: [number, number, number] }> {
+    return this.region(index, region, signal, progress, unread, 8, (n) => new Float64Array(n));
   }
 
-  private async region<T extends Float32Array | Float64Array>(index: number, region: Region, signal: AbortSignal, progress: Progress | undefined, width: number, make: (n: number) => T): Promise<{ data: T; size: [number, number, number] }> {
+  private async region<T extends Float32Array | Float64Array>(index: number, region: Region, signal: AbortSignal, progress: Progress | undefined, unread: Unread | undefined, width: number, make: (n: number) => T): Promise<{ data: T; size: [number, number, number] }> {
     const level = this.levels[index];
     const { chunk: cs, shape } = level.info;
     const { dimOf, type } = level;
@@ -981,7 +1045,7 @@ export class VolumeReader {
         for (let k = aLo[2]; k < aHi[2]; ++k) out[(i - outLo[0]) * stride[0] + (j - outLo[1]) * stride[1] + (k - outLo[2]) * stride[2]] = level.fill;
       }
     }
-    const read = level.rawChunk ?? level.readChunk;
+    const chunks = this.counting(level, level.rawChunk ?? level.readChunk, signal);
     const first = [0, 1, 2].map((d) => Math.floor(aLo[d] / cs[d]));
     const last = [0, 1, 2].map((d) => Math.ceil(aHi[d] / cs[d]) - 1);
     const indices: number[][] = [];
@@ -992,7 +1056,7 @@ export class VolumeReader {
       const from = [0, 1, 2].map((d) => Math.max(origin[d], aLo[d]));
       const to = [0, 1, 2].map((d) => Math.min(origin[d] + cs[d], aHi[d]));
       const part = chunkPartOf(level, origin, from, to);
-      const bytes = await read(ci, true, part);
+      const bytes = await chunks.read(ci, true, part);
       if (bytes !== undefined) {
         const data = values(bytes, level.rawChunk ? type : "uint8");
         // The box read, or the whole chunk.
@@ -1008,6 +1072,7 @@ export class VolumeReader {
       }
       progress?.(++done, indices.length);
     });
+    chunks.end(unread);
     return { data: out, size };
   }
 
@@ -1017,7 +1082,7 @@ export class VolumeReader {
    * Each chunk the points need is read once, so a long line across a large
    * image reads only the chunks it passes through.
    */
-  async rawPoints(index: number, points: Float64Array, method: "nearest" | "linear", signal: AbortSignal): Promise<Float64Array> {
+  async rawPoints(index: number, points: Float64Array, method: "nearest" | "linear", signal: AbortSignal, unread?: Unread): Promise<Float64Array> {
     const level = this.levels[index];
     const { chunk: cs, shape, size } = level.info;
     const { dimOf, type } = level;
@@ -1050,9 +1115,9 @@ export class VolumeReader {
       if (group === undefined) byChunk.set(id, (group = { index: ci, voxels: [] }));
       group.voxels.push(v);
     }
-    const read = level.rawChunk ?? level.readChunk;
+    const chunks = this.counting(level, level.rawChunk ?? level.readChunk, signal);
     await each([...byChunk.values()], this.concurrency(level), signal, async ({ index: ci, voxels }) => {
-      const bytes = await read(ci);
+      const bytes = await chunks.read(ci);
       if (bytes === undefined) return;
       const data = values(bytes, level.rawChunk ? type : "uint8");
       for (const v of voxels) {
@@ -1062,6 +1127,7 @@ export class VolumeReader {
         wanted.set(pack(v[0], v[1], v[2]), data[((e[0] - ci[0] * cs[0]) * cs[1] + (e[1] - ci[1] * cs[1])) * cs[2] + (e[2] - ci[2] * cs[2])]);
       }
     });
+    chunks.end(unread);
     const at = (x: number, y: number, z: number) => (inside(x, y, z) ? (wanted.get(pack(x, y, z)) ?? NaN) : NaN);
     for (let i = 0; i < n; ++i) {
       const x = points[3 * i];

@@ -32,6 +32,8 @@ export interface Counted {
   labels: Map<bigint, LabelStats>;
   /** Only a box of this size in the middle was read (a look at a very large level): not a count. */
   part?: [number, number, number];
+  /** Pieces the server refused, counted as empty: the volumes may be too small. */
+  unread?: number;
 }
 
 /** An image whose coarsest level is so large that it is counted only when asked. */
@@ -73,7 +75,7 @@ export class LabelClient {
 
   private async read(message: object, store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {
     const started = performance.now();
-    const r = await this.request<{ type: string; part?: [number, number, number]; level: number; size: [number, number, number]; sizes: [number, number, number][]; voxelToRas: number[]; labels: Float64Array; counts: Float64Array; sums: Float64Array; bounds: Int32Array }>(
+    const r = await this.request<{ type: string; part?: [number, number, number]; level: number; size: [number, number, number]; sizes: [number, number, number][]; voxelToRas: number[]; labels: Float64Array; counts: Float64Array; sums: Float64Array; bounds: Int32Array; unread: number }>(
       message,
       { progress, signal },
     );
@@ -92,7 +94,7 @@ export class LabelClient {
     });
     const m = Float64Array.from(r.voxelToRas);
     const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
-    return { store, level: r.level, size: r.size, sizes: r.sizes, seconds, voxelToRas: m, voxelVolume: Math.abs(det), labels, ...(r.part ? { part: r.part } : {}) };
+    return { store, level: r.level, size: r.size, sizes: r.sizes, seconds, voxelToRas: m, voxelVolume: Math.abs(det), labels, unread: r.unread, ...(r.part ? { part: r.part } : {}) };
   }
 
   /**

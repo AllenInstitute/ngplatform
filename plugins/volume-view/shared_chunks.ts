@@ -13,12 +13,21 @@
  * same budget there.
  */
 import type { LevelRef } from "./volume_reader.js";
+// In every worker that reads images: the reads that need a sign-in.
+import "./signed_reads.js";
 
 /** The bytes of decoded chunks kept for all the tools together. */
 export const SHARED_CHUNK_BYTES = 384 * 2 ** 20;
 
 /** What an entry costs besides its bytes (a missing chunk is kept too, as "none"). */
 const ENTRY_BYTES = 64;
+
+/**
+ * Stands for a chunk the server refused (403), among chunks kept and handed
+ * between workers: one of no bytes, which no stored chunk is.
+ */
+export const REFUSED = new Uint8Array(0);
+export const isRefused = (data: Uint8Array | undefined): boolean => data?.byteLength === 0;
 
 /**
  * Chunks by key, least recently used out first once past `maxBytes`.  A
@@ -88,6 +97,11 @@ export class ChunkCache {
     }
   }
 
+  /** Drops what is known of refused chunks, so that they are asked for again. */
+  forgetRefused(): void {
+    for (const [key, data] of [...this.kept]) if (isRefused(data)) this.forget(key);
+  }
+
   /** Drops the chunks whose keys start with `prefix` (a level opened again may have been written again). */
   forget(prefix: string): void {
     for (const key of [...this.kept.keys()]) {
@@ -123,8 +137,9 @@ export interface ChunkPart {
   width: number;
 }
 
-/** The `part` of a decoded chunk, in the array's order (the last dimension fastest), of shape `hi` − `lo`. */
+/** The `part` of a decoded chunk, in the array's order (the last dimension fastest), of shape `hi` − `lo` (of a refused one, itself). */
 export function chunkPart(data: Uint8Array, part: ChunkPart): Uint8Array {
+  if (isRefused(data)) return data;
   const { lo, hi, shape, width } = part;
   const n = hi.map((h, d) => h - lo[d]);
   const out = new Uint8Array(n.reduce((a, b) => a * b, 1) * width);
@@ -183,7 +198,7 @@ export class RemoteChunks implements ChunkSource {
       const w = this.waiting.get(msg?.id);
       if (w === undefined) return;
       this.waiting.delete(msg.id);
-      if (msg.error !== undefined) w.reject(new Error(msg.error));
+      if (msg.error !== undefined) w.reject(Object.assign(new Error(msg.error), { tried: msg.tried }));
       else w.resolve(msg.data ?? undefined);
     };
   }

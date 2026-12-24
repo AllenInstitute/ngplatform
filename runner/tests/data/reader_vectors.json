@@ -1,0 +1,1887 @@
+{
+ "about": "Small images (files in base64) with where voxels' centres lie (mm) and their values, or the words of the refusal; and millimetres in each unit of length. Written by make_reader_vectors.py; every reader must agree with it.",
+ "units": {
+  "yottameter": 1e+27,
+  "Ym": 1e+27,
+  "zettameter": 1e+24,
+  "Zm": 1e+24,
+  "exameter": 1e+21,
+  "Em": 1e+21,
+  "petameter": 1e+18,
+  "Pm": 1e+18,
+  "terameter": 1000000000000000.0,
+  "Tm": 1000000000000000.0,
+  "gigameter": 1000000000000.0,
+  "Gm": 1000000000000.0,
+  "megameter": 1000000000.0,
+  "Mm": 1000000000.0,
+  "kilometer": 1000000.0,
+  "km": 1000000.0,
+  "hectometer": 100000.0,
+  "hm": 100000.0,
+  "decameter": 10000.0,
+  "dam": 10000.0,
+  "meter": 1000.0,
+  "m": 1000.0,
+  "decimeter": 100.0,
+  "dm": 100.0,
+  "centimeter": 10.0,
+  "cm": 10.0,
+  "millimeter": 1.0,
+  "mm": 1.0,
+  "micrometer": 0.001,
+  "\u00b5m": 0.001,
+  "nanometer": 1e-06,
+  "nm": 1e-06,
+  "picometer": 1e-09,
+  "pm": 1e-09,
+  "femtometer": 1e-12,
+  "fm": 1e-12,
+  "attometer": 1e-15,
+  "am": 1e-15,
+  "zeptometer": 1e-18,
+  "zm": 1e-18,
+  "yoctometer": 1e-21,
+  "ym": 1e-21,
+  "um": 0.001,
+  "\u03bcm": 0.001,
+  "micron": 0.001,
+  "microns": 0.001,
+  "angstrom": 1e-07,
+  "\u00c5": 1e-07,
+  "\u212b": 1e-07,
+  "inch": 25.4,
+  "foot": 304.8,
+  "yard": 914.4,
+  "mile": 1609344.0,
+  "parsec": 3.085677581491367e+19
+ },
+ "cases": {
+  "n5": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAidW5pdHMiOiBbInVtIiwgInVtIiwgInVtIl0sICJkb3duc2FtcGxpbmdGYWN0b3JzIjogW1sxLCAxLCAxXSwgWzIsIDIsIDJdXX0=",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogImd6aXAiLCAibGV2ZWwiOiA1fX0=",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAh+LCAAAAAAAAgMFwbsCQCAAAMCjNmoLP0i2sHl8vDudXhANRklWTGaL1abaNYfT5fZ4fT9RvmX4MAAAAA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAh+LCAAAAAAAAgNjkGdQYFBkUGJoZmhhaGVoAwADv4e6EAAAAA==",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAh+LCAAAAAAAAgNjYGVgY+BnEGCQZJBiyGTIYihmKGGoZagDAMhLx/4YAAAA",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAh+LCAAAAAAAAgNjUGZQYWhn6AAAu3MvqAgAAAA=",
+    "s1/attributes.json": "eyJkaW1lbnNpb25zIjogWzMsIDIsIDFdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogImd6aXAiLCAibGV2ZWwiOiA1fX0=",
+    "s1/0/0/0": "AAAAAwAAAAMAAAACAAAAAR+LCAAAAAAAAgNjfsn8ivk182fmL8xfAVS1tlQMAAAA"
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.001,
+      0.002,
+      0.004
+     ],
+     "value": 1001
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.003,
+      0.006,
+      0.004
+     ],
+     "value": 1012
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.005,
+      0.006,
+      0.004
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "n5-axes-zyx": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJheGVzIjogWyJ6IiwgInkiLCAieCJdLCAicmVzb2x1dGlvbiI6IFs0LCAyLCAxXSwgInVuaXRzIjogWyJ1bSIsICJ1bSIsICJ1bSJdLCAiZG93bnNhbXBsaW5nRmFjdG9ycyI6IFtbMSwgMSwgMV0sIFsxLCAyLCAyXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzIsIDQsIDZdLCAiYmxvY2tTaXplIjogWzIsIDMsIDRdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0": "AAAAAwAAAAIAAAADAAAABAABAGUACwBvABUAeQACAGYADABwABYAegADAGcADQBxABcAewAEAGgADgByABgAfA==",
+    "s0/0/0/1": "AAAAAwAAAAIAAAADAAAAAgAFAGkADwBzABkAfQAGAGoAEAB0ABoAfg==",
+    "s0/0/1/0": "AAAAAwAAAAIAAAABAAAABAAfAIMAIACEACEAhQAiAIY=",
+    "s0/0/1/1": "AAAAAwAAAAIAAAABAAAAAgAjAIcAJACI",
+    "s1/attributes.json": "eyJkaW1lbnNpb25zIjogWzIsIDIsIDNdLCAiYmxvY2tTaXplIjogWzIsIDMsIDRdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s1/0/0/0": "AAAAAwAAAAIAAAACAAAAAwPpBE0D8wRXA+oETgP0BFgD6wRPA/UEWQ=="
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.001,
+      0.002,
+      0.002
+     ],
+     "value": 1001
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.003,
+      0.006,
+      0.002
+     ],
+     "value": 1012
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      2,
+      1,
+      1
+     ],
+     "mm": [
+      0.005,
+      0.006,
+      0.006
+     ],
+     "value": 1113
+    }
+   ]
+  },
+  "n5-one-channel": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJheGVzIjogWyJ4IiwgInkiLCAieiIsICJjIl0sICJyZXNvbHV0aW9uIjogWzEsIDIsIDQsIDFdLCAidW5pdHMiOiBbInVtIiwgInVtIiwgInVtIiwgIiJdLCAiZG93bnNhbXBsaW5nRmFjdG9ycyI6IFtbMSwgMSwgMSwgMV0sIFsyLCAyLCAyLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDIsIDFdLCAiYmxvY2tTaXplIjogWzQsIDMsIDIsIDFdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogImJsb3NjIn19",
+    "s0/0/0/0/0": "AAAABAAAAAQAAAADAAAAAgAAAAECAZMBMAAAADAAAABAAAAAAAEAAgADAAQACwAMAA0ADgAVABYAFwAYAGUAZgBnAGgAbwBwAHEAcgB5AHoAewB8",
+    "s0/0/1/0/0": "AAAABAAAAAQAAAABAAAAAgAAAAECAZMBEAAAABAAAAAgAAAAAB8AIAAhACIAgwCEAIUAhg==",
+    "s0/1/0/0/0": "AAAABAAAAAIAAAADAAAAAgAAAAECAZMBGAAAABgAAAAoAAAAAAUABgAPABAAGQAaAGkAagBzAHQAfQB+",
+    "s0/1/1/0/0": "AAAABAAAAAIAAAABAAAAAgAAAAECAZMBCAAAAAgAAAAYAAAAACMAJACHAIg=",
+    "s1/attributes.json": "eyJkaW1lbnNpb25zIjogWzMsIDIsIDEsIDFdLCAiYmxvY2tTaXplIjogWzQsIDMsIDIsIDFdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogImJsb3NjIn19",
+    "s1/0/0/0/0": "AAAABAAAAAMAAAACAAAAAQAAAAECAZMBDAAAAAwAAAAcAAAAA+kD6gPrA/MD9AP1"
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.001,
+      0.002,
+      0.004
+     ],
+     "value": 1001
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.003,
+      0.006,
+      0.004
+     ],
+     "value": 1012
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.005,
+      0.006,
+      0.004
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "n5-channel-first": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJheGVzIjogWyJjIiwgIngiLCAieSIsICJ6Il0sICJyZXNvbHV0aW9uIjogWzEsIDEsIDIsIDRdLCAidW5pdHMiOiBbIiIsICJ1bSIsICJ1bSIsICJ1bSJdLCAiZG93bnNhbXBsaW5nRmFjdG9ycyI6IFtbMSwgMSwgMSwgMV0sIFsxLCAyLCAyLCAyXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzEsIDYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzEsIDQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0/0": "AAAABAAAAAEAAAAEAAAAAwAAAAIAAQACAAMABAALAAwADQAOABUAFgAXABgAZQBmAGcAaABvAHAAcQByAHkAegB7AHw=",
+    "s0/0/0/1/0": "AAAABAAAAAEAAAAEAAAAAQAAAAIAHwAgACEAIgCDAIQAhQCG",
+    "s0/0/1/0/0": "AAAABAAAAAEAAAACAAAAAwAAAAIABQAGAA8AEAAZABoAaQBqAHMAdAB9AH4=",
+    "s0/0/1/1/0": "AAAABAAAAAEAAAACAAAAAQAAAAIAIwAkAIcAiA==",
+    "s1/attributes.json": "eyJkaW1lbnNpb25zIjogWzEsIDMsIDIsIDFdLCAiYmxvY2tTaXplIjogWzEsIDQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s1/0/0/0/0": "AAAABAAAAAEAAAADAAAAAgAAAAED6QPqA+sD8wP0A/U="
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.001,
+      0.002,
+      0.004
+     ],
+     "value": 1001
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.003,
+      0.006,
+      0.004
+     ],
+     "value": 1012
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.005,
+      0.006,
+      0.004
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "n5-two-channels": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJheGVzIjogWyJ4IiwgInkiLCAieiIsICJjIl0sICJyZXNvbHV0aW9uIjogWzEsIDIsIDQsIDFdLCAidW5pdHMiOiBbInVtIiwgInVtIiwgInVtIiwgIiJdLCAiZG93bnNhbXBsaW5nRmFjdG9ycyI6IFtbMSwgMSwgMSwgMV0sIFsyLCAyLCAyLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDIsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDIsIDFdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0/0": "AAAABAAAAAQAAAADAAAAAgAAAAEAAQACAAMABAALAAwADQAOABUAFgAXABgAZQBmAGcAaABvAHAAcQByAHkAegB7AHw=",
+    "s0/0/0/0/1": "AAAABAAAAAQAAAADAAAAAgAAAAETiROKE4sTjBOTE5QTlROWE50TnhOfE6AT7RPuE+8T8BP3E/gT+RP6FAEUAhQDFAQ=",
+    "s0/0/1/0/0": "AAAABAAAAAQAAAABAAAAAgAAAAEAHwAgACEAIgCDAIQAhQCG",
+    "s0/0/1/0/1": "AAAABAAAAAQAAAABAAAAAgAAAAETpxOoE6kTqhQLFAwUDRQO",
+    "s0/1/0/0/0": "AAAABAAAAAIAAAADAAAAAgAAAAEABQAGAA8AEAAZABoAaQBqAHMAdAB9AH4=",
+    "s0/1/0/0/1": "AAAABAAAAAIAAAADAAAAAgAAAAETjROOE5cTmBOhE6IT8RPyE/sT/BQFFAY=",
+    "s0/1/1/0/0": "AAAABAAAAAIAAAABAAAAAgAAAAEAIwAkAIcAiA==",
+    "s0/1/1/0/1": "AAAABAAAAAIAAAABAAAAAgAAAAETqxOsFA8UEA==",
+    "s1/attributes.json": "eyJkaW1lbnNpb25zIjogWzMsIDIsIDEsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDIsIDFdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s1/0/0/0/0": "AAAABAAAAAMAAAACAAAAAQAAAAED6QPqA+sD8wP0A/U=",
+    "s1/0/0/0/1": "AAAABAAAAAMAAAACAAAAAQAAAAEXcRdyF3MXexd8F30="
+   },
+   "refused": "2 long along c"
+  },
+  "n5-zstd": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAidW5pdHMiOiBbInVtIiwgInVtIiwgInVtIl0sICJkb3duc2FtcGxpbmdGYWN0b3JzIjogW1sxLCAxLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInpzdGQifX0=",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAii1L/0gMIEBAAABAAIAAwAEAAsADAANAA4AFQAWABcAGABlAGYAZwBoAG8AcABxAHIAeQB6AHsAfA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAii1L/0gEIEAAAAfACAAIQAiAIMAhACFAIY=",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAii1L/0gGMEAAAAFAAYADwAQABkAGgBpAGoAcwB0AH0Afg==",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAii1L/0gCEEAAAAjACQAhwCI"
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    }
+   ]
+  },
+  "n5-zlib": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAidW5pdHMiOiBbInVtIiwgInVtIiwgInVtIl0sICJkb3duc2FtcGxpbmdGYWN0b3JzIjogW1sxLCAxLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogImd6aXAiLCAidXNlWmxpYiI6IHRydWV9fQ==",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAnicBcG7AkAgAADAozZqCz9ItrB5fLw7nV4QDUZJVkxmi9Wm2jWH0+X2eH0/T1QF3Q==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAnicY5BnUGBQZFBiaGZoYWhlaAMADlwClQ==",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAnicY2BlYGPgZxBgkGSQYshkyGIoZihhqGWoAwAVmgMT",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAnicY1BmUGFoZ+gAAAPOAVc="
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    }
+   ]
+  },
+  "n5-compression-type": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAidW5pdHMiOiBbInVtIiwgInVtIiwgInVtIl0sICJkb3duc2FtcGxpbmdGYWN0b3JzIjogW1sxLCAxLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uVHlwZSI6ICJnemlwIn0=",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAh+LCAAAAAAAAgMFwbsCQCAAAMCjNmoLP0i2sHl8vDudXhANRklWTGaL1abaNYfT5fZ4fT9RvmX4MAAAAA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAh+LCAAAAAAAAgNjkGdQYFBkUGJoZmhhaGVoAwADv4e6EAAAAA==",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAh+LCAAAAAAAAgNjYGVgY+BnEGCQZJBiyGTIYihmKGGoZagDAMhLx/4YAAAA",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAh+LCAAAAAAAAgNjUGZQYWhn6AAAu3MvqAgAAAA="
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    }
+   ]
+  },
+  "n5-pixel-resolution": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJwaXhlbFJlc29sdXRpb24iOiB7InVuaXQiOiAibm0iLCAiZGltZW5zaW9ucyI6IFsxLCAyLCA0XX0sICJyZXNvbHV0aW9uIjogWzksIDksIDldLCAiZG93bnNhbXBsaW5nRmFjdG9ycyI6IFtbMSwgMSwgMV1dfQ==",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAgABAAIAAwAEAAsADAANAA4AFQAWABcAGABlAGYAZwBoAG8AcABxAHIAeQB6AHsAfA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAgAfACAAIQAiAIMAhACFAIY=",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAgAFAAYADwAQABkAGgBpAGoAcwB0AH0Afg==",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAgAjACQAhwCI"
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      5e-07,
+      1e-06,
+      2e-06
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      1.5e-06,
+      7e-06,
+      2e-06
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      5.5e-06,
+      7e-06,
+      6e-06
+     ],
+     "value": 136
+    }
+   ]
+  },
+  "n5-megametre": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAidW5pdHMiOiBbIk1tIiwgIk1tIiwgIk1tIl0sICJkb3duc2FtcGxpbmdGYWN0b3JzIjogW1sxLCAxLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAgABAAIAAwAEAAsADAANAA4AFQAWABcAGABlAGYAZwBoAG8AcABxAHIAeQB6AHsAfA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAgAfACAAIQAiAIMAhACFAIY=",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAgAFAAYADwAQABkAGgBpAGoAcwB0AH0Afg==",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAgAjACQAhwCI"
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      500000000.0,
+      1000000000.0,
+      2000000000.0
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      1500000000.0,
+      7000000000.0,
+      2000000000.0
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      5500000000.0,
+      7000000000.0,
+      6000000000.0
+     ],
+     "value": 136
+    }
+   ]
+  },
+  "n5-unknown-unit": {
+   "scheme": "n5",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAidW5pdHMiOiBbImZ1cmxvbmciLCAiZnVybG9uZyIsICJmdXJsb25nIl0sICJkb3duc2FtcGxpbmdGYWN0b3JzIjogW1sxLCAxLCAxXV19",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAgABAAIAAwAEAAsADAANAA4AFQAWABcAGABlAGYAZwBoAG8AcABxAHIAeQB6AHsAfA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAgAfACAAIQAiAIMAhACFAIY=",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAgAFAAYADwAQABkAGgBpAGoAcwB0AH0Afg==",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAgAjACQAhwCI"
+   },
+   "refused": "furlong"
+  },
+  "n5-no-unit": {
+   "scheme": "n5",
+   "assumed": "micrometer",
+   "files": {
+    "attributes.json": "eyJyZXNvbHV0aW9uIjogWzEsIDIsIDRdLCAiZG93bnNhbXBsaW5nRmFjdG9ycyI6IFtbMSwgMSwgMV1dfQ==",
+    "s0/attributes.json": "eyJkaW1lbnNpb25zIjogWzYsIDQsIDJdLCAiYmxvY2tTaXplIjogWzQsIDMsIDJdLCAiZGF0YVR5cGUiOiAidWludDE2IiwgImNvbXByZXNzaW9uIjogeyJ0eXBlIjogInJhdyJ9fQ==",
+    "s0/0/0/0": "AAAAAwAAAAQAAAADAAAAAgABAAIAAwAEAAsADAANAA4AFQAWABcAGABlAGYAZwBoAG8AcABxAHIAeQB6AHsAfA==",
+    "s0/0/1/0": "AAAAAwAAAAQAAAABAAAAAgAfACAAIQAiAIMAhACFAIY=",
+    "s0/1/0/0": "AAAAAwAAAAIAAAADAAAAAgAFAAYADwAQABkAGgBpAGoAcwB0AH0Afg==",
+    "s0/1/1/0": "AAAAAwAAAAIAAAABAAAAAgAjACQAhwCI"
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0005,
+      0.001,
+      0.002
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0015,
+      0.007,
+      0.002
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0055,
+      0.007,
+      0.006
+     ],
+     "value": 136
+    }
+   ]
+  },
+  "ome04": {
+   "scheme": "zarr",
+   "files": {
+    "0/.zarray": "eyJ6YXJyX2Zvcm1hdCI6IDIsICJzaGFwZSI6IFsyLCA0LCA2XSwgImNodW5rcyI6IFsyLCA0LCA2XSwgImR0eXBlIjogIjx1MiIsICJjb21wcmVzc29yIjogbnVsbCwgImZpbGxfdmFsdWUiOiAwLCAib3JkZXIiOiAiQyIsICJmaWx0ZXJzIjogbnVsbH0=",
+    "0/0.0.0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/.zarray": "eyJ6YXJyX2Zvcm1hdCI6IDIsICJzaGFwZSI6IFsxLCAyLCAzXSwgImNodW5rcyI6IFsxLCAyLCAzXSwgImR0eXBlIjogIjx1MiIsICJjb21wcmVzc29yIjogbnVsbCwgImZpbGxfdmFsdWUiOiAwLCAib3JkZXIiOiAiQyIsICJmaWx0ZXJzIjogbnVsbH0=",
+    "1/0.0.0": "6QPqA+sD8wP0A/UD",
+    ".zgroup": "eyJ6YXJyX2Zvcm1hdCI6IDJ9",
+    ".zattrs": "eyJtdWx0aXNjYWxlcyI6IFt7InZlcnNpb24iOiAiMC40IiwgIm5hbWUiOiAiaW1hZ2UiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9XSwgImRhdGFzZXRzIjogW3sicGF0aCI6ICIwIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQwLjAsIDIwLjAsIDEwLjBdfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs4LjAsIDQuMCwgMi4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX0="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.01,
+      0.02,
+      0.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.011,
+      0.026000000000000002,
+      0.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.015,
+      0.026000000000000002,
+      0.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0105,
+      0.021,
+      0.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.0125,
+      0.025,
+      0.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.0145,
+      0.025,
+      0.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome04-tczyx": {
+   "scheme": "zarr",
+   "files": {
+    "0/.zarray": "eyJ6YXJyX2Zvcm1hdCI6IDIsICJzaGFwZSI6IFsxLCAxLCAyLCA0LCA2XSwgImNodW5rcyI6IFsxLCAxLCAyLCA0LCA2XSwgImR0eXBlIjogIjx1MiIsICJjb21wcmVzc29yIjogbnVsbCwgImZpbGxfdmFsdWUiOiAwLCAib3JkZXIiOiAiQyIsICJmaWx0ZXJzIjogbnVsbH0=",
+    "0/0.0.0.0.0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/.zarray": "eyJ6YXJyX2Zvcm1hdCI6IDIsICJzaGFwZSI6IFsxLCAxLCAxLCAyLCAzXSwgImNodW5rcyI6IFsxLCAxLCAxLCAyLCAzXSwgImR0eXBlIjogIjx1MiIsICJjb21wcmVzc29yIjogbnVsbCwgImZpbGxfdmFsdWUiOiAwLCAib3JkZXIiOiAiQyIsICJmaWx0ZXJzIjogbnVsbH0=",
+    "1/0.0.0.0.0": "6QPqA+sD8wP0A/UD",
+    ".zgroup": "eyJ6YXJyX2Zvcm1hdCI6IDJ9",
+    ".zattrs": "eyJtdWx0aXNjYWxlcyI6IFt7InZlcnNpb24iOiAiMC40IiwgIm5hbWUiOiAiaW1hZ2UiLCAiYXhlcyI6IFt7Im5hbWUiOiAidCIsICJ0eXBlIjogInRpbWUifSwgeyJuYW1lIjogImMiLCAidHlwZSI6ICJjaGFubmVsIn0sIHsibmFtZSI6ICJ6IiwgInR5cGUiOiAic3BhY2UiLCAidW5pdCI6ICJtaWNyb21ldGVyIn0sIHsibmFtZSI6ICJ5IiwgInR5cGUiOiAic3BhY2UiLCAidW5pdCI6ICJtaWNyb21ldGVyIn0sIHsibmFtZSI6ICJ4IiwgInR5cGUiOiAic3BhY2UiLCAidW5pdCI6ICJtaWNyb21ldGVyIn1dLCAiZGF0YXNldHMiOiBbeyJwYXRoIjogIjAiLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2NhbGUiLCAic2NhbGUiOiBbMS4wLCAxLjAsIDQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzAuMCwgMC4wLCA0MC4wLCAyMC4wLCAxMC4wXX1dfSwgeyJwYXRoIjogIjEiLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2NhbGUiLCAic2NhbGUiOiBbMS4wLCAxLjAsIDguMCwgNC4wLCAyLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzAuMCwgMC4wLCA0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX0="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.01,
+      0.02,
+      0.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.011,
+      0.026000000000000002,
+      0.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.015,
+      0.026000000000000002,
+      0.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0105,
+      0.021,
+      0.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.0125,
+      0.025,
+      0.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.0145,
+      0.025,
+      0.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome05-inch": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNSIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiaW5jaCJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiaW5jaCJ9LCB7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiaW5jaCJ9XSwgImRhdGFzZXRzIjogW3sicGF0aCI6ICIwIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQwLjAsIDIwLjAsIDEwLjBdfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs4LjAsIDQuMCwgMi4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX19fQ=="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      254.0,
+      508.0,
+      1016.0
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      279.4,
+      660.4,
+      1016.0
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      381.0,
+      660.4,
+      1117.6
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      266.7,
+      533.4,
+      1066.8
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      317.5,
+      635.0,
+      1066.8
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      368.29999999999995,
+      635.0,
+      1066.8
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome05-angstrom": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNSIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiYW5nc3Ryb20ifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogImFuZ3N0cm9tIn0sIHsibmFtZSI6ICJ4IiwgInR5cGUiOiAic3BhY2UiLCAidW5pdCI6ICJhbmdzdHJvbSJ9XSwgImRhdGFzZXRzIjogW3sicGF0aCI6ICIwIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQwLjAsIDIwLjAsIDEwLjBdfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs4LjAsIDQuMCwgMi4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX19fQ=="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      1e-06,
+      2e-06,
+      4e-06
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      1.1e-06,
+      2.5999999999999997e-06,
+      4e-06
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      1.5e-06,
+      2.5999999999999997e-06,
+      4.4e-06
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      1.05e-06,
+      2.1e-06,
+      4.2e-06
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      1.2499999999999999e-06,
+      2.4999999999999998e-06,
+      4.2e-06
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      1.4499999999999999e-06,
+      2.4999999999999998e-06,
+      4.2e-06
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome05-unknown-unit": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNSIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiZnVybG9uZyJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiZnVybG9uZyJ9LCB7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAiZnVybG9uZyJ9XSwgImRhdGFzZXRzIjogW3sicGF0aCI6ICIwIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQwLjAsIDIwLjAsIDEwLjBdfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs4LjAsIDQuMCwgMi4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX19fQ=="
+   },
+   "refused": "furlong"
+  },
+  "ome05-no-unit": {
+   "scheme": "zarr",
+   "assumed": "millimeter",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNSIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIn0sIHsibmFtZSI6ICJ5IiwgInR5cGUiOiAic3BhY2UifSwgeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSJ9XSwgImRhdGFzZXRzIjogW3sicGF0aCI6ICIwIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQwLjAsIDIwLjAsIDEwLjBdfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs4LjAsIDQuMCwgMi4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX19fQ=="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      10.0,
+      20.0,
+      40.0
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      11.0,
+      26.0,
+      40.0
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      15.0,
+      26.0,
+      44.0
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      10.5,
+      21.0,
+      42.0
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      12.5,
+      25.0,
+      42.0
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      14.5,
+      25.0,
+      42.0
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome06-listed-second": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNiIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiY29vcmRpbmF0ZVN5c3RlbXMiOiBbeyJuYW1lIjogIndvcmxkIiwgImF4ZXMiOiBbeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pbGxpbWV0ZXIifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pbGxpbWV0ZXIifSwgeyJuYW1lIjogInoiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pbGxpbWV0ZXIifV19LCB7Im5hbWUiOiAiYXJyYXkiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9XX1dLCAiZGF0YXNldHMiOiBbeyJwYXRoIjogIjAiLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2VxdWVuY2UiLCAiaW5wdXQiOiB7InBhdGgiOiAiMCJ9LCAib3V0cHV0IjogeyJuYW1lIjogImFycmF5In0sICJ0cmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzQuMCwgMi4wLCAxLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQwLjAsIDIwLjAsIDEwLjBdfV19XX0sIHsicGF0aCI6ICIxIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNlcXVlbmNlIiwgImlucHV0IjogeyJwYXRoIjogIjEifSwgIm91dHB1dCI6IHsibmFtZSI6ICJhcnJheSJ9LCAidHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs4LjAsIDQuMCwgMi4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0Mi4wLCAyMS4wLCAxMC41XX1dfV19XX1dfX19"
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.01,
+      0.02,
+      0.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.011,
+      0.026000000000000002,
+      0.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.015,
+      0.026000000000000002,
+      0.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0105,
+      0.021,
+      0.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.0125,
+      0.025,
+      0.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.0145,
+      0.025,
+      0.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome06-affine": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNiIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiY29vcmRpbmF0ZVN5c3RlbXMiOiBbeyJuYW1lIjogImFycmF5IiwgImF4ZXMiOiBbeyJuYW1lIjogInoiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifV19LCB7Im5hbWUiOiAid29ybGQiLCAiYXhlcyI6IFt7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWlsbGltZXRlciJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWlsbGltZXRlciJ9LCB7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWlsbGltZXRlciJ9XX1dLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAiYWZmaW5lIiwgImFmZmluZSI6IFtbMCwgLTAuMDAxLCAwLCA1XSwgWzAsIDAsIDAuMDAxLCAtM10sIFswLjAwMSwgMCwgMCwgN11dLCAiaW5wdXQiOiAiYXJyYXkiLCAib3V0cHV0IjogIndvcmxkIn1dLCAiZGF0YXNldHMiOiBbeyJwYXRoIjogIjAiLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2VxdWVuY2UiLCAiaW5wdXQiOiAiMCIsICJvdXRwdXQiOiAiYXJyYXkiLCAidHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs0LjAsIDIuMCwgMS4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0MC4wLCAyMC4wLCAxMC4wXX1dfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzZXF1ZW5jZSIsICJpbnB1dCI6ICIxIiwgIm91dHB1dCI6ICJhcnJheSIsICJ0cmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzguMCwgNC4wLCAyLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQyLjAsIDIxLjAsIDEwLjVdfV19XX1dfV19fX0="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      4.98,
+      -2.99,
+      7.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      4.974,
+      -2.989,
+      7.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      4.974,
+      -2.985,
+      7.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      4.979,
+      -2.9895,
+      7.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      4.975,
+      -2.9875,
+      7.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      4.975,
+      -2.9855,
+      7.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome06-affine-listed-first": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNiIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiY29vcmRpbmF0ZVN5c3RlbXMiOiBbeyJuYW1lIjogIndvcmxkIiwgImF4ZXMiOiBbeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pbGxpbWV0ZXIifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pbGxpbWV0ZXIifSwgeyJuYW1lIjogInoiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pbGxpbWV0ZXIifV19LCB7Im5hbWUiOiAiYXJyYXkiLCAiYXhlcyI6IFt7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9XX1dLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAiYWZmaW5lIiwgImFmZmluZSI6IFtbMCwgLTAuMDAxLCAwLCA1XSwgWzAsIDAsIDAuMDAxLCAtM10sIFswLjAwMSwgMCwgMCwgN11dLCAiaW5wdXQiOiAiYXJyYXkiLCAib3V0cHV0IjogIndvcmxkIn1dLCAiZGF0YXNldHMiOiBbeyJwYXRoIjogIjAiLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2VxdWVuY2UiLCAiaW5wdXQiOiAiMCIsICJvdXRwdXQiOiAiYXJyYXkiLCAidHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs0LjAsIDIuMCwgMS4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0MC4wLCAyMC4wLCAxMC4wXX1dfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzZXF1ZW5jZSIsICJpbnB1dCI6ICIxIiwgIm91dHB1dCI6ICJhcnJheSIsICJ0cmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzguMCwgNC4wLCAyLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQyLjAsIDIxLjAsIDEwLjVdfV19XX1dfV19fX0="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      4.98,
+      -2.99,
+      7.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      4.974,
+      -2.989,
+      7.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      4.974,
+      -2.985,
+      7.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      4.979,
+      -2.9895,
+      7.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      4.975,
+      -2.9875,
+      7.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      4.975,
+      -2.9855,
+      7.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome06-rotation": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNiIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiY29vcmRpbmF0ZVN5c3RlbXMiOiBbeyJuYW1lIjogImFycmF5IiwgImF4ZXMiOiBbeyJuYW1lIjogInoiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifV19LCB7Im5hbWUiOiAidHVybmVkIiwgImF4ZXMiOiBbeyJuYW1lIjogInoiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifV19XSwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInJvdGF0aW9uIiwgInJvdGF0aW9uIjogW1sxLCAwLCAwXSwgWzAsIDAsIDFdLCBbMCwgLTEsIDBdXSwgImlucHV0IjogeyJuYW1lIjogImFycmF5In0sICJvdXRwdXQiOiB7Im5hbWUiOiAidHVybmVkIn19XSwgImRhdGFzZXRzIjogW3sicGF0aCI6ICIwIiwgImNvb3JkaW5hdGVUcmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNlcXVlbmNlIiwgImlucHV0IjogeyJwYXRoIjogIjAifSwgIm91dHB1dCI6IHsibmFtZSI6ICJhcnJheSJ9LCAidHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs0LjAsIDIuMCwgMS4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0MC4wLCAyMC4wLCAxMC4wXX1dfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzZXF1ZW5jZSIsICJpbnB1dCI6IHsicGF0aCI6ICIxIn0sICJvdXRwdXQiOiB7Im5hbWUiOiAiYXJyYXkifSwgInRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2NhbGUiLCAic2NhbGUiOiBbOC4wLCA0LjAsIDIuMF19LCB7InR5cGUiOiAidHJhbnNsYXRpb24iLCAidHJhbnNsYXRpb24iOiBbNDIuMCwgMjEuMCwgMTAuNV19XX1dfV19XX19fQ=="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      -0.02,
+      0.01,
+      0.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      -0.026000000000000002,
+      0.011,
+      0.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      -0.026000000000000002,
+      0.015,
+      0.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      -0.021,
+      0.0105,
+      0.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      -0.025,
+      0.0125,
+      0.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      -0.025,
+      0.0145,
+      0.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "ome06-map-axis": {
+   "scheme": "zarr",
+   "files": {
+    "0/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMiwgNCwgNl0sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsyLCA0LCA2XX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "0/c/0/0/0": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "1/zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiYXJyYXkiLCAic2hhcGUiOiBbMSwgMiwgM10sICJkYXRhX3R5cGUiOiAidWludDE2IiwgImNodW5rX2dyaWQiOiB7Im5hbWUiOiAicmVndWxhciIsICJjb25maWd1cmF0aW9uIjogeyJjaHVua19zaGFwZSI6IFsxLCAyLCAzXX19LCAiY2h1bmtfa2V5X2VuY29kaW5nIjogeyJuYW1lIjogImRlZmF1bHQiLCAiY29uZmlndXJhdGlvbiI6IHsic2VwYXJhdG9yIjogIi8ifX0sICJmaWxsX3ZhbHVlIjogMCwgImNvZGVjcyI6IFt7Im5hbWUiOiAiYnl0ZXMiLCAiY29uZmlndXJhdGlvbiI6IHsiZW5kaWFuIjogImxpdHRsZSJ9fV0sICJhdHRyaWJ1dGVzIjoge319",
+    "1/c/0/0/0": "6QPqA+sD8wP0A/UD",
+    "zarr.json": "eyJ6YXJyX2Zvcm1hdCI6IDMsICJub2RlX3R5cGUiOiAiZ3JvdXAiLCAiYXR0cmlidXRlcyI6IHsib21lIjogeyJ2ZXJzaW9uIjogIjAuNiIsICJtdWx0aXNjYWxlcyI6IFt7Im5hbWUiOiAiaW1hZ2UiLCAiY29vcmRpbmF0ZVN5c3RlbXMiOiBbeyJuYW1lIjogImFycmF5IiwgImF4ZXMiOiBbeyJuYW1lIjogInoiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogInkiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifSwgeyJuYW1lIjogIngiLCAidHlwZSI6ICJzcGFjZSIsICJ1bml0IjogIm1pY3JvbWV0ZXIifV19LCB7Im5hbWUiOiAid29ybGQiLCAiYXhlcyI6IFt7Im5hbWUiOiAieCIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieSIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9LCB7Im5hbWUiOiAieiIsICJ0eXBlIjogInNwYWNlIiwgInVuaXQiOiAibWljcm9tZXRlciJ9XX1dLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAibWFwQXhpcyIsICJtYXBBeGlzIjogWzIsIDEsIDBdLCAiaW5wdXQiOiAiYXJyYXkiLCAib3V0cHV0IjogIndvcmxkIn1dLCAiZGF0YXNldHMiOiBbeyJwYXRoIjogIjAiLCAiY29vcmRpbmF0ZVRyYW5zZm9ybWF0aW9ucyI6IFt7InR5cGUiOiAic2VxdWVuY2UiLCAiaW5wdXQiOiAiMCIsICJvdXRwdXQiOiAiYXJyYXkiLCAidHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzY2FsZSIsICJzY2FsZSI6IFs0LjAsIDIuMCwgMS4wXX0sIHsidHlwZSI6ICJ0cmFuc2xhdGlvbiIsICJ0cmFuc2xhdGlvbiI6IFs0MC4wLCAyMC4wLCAxMC4wXX1dfV19LCB7InBhdGgiOiAiMSIsICJjb29yZGluYXRlVHJhbnNmb3JtYXRpb25zIjogW3sidHlwZSI6ICJzZXF1ZW5jZSIsICJpbnB1dCI6ICIxIiwgIm91dHB1dCI6ICJhcnJheSIsICJ0cmFuc2Zvcm1hdGlvbnMiOiBbeyJ0eXBlIjogInNjYWxlIiwgInNjYWxlIjogWzguMCwgNC4wLCAyLjBdfSwgeyJ0eXBlIjogInRyYW5zbGF0aW9uIiwgInRyYW5zbGF0aW9uIjogWzQyLjAsIDIxLjAsIDEwLjVdfV19XX1dfV19fX0="
+   },
+   "points": [
+    {
+     "level": "0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.01,
+      0.02,
+      0.04
+     ],
+     "value": 1
+    },
+    {
+     "level": "0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.011,
+      0.026000000000000002,
+      0.04
+     ],
+     "value": 32
+    },
+    {
+     "level": "0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.015,
+      0.026000000000000002,
+      0.044
+     ],
+     "value": 136
+    },
+    {
+     "level": "1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.0105,
+      0.021,
+      0.042
+     ],
+     "value": 1001
+    },
+    {
+     "level": "1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.0125,
+      0.025,
+      0.042
+     ],
+     "value": 1012
+    },
+    {
+     "level": "1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.0145,
+      0.025,
+      0.042
+     ],
+     "value": 1013
+    }
+   ]
+  },
+  "precomputed": {
+   "scheme": "precomputed",
+   "files": {
+    "s0/10-16_20-24_30-32": "AQACAAMABAAFAAYACwAMAA0ADgAPABAAFQAWABcAGAAZABoAHwAgACEAIgAjACQAZQBmAGcAaABpAGoAbwBwAHEAcgBzAHQAeQB6AHsAfAB9AH4AgwCEAIUAhgCHAIgA",
+    "s1/5-8_10-12_15-16": "6QPqA+sD8wP0A/UD",
+    "info": "eyJAdHlwZSI6ICJuZXVyb2dsYW5jZXJfbXVsdGlzY2FsZV92b2x1bWUiLCAidHlwZSI6ICJpbWFnZSIsICJkYXRhX3R5cGUiOiAidWludDE2IiwgIm51bV9jaGFubmVscyI6IDEsICJzY2FsZXMiOiBbeyJrZXkiOiAiczAiLCAic2l6ZSI6IFs2LCA0LCAyXSwgInJlc29sdXRpb24iOiBbMTAwMCwgMjAwMCwgNDAwMF0sICJ2b3hlbF9vZmZzZXQiOiBbMTAsIDIwLCAzMF0sICJjaHVua19zaXplcyI6IFtbNiwgNCwgMl1dLCAiZW5jb2RpbmciOiAicmF3In0sIHsia2V5IjogInMxIiwgInNpemUiOiBbMywgMiwgMV0sICJyZXNvbHV0aW9uIjogWzIwMDAsIDQwMDAsIDgwMDBdLCAidm94ZWxfb2Zmc2V0IjogWzUsIDEwLCAxNV0sICJjaHVua19zaXplcyI6IFtbMywgMiwgMV1dLCAiZW5jb2RpbmciOiAicmF3In1dfQ=="
+   },
+   "points": [
+    {
+     "level": "s0",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.010499999999999999,
+      0.040999999999999995,
+      0.122
+     ],
+     "value": 1
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      1,
+      3,
+      0
+     ],
+     "mm": [
+      0.0115,
+      0.047,
+      0.122
+     ],
+     "value": 32
+    },
+    {
+     "level": "s0",
+     "voxel": [
+      5,
+      3,
+      1
+     ],
+     "mm": [
+      0.0155,
+      0.047,
+      0.126
+     ],
+     "value": 136
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      0,
+      0,
+      0
+     ],
+     "mm": [
+      0.011,
+      0.041999999999999996,
+      0.124
+     ],
+     "value": 1001
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      1,
+      1,
+      0
+     ],
+     "mm": [
+      0.013,
+      0.046,
+      0.124
+     ],
+     "value": 1012
+    },
+    {
+     "level": "s1",
+     "voxel": [
+      2,
+      1,
+      0
+     ],
+     "mm": [
+      0.015,
+      0.046,
+      0.124
+     ],
+     "value": 1013
+    }
+   ]
+  }
+ }
+}

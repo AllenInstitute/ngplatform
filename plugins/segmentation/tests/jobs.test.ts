@@ -66,6 +66,24 @@ describe("the jobs", () => {
     expect(drawingLevel([level(2000, 1)])).toBe(0);
   });
 
+  it("a copy of labels the server refused pieces of is marked", async () => {
+    for (const refused of [0, 2]) {
+      const w = onScan();
+      w.layers.push({ name: "atlas", type: "segmentation", visible: true, sources: ["zarr3://http://x/atlas.zarr"], ready: true });
+      w.ng.layers.push({ name: "atlas", type: "segmentation", source: "zarr3://http://x/atlas.zarr" } as unknown as Json);
+      Object.assign(w.ctx.viewer, { lookupTables: { of: () => undefined, catalogue: () => [] }, setLayerVisible: vi.fn() });
+      Object.assign(w.ctx.jobs, { run: (_title: string, work: (job: object) => Promise<void>) => work({ cancelled: false, progress: () => {} }) });
+      const labels: Voxels["labels"] = async (_s, _l, _lo, size, _a, _signal, unread) => {
+        if (unread) unread.count += refused;
+        return new Float64Array(size[0] * size[1] * size[2]).fill(3);
+      };
+      Object.assign((w.editor as unknown as { voxels: object }).voxels, { labels });
+      expect(await w.editor.create({ layer: "atlas", level: 2, copy: true, name: "Copy", type: "uint8" } as never)).toBe(true);
+      expect(w.editor.current!.volume.unread).toBe(refused > 0);
+      w.editor.dispose();
+    }
+  });
+
   it("painting starts with the brush on a new layer, a structure with the model's tool", async () => {
     const w = onScan();
     expect(w.editor.defaultImage()).toBe("scan");

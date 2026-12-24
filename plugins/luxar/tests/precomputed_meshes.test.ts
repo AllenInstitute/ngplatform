@@ -418,10 +418,15 @@ describe("meshes read with the layer's sign-in", () => {
         asked.push(url);
         return json({ login_url: "https://auth.test/sticky_auth/" });
       }) as unknown as typeof fetch,
-      storage: { getItem: (key: string) => (key === "auth_token_v2_https://auth.test/sticky_auth" ? JSON.stringify({ tokenType: "Bearer", accessToken: "tok" }) : null) },
+      storage: { getItem: (key: string) => (key === "auth_token_v2_https://auth.test/sticky_auth" ? JSON.stringify({ tokenType: "Bearer", accessToken: "tok", appUrls: ["https://cave.test"] }) : null) },
     };
     expect(await signInHeaders({ kind: "middleauth", app: "https://cave.test" }, env)).toEqual([{ prefix: "https://cave.test/", value: "Bearer tok" }]);
     expect(asked).toEqual(["https://cave.test/auth_info"]);
+    // A server the sign-in server does not list gets nothing, though it names that sign-in server as its own: a link
+    // could otherwise send anyone's token to any server.
+    expect(await signInHeaders({ kind: "middleauth", app: "https://evil.test" }, env)).toEqual([]);
+    expect(await signInHeaders({ kind: "middleauth", app: "https://cave.test.evil.test" }, env)).toEqual([]);
+    expect(await signInHeaders({ kind: "middleauth", app: "https://cave.test" }, { ...env, storage: { getItem: () => JSON.stringify({ accessToken: "tok" }) } })).toEqual([]);
     // Not signed in: no header (the server's refusal then says to sign in).
     expect(await signInHeaders({ kind: "middleauth", app: "https://cave.test" }, { ...env, storage: { getItem: () => null } })).toEqual([]);
     expect(await signInHeaders({ kind: "google" }, env)).toEqual([]);
@@ -511,7 +516,7 @@ describe("meshes read with the layer's sign-in", () => {
   it("against CAVE's recorded answers: the token is the one kept for the sign-in server auth_info names", async () => {
     const source = meshSourceOf(minnie, "https://app.test/")!;
     // The key Settings › Sign-in (and Neuroglancer) keep the token under, for the recorded login_url.
-    const kept = new Map([["auth_token_v2_https://global.daf-apis.com/sticky_auth", JSON.stringify({ tokenType: "Bearer", accessToken: "not-a-real-token" })]]);
+    const kept = new Map([["auth_token_v2_https://global.daf-apis.com/sticky_auth", JSON.stringify({ tokenType: "Bearer", accessToken: "not-a-real-token", appUrls: ["https://minnie.microns-daf.com"] })]]);
     const headers = await signInHeaders(source.signIn, { fetch: recorded(), storage: { getItem: (k) => kept.get(k) ?? null } });
     expect(headers).toEqual([{ prefix: "https://minnie.microns-daf.com/", value: "Bearer not-a-real-token" }]);
   });

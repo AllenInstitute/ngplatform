@@ -101,6 +101,8 @@ export interface LevelCurves {
   /** Voxels whose values do not change (once their drift is off), and those with a time point that has no value. */
   flat: number;
   missing: number;
+  /** Pieces the server refused, their values taken as the fill value. */
+  unread: number;
 }
 
 /**

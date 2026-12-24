@@ -7,7 +7,8 @@
  * once, and range reads inside a shard kept out of the browser's cache.
  */
 import zlib from "node:zlib";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TRIES } from "@ngplatform/sdk/pieces";
 import { apply, parseOmeLevels } from "../ome.js";
 import { concurrencyFor, fillOf, MAX_CONCURRENT, STALL_MS, storeRead, VolumeReader } from "../volume_reader.js";
 
@@ -213,6 +214,11 @@ describe("the window values are read through", () => {
 });
 
 describe("a chunk that cannot be read", () => {
+  // Asked for once here (./unread_pieces.test.ts asks again): meanwhile the others would be read.
+  const { again } = TRIES;
+  beforeEach(() => void (TRIES.again = 0));
+  afterEach(() => void (TRIES.again = again));
+
   it("fails the read, naming the chunk, starts no more reads, and is read again next time", async () => {
     const files = v2Store(ZYX, [4, 8, 8], [1, 2, 2], ([z, y, x]) => valueAt(x, y, z));
     let broken = true;

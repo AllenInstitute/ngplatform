@@ -12,6 +12,7 @@
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, icon, info, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
+import { incomplete } from "@ngplatform/sdk/pieces";
 import { voxelEdges, voxelVolume } from "../annotations/geometry.js";
 import { fmt, physical } from "../annotations/ui.js";
 import { layerStore, readableImages, type Voxels } from "../annotations/voxels.js";
@@ -642,6 +643,7 @@ export class Panel {
         button("+ New group", () => e.newGroup(), "A named group of segments: drag segments onto it"),
       ),
       table,
+      session.volume.unread ? el("p", { class: "hint" }, incomplete(true)) : null,
       vg.groups.length
         ? field(`Group of segment ${e.value}`, select([["", "No group"], ...vg.groups.map((g): [string, string] => [g.id, g.name])], groupOf(vg, e.value)?.id ?? "", (v) => e.assignGroup([e.value], v || undefined), "Group of the active segment"))
         : null,

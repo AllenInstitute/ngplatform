@@ -9,10 +9,11 @@
  *      { type: "curves", id, url, level, at: number[], line }  (every voxel's curve, prepared and kept until the next)
  *      { type: "correlate", id, reference: Float32Array | number }  (r of the kept curves with this one, or with a voxel's of theirs)
  *      { type: "forget", id }  (the kept curves)
+ *      { type: "again", id }  (what the server refused is asked for again when next wanted)
  *      { type: "cancel", id }
  * Out: { type: "opened", id, info }
- *      { type: "mean", id, values: Float32Array | null }
- *      { type: "curves", id, points, voxels, flat, missing }
+ *      { type: "mean", id, values: Float32Array | null, unread }  (`unread`: pieces the server refused, taken as empty)
+ *      { type: "curves", id, points, voxels, flat, missing, unread }
  *      { type: "correlation", id, r: Float32Array, strongest }
  *      { type: "progress", id, done, total }
  *      { type: "error", id, message }
@@ -51,17 +52,18 @@ self.onmessage = (event: MessageEvent) => {
   controllers.set(msg.id, controller);
   const { signal } = controller;
   const progress = (done: number, total: number) => postMessage({ type: "progress", id: msg.id, done, total });
+  const unread = { count: 0 };
   let work: Promise<void>;
   if (msg.type === "open") {
     work = readerOf(msg.url).then((r) => postMessage({ type: "opened", id: msg.id, info: r.info }));
   } else if (msg.type === "mean") {
     work = readerOf(msg.url)
-      .then((r) => r.mean(msg.voxels, signal, progress, msg.plan))
-      .then((values) => postMessage({ type: "mean", id: msg.id, values }, { transfer: [values.buffer] }));
+      .then((r) => r.mean(msg.voxels, signal, progress, msg.plan, unread))
+      .then((values) => postMessage({ type: "mean", id: msg.id, values, unread: unread.count }, { transfer: [values.buffer] }));
   } else if (msg.type === "cached") {
     work = readerOf(msg.url)
-      .then((r) => r.meanIfCached(msg.voxels))
-      .then((values) => postMessage({ type: "mean", id: msg.id, values: values ?? null }, { transfer: values ? [values.buffer] : [] }));
+      .then((r) => r.meanIfCached(msg.voxels, unread))
+      .then((values) => postMessage({ type: "mean", id: msg.id, values: values ?? null, unread: unread.count }, { transfer: values ? [values.buffer] : [] }));
   } else if (msg.type === "curves") {
     // The last ones go first: two would not fit.
     kept = undefined;
@@ -70,8 +72,8 @@ self.onmessage = (event: MessageEvent) => {
       .then((curves) => {
         signal.throwIfAborted();
         kept = { curves, line: msg.line };
-        const { points, voxels, flat, missing } = curves;
-        postMessage({ type: "curves", id: msg.id, points, voxels, flat, missing });
+        const { parts: _parts, ...counts } = curves;
+        postMessage({ type: "curves", id: msg.id, ...counts });
       });
   } else if (msg.type === "correlate") {
     work = Promise.resolve().then(() => {
@@ -79,6 +81,10 @@ self.onmessage = (event: MessageEvent) => {
       const { r, strongest } = correlateWith(kept.curves, msg.reference, kept.line);
       postMessage({ type: "correlation", id: msg.id, r, strongest }, { transfer: [r.buffer] });
     });
+  } else if (msg.type === "again") {
+    // The readers too: each remembers the shards it was refused.
+    readers.clear();
+    work = cache.forgetRefused().then(() => postMessage({ type: "asked", id: msg.id }));
   } else if (msg.type === "forget") {
     kept = undefined;
     work = Promise.resolve(postMessage({ type: "forgotten", id: msg.id }));

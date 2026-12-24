@@ -179,3 +179,19 @@ describe("reads that fail on the network", () => {
     expect(calls).toBe(quick.attempts);
   });
 });
+
+describe("a read the host's own fetch asked again for already", () => {
+  it("is not tried again here", async () => {
+    let asked = 0;
+    const context = {
+      async read() {
+        ++asked;
+        // As ngplatform's src/sdk/pieces.ts fails one: status 0, and `tried`.
+        throw Object.assign(new Error("the connection was lost (asked 4 times)"), { status: 0, tried: true });
+      },
+    };
+    const access = kvStoreAccess(context as any, "http://example/store/", undefined, quick);
+    await expect(access.read("vertices/c/0/0/0", { signal })).rejects.toThrow("asked 4 times");
+    expect(asked).toBe(1);
+  });
+});

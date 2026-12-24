@@ -20,6 +20,7 @@
  * there: its coordinates are read in the unit of the system it is placed in
  * (`endUnits`), as this app wrote its documents before it named them.
  */
+import { knownUnitMm, OME_LENGTHS, UNIT_MM } from "@ngplatform/sdk/units";
 
 export type Mat4 = number[];
 
@@ -718,44 +719,20 @@ export function transformJson(m: Mat4, axes: string[] = ["z", "y", "x"]): any {
 }
 
 /** Units the panel offers for a new coordinate system, with their size in millimetres. */
-export const UNITS: Record<string, number> = { meter: 1000, millimeter: 1, micrometer: 1e-3, nanometer: 1e-6 };
+export const UNITS: Record<string, number> = Object.fromEntries(["meter", "millimeter", "micrometer", "nanometer"].map((u) => [u, UNIT_MM[u]]));
 
 /** Every space unit OME-NGFF names (UDUNITS-2), in millimetres. */
-const SPACE_UNITS: Record<string, number> = {
-  ...UNITS,
-  angstrom: 1e-7,
-  attometer: 1e-15,
-  centimeter: 10,
-  decimeter: 100,
-  exameter: 1e21,
-  femtometer: 1e-12,
-  foot: 304.8,
-  gigameter: 1e12,
-  hectometer: 1e5,
-  inch: 25.4,
-  kilometer: 1e6,
-  megameter: 1e9,
-  mile: 1609344,
-  parsec: 30856775814913670000,
-  petameter: 1e18,
-  picometer: 1e-9,
-  terameter: 1e15,
-  yard: 914.4,
-  yoctometer: 1e-21,
-  yottameter: 1e27,
-  zeptometer: 1e-18,
-  zettameter: 1e24,
-};
+const SPACE_UNITS: Record<string, number> = Object.fromEntries(OME_LENGTHS.map((u) => [u, UNIT_MM[u]]));
 
 /**
  * A coordinate system's unit (the first of its axes that has one) in
- * millimetres, and the unit when it is not one OME-NGFF names, which is
- * then read as a millimetre.  No unit at all is a millimetre too.
+ * millimetres, and the unit when it is not one known, which is then read
+ * as a millimetre.  No unit at all is a millimetre too.
  */
 export function unitOf(system: { units: string[] } | undefined): { mm: number; unknown?: string } {
   const unit = system?.units.find((u) => u !== "");
   if (unit === undefined) return { mm: 1 };
-  const mm = SPACE_UNITS[unit.toLowerCase()];
+  const mm = knownUnitMm(unit);
   return mm === undefined ? { mm: 1, unknown: unit } : { mm };
 }
 

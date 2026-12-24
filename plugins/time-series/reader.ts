@@ -11,12 +11,16 @@
  * byte-bounded cache shared by every image, so moving within a chunk, or
  * pinning a voxel beside one already read, reads nothing again.  The worker
  * runs this; it is plain code, tested without one.
+ *
+ * A chunk that could not be read is an error; one the server refused (403) is
+ * the fill value, and counted ({@link Unread}), as in ../volume-view/volume_reader.ts.
  */
+import { RefusedError, type Unread } from "@ngplatform/sdk/pieces";
 import { httpJson } from "@ngplatform/sdk/precomputed";
-import { httpAccess, openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
+import { openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
 import { type LevelCurves, prepare, takenOff } from "./correlate.js";
 import { withZarr2 } from "../volume-view/zarr2.js";
-import { storedOrder } from "../volume-view/volume_reader.js";
+import { storedOrder, storeRead } from "../volume-view/volume_reader.js";
 
 export interface SeriesInfo {
   url: string;
@@ -90,6 +94,9 @@ export function spatialAxesOf(axes: { name: string; type?: string }[]): number[]
   return axes.flatMap((a, i) => (i !== time && (a.type === undefined ? a.name !== "c" : a.type === "space") ? [i] : []));
 }
 
+/** Stands in the cache for a chunk the server refused: one of no values, which no stored chunk is. */
+const REFUSED = new Float32Array(0);
+
 /** Decoded chunks, by key, up to a number of bytes; the least recently used go first. */
 export class ChunkCache {
   private entries = new Map<string, Promise<Float32Array | undefined>>();
@@ -118,6 +125,16 @@ export class ChunkCache {
     pending.catch(() => this.entries.delete(key));
     this.entries.set(key, pending);
     return pending;
+  }
+
+  /** Drops what is known of refused chunks, so that they are asked for again. */
+  async forgetRefused(): Promise<void> {
+    for (const [key, pending] of [...this.entries]) {
+      if (this.has(key) && (await pending) === REFUSED) {
+        this.entries.delete(key);
+        this.sizes.delete(key);
+      }
+    }
   }
 
   private remember(key: string, bytes: number): void {
@@ -272,6 +289,8 @@ interface Work {
 
 export class SeriesReader {
   private arrays: LevelArray[] = [];
+  /** Whether the server gave (or said it does not have) any chunk asked for: one it refuses may then be one it does not have. */
+  private answered = false;
   info: SeriesInfo | undefined;
 
   constructor(private readonly cache = new ChunkCache()) {}
@@ -290,7 +309,7 @@ export class SeriesReader {
     if (datasets[0]?.path === undefined) throw new Error(`${base}: the image has no datasets`);
     const names = axes.map((a) => a.name);
     // Zarr v2 arrays (OME-Zarr 0.4) read as v3; chunks stored transposed (a NIfTI read in place) in their stored order.
-    const plain = withZarr2(httpAccess(base).read);
+    const plain = withZarr2(storeRead(base));
     const openLevel = async (path: string): Promise<LevelArray & { shape: number[]; type: string }> => {
       const stored = await storedOrder(plain, path, names, signal);
       const read = stored?.read ?? plain;
@@ -354,7 +373,14 @@ export class SeriesReader {
   /** A chunk read and decoded, not kept. */
   private async fetch(level: number, index: number[], signal?: AbortSignal): Promise<Float32Array | undefined> {
     const { reader } = this.arrays[level];
-    const bytes = await reader.readChunk(index, signal);
+    let bytes: Uint8Array | undefined;
+    try {
+      bytes = await reader.readChunk(index, signal);
+    } catch (error) {
+      if (error instanceof RefusedError) return REFUSED;
+      throw error;
+    }
+    this.answered = true;
     return bytes === undefined ? undefined : toFloat(bytes, reader.array.elementType as keyof typeof NUMERIC, reader.array.bigEndian);
   }
 
@@ -410,10 +436,11 @@ export class SeriesReader {
    * whose centre is nearest), or one time chunk in several; by default the
    * finest level, every time point.
    */
-  async mean(voxels: Int32Array, signal: AbortSignal, progress?: Progress, plan: ReadPlan = { level: 0, stride: 1 }): Promise<Float32Array> {
+  async mean(voxels: Int32Array, signal: AbortSignal, progress?: Progress, plan: ReadPlan = { level: 0, stride: 1 }, unread?: Unread): Promise<Float32Array> {
     if (this.info === undefined) throw new Error("no image is open");
     const work = this.work(voxels, plan);
     const { sum, count } = this.sums();
+    let refused = 0;
     let next = 0;
     let done = 0;
     const run = async () => {
@@ -421,22 +448,30 @@ export class SeriesReader {
         const item = work[next++];
         const data = await this.read(plan.level, item.index);
         if (signal.aborted) return;
+        if (data === REFUSED) ++refused;
         this.add(plan.level, item, data, sum, count);
         progress?.(++done, work.length);
       }
     };
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, work.length) }, run));
     signal.throwIfAborted();
+    this.tell(refused, unread);
     return this.means(sum, count);
   }
 
   /** The finest level's mean, as `mean`, when every chunk it needs is in the cache already; else undefined, reading nothing. */
-  async meanIfCached(voxels: Int32Array): Promise<Float32Array | undefined> {
+  async meanIfCached(voxels: Int32Array, unread?: Unread): Promise<Float32Array | undefined> {
     if (this.info === undefined) throw new Error("no image is open");
     const work = this.work(voxels, { level: 0, stride: 1 });
     if (!work.every((w) => this.cache.has(w.key))) return undefined;
     const { sum, count } = this.sums();
-    for (const item of work) this.add(0, item, await this.read(0, item.index), sum, count);
+    let refused = 0;
+    for (const item of work) {
+      const data = await this.read(0, item.index);
+      if (data === REFUSED) ++refused;
+      this.add(0, item, data, sum, count);
+    }
+    this.tell(refused, unread);
     return this.means(sum, count);
   }
 
@@ -462,7 +497,7 @@ export class SeriesReader {
     for (let k = spatial.length - 2; k >= 0; --k) across[k] = across[k + 1] * shape[spatial[k + 1]];
     const spots = spatial.map((a) => grid[dimOf[a]]);
     const total = spots.reduce((n, g) => n * g, 1);
-    const out: LevelCurves = { parts: [], points, voxels: spatial.reduce((n, a) => n * shape[a], 1), flat: 0, missing: 0 };
+    const out: LevelCurves = { parts: [], points, voxels: spatial.reduce((n, a) => n * shape[a], 1), flat: 0, missing: 0, unread: 0 };
     for (let s = 0; s < total; ++s) {
       // This chunk's place along each spatial axis, and the box of it inside the image.
       const c = new Array<number>(spatial.length);
@@ -507,8 +542,9 @@ export class SeriesReader {
           where[td] = tc;
           const data = await (this.cache.has(this.key(level, where)) ? this.read(level, where) : this.fetch(level, where, signal));
           if (signal.aborted) return;
+          if (data === REFUSED) ++out.unread;
           for (let t = tc * chunk[td], k = 0; t < Math.min(points, (tc + 1) * chunk[td]); ++t, k += strides[td]) {
-            for (let v = 0, to = t; v < voxels; ++v, to += points) curves[to] = data === undefined ? fill : data[k + inside[v]];
+            for (let v = 0, to = t; v < voxels; ++v, to += points) curves[to] = data === undefined || data === REFUSED ? fill : data[k + inside[v]];
           }
           progress?.(s * grid[td] + ++done, total * grid[td]);
         }
@@ -528,7 +564,14 @@ export class SeriesReader {
       }
       if (kept > 0) out.parts.push(kept === voxels ? { index, data: curves } : { index: index.slice(0, kept), data: curves.slice(0, kept * points) });
     }
+    this.tell(out.unread);
     return out;
+  }
+
+  /** Adds a read's refused chunks to `unread`; an error when the server refused everything asked for. */
+  private tell(refused: number, unread?: Unread): void {
+    if (refused > 0 && !this.answered) throw new Error(`${this.info!.url}: the server refused access to every piece asked for (403)`);
+    if (unread !== undefined) unread.count += refused;
   }
 
   private sums(): { sum: Float64Array; count: Uint32Array } {
@@ -547,7 +590,7 @@ export class SeriesReader {
     for (let t = t0; t < t1; ++t) {
       const at = (t - t0) * stride;
       for (const offset of item.offsets) {
-        const x = data === undefined ? fill : data[at + offset];
+        const x = data === undefined || data === REFUSED ? fill : data[at + offset];
         if (!Number.isFinite(x)) continue;
         sum[t] += x;
         count[t]++;

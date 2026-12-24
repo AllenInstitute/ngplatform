@@ -21,7 +21,8 @@ from typing import Callable
 import numpy as np
 
 from . import geometry
-from .volumes import UNIT_MM, http_url
+from .units import unit_mm
+from .volumes import http_url
 
 
 @dataclass
@@ -123,7 +124,7 @@ def _unit_mm(base: str) -> float:
     units = [a.get("unit") for a in axes if isinstance(a, dict) and a.get("unit")]
     crs = root.get("crs", {}).get("units") if isinstance(root.get("crs"), dict) else None
     unit = units[0] if units else crs
-    return float(UNIT_MM.get(unit or "", 1.0))
+    return unit_mm(unit, base) if unit else 1.0
 
 
 def shader_id(name: str) -> str:

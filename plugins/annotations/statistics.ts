@@ -10,6 +10,8 @@
 import type { Mat4 } from "./geometry.js";
 
 export interface Summary {
+  /** Pieces the server refused among those read, counted as empty: the numbers may be wrong. */
+  unread?: number;
   count: number;
   mean: number;
   /** Standard deviation with n − 1 (as FreeSurfer's mri_segstats reports it). */

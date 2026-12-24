@@ -11,6 +11,7 @@ import type { Json, PlatformContext } from "@ngplatform/sdk";
 import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
 import { Annotate } from "../annotate.js";
 import { AnnotatePanel } from "../annotate_panel.js";
+import type { Summary } from "../statistics.js";
 import { Statistics } from "../statistics_panel.js";
 import type { ImageLevel, Voxels } from "../voxels.js";
 import { mainPanel } from "./main_panel.js";
@@ -276,7 +277,7 @@ describe("Drawing", () => {
     vi.stubGlobal("requestAnimationFrame", () => 0);
     const f = fakeContext();
     f.ng.layers.push({ name: "img", type: "image", source: "zarr://https://example.org/img.ome.zarr" });
-    const summary = { count: 8, mean: 2, sd: 1, min: 0, max: 4, median: 2 };
+    const summary: Summary = { count: 8, mean: 2, sd: 1, min: 0, max: 4, median: 2 };
     const level: ImageLevel = { size: [600, 600, 600], voxelToRas: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] as unknown as ImageLevel["voxelToRas"], voxelSize: 1, type: "uint16" };
     const m = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
     const axes = { names: ["x", "y", "z"], scales: [MM, MM, MM], units: ["m", "m", "m"] };
@@ -292,6 +293,15 @@ describe("Drawing", () => {
     expect(dom.text(host)).toContain("Mean 2");
     expect(dom.text(host)).toContain("Middle x 2 y 3 z 10 mm");
     expect(voxels.stats).toHaveBeenCalledTimes(1);
+    expect(dom.text(host)).not.toContain("Incomplete");
+    // Pieces the server refused: the numbers are marked.
+    voxels.stats.mockResolvedValueOnce({ ...summary, unread: 1 });
+    model.change(model.selected!, (b) => ({ ...b, pointB: [4, 6, 14] }));
+    await wait();
+    expect(dom.text(host)).toContain("Incomplete: the server refused 1 piece (403), counted as empty.");
+    voxels.stats.mockClear();
+    model.change(model.selected!, (b) => ({ ...b, pointB: [4, 6, 10] }));
+    await wait();
     model.change(model.selected!, (b) => ({ ...b, pointA: [0, 0, 0], pointB: [400, 400, 400] }));
     await wait();
     expect(voxels.stats).toHaveBeenCalledTimes(1);

@@ -5,6 +5,7 @@
  * pass through a small sphere.
  */
 import { describe, expect, it } from "vitest";
+import { RefusedError } from "@ngplatform/sdk/pieces";
 import { PrecomputedScale, readInfo, type Scale } from "@ngplatform/sdk/precomputed";
 import { annotationGeometry, annotationMeets, boxMeets, segmentMeets } from "../annotation_regions.js";
 import { chooseScale, labelsInRegion, type NmRegion, voxelBox } from "../labels.js";
@@ -46,6 +47,23 @@ describe("regions on a segmentation", () => {
     const all = await labelsInRegion(reader, box([250, 80, 160], [1000, 1000, 1000]));
     expect([...all.ids]).toEqual([1n, 2n, 3n, 4n]);
     expect(all.voxels).toBe(40 * 16 * 16);
+  });
+
+  it("counts the pieces the server refused, and fails when it refused them all", async () => {
+    const { reader } = labelled();
+    const { readLabels } = reader;
+    const all = box([250, 80, 160], [1000, 1000, 1000]);
+    reader.readLabels = async (at) => {
+      if (at[0] >= 3) throw new RefusedError("http://x/s0/1");
+      return readLabels(at);
+    };
+    const some = await labelsInRegion(reader, all);
+    // Chunks 3 and 4 along x, of 2 × 2 across.
+    expect([[...some.ids], some.unread]).toEqual([[1n, 2n, 3n], 8]);
+    reader.readLabels = async () => {
+      throw new RefusedError("http://x/s0/1");
+    };
+    await expect(labelsInRegion(reader, all)).rejects.toThrow(/refused access.*403/);
   });
 
   it("chooses the finest scale whose box is small enough", () => {
