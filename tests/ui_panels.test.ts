@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostList } from "../src/platform/hosts.js";
-import { RunnerService } from "../src/platform/runner.js";
+import { proofOf, runKey, RunnerService } from "../src/platform/runner.js";
 import { ActivityLog } from "../src/ui/panels/activity.js";
 import { renderRemotePanel } from "../src/ui/panels/remote.js";
 import type { Workbench } from "../src/ui/workbench.js";
@@ -35,7 +35,9 @@ function fakeRunner() {
     const auth = new Headers(init?.headers).get("Authorization");
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (url.origin !== "http://127.0.0.1:8765") throw new TypeError("Failed to fetch");
-    if (auth !== `Bearer ${TOKEN}`) return json({ error: "unauthorised" }, 401);
+    const nonce = url.searchParams.get("nonce");
+    if (url.pathname === "/proof" && nonce !== null) return json({ name: "ngplatform-runner", at: "8765", run: "run1", proof: await proofOf(TOKEN, "8765", nonce) });
+    if (auth !== `Bearer ${await runKey(TOKEN, "run1")}`) return json({ error: "unauthorised" }, 401);
     if (url.pathname === "/status") return json(STATUS);
     if (url.pathname === "/jobs") return json({ jobs: [] });
     if (url.pathname === "/serve") return json({ serves: [] });
@@ -76,12 +78,12 @@ describe("Settings › Compute", () => {
     expect(field("runner-token").getAttribute("aria-label")).toBe("Runner token");
   });
 
-  it("says in the panel when the token is refused, and keeps what was typed", async () => {
+  it("says in the panel when the token is not the runner's, and keeps what was typed", async () => {
     field("runner-token").value = "not-the-right-token-at-all";
     field("runner-token").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     const message = () => host.querySelector<HTMLElement>(".runner-pair-error")!;
     await vi.waitFor(() => expect(message().hidden).toBe(false));
-    expect(message().textContent).toMatch(/refused the pairing token/);
+    expect(message().textContent).toMatch(/does not have this pairing token/);
     expect(field("runner-token").value).toBe("not-the-right-token-at-all");
     expect(runner.connection()).toBe("unpaired");
   });
