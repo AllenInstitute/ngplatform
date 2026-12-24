@@ -66,6 +66,7 @@ A saved table, tractogram, transform, image, picture or movie has a record of
 its app version, time (UTC), tool and settings, and each image's address
 (never its sign-in), level, voxel size and, when its store says, DOI, licence
 and citation: in `<name>.record.json` beside it, or inside an OME-Zarr or PNG.
+Settings › Storage turns the files beside off.
 Settings › Developer › **Save problem report…** writes the facts for a bug
 report, shown first and sent nowhere.
 

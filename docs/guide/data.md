@@ -178,7 +178,10 @@ signed ending; a file on your computer is given by its name.
 - **Every other file**: beside it, as `<name>.record.json`. It is not written
   into a table as `#` lines, which spreadsheets and most readers of CSV take
   for rows. The browser may ask once to allow several downloads. When you
-  choose where to save a file, its record still goes to your downloads.
+  choose where to save a file, its record still goes to your downloads. To
+  save without these files, turn off **Settings › Storage › Save a record
+  beside each file**; OME-Zarr, PNG and a zip of a movie's frames hold their
+  record inside, and keep it.
 
 The runner writes the files of its own jobs, without a record.
 
