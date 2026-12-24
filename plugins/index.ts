@@ -10,6 +10,7 @@
 import type { Manifest, PluginModule, VirtualFormat } from "@ngplatform/sdk";
 import { ANATOMICAL_RENDERING_MANIFEST } from "./anatomical-rendering/manifest.js";
 import { ANNOTATIONS_MANIFEST } from "./annotations/manifest.js";
+import { OBJECT_TABLE_MANIFEST } from "./object-table/manifest.js";
 import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
 import { DOWNLOAD_REGION_MANIFEST } from "./download-region/manifest.js";
@@ -188,6 +189,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "Names a label image's regions: finds the table that fits, lists them with left and right volumes, goes to them.",
     group: "labels",
     offer: offer(ATLAS_MANIFEST.id),
+  },
+  {
+    manifest: OBJECT_TABLE_MANIFEST,
+    guide: async () => (await import("./object-table/guide.js")).GUIDE,
+    load: async () => (await import("./object-table/plugin.js")).plugin,
+    summary: "A row for each object of a layer, or of your own table: find, sort, plot, go to one, show only some, colour by any column.",
+    group: "labels",
+    offer: offer(OBJECT_TABLE_MANIFEST.id),
   },
   {
     manifest: ANNOTATIONS_MANIFEST,

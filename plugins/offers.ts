@@ -115,6 +115,11 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: async (scene) => vectorLayers(scene).length > 0 || (await hasPrecomputedMeshes(scene)),
   },
+  "org.ngplatform.object-table": {
+    pitch: "a table of a layer's objects: find, sort, plot and colour them",
+    toast: false,
+    applies: (scene) => scene.layers.some((l) => l.type === "segmentation") && "list",
+  },
   "org.ngplatform.annotations": {
     pitch: "a table of annotations, with groups, values and comments",
     toast: true,

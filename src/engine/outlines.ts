@@ -17,6 +17,7 @@ interface Host {
   viewer: Viewer;
   addLayer(spec: Json, options?: { index?: number }): string;
   removeLayer(name: string): void;
+  ownSegmentColours(group: object): Iterable<[bigint, bigint]>;
 }
 
 let host: Host | undefined;
@@ -44,7 +45,7 @@ function shaderFor(seg: SegmentationUserLayer, name: string, fill: [number, numb
   if (volume === undefined) return undefined;
   const colours = ds.segmentationColorGroupState.value;
   const stated: [bigint, [number, number, number]][] = [];
-  for (const [id, packed] of colours.segmentStatedColors as Iterable<[bigint, bigint]>) {
+  for (const [id, packed] of host!.ownSegmentColours(colours)) {
     const c = Number(packed);
     stated.push([id, [(c & 0xff) / 255, ((c >> 8) & 0xff) / 255, ((c >> 16) & 0xff) / 255]]);
   }

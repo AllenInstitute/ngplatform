@@ -11,6 +11,7 @@
  * titles, without spaces or case ("celltype" for "Cell type").  Text with
  * spaces goes in quotes.
  */
+import { parseQuery, queryName, type QueryTerm } from "@ngplatform/sdk/table";
 import { addGroup, groupOf, groupPath, groupsOf, setGroup, writeGroups } from "./groups.js";
 import type { AnnotationJson, Quantity } from "./measure.js";
 import { ancestorNames, findTerm, type Term, type TermValue } from "./ontology.js";
@@ -97,6 +98,9 @@ export function buildRows(
   return rows;
 }
 
+/** The query language is every table's (see the SDK's). */
+export { parseQuery, queryName, type QueryTerm };
+
 // --------------------------------------------------------------- columns
 
 export interface Column {
@@ -135,35 +139,6 @@ export function fieldColumns(fields: Field[]): Column[] {
       text: (r) => r.values[title] ?? "",
       number: f.kind === "number" ? (r) => r.numbers[title] : undefined,
     });
-  }
-  return out;
-}
-
-/** A column's name in a query: its title without spaces, underscores or case. */
-export const queryName = (title: string) => title.toLowerCase().replace(/[\s_-]+/g, "");
-
-// ----------------------------------------------------------------- query
-
-export interface QueryTerm {
-  column?: string;
-  op: ":" | "=" | "!=" | ">" | "<" | ">=" | "<=";
-  value: string;
-  negate: boolean;
-}
-
-/** Splits a query into its terms (see the module's comment). */
-export function parseQuery(query: string): QueryTerm[] {
-  const out: QueryTerm[] = [];
-  const re = /(-?)(?:([^\s:=!<>"]+)(:|!=|>=|<=|=|>|<))?(?:"([^"]*)"?|(\S*))/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(query)) !== null) {
-    if (m[0] === "") {
-      re.lastIndex++;
-      continue;
-    }
-    const value = m[4] ?? m[5] ?? "";
-    if (m[2] === undefined && value === "") continue;
-    out.push({ ...(m[2] !== undefined ? { column: m[2] } : {}), op: (m[3] as QueryTerm["op"]) ?? ":", value, negate: m[1] === "-" });
   }
   return out;
 }

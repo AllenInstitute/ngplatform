@@ -373,7 +373,7 @@ export interface ViewerApi {
   setLocalPosition(layer: string, position: number[], options?: { quiet?: boolean }): void;
   /**
    * A segmentation layer's segment properties (one row per segment: numeric
-   * columns, and tags), once its source has supplied them.
+   * and text columns, and tags), once its source has supplied them.
    */
   segmentProperties(layer: string): SegmentProperties | undefined;
   onSegmentPropertiesChanged(layer: string, callback: () => void): Disposer;
@@ -383,6 +383,19 @@ export interface ViewerApi {
    * `undefined` restores the layer's ordinary visible segments.
    */
   setTemporaryVisibleSegments(layer: string, ids: BigUint64Array | undefined): void;
+  /**
+   * Colours these segments (red, green and blue, 0 to 255, for each id)
+   * over the layer's own colours, for as many as a table has rows, without
+   * saving them in the link (a plugin keeps what it coloured by, and colours
+   * again).  `undefined` puts the layer's own back.
+   */
+  setTemporarySegmentColours?(layer: string, colours: { ids: BigUint64Array; rgb: Uint8Array } | undefined): void;
+  /**
+   * Lights a segment up as the mouse over it does, until the mouse next
+   * moves over a view, and brings it to the centre where Neuroglancer knows
+   * its place (it has a mesh).  False when the view did not move.
+   */
+  showSegment?(layer: string, id: bigint): boolean;
   /**
    * What a segmentation layer shows, as Neuroglancer would draw it (were its
    * drawing hidden or not): every object (`all`: no segment chosen, and the
@@ -820,6 +833,8 @@ export interface VisibleSegments {
 export interface SegmentProperties {
   ids: BigUint64Array;
   numeric: { id: string; description: string | undefined; values: ArrayLike<number>; min: number; max: number }[];
+  /** Columns of text ("" where a segment has none): names, descriptions, categories. */
+  text?: { id: string; description: string | undefined; values: string[] }[];
   /** `values[i]` lists segment i's tags as character codes indexing `names`. */
   tags: { names: string[]; descriptions: string[]; values: string[] } | undefined;
 }

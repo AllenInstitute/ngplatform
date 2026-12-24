@@ -1,0 +1,268 @@
+/** The object table: tables from layers, places, colours, what it gives the views, and the panel. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LayerTransform, PlatformContext, SegmentProperties } from "@ngplatform/sdk";
+import { cellText, joined, parseTable, tableOf } from "@ngplatform/sdk/table";
+import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
+import { colouring, NONE, spanOf } from "../colours.js";
+import { type Look, Objects } from "../model.js";
+import { inSight, renderPanel, scrollFor } from "../panel.js";
+import { globalPosition, layerTable } from "../sources.js";
+
+const PROPERTIES: SegmentProperties = {
+  ids: BigUint64Array.from([11n, 12n, 13n, 720575940379283651n]),
+  numeric: [{ id: "volume", description: "Volume in µm³", values: Float32Array.from([5, 1, NaN, 9]), min: 1, max: 9 }],
+  text: [{ id: "label", description: undefined, values: ["a", "b", "", "d"] }],
+  tags: { names: ["basket", "L4"], descriptions: ["", ""], values: ["\u0000", "\u0000\u0001", "", "\u0001"] },
+};
+const DIMENSIONS = { x: [1e-6, "m"], y: [1e-6, "m"], z: [2e-6, "m"], t: [1, "s"] } as Record<string, [number, string]>;
+/** A layer of 4 µm voxels put 100 µm along x. */
+const TRANSFORM: LayerTransform = {
+  rank: 3,
+  input: { names: ["x", "y", "z"], scales: [4e-6, 4e-6, 4e-6], units: ["m", "m", "m"] },
+  output: { names: ["x", "y", "z"], scales: [1e-6, 1e-6, 2e-6], units: ["m", "m", "m"] },
+  matrix: Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1]),
+  defaultMatrix: Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1]),
+};
+
+describe("a layer's own table", () => {
+  it("has its ids, names, tags and numbers", () => {
+    const t = layerTable("cells", PROPERTIES);
+    expect(t.columns.map((c) => c.title)).toEqual(["Id", "Name", "Tags", "volume"]);
+    expect(t.columns.map((c) => cellText(c, 1))).toEqual(["12", "b", "basket, L4", "1"]);
+    expect(t.columns.map((c) => cellText(c, 2))).toEqual(["13", "", "", ""]);
+    expect(t.ids![3]).toBe(720575940379283651n);
+  });
+  it("gives its columns to a file's rows, by id", () => {
+    const file = parseTable("mine", "segment_id,score,volume\n13,0.5,1.5\n720575940379283651,0.7,2.5\n99,0.9,3.5\n");
+    const t = joined(file, layerTable("cells", PROPERTIES));
+    expect(t.rows).toBe(3);
+    expect(t.columns.map((c) => c.title)).toEqual(["segment_id", "score", "volume", "Name", "Tags", "volume (cells)"]);
+    expect(t.columns.map((c) => cellText(c, 1))).toEqual(["720575940379283651", "0.7", "2.5", "d", "L4", "9"]);
+    expect(t.columns.map((c) => cellText(c, 2)).slice(3)).toEqual(["", "", ""]);
+    const none = parseTable("other", "segment_id,score\n1,2.5\n");
+    expect(joined(none, layerTable("cells", PROPERTIES))).toBe(none);
+  });
+});
+
+describe("where a row is", () => {
+  const at = (csv: string, unit: string, t?: LayerTransform) => globalPosition(parseTable("t", csv), 0, unit, DIMENSIONS, t);
+  it("takes lengths as places in the space", () => {
+    expect(at("x,y,z\n150.5,20,30\n", "um")).toEqual([150.5, 20, 15, NaN]);
+    expect(at("x,y\n1.5,2\n", "mm")!.map(Math.round)).toEqual([1500, 2000, NaN, NaN]);
+    expect(at("x,y,z\n150.5,20,30\n", "um", TRANSFORM)).toEqual([150.5, 20, 15, NaN]);
+  });
+  it("puts voxels through the layer's transform", () => {
+    // The middle of voxel 10 is 10.5 × 4 µm = 42 µm on, from 100.
+    expect(at("x,y,z\n10.0,0,1.0\n1.5,1.5,1.5\n", "voxel", TRANSFORM)).toEqual([142, 2, 3, NaN]);
+    expect(at("x,y\n1.5,2\n", "voxel")).toBeUndefined();
+  });
+  it("goes with a layer the user has moved and turned", () => {
+    // Turned a quarter about z (x to y), then 7 µm along x.
+    const moved = { ...TRANSFORM, matrix: Float64Array.from([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 7, 0, 0, 1]) };
+    // 150 µm is 50 µm into the layer along x, which is now along y; 20 along y is now -20 along x.
+    const got = at("x,y,z\n150.0,20,30\n1.5,1.5,1.5\n", "um", moved)!;
+    [-13, 50, 15].forEach((v, i) => expect(got[i]).toBeCloseTo(v, 9));
+  });
+  it("says nothing when the table does not", () => {
+    expect(at("x,y\n1.5,2\n", "")).toBeUndefined();
+    expect(at("volume\n1.5\n", "um")).toBeUndefined();
+    expect(at("x,y\n,2.5\n1.5,2.5\n", "um")).toBeUndefined();
+  });
+});
+
+describe("colours", () => {
+  it("run along the colour map, and grey for no value", () => {
+    const t = layerTable("cells", PROPERTIES);
+    const { ids, rgb } = colouring(t, "number:volume", "grayscale", [1, 9])!;
+    expect(ids).toBe(PROPERTIES.ids);
+    expect([...rgb]).toEqual([128, 128, 128, 0, 0, 0, ...NONE, 255, 255, 255]);
+    expect(spanOf(t.column("number:volume")!)[0]).toBeGreaterThanOrEqual(1);
+  });
+  it("give each name one, and none to ids", () => {
+    const t = layerTable("cells", PROPERTIES);
+    const { rgb } = colouring(t, "tags", "viridis")!;
+    const of = (i: number) => rgb.slice(3 * i, 3 * i + 3).join();
+    expect(new Set([of(0), of(1), of(3)]).size).toBe(3);
+    expect(of(2)).toBe(NONE.join());
+    expect(colouring(t, "id", "viridis")).toBeUndefined();
+    expect(colouring(parseTable("t", "a\n1.5\n"), "a", "viridis")).toBeUndefined();
+  });
+});
+
+describe("the rows in sight", () => {
+  it("are those the scroll bar stands at", () => {
+    expect(inSight(1000, 0, 220)).toEqual({ first: 0, shown: 12, above: 0, below: 988 * 22 });
+    expect(inSight(1000, 2200, 220)).toMatchObject({ first: 100, above: 2200 });
+    expect(inSight(5, 0, 220)).toEqual({ first: 0, shown: 5, above: 0, below: 0 });
+    expect(inSight(1000, 1e9, 220).first).toBe(988);
+  });
+  it("reach the last of ten million, in a page of a height a browser can have", () => {
+    const n = 1e7;
+    const end = inSight(n, 8e6 - 220, 220);
+    expect(end.first + end.shown).toBe(n);
+    expect(end.above + end.shown * 22 + end.below).toBeLessThanOrEqual(8e6 + 1);
+    for (const at of [0, 123456, n - 1]) {
+      const s = inSight(n, scrollFor(n, at, 0, 220), 220);
+      expect(at).toBeGreaterThanOrEqual(s.first);
+      expect(at).toBeLessThan(s.first + s.shown);
+    }
+  });
+});
+
+/** A viewer with one segmentation, and what it was given. */
+function setUp(look: Look = {}, properties: SegmentProperties | null = PROPERTIES) {
+  let state: Look = look;
+  const given = { visible: [] as (string[] | undefined)[], colours: [] as (number | undefined)[], shown: [] as bigint[], position: [] as number[][] };
+  let cursor: (() => void) | undefined;
+  const values: Record<string, unknown> = {};
+  const ctx = {
+    viewer: {
+      layers: () => [{ name: "cells", type: "segmentation", visible: true, sources: [], ready: true }, { name: "image", type: "image", visible: true, sources: [], ready: true }],
+      segmentProperties: (l: string) => (l === "cells" ? (properties ?? undefined) : undefined),
+      setTemporaryVisibleSegments: (_l: string, ids?: BigUint64Array) => given.visible.push(ids && Array.from(ids, String)),
+      setTemporarySegmentColours: (_l: string, c?: { ids: BigUint64Array }) => given.colours.push(c?.ids.length),
+      showSegment: (_l: string, id: bigint) => (given.shown.push(id), false),
+      setPosition: (p: number[]) => given.position.push(p),
+      statePart: () => DIMENSIONS,
+      layerTransform: () => TRANSFORM,
+      cursor: () => ({ active: true, position: [], names: [], units: [], values }),
+      onCursorChanged: (f: () => void) => ((cursor = f), () => {}),
+    },
+    workspace: { selectedLayer: () => "cells" },
+    state: { get: () => state, set: (v: Look) => void (state = v) },
+    ui: { toast: vi.fn() },
+  } as unknown as PlatformContext;
+  const model = new Objects(ctx);
+  return { ctx, model, given, look: () => state, hover: (v: unknown) => ((values.cells = v), cursor?.()) };
+}
+
+describe("what the views are given", () => {
+  it("only the objects found, once, and nothing when none is", () => {
+    const { model, given } = setUp();
+    model.link();
+    expect(given.visible).toEqual([]);
+    model.set({ query: "volume>4" });
+    expect(given.visible).toEqual([]);
+    model.set({ only: true });
+    model.set({ sort: { key: "id", descending: true } });
+    expect(given.visible).toEqual([["11", "720575940379283651"]]);
+    model.set({ query: "nothing" });
+    // An empty set would show every object.
+    expect(given.visible[1]).toEqual(["18446744073709551615"]);
+    model.set({ only: false });
+    expect(given.visible[2]).toBeUndefined();
+  });
+  it("the column's colours, once, and the layer's own back", () => {
+    const { model, given } = setUp();
+    model.set({ colour: { key: "number:volume", map: "viridis" } });
+    model.set({ query: "a" });
+    expect(given.colours).toEqual([4]);
+    model.set({ colour: { key: "number:volume", map: "magma" } });
+    model.set({ colour: undefined });
+    expect(given.colours).toEqual([4, 4, undefined]);
+    model.dispose();
+    expect(given.colours.length).toBe(3);
+  });
+  it("puts all back when it is turned off", () => {
+    const { model, given } = setUp({ only: true, colour: { key: "tags", map: "viridis" } });
+    model.link();
+    model.dispose();
+    expect(given.visible.at(-1)).toBeUndefined();
+    expect(given.colours.at(-1)).toBeUndefined();
+  });
+  it("goes to a row's place, or says why not", () => {
+    const { model, given } = setUp();
+    expect(model.go(1)).toContain("no x, y and z columns");
+    model.add(parseTable("mine", "label,x,y,z\n12,150.5,20,30\n13,1.5,2,3\n"));
+    expect(model.look).toMatchObject({ file: "mine", layer: "cells" });
+    expect(model.go(0)).toContain("Say what the positions count");
+    model.set({ unit: "um" });
+    expect(model.go(0)).toBeUndefined();
+    expect(given.position).toEqual([[150.5, 20, 15, NaN]]);
+    expect(given.shown).toEqual([12n, 12n, 12n]);
+  });
+  it("knows the object under the mouse", () => {
+    const { model, hover } = setUp();
+    for (const [value, row] of [["12", 1], ["720575940379283651", 3], [{ key: "13", value: "x" }, 2], ["12 basket", 1], ["7", undefined], [null, undefined]] as const) {
+      hover(value);
+      expect(model.underMouse(), String(value)).toBe(row);
+    }
+  });
+});
+
+describe("the panel", () => {
+  let dom: FakeDom;
+  beforeEach(() => void (dom = fakeDocument()));
+  afterEach(() => dom.restore());
+  const open = (s: ReturnType<typeof setUp>) => {
+    const host = dom.host();
+    const off = renderPanel(s.ctx, s.model, host);
+    return { host, off, rows: () => Array.from(host.querySelectorAll<HTMLElement>("tr")).filter((r) => r.getAttribute("data-row") !== null).map((r) => dom.text(r)) };
+  };
+
+  it("lists the objects, sorts them by a title and finds them by a query", () => {
+    vi.useFakeTimers();
+    const s = setUp();
+    const { host, rows } = open(s);
+    expect(dom.text(host)).toContain("4 objects");
+    expect(rows()[1]).toBe("12 b basket, L4 1");
+    dom.find(host, "th", "volume").click();
+    expect(rows().map((r) => r.split(" ")[0])).toEqual(["12", "11", "720575940379283651", "13"]);
+    dom.type(host.querySelector(".ob-search")!, "tags:basket");
+    expect(s.look().query).toBe("tags:basket");
+    expect(dom.text(host)).toContain("2 of 4");
+    expect(rows().length).toBe(2);
+    // Typed, and a switch pressed before the table has looked: nothing typed is lost.
+    const box = host.querySelector<HTMLInputElement>(".ob-search")!;
+    box.value = "tags:L4";
+    dom.fire(box, "input");
+    s.model.set({ only: true });
+    expect(box.value).toBe("tags:L4");
+    vi.advanceTimersByTime(200);
+    expect(s.look()).toMatchObject({ query: "tags:L4", only: true });
+    vi.useRealTimers();
+  });
+
+  it("keeps the names clicked in the plot, and lets them go", () => {
+    const s = setUp({ plot: { kind: "values", x: "tags" } });
+    const { host, rows } = open(s);
+    const name = Array.from(host.querySelectorAll<HTMLElement>(".ob-name")).find((b) => dom.text(b).startsWith("L4"))!;
+    name.click();
+    expect(s.look().picks).toEqual({ tags: ["L4"] });
+    expect(rows().length).toBe(1);
+    // The others are still there to be picked.
+    expect(host.querySelectorAll(".ob-name").length).toBe(4);
+    dom.find(host, "button", "Tags: L4 ×").click();
+    expect(s.look().picks).toBeUndefined();
+    expect(rows().length).toBe(4);
+  });
+
+  it("goes to a clicked row and marks it", () => {
+    const s = setUp();
+    const { host } = open(s);
+    const row = Array.from(host.querySelectorAll<HTMLElement>("tr")).filter((r) => r.getAttribute("data-row") !== null)[2];
+    row.click();
+    expect(s.given.shown).toEqual([13n]);
+    expect(dom.text(host)).toContain("Where this object is, is not known");
+    expect(host.querySelector(".ob-current")?.getAttribute("data-row")).toBe("2");
+  });
+
+  it("says what to do without a table, or without the file a link was made with", () => {
+    expect(dom.text(open(setUp({}, null)).host)).toContain("No layer here comes with a table");
+    expect(dom.text(open(setUp({ file: "mine", layer: "cells" })).host)).toContain("made with the table mine");
+  });
+
+  it("draws every plot, coloured or not", () => {
+    for (const colour of [undefined, { key: "number:volume", map: "viridis" }, { key: "tags", map: "viridis" }]) {
+      for (const plot of [{ kind: "values" }, { kind: "scatter" }, { kind: "boxes" }, { kind: "values", x: "tags" }] as Look["plot"][]) {
+        const s = setUp({ plot, colour });
+        const { model } = s;
+        model.add(tableOf("more", 3, [{ title: "label", values: [11n, 12n, 13n] }, { title: "score", values: [0.5, 1.5, 2.5] }]));
+        model.set({ plot, colour });
+        const { host, off } = open(s);
+        expect(dom.text(host)).toContain("3 objects");
+        off();
+      }
+    }
+  });
+});

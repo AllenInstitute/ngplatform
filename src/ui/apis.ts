@@ -126,6 +126,8 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     segmentProperties: (layer) => engine.segmentProperties(layer),
     onSegmentPropertiesChanged: (layer, callback) => engine.onSegmentPropertiesChanged(layer, callback),
     setTemporaryVisibleSegments: (layer, ids) => engine.setTemporaryVisibleSegments(layer, ids),
+    setTemporarySegmentColours: (layer, colours) => engine.setTemporarySegmentColours(layer, colours),
+    showSegment: (layer, id) => engine.showSegment(layer, id),
     visibleSegments: (layer) => engine.visibleSegments(layer),
     segmentColour: (layer, id) => engine.segmentColour(layer, id),
     colourLook: (layer) => engine.colourLook(layer),

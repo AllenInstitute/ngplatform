@@ -11,6 +11,8 @@ import { CHUNK_WORKER_MODULES, revalidateFetches, workerPlugins, workerRevalidat
 // and s3+aws:// (S3 folders the AWS sign-in is invited to).
 import "../google_gcs.js";
 import "../aws_s3.js";
+// Large sets of segments, filled at once here as in the page.
+import "../large_sets.js";
 
 if (workerRevalidates(self.name)) revalidateFetches(self);
 // Neuroglancer takes a lost connection for a piece that is not there, and draws it empty: here it is asked for again,

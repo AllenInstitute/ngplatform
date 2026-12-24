@@ -47,6 +47,8 @@ import { guardSelectedValues, type SelectedValues } from "./selected_values.js";
 import { watchOutlines } from "./outlines.js";
 import { watchSwitchGroups } from "./switch_fold.js";
 import { Wipes, type WipeTarget } from "./wipe.js";
+import { type ColourGroup, type SegmentColours, TemporarySegmentColours } from "./segment_colours.js";
+import "./large_sets.js";
 import { type CaptureOptions, type CapturePanel, captureDimensions, capturePanels, CaptureSession } from "./capture.js";
 
 export type Json = Record<string, unknown>;
@@ -129,6 +131,8 @@ export interface CursorInfo {
 export interface SegmentProperties {
   ids: BigUint64Array;
   numeric: { id: string; description: string | undefined; values: ArrayLike<number>; min: number; max: number }[];
+  /** Columns of text ("" where a segment has none): names, descriptions, categories. */
+  text: { id: string; description: string | undefined; values: string[] }[];
   /** Tags: each segment's `values[i]` lists its tags as character codes indexing `names`. */
   tags: { names: string[]; descriptions: string[]; values: string[] } | undefined;
 }
@@ -417,6 +421,7 @@ export class Engine {
       this.disposers.push(
         signal.add(() => {
           if (this.hiddenSegments.size > 0) this.rehideSegments();
+          this.temporaryColours.reapply();
         }),
       );
     }
@@ -1197,6 +1202,7 @@ export class Engine {
         min: Number(p.bounds[0]),
         max: Number(p.bounds[1]),
       })),
+      text: inline.properties.flatMap((p) => (p.type === "string" || p.type === "label" || p.type === "description" ? [{ id: p.id, description: p.description, values: p.values }] : [])),
       tags:
         map.tags === undefined
           ? undefined
@@ -1268,6 +1274,33 @@ export class Engine {
     else this.temporarySegments.set(name, { group, ids: BigUint64Array.from(ids) });
     this.applySegments(name);
     for (const listener of this.segmentListeners.get(name) ?? []) listener();
+  }
+
+  /** Colours plugins gave segments for a while, over the layer's own (./segment_colours.ts). */
+  private readonly temporaryColours = new TemporarySegmentColours((name) => this.segmentationLayer(name)?.displayState.segmentationColorGroupState.value as unknown as ColourGroup | undefined);
+
+  setTemporarySegmentColours(name: string, colours: SegmentColours | undefined): void {
+    this.temporaryColours.set(name, colours);
+  }
+
+  /** A segmentation layer's own segment colours, without a plugin's temporary ones. */
+  ownSegmentColours(group: object): Iterable<[bigint, bigint]> {
+    return this.temporaryColours.own(group as ColourGroup) ?? (group as ColourGroup).segmentStatedColors;
+  }
+
+  /**
+   * Lights a segment up as the mouse over it does (until the mouse next
+   * moves over a view), and brings it to the centre where Neuroglancer knows
+   * its place (it has a mesh); says whether it did.
+   */
+  showSegment(name: string, id: bigint): boolean {
+    const layer = this.segmentationLayer(name);
+    if (layer === undefined) return false;
+    const at = () => Array.from(this.viewer.position.value);
+    const before = at();
+    layer.moveToSegment(id);
+    layer.displayState.segmentSelectionState.set(id);
+    return at().some((v, i) => v !== before[i]);
   }
 
   /** Puts a layer's temporary visible set as it should be: none, a plugin's set, or (hidden) no object. */

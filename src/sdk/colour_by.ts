@@ -5,5 +5,5 @@
  * colours (a group's palette colour or stored one, a colour map's table).
  * See src/engine/colour_shader.ts.
  */
-export { attributeShaderId, type ColourByLook, colourLookOf, groupPalette, layerColourLook, lookAttributes, unpackRgb } from "../engine/colour_shader.js";
+export { attributeShaderId, type ColourByLook, colourLookOf, groupPalette, layerColourLook, lookAttributes, unpackRgb, COLOUR_BY_COLORMAPS } from "../engine/colour_shader.js";
 export { colormapSamples } from "../engine/colormaps.js";
