@@ -32,7 +32,8 @@ import { type MapCost, mapNifti, regionToRas, SHELL, surfaceMap, voxelLevels } f
 import { allocateLevels, COARSEST, GEOMETRY_BUDGET, type GeometryRead, groupColours, readGeometry } from "./points.js";
 import { layerGeometry } from "./geometry/from_read.js";
 import { lodChunks } from "./geometry/lod.js";
-import { framesFor, type MovieView, rotationFrames } from "./movie_camera.js";
+import { framesFor, momentsFor, type MovieView, rotationFrames } from "./movie_camera.js";
+import { type KeyframeLayer, type SceneMoment, sceneAlong } from "./movie_scene.js";
 import { BLENDS, type Blend, isBlend, makePlan, type PlanScene, readPlan, shows } from "./movie_plan.js";
 import { canEncodeMp4, encodeMp4 } from "@ngplatform/sdk/video";
 import type { BuiltChunk } from "../luxar/chunk_build.js";
@@ -61,6 +62,8 @@ export interface Keyframe {
   time: number;
   view: ViewSpec;
   camera?: KeyframeCamera;
+  /** How each layer was cut and cropped, for a movie made in this browser (`view` has the first image's alone). */
+  layers?: Record<string, KeyframeLayer>;
 }
 
 /**
@@ -1836,10 +1839,10 @@ class AnatomicalRendering {
       keyParts.push(x.ids || x.groups ? Array.from(colours.subarray(4 * x.offset, 4 * (x.offset + x.objectCount))) : [x.serials, layer !== undefined]);
       // Segments picked as Neuroglancer's meshes are: under the mouse, and selected by a double-click.
       picks.push({ base: x.ids && layer ? (frame.registerPicks?.(x.name, x.ids) ?? 0) : 0, first: x.offset, count: x.objectCount });
-      const { clips } = layer ? this.cropsFor(layer, frame) : { clips: [] };
+      const { clips } = layer ? this.drawnCuts(layer, frame) : { clips: [] };
       return { clips, crop: null, material: this.surfaceOf(x.name), cap: this.saved.looks[x.name]?.capCuts ?? true };
     });
-    return { colours, key: JSON.stringify([layout.key, keyParts]), layers, exposure: this.saved.exposure, picks };
+    return { colours, key: JSON.stringify([layout.key, keyParts]), layers, exposure: this.moment?.exposure ?? this.saved.exposure, picks };
   }
 
   /** A geometry layer's surfaces' material: its own, else the default's. */
@@ -2724,6 +2727,7 @@ class AnatomicalRendering {
     const src = first ? this.sourceOf(first) : undefined;
     if (src !== undefined && s.windows[imageKey(src)] && this.presetDomain(first) === "window") overrides.window = s.windows[imageKey(src)];
     const tuned = first !== undefined && first.name === this.edited()?.name ? this.tunedPreset() : undefined;
+    const cuts = first && this.cropsFor(first, frame);
     return {
       inv_view_projection: Array.from(frame.invViewProjection),
       width: frame.width,
@@ -2735,10 +2739,11 @@ class AnatomicalRendering {
       preset: tuned ?? (s.customPresets.find((p) => p.name === name) as Record<string, unknown> | undefined) ?? (name || "HiP-CT brain"),
       overrides: tuned ? { exposure: s.exposure, ...(density !== undefined ? { density } : {}) } : overrides,
       // The first image's crops and cuts: its own and all layers'.
-      boxes: first ? this.cropsFor(first, frame).boxes : [],
+      boxes: cuts?.boxes ?? [],
       light: this.lightSpec(),
       environment: s.lightMap ? { map: s.lightMap, rotation: s.lightMapRotation, scale: s.envScale } : { scale: s.envScale },
-      clips: first ? this.cropsFor(first, frame).clips : [],
+      clips: cuts?.clips ?? [],
+      clip_ids: cuts?.ids ?? [],
       labels: s.regions ? { show: true, mix: s.labelMix, keep: s.keep, hidden: s.hidden } : { show: false },
       objects: this.objectsView(),
       background: [0, 0, 0, 0],
@@ -2883,27 +2888,53 @@ class AnatomicalRendering {
    * What cuts a layer: its own crops and cuts and all layers' (the boxes as fractions of its volume), the crop the
    * boxes that keep make (the box about them, null for none) and its cuts as planes (at most MAX_CLIPS).
    */
-  private cropsFor(layer: LayerInfo, frame: Frame3d): { boxes: { lo: number[]; hi: number[]; keep: boolean }[]; crop: [number[], number[]] | null; clips: [number, number, number, number][] } {
+  private cropsFor(layer: LayerInfo, frame: Frame3d): { boxes: { id: string; lo: number[]; hi: number[]; keep: boolean }[]; crop: [number[], number[]] | null; clips: [number, number, number, number][]; ids: string[] } {
     const own = cropsOf(this.saved, layer.name);
     const all = cropsOf(this.saved, null);
-    const boxes: { lo: number[]; hi: number[]; keep: boolean }[] = [];
+    const boxes: { id: string; lo: number[]; hi: number[]; keep: boolean }[] = [];
     for (const [scope, set] of [[layer.name, own], [null, all]] as const) {
       for (const b of set.boxes) {
         if (!b.on) continue;
         const f = this.boxIn(b, scope, layer);
-        if (f) boxes.push({ lo: f.lo, hi: f.hi, keep: b.keep });
+        if (f) boxes.push({ id: `${scope === null ? "all" : "own"}/${b.name}`, lo: f.lo, hi: f.hi, keep: b.keep });
       }
     }
     const keep = boxes.filter((b) => b.keep);
     const crop: [number[], number[]] | null = keep.length
       ? [[0, 1, 2].map((a) => Math.min(...keep.map((b) => b.lo[a]))), [0, 1, 2].map((a) => Math.max(...keep.map((b) => b.hi[a])))]
       : null;
-    const planes = [...all.planes, ...own.planes].filter((p) => p.on && p.normal.some((x) => x !== 0));
-    const clips = [
-      ...clipPlanes([...all.cuts, ...own.cuts], frame.position, frame.dimensions),
-      ...planes.map((p) => planeClip(p, frame.dimensions)),
-    ].slice(0, MAX_CLIPS) as [number, number, number, number][];
-    return { boxes, crop, clips };
+    // Each cut with its name, which a movie follows it by.
+    const sets = [["all", all], ["own", own]] as const;
+    const cuts = [
+      ...sets.flatMap(([whose, set]) => set.cuts.flatMap((c) => clipPlanes([c], frame.position, frame.dimensions).map((clip) => ({ id: `${whose}/${c.axis}`, clip })))),
+      ...sets.flatMap(([whose, set]) => set.planes.filter((p) => p.on && p.normal.some((x) => x !== 0)).map((p) => ({ id: `${whose}/${p.name}`, clip: planeClip(p, frame.dimensions) }))),
+    ].slice(0, MAX_CLIPS);
+    return { boxes, crop, clips: cuts.map((c) => c.clip), ids: cuts.map((c) => c.id) };
+  }
+
+  /** The scene in the frame of a movie being made here; undefined: as it is set. */
+  private moment: SceneMoment | undefined;
+
+  /** A layer's cuts and crop as drawn now: in a movie being made here, the frame's. */
+  private drawnCuts(layer: LayerInfo, frame: Frame3d): { clips: [number, number, number, number][]; crop: [number[], number[]] | null } {
+    return this.moment?.layers.get(layer.name) ?? this.cropsFor(layer, frame);
+  }
+
+  /** The corners of a layer drawn here, in the view's units (a geometry layer's: of all the surfaces). */
+  private movieCorners(name: string, frame: Frame3d): number[][] | undefined {
+    const layer = this.renderedLayers().find((l) => l.name === name);
+    const wfp = displayFromPhysical(frame.dimensions);
+    if (layer === undefined || wfp === undefined) return undefined;
+    const all = (lo: readonly number[], hi: readonly number[], m: number[]) => [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+      const p = [0, 1, 2].map((a) => ((i >> a) & 1 ? hi[a] : lo[a]));
+      return [0, 1, 2].map((r) => m[4 * r] * p[0] + m[4 * r + 1] * p[1] + m[4 * r + 2] * p[2] + m[4 * r + 3]);
+    });
+    if (this.isVectors(layer)) {
+      const held = this.live.heldSurfaces;
+      return held && all(Array.from(held.lo), Array.from(held.hi), rowMajor(wfp));
+    }
+    const at = this.placedLevel(layer);
+    return at && all([-0.5, -0.5, -0.5], at.size.map((n) => n - 0.5), mul(rowMajor(wfp), at.m));
   }
 
   /**
@@ -2933,11 +2964,14 @@ class AnatomicalRendering {
       const preset = url !== undefined ? this.layerPreset(layer, url) : undefined;
       if (url === undefined || preset === undefined) continue;
       // Each its own crops and cuts (and all layers'): where one is cut away, the others are still there.
-      const { crop, clips } = this.cropsFor(layer, frame);
-      volumes.push({ url, preset, placement: this.placementOf(layer), crop, clips });
+      const { crop, clips } = this.drawnCuts(layer, frame);
+      const now = this.moment, density = now?.layers.get(layer.name)?.density;
+      volumes.push({ url, preset: { ...preset, ...(now?.exposure !== undefined ? { exposure: now.exposure } : {}), ...(density !== undefined ? { density } : {}) }, placement: this.placementOf(layer), crop, clips });
     }
     const geometry = this.surfacesLook(frame);
-    return volumes.length > 0 || geometry !== undefined ? { view, volumes, geometry, ...this.liveLight() } : undefined;
+    const light = this.liveLight();
+    if (this.moment?.envScale !== undefined) light.env = { ...light.env, scale: this.moment.envScale };
+    return volumes.length > 0 || geometry !== undefined ? { view: this.moment?.light ? { ...view, light: this.moment.light } : view, volumes, geometry, ...light } : undefined;
   }
 
   /** The surroundings as the lighting style has them (else the preset's), at the strength set; whether the light turns with the camera. */
@@ -3182,7 +3216,12 @@ class AnatomicalRendering {
       return;
     }
     const camera = this.camera();
-    const frame = { view: { ...spec, scale: 1 }, ...(camera ? { camera } : {}) };
+    const f = this.lastFrame;
+    const layers = f && Object.fromEntries(this.renderedLayers().map((l) => {
+      const { clips, ids, crop } = this.cropsFor(l, f), density = this.densityOf(l);
+      return [l.name, { clips, clip_ids: ids, crop, ...(density !== undefined ? { density } : {}) } satisfies KeyframeLayer];
+    }));
+    const frame = { view: { ...spec, scale: 1 }, ...(camera ? { camera } : {}), ...(layers ? { layers } : {}) };
     if (at !== undefined) return this.save((s) => (s.keyframes[at] = { time: s.keyframes[at].time, ...frame }));
     const last = this.saved.keyframes.at(-1)?.time ?? -2;
     this.save((s) => s.keyframes.push({ time: last + 2, ...frame }));
@@ -3416,8 +3455,9 @@ class AnatomicalRendering {
   /**
    * A movie made in this browser (the keyframes', or the view now turned as `rotation` says): each frame path-traced
    * as a still is, at the Picture card's size and samples, the geometry read finer for it; encoded as H.264 in an MP4
-   * (WebCodecs), as a job; saved as a download. The camera moves as the render computer's would (movie_camera.ts);
-   * the look is the view's now throughout (the keyframes' looks are not changed between, as the computer does).
+   * (WebCodecs), as a job; saved as a download. The camera, the cuts and crops, the densities, the exposure and the
+   * light move through the keyframes as the render computer's would (movie_camera.ts, movie_scene.ts); the layers drawn
+   * and their presets are the view's now throughout.
    */
   private async movieHere(rotation?: Saved["rotation"]): Promise<void> {
     if (this.lastFrame === undefined || !this.live.ready()) return this.ctx.ui.toast("Nothing is drawn here yet.", "error");
@@ -3426,6 +3466,8 @@ class AnatomicalRendering {
     const m = movieSettings(this.saved.movie);
     const aspect = m.width / m.height;
     let views: MovieView[];
+    // How the cuts, the look and the light change from frame to frame, with the camera.
+    let scenes: (SceneMoment | undefined)[] = [];
     try {
       if (rotation) {
         const spec = this.currentSpec();
@@ -3433,7 +3475,10 @@ class AnatomicalRendering {
         views = rotationFrames(spec.inv_view_projection, spec.orbit_center, rotation.axis, rotation.degrees, rotation.step, aspect);
       } else {
         if (this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error");
-        views = framesFor(this.saved.keyframes.map((k) => ({ time: k.time, inv: k.view.inv_view_projection, center: k.view.orbit_center })), m.fps, m.easing, aspect);
+        const keys = [...this.saved.keyframes].sort((p, q) => p.time - q.time), frame = this.lastFrame;
+        views = framesFor(keys.map((k) => ({ time: k.time, inv: k.view.inv_view_projection, center: k.view.orbit_center })), m.fps, m.easing, aspect);
+        const along = sceneAlong(keys, (layer) => this.movieCorners(layer, frame));
+        if (along) scenes = momentsFor(keys.map((k) => k.time), m.fps, m.easing).map(along);
       }
     } catch (e) {
       return this.ctx.ui.toast(`Movie: ${(e as Error).message}`, "error");
@@ -3454,6 +3499,7 @@ class AnatomicalRendering {
         const c2 = canvas.getContext("2d")!;
         const started = performance.now();
         const blob = await encodeMp4(m.width, m.height, m.fps, n, async (i) => {
+          this.moment = scenes[i];
           const image = await this.live.still({ ...views[i], width: m.width, height: m.height, samples: m.samples }, (f) => {
             if (job.cancelled) this.live.cancelStill();
             const done = (i + f) / n;
@@ -3474,6 +3520,8 @@ class AnatomicalRendering {
       if ((e as Error).message !== "cancelled") this.jobFailed("Movie", e, () => void this.movieHere(rotation));
     } finally {
       this.stillRunning = false;
+      this.moment = undefined;
+      this.live.onRedraw?.();
       if (this.stillBudget !== undefined) {
         this.stillBudget = undefined;
         this.update();
@@ -4590,7 +4638,7 @@ class AnatomicalRendering {
       });
     }, { class: "list" });
     const fps = bounded(saved().movie.fps, (v) => clampInt(v, 1, LIMITS.maxFps), (v) => this.save((x) => (x.movie.fps = v)), { min: "1", max: String(LIMITS.maxFps), "aria-label": "Frames a second" });
-    const easing = select([["smooth", "slows at keyframes"], ["linear", "steady"]], saved().movie.easing, (v) => this.save((x) => (x.movie.easing = v as "smooth" | "linear")), "Camera");
+    const easing = select([["smooth", "starts and ends gently"], ["linear", "steady throughout"]], saved().movie.easing, (v) => this.save((x) => (x.movie.easing = v as "smooth" | "linear")), "Motion");
     const blend = select(BLENDS.map(([v, label]) => [v, label]), saved().movie.blend, (v) => this.save((x) => (x.movie.blend = v as Blend)), "Layers");
     const rotAxis = select([["vertical", "the vertical"], ["horizontal", "the horizontal"]], saved().rotation.axis, (v) => this.save((x) => (x.rotation.axis = v as "vertical" | "horizontal")), "About");
     const rotTurn = select([["360", "full turn"], ["180", "half turn"]], String(saved().rotation.degrees), (v) => this.save((x) => (x.rotation.degrees = Number(v))), "Turn");
@@ -4599,15 +4647,15 @@ class AnatomicalRendering {
     // On a computer a quick preview first; here the movie itself (no preview: each frame is the cost).
     const movieButton = button("Preview movie…", () => this.renderMovie());
     const rotationButton = button("Preview rotation…", () => void this.renderRotation());
-    const movieInfo = info( "Add keyframes as you move, set each one's time, then preview: a small, quick version plays in a window, and from there the movie renders in the background at the Picture card's size and samples. Go to moves the view back to a keyframe; Replace puts the view now in its place. In this browser there is no preview: Render movie path-traces every frame here, as a still is, and saves an MP4; the camera moves as on a computer, the look stays as it is now.", "About movies");
+    const movieInfo = info( "Add keyframes as you move, set each one's time, then preview: a small, quick version plays in a window, and from there the movie renders in the background at the Picture card's size and samples. Go to moves the view back to a keyframe; Replace puts the view now in its place. The camera, the cuts and the look move smoothly through the keyframes, without stopping at them. A cut that only some keyframes have drifts in and out from outside the specimen. The camera turns the shorter way: for more than half a turn, add a keyframe between. In this browser there is no preview: Render movie path-traces every frame here, as a still is, and saves an MP4; which layers are drawn, and their presets, stay as they are now.", "About movies");
     const movie = more("anatomical.movie", "Movie",
       onHost(noFfmpeg),
       keyframes,
       el("div", { class: "row" },
         button("Add keyframe", () => this.addKeyframe()), movieInfo,
         field("fps", fps),
-        field("Camera", easing)),
-      el("div", { class: "row" }, field("Layers", blend, { info: "How a layer switched on or off between two keyframes (the image, the labels or a region of them, the objects) changes on the way to the next keyframe, with its tint and surfaces: fading (eased, or evenly), or switching halfway or at the next keyframe. On a render computer; a movie made in this browser keeps the look as it is now." })),
+        field("Motion", easing)),
+      el("div", { class: "row" }, field("Layers", blend, { info: "What cannot be in between two keyframes (the image, the labels, a region of them or the objects switched on or off, or another look) changes on the way to the next: one picture fading into the other (eased, or evenly; those frames take twice as long), or switching halfway or at the next keyframe. On a render computer; a movie made in this browser keeps these as they are now." })),
       el("div", { class: "row" }, movieButton, button("Save plan…", () => this.savePlan(), "The keyframes, settings and scene as a file another computer renders: python -m ngplatform_render.movie render plan.json"), button("Load plan…", () => this.loadPlan())),
       el("h4", { class: "section-title" }, "Rotation"),
       el("div", { class: "row" }, field("About", rotAxis), field("Turn", rotTurn), field("Step °", rotStep)),

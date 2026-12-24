@@ -225,6 +225,8 @@ export interface ViewSpec {
   light?: { direction: [number, number, number]; rgb?: [number, number, number]; camera_space?: boolean };
   /** World planes (nx, ny, nz, d), kept where n.x + d >= 0. */
   clips?: [number, number, number, number][];
+  /** What each of `clips` is, so a movie can follow it from one keyframe to the next. */
+  clip_ids?: string[];
   labels?: { show?: boolean; mix?: number; hidden?: number[]; keep?: number[]; colors?: Record<string, [number, number, number, number]> };
   /** The session's objects: shown or not, the chance a path meeting a surface is scattered by it, the image within them, its tint, colours by segment id. */
   /**
@@ -236,7 +238,7 @@ export interface ViewSpec {
   /** A clip box: fractions (0..1) of the volume along its x, y, z, low and high. */
   crop_fraction?: [[number, number, number], [number, number, number]];
   /** Crops (up to 8): boxes as fractions of the volume; keep: the inside, else it is cut out. */
-  boxes?: { lo: number[]; hi: number[]; keep: boolean }[];
+  boxes?: { id?: string; lo: number[]; hi: number[]; keep: boolean }[];
   max_bounces?: number;
   /** Filter the image while it has few samples (the service's; default on). */
   denoise?: boolean;

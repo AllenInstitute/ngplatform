@@ -377,12 +377,18 @@ takes images with one of each only.
   **Cancel**) and in Activity; the view stays live while it
   renders (its passes go to the GPU one at a time beside the view's). Every
   frame is path-traced to the sample count and encoded as an MP4 (H.264)
-  on the host, and downloads when done. Between keyframes the camera turns
-  around the position; clips, crops, density, exposure and the light change smoothly.
-  **Layers** says how a layer switched on or off from one keyframe to the
-  next (the labels or a region of them, the objects) changes on the way:
-  fade, eased (the default) or even, switch halfway, or switch at the next
-  keyframe; its tint and surfaces change the same way.
+  on the host, and downloads when done. The camera flies through the keyframes
+  without stopping at them, turning about the position; the cuts, crops,
+  density, exposure and light move along with it. A cut that only some
+  keyframes have drifts in from outside the specimen, and out again. The
+  camera turns the shorter way round: for more than half a turn, add a
+  keyframe between. Two keyframes at one time are a jump. **Motion** says
+  whether the movie starts and ends gently, or moves steadily throughout.
+  **Layers** says how what cannot be in between (the image, the labels, a
+  region of them or the objects switched on or off, or another look)
+  changes on the way to the next keyframe: one picture fades into the
+  other, eased (the default) or evenly, and those frames take twice as
+  long; or it switches halfway, or at the next keyframe.
   **Save plan…** saves the keyframes, these settings and the scene (the
   image, the labels a keyframe shows, the objects) as a movie plan, a JSON
   file another computer renders with no browser:
@@ -542,9 +548,11 @@ transparent where nothing is met. Render movie and Render rotation (Picture ›
 Movie) path-trace every frame the same way, at the Picture card's size and
 samples, and save an MP4 (H.264, over black). This needs a browser with
 WebCodecs, such as Chrome or Edge. There is no preview, since each frame
-costs as much as a still. The camera moves between keyframes as it does
-on a render computer, but the look stays as it is now: keyframes' looks
-are not blended. Splats need a render computer.
+costs as much as a still. The camera, the cuts, the crops, the
+densities, the exposure and the light move through the keyframes as they do
+on a render computer; which layers are drawn, and their presets, stay as
+they are now. Keyframes of an earlier version move the camera only: Replace
+them to keep their cuts. Splats need a render computer.
 
 **Choosing segments.** Each segment's mesh is built on its own, so
 choosing another reads and builds only that one, and switching one off

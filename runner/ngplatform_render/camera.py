@@ -1,11 +1,8 @@
-"""Cameras for renders made outside the viewer (stills, movies): orbits around a volume and
-keyframes between them.
+"""Cameras for renders made outside the viewer (stills, movies): orbits around a volume.
 
 A camera is eye, target, up and a vertical field of view, in world
-coordinates; `view_projection` makes the matrix the renderer takes.
-Keyframes interpolate the camera by the orbit around the target
-(azimuth, elevation and distance, smoothly), and numbers of the look
-(presets' opacities, a clip plane's offset) linearly.
+coordinates; `view_projection` makes the matrix the renderer takes.  motion.py moves
+a camera between a movie's keyframes.
 """
 
 from __future__ import annotations
@@ -57,30 +54,3 @@ def orbit(center, radius: float, azimuth_deg: float, elevation_deg: float, up=(0
 def framing_radius(lo, hi, fovy: float, margin: float = 1.15) -> float:
     r = float(np.linalg.norm(np.asarray(hi) - np.asarray(lo))) / 2
     return margin * r / np.sin(np.radians(fovy) / 2)
-
-
-def _smooth(u: float) -> float:
-    return u * u * (3 - 2 * u)
-
-
-def interpolate_cameras(a: Camera, b: Camera, u: float, ease: bool = True) -> Camera:
-    """Between two cameras: the target and up linearly, the eye along the orbit around the target
-    (direction by spherical interpolation, distance geometrically), eased in and out unless `ease` is false."""
-    u = min(max(u, 0.0), 1.0)
-    if ease:
-        u = _smooth(u)
-    ta, tb = a.target, b.target
-    target = ta + (tb - ta) * u
-    va, vb = a.eye - ta, b.eye - tb
-    ra, rb = np.linalg.norm(va), np.linalg.norm(vb)
-    da, db = va / ra, vb / rb
-    c = float(np.clip(da @ db, -1.0, 1.0))
-    om = np.arccos(c)
-    if om < 1e-6:
-        d = da
-    else:
-        d = (np.sin((1 - u) * om) * da + np.sin(u * om) * db) / np.sin(om)
-    r = ra * (rb / ra) ** u
-    up = a.up + (b.up - a.up) * u
-    up /= np.linalg.norm(up)
-    return Camera(target + d * r, target, up, a.fovy + (b.fovy - a.fovy) * u)

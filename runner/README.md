@@ -439,28 +439,36 @@ ten minutes) for the GPU memory its frame needs, saying so in `message`.
 `/info` has the queue (`queue`: `running`, `waiting`, `max_waiting`).
 
 **Movies between keyframes.** `POST /sessions/<id>/movies {keyframes: [{time,
-view, blend?}], fps, width, height, samples, easing, blend, format}`. The
-camera moves along the orbit about its target; clip planes, crop boxes, the
-preset's overrides, light, environment, aperture and focus change evenly.
-Layers switched on or off between two keyframes change as `blend` says (the
-movie's, or the earlier keyframe's own for the way to the next):
+view, blend?}], fps, width, height, samples, easing, blend, format}`. Everything
+moves along smooth curves that pass through each keyframe at its time
+without stopping there (`ngplatform_render/motion.py`): the camera about its
+target, by the shorter turn; clip planes; crop boxes; the numbers of the
+preset's overrides, light and environment; aperture and focus. `easing`:
+`smooth` starts and ends the movie from rest, `linear` does not. A clip
+plane or crop that a keyframe does not have waits just outside the volume,
+so it drifts in or out. `view.clip_ids` (a name for each of `clips`) and a
+box's `id` say which is which from one keyframe to the next; without them
+the nearest in direction is taken. Two keyframes at one time are a jump.
+
+What cannot be in between changes as `blend` says (the movie's, or the
+earlier keyframe's own for the way to the next):
 
 | `blend` | Between the keyframes |
 |---|---|
-| `smooth` (default) | fades, eased in and out |
-| `linear` | fades evenly |
+| `smooth` (default) | dissolves, eased in and out |
+| `linear` | dissolves evenly |
 | `midpoint` | switches halfway |
 | `cut` | switches at the next keyframe |
 
 `{"mode": "linear", "start": 0.5, "end": 1}` makes the change in that part
-of the way only (fractions, 0 to 1). The layers are the image (`view.volume`:
-`{show, opacity}`; a fade scales its density), the labels (`view.labels`:
-`show`, `mix` and each region in `hidden` fade; `keep` and colours change
-from the nearer keyframe) and the objects (`view.objects`: `show`, `surface`
-and `mix` fade; the image within them, `image`, is drawn from halfway to a
-keyframe that draws it). A layer's tint and surfaces change by the same
-blend when both keyframes show it. At each keyframe the view is that
-keyframe's own.
+of the way only (fractions, 0 to 1). A dissolve is two pictures of the
+frame, one as each keyframe has it, mixed: those frames take twice as long.
+It is made for the image shown or not (`view.volume.show`), a region of the
+labels `hidden` or `keep`, the objects shown or not, the image within them
+(`view.objects.image`), another `preset`, and another light map. The labels'
+tint (`mix`), the objects' `surface` and `mix`, colours and the image's
+`opacity` (it scales the density) change by the same blend in one picture. At
+each keyframe the view is that keyframe's own.
 
 **Movie plans** hold a movie and the scene it needs, so any computer with
 the render package and a GPU can make it, with no service or browser: the

@@ -17,6 +17,19 @@ The production polish: the work of an audit of every panel and plugin
   servers its sign-in server lists, as Neuroglancer does. Before, a server
   that named that sign-in server as its own could be sent the token.
 
+### Movies that flow through their keyframes
+
+- The camera no longer stops at every keyframe: it flies through them, and a
+  steady turn stays steady. Half a turn goes round the specimen; it went over
+  the top. A zoom keeps what it flies to in view.
+- Cuts and crops move with the camera. One that only some keyframes have
+  drifts in from outside the specimen and out again; it used to appear at its
+  keyframe.
+- Fading the image out, a region, another preset or another light map is a
+  dissolve between two pictures. The image stayed solid to the last step.
+- Movies made in the browser move the cuts, crops, densities, exposure and
+  light too, along the same curves.
+
 ### Close views and long movies on the render computer
 
 - A close view of a streamed image comes to rest. It started again whenever
