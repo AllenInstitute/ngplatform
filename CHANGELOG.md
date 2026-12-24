@@ -75,6 +75,9 @@ report, shown first and sent nowhere.
   the GitHub logo. Each step points at the control it describes, and the last
   opens an example or leaves the page as it is. It never starts by itself.
   The Help menu now has a book icon.
+- **Commands** (Ctrl+K) also finds the tools that are off, for what is typed:
+  *measure* finds Annotations, marked **off**, and choosing it turns it on and
+  opens it.
 - A link that does not open says why, once: the server did not answer or
   refused, nothing is at the address, it is a web page, or it does not let
   other sites read it. Zarr Vectors links open without naming their format.

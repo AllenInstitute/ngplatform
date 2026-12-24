@@ -4,7 +4,7 @@
  * itself (that is the WorkspaceStore's) and no panel logic (that is in
  * ui/panels); what remains here is composition and the core commands.
  */
-import { CommandError, CommandRegistry, runsWithoutArgs } from "../core/commands.js";
+import { type Command, CommandError, CommandRegistry, runsWithoutArgs } from "../core/commands.js";
 import { KeybindingTable } from "../core/keybindings.js";
 import { InputError, layerNameFor, neuroglancerLink, parseInput, pasteAction, type FragmentParser, workspaceLink } from "../core/state_io.js";
 import { ContextKeys } from "../core/when.js";
@@ -50,6 +50,7 @@ import {
   saveThisTab,
   toggle as togglePlugin,
 } from "../platform/plugin_switches.js";
+import { findTools } from "../platform/plugin_search.js";
 import { listNames } from "../platform/plugin_offers.js";
 import { PluginOffers } from "./plugin_offers.js";
 import type { CatalogueEntry } from "../../plugins/index.js";
@@ -705,6 +706,7 @@ export class Shell {
           (command) => c.available(command.id),
           (command) => command.keys ?? wb.keybindings.keyFor(command.id),
           (command) => wb.run(command.id),
+          (query) => this.offTools(query),
         ),
     });
     add({ id: "help.shortcuts", title: "Keyboard and mouse reference", group: "Help", run: () => showShortcutsSheet(wb) });
@@ -1345,6 +1347,18 @@ export class Shell {
     const panel = manifests.find((m) => m.id === shown[0])?.contributes?.panels?.[0]?.id;
     // Its panel opening says it is on.
     if (panel !== undefined) this.docks.show(panel);
+  }
+
+  /** The tools that are off which a command search finds, each as a command that switches its tool on and opens it. */
+  private offTools(query: string): Command[] {
+    const { catalogue, enabled } = this.wb.pluginSwitches;
+    return findTools(catalogue.filter((e) => !enabled.has(e.manifest.id)), query).map(({ manifest, summary }) => ({
+      id: `plugins.turnOn.${manifest.id}`,
+      title: manifest.name,
+      group: "Tools that are off: choose one to turn it on",
+      hint: summary,
+      run: () => this.turnOnPlugins([manifest.id]),
+    }));
   }
 
   /** A plugin on for this tab only (an example's), kept on in this browser. */

@@ -53,7 +53,10 @@ layer*).
 
 Almost everything is also a command: **Commands** (++ctrl+k++) searches them
 all, and **Help → Keyboard and mouse** lists the keys and clicks most used
-(with all of them under *All keys*).
+(with all of them under *All keys*). It also finds the tools that are off:
+type *measure*, say, and **Annotations** is listed last, marked **off**;
+choosing it turns it on and opens it. They are listed only for what you
+type.
 
 The app works fully in Chrome and Edge. Firefox and Safari work too, but
 do not remember local files between visits, cannot write into a folder,
@@ -158,7 +161,7 @@ take about 0.1 MB rather than 2.3 MB.
 
 | Panel | What it holds |
 |---|---|
-| **Layers** | What the scene shows: one card per dataset, its row with its visibility, load state and where it is (the bucket or host and the file's name; the whole address in its tooltip). A dataset shown through several layers (a tractogram and its track groups, say) lists them beneath it. **+** opens **Open**: a file or folder on this computer, a link, another scene's datasets, the examples (a new annotation layer is in the palette). Tools are not recommended for the data; turn them on in **Plugins**. Pasting a data URL on the window (++ctrl+v++) adds it here; see [Data from a URL](data.md#data-from-a-url). Selecting a dataset opens its card on its settings (see [Layer controls](#layer-controls)). |
+| **Layers** | What the scene shows: one card per dataset, its row with its visibility, load state and where it is (the bucket or host and the file's name; the whole address in its tooltip). A dataset shown through several layers (a tractogram and its track groups, say) lists them beneath it. **+** opens **Open**: a file or folder on this computer, a link, another scene's datasets, the examples (a new annotation layer is in the palette). Tools are not recommended for the data; turn them on in **Plugins**, or find them in **Commands**. Pasting a data URL on the window (++ctrl+v++) adds it here; see [Data from a URL](data.md#data-from-a-url). Selecting a dataset opens its card on its settings (see [Layer controls](#layer-controls)). |
 | **Plugins** | Every plugin, grouped by what it does, with a one-line description, a switch and an *About* guide. Zarr Vectors, the View aids and the Scale navigator are on by default; a tool turns on at once, and turning one off reloads the page with the same link. **Add** loads a plugin from your computer or a URL. See [Plugins](../plugins/index.md). |
 
 ## 3. The views

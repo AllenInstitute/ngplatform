@@ -164,6 +164,25 @@ describe("palette", () => {
     expect(document.querySelector("#palette-results")!.textContent).toBe("No command matches.");
   });
 
+  it("lists the tools that are off after the commands, marked so, only for what is typed, and switches one on", () => {
+    const turnOn = vi.fn();
+    const run = vi.fn();
+    const off: Command = { id: "plugins.turnOn.a", title: "Annotations", group: "Off", hint: "Draws and measures.", run: turnOn };
+    showPalette(() => commands, () => true, () => undefined, run, (query) => (query === "layout" || query === "measure" ? [off] : []));
+    const input = document.querySelector<HTMLInputElement>("#palette-input")!;
+    expect(rows().some((r) => r.textContent!.includes("Annotations"))).toBe(false);
+    type(input, "layout");
+    expect(rows().at(-1)!.textContent).toBe("AnnotationsoffDraws and measures.");
+    expect(rows()[0].textContent).toContain("Layout");
+    type(input, "measure");
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0].getAttribute("aria-disabled")).toBeNull();
+    key(input, "Enter");
+    expect(turnOn).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+    expect(sheetIsOpen()).toBe(false);
+  });
+
   it("names each group once, above its commands, which stay together", () => {
     open();
     const items = [...document.querySelectorAll("#palette-results li")].map((li) => (li.classList.contains("result-group") ? `# ${li.textContent}` : li.textContent));

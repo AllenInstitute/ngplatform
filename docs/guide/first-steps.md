@@ -39,8 +39,8 @@ is at that address, or it is not a dataset.
 
 ## 3. Measure something
 
-1. In the **Plugins** panel, turn on **Annotations**. Its panel opens beside
-   the layers.
+1. In the **Plugins** panel, turn on **Annotations** (or press ++ctrl+k++,
+   type *measure* and choose it). Its panel opens beside the layers.
 2. Choose **Line**, then click the two ends in a view. The length appears on
    the line and in the panel.
 3. **Save CSV** saves every measurement as a table, in millimetres.

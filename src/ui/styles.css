@@ -1391,6 +1391,9 @@ textarea.state-input.tall { min-height: 50vh; }
 .result-group:first-child { padding-top: var(--sp-2); }
 .result .hint { grid-column: 1; color: var(--muted); font-size: var(--fs-body); }
 .result.unavailable { opacity: 0.45; }
+/* A tool that is off, among the answers. */
+.result-off { color: var(--muted); font-size: var(--fs-body); }
+.result[aria-selected="true"] .result-off { color: var(--accent-ink); }
 
 .menu {
   position: fixed; z-index: 130; min-width: 190px; padding: var(--sp-2); display: grid;
