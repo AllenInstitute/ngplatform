@@ -34,6 +34,8 @@ import { fragmentIndex } from "./streamlines.js";
 const MANIFEST_ROWS = 16384;
 const COLUMN_ROWS = 65536;
 export const MAX_POINT_OBJECTS = 250_000;
+/** The most names a column may have and still be offered as groups. */
+const MAX_GROUPS = 200_000;
 const U64_MAX = "18446744073709551615";
 
 const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value).replace(`"${U64_MAX}"`, U64_MAX));
@@ -88,7 +90,8 @@ export interface CellStoreSpec {
   positions: Float64Array;
   /** Rows per object, each object one fragment; none: the rows are one fragment and not objects. */
   objectRows?: number[];
-  vertexAttributes: { name: string; values: Float32Array }[];
+  /** Values per row: numbers (NaN: none), or, with `names`, indices into them (-1: none), which the store offers as groups. */
+  vertexAttributes: { name: string; values: Float32Array; names?: string[] }[];
   objectColumns: { name: string; values: Float32Array }[];
   /** Text per object (a neuron's file name, say). */
   textColumns?: { name: string; values: string[] }[];
@@ -196,10 +199,16 @@ export class CellStore {
       paths.push(...(spec.textColumns ?? []).map((c) => `0/object_attributes/${c.name}`));
     }
     this.coarse.forEach((_, i) => paths.push(...["vertices", "vertex_fragments", ...spec.vertexAttributes.map((a) => `vertex_attributes/${a.name}`)].map((a) => `${i + 1}/${a}`)));
+    if (this.named.length > 0) paths.push("headers/h5ad");
     for (const path of paths) {
       const parts = path.split("/");
       for (let i = 1; i <= parts.length; ++i) this.directories.add(parts.slice(0, i).join("/"));
     }
+  }
+
+  /** The columns of names. */
+  private get named(): { name: string; names: string[] }[] {
+    return this.spec.vertexAttributes.flatMap((a) => (a.names === undefined ? [] : [{ name: a.name, names: a.names }]));
   }
 
   /** Child names (directories end in "/") of a directory key ("" or ending in "/"); undefined when it is not one. */
@@ -240,7 +249,9 @@ export class CellStore {
               object_index_convention: "standard",
               cross_chunk_strategy: "explicit_links",
               coordinate_offset: this.offset,
-              attribute_specs: { vertex: Object.fromEntries(spec.vertexAttributes.map((a) => [a.name, { dtype: "float32" }])) },
+              attribute_specs: { vertex: Object.fromEntries(spec.vertexAttributes.map((a) => [a.name, { dtype: a.names === undefined ? "float32" : "int32" }])) },
+              // Columns of names, as groups with their names in the header (as zarr-vectors-tools writes a table's cell types).
+              ...(this.named.length === 0 ? {} : { taxonomy: { tiers: this.named.map((a) => ({ name: a.name, attribute: a.name, count: a.names.length })), depth_order: this.named.map((a) => a.name) } }),
             },
             ...(skeleton ? { zarr_vectors_tools: { skeleton_layout: "linked_across_chunks" } } : {}),
             multiscales: [
@@ -257,6 +268,8 @@ export class CellStore {
             ],
           }),
         );
+      case "headers/h5ad/zarr.json":
+        return json(group({ categories: Object.fromEntries(this.named.map((a) => [a.name, a.names])) }));
       case "0/zarr.json":
         return json(
           group({
@@ -293,8 +306,8 @@ export class CellStore {
     if (/^0\/(links|object_attributes|vertex_attributes|fragment_attributes)\/zarr\.json$/.test(key)) return json(group());
     const vertexAttribute = /^0\/vertex_attributes\/([^/]+)\/zarr\.json$/.exec(key);
     if (vertexAttribute !== null) {
-      if (!spec.vertexAttributes.some((a) => a.name === vertexAttribute[1])) return undefined;
-      return cellArray({ zv_array: "attribute", name: vertexAttribute[1], dtype: "float32", row_shape: [] });
+      const attribute = this.attributeJson(vertexAttribute[1]);
+      return attribute && cellArray(attribute);
     }
     const columnJson = /^0\/object_attributes\/([^/]+)\/zarr\.json$/.exec(key);
     if (columnJson !== null && (spec.textColumns ?? []).some((col) => col.name === columnJson[1])) return json(column(this.count, COLUMN_ROWS, "string", ""));
@@ -383,7 +396,10 @@ export class CellStore {
     if (key === "vertex_fragments/zarr.json") return cellArray({ zv_array: "vertex_fragments", encoding: "fragment_index_v1" });
     if (key === "vertex_attributes/zarr.json") return json(group());
     const attribute = /^vertex_attributes\/([^/]+)\/zarr\.json$/.exec(key);
-    if (attribute !== null) return this.spec.vertexAttributes.some((a) => a.name === attribute[1]) ? cellArray({ zv_array: "attribute", name: attribute[1], dtype: "float32", row_shape: [] }) : undefined;
+    if (attribute !== null) {
+      const attributes = this.attributeJson(attribute[1]);
+      return attributes && cellArray(attributes);
+    }
     const cell = /^(vertices|vertex_fragments|vertex_attributes\/[^/]+)\/c\/(\d+)\/(\d+)\/(\d+)$/.exec(key);
     return cell === null ? undefined : this.cellChunk(cell[1], level.cells.get(`${cell[2]}.${cell[3]}.${cell[4]}`));
   }
@@ -408,8 +424,16 @@ export class CellStore {
       for (let o = 0; o < this.count; ++o) out[o] = BigInt(o);
       return element(bytesOf(out));
     }
-    const values = spec.vertexAttributes.find((a) => `vertex_attributes/${a.name}` === array)?.values;
-    return values === undefined ? undefined : element(bytesOf(gather(values, 1)));
+    const a = spec.vertexAttributes.find((v) => `vertex_attributes/${v.name}` === array);
+    if (a === undefined) return undefined;
+    const values = gather(a.values, 1);
+    return element(bytesOf(a.names === undefined ? values : Int32Array.from(values)));
+  }
+
+  /** What a column's array says of itself: its numbers, or its indices into names. */
+  private attributeJson(name: string): Record<string, unknown> | undefined {
+    const a = this.spec.vertexAttributes.find((v) => v.name === name);
+    return a && { zv_array: "attribute", name, dtype: a.names === undefined ? "float32" : "int32", row_shape: [] };
   }
 }
 
@@ -493,12 +517,15 @@ export function skeletonStore(nodes: SwcNode[], name: string, files?: { names: s
 /**
  * A point table as a point store: each point an object (up to
  * MAX_POINT_OBJECTS; past that, the points in cells about eight across), the
- * other columns its values.  The unit is the x, y, z
+ * other columns its values; columns of names (gene, cell type) are groups
+ * to colour by and choose from, and each object's text.  The unit is the x, y, z
  * columns' (x_um, …), else guessed as for meshes.
  */
 export function pointStore(table: PointTable, name: string): CellStore {
   const n = table.positions.length / 3;
   const objects = n <= MAX_POINT_OBJECTS;
+  // A name of its own for every row (an id) groups nothing, and too many make no list to choose from.
+  const groups = table.columns.filter((c) => c.names === undefined || (c.names.length < Math.max(2, n) && c.names.length <= MAX_GROUPS));
   let extent = 0;
   for (let k = 0; k < 3; ++k) {
     let lo = Infinity;
@@ -516,8 +543,9 @@ export function pointStore(table: PointTable, name: string): CellStore {
       objectRows: objects ? new Array<number>(n).fill(1) : undefined,
       // Too many to be objects: in cells, so a view reads only its own.
       cellsAcross: objects ? undefined : 8,
-      vertexAttributes: table.columns,
-      objectColumns: objects ? table.columns : [],
+      vertexAttributes: groups,
+      objectColumns: objects ? table.columns.filter((c) => c.names === undefined) : [],
+      textColumns: objects ? table.columns.flatMap((c) => (c.names === undefined ? [] : [{ name: c.name, values: Array.from(c.values, (v) => c.names![v] ?? "") }])) : [],
       // Else a guess, as for meshes.
       unit: table.unit ?? meshUnit(extent),
     },

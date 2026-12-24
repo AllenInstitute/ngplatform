@@ -159,8 +159,15 @@ export function graphmlFile(positions: ArrayLike<number>, edges: ArrayLike<numbe
 }
 
 /** A CSV of points: x, y, z and any other columns. */
-export function csvFile(positions: ArrayLike<number>, columns: { name: string; values: ArrayLike<number> }[] = []): Uint8Array {
+export function csvFile(positions: ArrayLike<number>, columns: { name: string; values: ArrayLike<number>; names?: string[] }[] = []): Uint8Array {
+  const field = (t: string) => (/[",\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
+  // A name is made fit for CSV once, however many rows have it; a value that is not there is an empty field.
+  const texts = columns.map((c) => c.names?.map(field));
+  const value = (k: number, i: number) => {
+    const v = columns[k].values[i];
+    return texts[k] !== undefined ? (texts[k][v] ?? "") : v !== v ? "" : v;
+  };
   const lines = [["x", "y", "z", ...columns.map((c) => c.name)].join(",")];
-  for (let i = 0; i < positions.length / 3; ++i) lines.push([positions[3 * i], positions[3 * i + 1], positions[3 * i + 2], ...columns.map((c) => c.values[i])].join(","));
+  for (let i = 0; i < positions.length / 3; ++i) lines.push([positions[3 * i], positions[3 * i + 1], positions[3 * i + 2], ...columns.map((_c, k) => value(k, i))].join(","));
   return new TextEncoder().encode(lines.join("\n") + "\n");
 }

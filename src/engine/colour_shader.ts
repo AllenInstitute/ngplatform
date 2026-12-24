@@ -63,8 +63,15 @@ export function runs(indices: readonly number[]): [number, number][] {
 /** The most runs of shown groups a shader tests (past this, every group shows and the controls say so). */
 export const MAX_RUNS = 256;
 
-/** The shader for `look`; `prop_<id>()` reads the layer's attributes (dense_frontend.ts). */
-export function colourShader(look: ColourByLook): string {
+/** What has no value, or no group: grey. */
+const NONE = "vec3(0.4)";
+
+/**
+ * The shader for `look`; `prop_<id>()` reads the layer's attributes (dense_frontend.ts).
+ * `before`: as it was written until December 2026, when a value that is not
+ * there took the lowest value's colour; links made then still hold it.
+ */
+export function colourShader(look: ColourByLook, before = false): string {
   const lines = [`${HEADER}${JSON.stringify(look)}`];
   const body: string[] = [];
   if (look.by === "group" && look.group !== undefined) {
@@ -100,7 +107,7 @@ export function colourShader(look: ColourByLook): string {
         "  return mix(vec3(1.0), c, mod(k, 2.0) < 1.0 ? 0.75 : 0.55) * (mod(floor(k / 2.0), 2.0) < 1.0 ? 1.0 : 0.8);",
         "}",
       );
-      body.push("  emitRGB(zvPalette(group));");
+      body.push(before ? "  emitRGB(zvPalette(group));" : `  emitRGB(group < -0.5 ? ${NONE} : zvPalette(group));`);
     }
   } else if (look.by === "attribute" && look.attribute !== undefined) {
     const [lo, hi] = look.range ?? [0, 1];
@@ -114,7 +121,8 @@ export function colourShader(look: ColourByLook): string {
     lines.push(definition);
     body.push(`  float value = prop_${look.attribute}();`);
     if (look.hideOutside) body.push("  if (!(value >= low && value <= high)) discard;");
-    body.push("  emitRGB(colormap(clamp((value - low) / max(high - low, 1e-12), 0.0, 1.0)));");
+    const mapped = "colormap(clamp((value - low) / max(high - low, 1e-12), 0.0, 1.0))";
+    body.push(before ? `  emitRGB(${mapped});` : `  emitRGB(isnan(value) ? ${NONE} : ${mapped});`);
   } else if (look.by === "direction") {
     body.push("  emitRGB(abs(prop_tangent()));");
   } else {
@@ -150,7 +158,7 @@ const STARTS: [string, ColourByLook][] = [
 export function writtenLook(shader: string): ColourByLook | undefined {
   const text = squash(shader);
   const look = colourLookOf(shader);
-  if (look !== undefined) return squash(colourShader(look)) === text ? look : undefined;
+  if (look !== undefined) return squash(colourShader(look)) === text || squash(colourShader(look, true)) === text ? look : undefined;
   return STARTS.find(([start]) => start === text)?.[1];
 }
 

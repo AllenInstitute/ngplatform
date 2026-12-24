@@ -171,6 +171,36 @@ describe("virtual point store", () => {
     });
   }
 
+  for (const [size, objects] of [[5, true], [MAX_POINT_OBJECTS + 1, false]] as const) {
+    it(`offers ${size} points' names as groups${objects ? ", and as each object's text" : ""}`, async () => {
+      const types = ["neuron", "glia, resting"];
+      const store = pointStore(
+        {
+          positions: Float64Array.from({ length: 3 * size }, (_, i) => i % 90),
+          columns: [
+            { name: "type", values: Float32Array.from({ length: size }, (_, i) => (i % 3) - 1), names: types },
+            { name: "score", values: Float32Array.from({ length: size }, (_, i) => (i === 1 ? NaN : i)) },
+            // A name for every row groups nothing.
+            { name: "barcode", values: Float32Array.from({ length: size }, (_, i) => i), names: Array.from({ length: size }, (_, i) => `b${i}`) },
+          ],
+        },
+        "cells",
+      );
+      const a = access(store);
+      const d = (await openZarrVectorsStore(a as never, undefined)).description;
+      expect(d.groups).toEqual([{ name: "type", attribute: "type", count: 2, names: types }]);
+      expect(d.attributes.map((x) => [x.name, x.dtype])).toEqual([["score", "float32"], ["type", "int32"]]);
+      if (!objects) return;
+      const data = (await new LevelPipeline(a as never, d, (await openZarrVectorsStore(a as never, undefined)).levels[0]).download([0, 0, 0], signal, { bridges: false }))!;
+      expect(Array.from(data.attributes[1])).toEqual([-1, 0, 1, -1, 0]);
+      expect(data.attributes[0][1]).toBeNaN();
+      const props = (await readSegmentProperties(a as never, "0", (await readObjectTable(a as never, "0"))!, []))!;
+      const text = (id: string) => (props.properties.find((p) => p.id === id || p.id.startsWith(`${id}`)) as { values?: unknown[] } | undefined)?.values;
+      expect(props.properties.map((p) => p.id)).toEqual(expect.arrayContaining(["type", "score", "barcode"]));
+      expect(text("type")).toEqual(["", "neuron", "glia, resting", "", "neuron"]);
+    });
+  }
+
   it("splits a large table into cells, its points not objects, each cell's in file order", async () => {
     const n = MAX_POINT_OBJECTS + 1;
     const positions = new Float64Array(3 * n);

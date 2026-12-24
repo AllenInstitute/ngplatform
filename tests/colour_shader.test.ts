@@ -29,11 +29,25 @@ describe("colour by shader", () => {
     expect(text).toMatch(/if \(!zvShown\(group\)\) discard;/);
     expect(text).toMatch(/emitRGB\(zvPacked\(prop_class_color\(\)\)\);/);
     const palette = colourShader({ by: "group", group: { ...look.group, colours: "palette", shown: undefined } });
-    expect(palette).toMatch(/emitRGB\(zvPalette\(group\)\);/);
+    // A point of no group is grey, not another group's colour.
+    expect(palette).toMatch(/emitRGB\(group < -0\.5 \? vec3\(0\.4\) : zvPalette\(group\)\);/);
     expect(palette).not.toMatch(/discard/);
     // Too many runs to test: every group shows.
     const scattered = Array.from({ length: MAX_RUNS + 1 }, (_, i) => 2 * i);
     expect(colourShader({ by: "group", group: { ...look.group, shown: scattered } })).not.toMatch(/discard/);
+  });
+
+  it("draws a value that is not there grey, and still knows the shaders older links hold", () => {
+    for (const look of [
+      { by: "attribute" as const, attribute: "qv", range: [0, 40] as [number, number] },
+      { by: "group" as const, group: { tier: "type", attribute: "type", colours: "palette" as const } },
+    ]) {
+      const [now, before] = [colourShader(look), colourShader(look, true)];
+      expect(now).toMatch(/\? vec3\(0\.4\) : /);
+      expect(before).not.toMatch(/vec3\(0\.4\)/);
+      expect([writtenLook(now), writtenLook(before)]).toEqual([look, look]);
+      expect(writtenLook(before.replace("emitRGB", "emitRGB /* mine */"))).toBeUndefined();
+    }
   });
 
   it("is what a store with a taxonomy starts with: its coarsest group in the store's colours", () => {

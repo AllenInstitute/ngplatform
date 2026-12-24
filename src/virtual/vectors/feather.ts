@@ -1,14 +1,15 @@
 /**
  * Feather (Arrow IPC file, version 2) tables of points, as pandas and
- * pyarrow write them: every record batch's numeric columns (integers,
- * floats, booleans), their buffers uncompressed, LZ4 (frame) or ZSTD
- * compressed.  Strings and nested columns are skipped (their buffers
+ * pyarrow write them: every record batch's columns of numbers (integers,
+ * floats, booleans) and text (strings, and pandas' categories, which are
+ * kept as indices into a dictionary), their buffers uncompressed, LZ4
+ * (frame) or ZSTD compressed.  Nested columns are skipped (their buffers
  * counted, so the columns after them are read right).  The Arrow metadata
- * is FlatBuffers, read here directly: the few tables a reader of numbers
- * needs.
+ * is FlatBuffers, read here directly: the few tables this needs.
  */
 import { decompress as zstd } from "fzstd";
-import { type PointTable, pointTableOf } from "./point_files.js";
+import { NameColumn, pointsOf, type RawColumn } from "./columns.js";
+import type { PointTable } from "./point_files.js";
 
 /** A FlatBuffers table: its position and its vtable's. */
 class Table {
@@ -73,15 +74,27 @@ class Table {
 /** Arrow's type ids (Schema.fbs `Type` union). */
 const TYPE = { Null: 1, Int: 2, FloatingPoint: 3, Binary: 4, Utf8: 5, Bool: 6, Decimal: 7, Date: 8, Time: 9, Timestamp: 10, Interval: 11, List: 12, Struct: 13, Union: 14, FixedSizeBinary: 15, FixedSizeList: 16, Map: 17, Duration: 18, LargeBinary: 19, LargeUtf8: 20, LargeList: 21 };
 
+type Fixed = { int: number; signed: boolean } | { float: 2 | 4 | 8 } | { bool: true };
+
 interface Column {
   name: string;
-  /** How its values are read: an integer of so many bytes (signed or not), a float, a bit; else skipped. */
-  kind: { int: number; signed: boolean } | { float: 2 | 4 | 8 } | { bool: true } | undefined;
+  /** How its values are read: an integer of so many bytes (signed or not), a float, a bit, text with offsets of so many bytes; else skipped. */
+  kind: Fixed | { text: 4 | 8 } | undefined;
+  /** Its values are indices into the dictionary with this id, whose own values are of the kind `of`. */
+  dictionary?: { id: number; of: Column["kind"] };
   /** How many buffers it (and its children) take. */
   buffers: number;
 }
 
 function column(field: Table): Column {
+  const encoding = field.table(4);
+  const own = plainColumn(field);
+  if (encoding === undefined) return own;
+  const index = encoding.table(1);
+  return { name: own.name, kind: { int: (index?.int(0, 4) ?? 32) / 8, signed: index === undefined || index.int(1, 1) === 1 }, dictionary: { id: encoding.int(0, 8), of: own.kind }, buffers: 2 };
+}
+
+function plainColumn(field: Table): Column {
   const name = field.string(0);
   const type = field.int(2, 1);
   const spec = field.table(3);
@@ -96,7 +109,9 @@ function column(field: Table): Column {
       return { name, kind: { bool: true }, buffers: 2 };
     case TYPE.Null:
       return { name, kind: undefined, buffers: 0 };
-    case TYPE.Binary: case TYPE.Utf8: case TYPE.LargeBinary: case TYPE.LargeUtf8:
+    case TYPE.Utf8: case TYPE.LargeUtf8:
+      return { name, kind: { text: type === TYPE.Utf8 ? 4 : 8 }, buffers: 3 };
+    case TYPE.Binary: case TYPE.LargeBinary:
       return { name, kind: undefined, buffers: 3 };
     case TYPE.List: case TYPE.LargeList: case TYPE.Map:
       return { name, kind: undefined, buffers: 2 + below };
@@ -161,83 +176,140 @@ function lz4Block(input: Uint8Array, at: number, end: number, out: Uint8Array, o
   return o;
 }
 
-/** A Feather file's columns of numbers: names (every column's, in order), values, and how many rows. */
-export function readFeather(bytes: Uint8Array): { names: string[]; values: Map<string, Float64Array>; rows: number; numeric: Set<string> } {
+/** A record batch's buffers, by their place in the schema's order, decompressed. */
+type Buffers = (i: number) => Uint8Array;
+
+const isValid = (validity: Uint8Array, i: number) => validity.length === 0 || ((validity[i >> 3] >> (i & 7)) & 1) === 1;
+
+/** `length` numbers of a fixed width into `out` from `at`: NaN where there is none. */
+function numbers(k: Fixed, validity: Uint8Array, data: Uint8Array, length: number, out: Float64Array, at: number): void {
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (let i = 0; i < length; ++i) {
+    let v: number;
+    if (!isValid(validity, i)) v = NaN;
+    else if ("bool" in k) v = (data[i >> 3] >> (i & 7)) & 1;
+    else if ("float" in k) v = k.float === 8 ? dv.getFloat64(8 * i, true) : k.float === 4 ? dv.getFloat32(4 * i, true) : halfFloat(dv.getUint16(2 * i, true));
+    else if (k.int === 8) v = Number(k.signed ? dv.getBigInt64(8 * i, true) : dv.getBigUint64(8 * i, true));
+    else if (k.int === 4) v = k.signed ? dv.getInt32(4 * i, true) : dv.getUint32(4 * i, true);
+    else if (k.int === 2) v = k.signed ? dv.getInt16(2 * i, true) : dv.getUint16(2 * i, true);
+    else v = k.signed ? dv.getInt8(i) : dv.getUint8(i);
+    out[at + i] = v;
+  }
+}
+
+/** Each of `length` texts: undefined where there is none. */
+function texts(width: 4 | 8, validity: Uint8Array, offsets: Uint8Array, data: Uint8Array, length: number, take: (i: number, text: string | undefined) => void): void {
+  const dv = new DataView(offsets.buffer, offsets.byteOffset, offsets.byteLength);
+  const offset = (i: number) => (offsets.length === 0 ? 0 : width === 4 ? dv.getInt32(4 * i, true) : Number(dv.getBigInt64(8 * i, true)));
+  const decoder = new TextDecoder();
+  for (let i = 0, from = length > 0 ? offset(0) : 0; i < length; ++i) {
+    const to = offset(i + 1);
+    take(i, isValid(validity, i) ? decoder.decode(data.subarray(from, to)) : undefined);
+    from = to;
+  }
+}
+
+/** A Feather file's columns of numbers and text, in order, and how many rows; `names`, every column's. */
+export function readFeather(bytes: Uint8Array): { names: string[]; columns: RawColumn[]; rows: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 6));
   if (magic(0) !== "ARROW1" || magic(bytes.length - 6) !== "ARROW1") {
     throw new Error(bytes[0] === 0x46 && bytes[1] === 0x45 ? "a Feather version 1 file (read only version 2, Arrow IPC)" : "not a Feather (Arrow IPC) file");
   }
   const footerLength = view.getInt32(bytes.length - 10, true);
-  const footer = Table.root(new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 10 - footerLength, footerLength));
+  const footerView = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 10 - footerLength, footerLength);
+  const footer = Table.root(footerView);
   const schema = footer.table(1);
   if (schema === undefined) throw new Error("a Feather file without a schema");
   if (schema.int(0, 2) === 1) throw new Error("a big-endian Feather file");
   const columns = schema.tables(1).map(column);
-  // Record batch blocks: offset (int64), metadata length (int32, padded), body length (int64).
-  const blocks = footer.structs(3, 24);
-  const footerView = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 10 - footerLength, footerLength);
-  const batches = blocks.map((b) => ({ offset: Number(footerView.getBigInt64(b, true)), metadata: footerView.getInt32(b + 8, true) }));
-  const parts = new Map<string, Float64Array[]>(columns.filter((c) => c.kind !== undefined).map((c) => [c.name, []]));
-  let rows = 0;
-  for (const batch of batches) {
-    // The message: a continuation marker (0xFFFFFFFF) and its length, then the flatbuffer.
-    let start = batch.offset;
+  // Blocks: offset (int64), metadata length (int32, padded), body length (int64).
+  const blocks = (i: number) => footer.structs(i, 24).map((b) => ({ offset: Number(footerView.getBigInt64(b, true)), metadata: footerView.getInt32(b + 8, true) }));
+  /** The message at a block: its table, and the buffers of the record batch in it. */
+  const messageAt = (block: { offset: number; metadata: number }): { type: number; header: Table | undefined; buffersOf: (record: Table) => Buffers } => {
+    // A continuation marker (0xFFFFFFFF) and the length, then the flatbuffer.
+    let start = block.offset;
     if (view.getUint32(start, true) === 0xffffffff) start += 4;
     const metaLength = view.getInt32(start, true);
-    const message = Table.root(new DataView(bytes.buffer, bytes.byteOffset + start + 4, metaLength));
-    if (message.int(1, 1) !== 3) continue; // not a RecordBatch
-    const record = message.table(2)!;
-    const length = record.int(0, 8);
     const messageView = new DataView(bytes.buffer, bytes.byteOffset + start + 4, metaLength);
-    const buffers = record.structs(2, 16).map((b) => ({ offset: Number(messageView.getBigInt64(b, true)), length: Number(messageView.getBigInt64(b + 8, true)) }));
-    const compression = record.table(3);
-    const codec = compression === undefined ? undefined : compression.int(0, 1);
-    const body = batch.offset + batch.metadata;
-    const buffer = (i: number): Uint8Array => {
-      const b = buffers[i];
-      const raw = bytes.subarray(body + b.offset, body + b.offset + b.length);
-      if (codec === undefined || raw.length === 0) return raw;
-      const size = Number(new DataView(raw.buffer, raw.byteOffset).getBigInt64(0, true));
-      // -1: stored uncompressed after the length.
-      if (size === -1) return raw.subarray(8);
-      return codec === 0 ? lz4Frame(raw.subarray(8), size) : zstd(raw.subarray(8));
+    const message = Table.root(messageView);
+    const buffersOf = (record: Table): Buffers => {
+      const buffers = record.structs(2, 16).map((b) => ({ offset: Number(messageView.getBigInt64(b, true)), length: Number(messageView.getBigInt64(b + 8, true)) }));
+      const compression = record.table(3);
+      const codec = compression === undefined ? undefined : compression.int(0, 1);
+      const body = block.offset + block.metadata;
+      return (i) => {
+        const b = buffers[i];
+        const raw = bytes.subarray(body + b.offset, body + b.offset + b.length);
+        if (codec === undefined || raw.length === 0) return raw;
+        const size = Number(new DataView(raw.buffer, raw.byteOffset).getBigInt64(0, true));
+        // -1: stored uncompressed after the length.
+        if (size === -1) return raw.subarray(8);
+        return codec === 0 ? lz4Frame(raw.subarray(8), size) : zstd(raw.subarray(8));
+      };
     };
-    let next = 0;
-    for (const c of columns) {
-      if (c.kind !== undefined) {
-        const validity = buffer(next);
-        const data = buffer(next + 1);
-        const values = new Float64Array(length);
-        const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
-        const valid = (i: number) => validity.length === 0 || ((validity[i >> 3] >> (i & 7)) & 1) === 1;
-        const k = c.kind;
-        for (let i = 0; i < length; ++i) {
-          if (!valid(i)) values[i] = NaN;
-          else if ("bool" in k) values[i] = (data[i >> 3] >> (i & 7)) & 1;
-          else if ("float" in k) values[i] = k.float === 8 ? dv.getFloat64(8 * i, true) : k.float === 4 ? dv.getFloat32(4 * i, true) : halfFloat(dv.getUint16(2 * i, true));
-          else if (k.int === 8) values[i] = Number(k.signed ? dv.getBigInt64(8 * i, true) : dv.getBigUint64(8 * i, true));
-          else if (k.int === 4) values[i] = k.signed ? dv.getInt32(4 * i, true) : dv.getUint32(4 * i, true);
-          else if (k.int === 2) values[i] = k.signed ? dv.getInt16(2 * i, true) : dv.getUint16(2 * i, true);
-          else values[i] = k.signed ? dv.getInt8(i) : dv.getUint8(i);
-        }
-        parts.get(c.name)!.push(values);
+    return { type: message.int(1, 1), header: message.table(2), buffersOf };
+  };
+
+  // Dictionaries (pandas' categories): each one's texts, or its numbers written out.
+  const kinds = new Map(columns.flatMap((c) => (c.dictionary === undefined ? [] : [[c.dictionary.id, c.dictionary.of] as const])));
+  const dictionaries = new Map<number, (string | undefined)[]>();
+  for (const block of blocks(2)) {
+    const { type, header, buffersOf } = messageAt(block);
+    const record = header?.table(1);
+    const id = header?.int(0, 8) ?? -1;
+    const kind = kinds.get(id);
+    if (type !== 2 || record === undefined || kind === undefined) continue;
+    const length = record.int(0, 8);
+    const buffer = buffersOf(record);
+    // A delta adds to the dictionary before it; anything else takes its place.
+    const list = header!.int(2, 1) === 1 ? (dictionaries.get(id) ?? []) : [];
+    if ("text" in kind) texts(kind.text, buffer(0), buffer(1), buffer(2), length, (_i, t) => list.push(t));
+    else {
+      const values = new Float64Array(length);
+      numbers(kind, buffer(0), buffer(1), length, values, 0);
+      for (const v of values) list.push(v !== v ? undefined : String(v));
+    }
+    dictionaries.set(id, list);
+  }
+
+  const batches = blocks(3).flatMap((block) => {
+    const { type, header, buffersOf } = messageAt(block);
+    return type === 3 && header !== undefined ? [{ length: header.int(0, 8), buffer: buffersOf(header) }] : [];
+  });
+  const rows = batches.reduce((n, b) => n + b.length, 0);
+  const out: RawColumn[] = [];
+  let first = 0;
+  for (const c of columns) {
+    const at = first;
+    first += c.buffers;
+    const { kind, dictionary } = c;
+    if (kind === undefined || (dictionary !== undefined && dictionary.of === undefined)) continue;
+    let row = 0;
+    if ("text" in kind) {
+      const names = new NameColumn(c.name, rows);
+      for (const b of batches) {
+        texts(kind.text, b.buffer(at), b.buffer(at + 1), b.buffer(at + 2), b.length, (i, t) => names.set(row + i, t));
+        row += b.length;
       }
-      next += c.buffers;
+      out.push(names.done());
+      continue;
     }
-    rows += length;
-  }
-  const values = new Map<string, Float64Array>();
-  for (const [name, list] of parts) {
-    const all = new Float64Array(rows);
-    let at = 0;
-    for (const p of list) {
-      all.set(p, at);
-      at += p.length;
+    const values = new Float64Array(rows);
+    for (const b of batches) {
+      numbers(kind, b.buffer(at), b.buffer(at + 1), b.length, values, row);
+      row += b.length;
     }
-    values.set(name, all);
+    if (dictionary === undefined) out.push({ name: c.name, values });
+    else {
+      const list = dictionaries.get(dictionary.id) ?? [];
+      // Every category is kept, those no row has among them, so that their order is the file's.
+      const names = list.map((t) => t ?? "");
+      for (let i = 0; i < rows; ++i) if (!(values[i] >= 0) || list[values[i]] === undefined) values[i] = -1;
+      out.push({ name: c.name, values, names });
+    }
   }
-  return { names: columns.map((c) => c.name), values, rows, numeric: new Set(parts.keys()) };
+  return { names: columns.map((c) => c.name), columns: out, rows };
 }
 
 function halfFloat(h: number): number {
@@ -250,5 +322,5 @@ function halfFloat(h: number): number {
 /** A Feather file as a point table. */
 export function featherPoints(bytes: Uint8Array): PointTable {
   const t = readFeather(bytes);
-  return pointTableOf(t.names, t.values, t.rows, t.numeric, "Feather");
+  return pointsOf(t.columns, t.rows, "Feather");
 }

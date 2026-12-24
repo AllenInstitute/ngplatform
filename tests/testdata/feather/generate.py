@@ -36,4 +36,21 @@ for name, compression in [("grid_lz4.feather", "lz4"), ("grid_zstd.feather", "zs
 expected = {c: [None if v is None else float(v) for v in table[c].to_pylist()] for c in table.column_names if c != "cell_type"}
 with open(os.path.join(HERE, "expected.json"), "w") as f:
     json.dump(expected, f)
+
+# Text as pandas writes it: a category column (indices into a dictionary, one category unused) before the numbers,
+# strings with nulls, commas and other alphabets, 64-bit offsets, and categories that are numbers.
+types = ["Purkinje, layer 1", "Zelle β", None, "granule"]
+names = pa.table({
+    "cell_type": pa.DictionaryArray.from_arrays(pa.array([[0, 1, None, 2][i % 4] for i in range(n)], pa.int8()), pa.array([types[0], types[1], types[3], "none here"])),
+    "x": pa.array(np.arange(n, dtype=np.float64)),
+    "gene": pa.array([types[i % 4] for i in range(n)]),
+    "y": pa.array(np.arange(n, dtype=np.float32) * 2),
+    "long": pa.array([f"g{i % 5}" for i in range(n)], pa.large_string()),
+    "slice": pa.DictionaryArray.from_arrays(pa.array([i % 2 for i in range(n)], pa.int32()), pa.array([30, 10], pa.int64())),
+    "last": pa.array(np.arange(n, dtype=np.int32) + 5),
+})
+for name, compression in [("names_lz4.feather", "lz4"), ("names_plain.feather", "uncompressed")]:
+    feather.write_feather(names, os.path.join(HERE, name), compression=compression, chunksize=10)
+with open(os.path.join(HERE, "names.json"), "w") as f:
+    json.dump({c: names[c].to_pylist() for c in names.column_names}, f)
 print("written")
