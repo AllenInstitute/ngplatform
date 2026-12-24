@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
@@ -37,6 +37,28 @@ function commitOf(): string {
   } catch {
     return process.env.GITHUB_SHA?.slice(0, 12) ?? "unknown";
   }
+}
+
+/**
+ * CodeMirror, a tenth of what the page downloads before it starts, fetched
+ * when a code box is first shown: Neuroglancer's imports of it get a
+ * stand-in (src/engine/code_editor/stand_in.ts), and `codemirror-itself/…`
+ * is the package, from where the fork finds it.  Its styles stay as they are.
+ */
+function codeEditorLater(): Plugin {
+  const here = fileURLToPath(new URL("./src/engine/code_editor/", import.meta.url));
+  const user = fileURLToPath(new URL("./node_modules/neuroglancer/src/widget/shader_code_widget.ts", import.meta.url));
+  return {
+    name: "ngplatform-code-editor-later",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (source.startsWith("codemirror-itself/")) return this.resolve(source.replace("-itself", ""), realpathSync(user), { skipSelf: true });
+      // (Only the fork's own files: CodeMirror's addons ask for it by a path.)
+      if (importer === undefined || !/\/neuroglancer\/src\//.test(importer)) return null;
+      if (source === "codemirror") return `${here}stand_in.ts`;
+      return /^codemirror\/(mode|addon)\/.*\.js$/.test(source) ? `${here}nothing.ts` : null;
+    },
+  };
 }
 
 /**
@@ -231,7 +253,7 @@ function preloadDefaultPlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [serviceWorker(), preloadDefaultPlugin(), contentSecurity(), buildManifest(), localModels()],
+  plugins: [codeEditorLater(), serviceWorker(), preloadDefaultPlugin(), contentSecurity(), buildManifest(), localModels()],
   define: {
     __BUILD_INFO__: JSON.stringify(BUILD),
   },

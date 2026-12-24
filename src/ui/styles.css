@@ -1120,6 +1120,9 @@ textarea.py-in {
   padding: 0 var(--sp-3); background: var(--ink-0); color: var(--muted); font: var(--fs-caption)/18px var(--ui);
 }
 .ins-code { border: 1px solid var(--line); }
+/* The plain box a code editor is until it is first shown (src/engine/code_editor/). */
+.code-editor-box { box-sizing: border-box; display: block; width: 100%; height: 180px; padding: var(--sp-2) var(--sp-3); border: 0; resize: none; white-space: pre; background: var(--ink-0); color: var(--text); font: var(--fs-body)/1.45 var(--mono); }
+.ins-code.tall .code-editor-box { height: 60vh; }
 .ins-code .CodeMirror { height: 180px; background: var(--ink-0); color: var(--text); font: var(--fs-body)/1.45 var(--mono); }
 .ins-code.tall .CodeMirror { height: 60vh; }
 .ins-code .CodeMirror-gutters { background: var(--ink-1); border-right: 1px solid var(--line); }

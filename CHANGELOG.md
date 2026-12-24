@@ -34,6 +34,12 @@ The production polish: the work of an audit of every panel and plugin
   other users of the computer can list, and the runner's job folders and
   list of served files can be read by its own account only.
 
+### A smaller start
+
+- The page downloads about 200 KB less before it starts: the shader's code
+  editor comes when a layer's shader code is first shown, and is a plain text
+  box until then.
+
 ### Movies that flow through their keyframes
 
 - The camera no longer stops at every keyframe: it flies through them, and a

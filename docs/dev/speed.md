@@ -112,6 +112,13 @@ are dominated by software drawing).
 
 ## What changed
 
+**The code editor (2026-12-24).** CodeMirror, which Neuroglancer's shader box
+and state editor import, was 200 KiB of the start-up scripts (69 KiB
+gzipped). The build now gives those two files a plain text box that turns
+into CodeMirror when it is first shown (`src/engine/code_editor/`,
+`codeEditorLater` in `vite.config.ts`): start-up went from 2,315 to 2,116 KiB
+(723 to 655 KiB gzipped), under the limits in `tests/e2e/bundle_budget.mjs`.
+
 **Segment properties of large Zarr Vectors stores.** Neuroglancer's `PreprocessedSegmentPropertyMap` builds a hash
 table from segment id to row when it is made, on the main thread. For the
 example's 3.3 million streamlines that took about 1.9 s and 32 MiB, once
