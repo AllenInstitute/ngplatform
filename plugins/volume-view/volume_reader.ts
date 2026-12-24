@@ -77,6 +77,10 @@ export interface RawLevel {
   grid: number[];
   /** A stored chunk's bytes, decoded: what reading it holds in memory. */
   chunkBytes: number;
+  /** The bytes a chunk takes as stored (what reading it downloads): 0 when there is none, undefined when the server does not say. */
+  stored(index: number[], signal?: AbortSignal): Promise<number | undefined>;
+  /** Chunks kept together in shards: how many of them along each array dimension, and the bytes of the index read first. */
+  shards?: { chunks: number[]; indexBytes: number };
 }
 
 interface OpenLevel {
@@ -99,6 +103,28 @@ interface OpenLevel {
   grid: number[];
   /** A stored chunk's bytes, decoded: what reading it holds in memory. */
   chunkBytes: number;
+  /** As RawLevel's: read here, past the chunks the tools share. */
+  direct(index: number[]): Promise<Uint8Array | undefined>;
+  stored: RawLevel["stored"];
+  shards?: RawLevel["shards"];
+}
+
+/** How a level is stored, x, y, z: for a reader that chooses its chunks itself ({@link VolumeReader.rawChunks}). */
+export interface ChunkLayout {
+  /** Voxels of a chunk, and chunks of the level, along x, y and z. */
+  chunk: [number, number, number];
+  grid: [number, number, number];
+  /** Steps through a chunk's values of one voxel along x, y and z. */
+  stride: [number, number, number];
+  /** x, y and z (0, 1, 2) as the chunks are stored, the last running fastest. */
+  order: [number, number, number];
+  type: keyof typeof NUMERIC;
+  /** The value where there is no chunk. */
+  fill: number;
+  /** A chunk's bytes, decoded. */
+  chunkBytes: number;
+  /** Chunks of a shard along x, y and z, and the bytes of its index. */
+  shards?: { chunks: [number, number, number]; indexBytes: number };
 }
 
 /** A voxel box of a level, x, y, z, from `lo` up to (not including) `hi`. */
@@ -194,7 +220,7 @@ function namingChunks(level: OpenLevel): OpenLevel {
         if ((error as Error)?.name === "AbortError") throw error;
         throw new Error(`${where}: chunk ${index.join(".")} could not be read: ${(error as Error)?.message ?? error}`, { cause: error });
       });
-  return { ...level, readChunk: named(level.readChunk), ...(level.rawChunk ? { rawChunk: named(level.rawChunk) } : {}) };
+  return { ...level, readChunk: named(level.readChunk), direct: named(level.direct), ...(level.rawChunk ? { rawChunk: named(level.rawChunk) } : {}) };
 }
 
 /** Element types drawn, and their typed arrays. */
@@ -304,7 +330,7 @@ function toUint8(v: ArrayLike<number>, [lo, hi]: [number, number]): Uint8Array {
  * it in its stored order (shape, chunk shape and chunk keys permuted, the
  * codec dropped), and its axes in that order; undefined for other arrays.
  */
-export async function storedOrder(read: ZarrArrayRead, path: string, axes: string[], signal?: AbortSignal): Promise<{ read: ZarrArrayRead; axes: string[] } | undefined> {
+export async function storedOrder(read: ZarrArrayRead, path: string, axes: string[], signal?: AbortSignal): Promise<{ read: ZarrArrayRead; axes: string[]; keyOf(key: string): string } | undefined> {
   const bytes = await read(`${path}/zarr.json`, { signal });
   if (bytes === undefined) return undefined;
   const meta = JSON.parse(new TextDecoder().decode(bytes));
@@ -326,20 +352,19 @@ export async function storedOrder(read: ZarrArrayRead, path: string, axes: strin
   const separator = meta.chunk_key_encoding?.configuration?.separator ?? (v2 ? "." : "/");
   const prefix = v2 ? `${path}/` : `${path}/c${separator}`;
   const storedJson = new TextEncoder().encode(JSON.stringify(stored));
+  /** A chunk's key as the store has it. */
+  const keyOf = (key: string): string => {
+    if (!key.startsWith(prefix)) return key;
+    const v = key.slice(prefix.length).split(separator);
+    if (v.length !== rank || !v.every((s) => /^\d+$/.test(s))) return key;
+    const logical = new Array<string>(v.length);
+    order.forEach((o, d) => (logical[o] = v[d]));
+    return prefix + logical.join(separator);
+  };
   return {
     axes: order.map((o) => axes[o]),
-    read: async (key, options) => {
-      if (key === `${path}/zarr.json`) return storedJson;
-      if (key.startsWith(prefix)) {
-        const v = key.slice(prefix.length).split(separator);
-        if (v.length === rank && v.every((s) => /^\d+$/.test(s))) {
-          const logical = new Array<string>(v.length);
-          order.forEach((o, d) => (logical[o] = v[d]));
-          return read(prefix + logical.join(separator), options);
-        }
-      }
-      return read(key, options);
-    },
+    keyOf,
+    read: async (key, options) => (key === `${path}/zarr.json` ? storedJson : read(keyOf(key), options)),
   };
 }
 
@@ -351,11 +376,12 @@ export async function storedOrder(read: ZarrArrayRead, path: string, axes: strin
  * took 5–7 s, against 0.7–1.2 s uncached.  Whole keys (metadata, unsharded
  * chunks) go through the cache as usual; decoded chunks are kept by the
  * reader.  Ranges of one key asked for together are merged, as the Zarr
- * Vectors reader merges them.  A read from a server that gets no bytes for
+ * Vectors reader merges them, with at most `gap` bytes not asked for
+ * between two of them and on either side.  A read from a server that gets no bytes for
  * STALL_MS fails (and may be asked for again) rather than waiting forever.
  * Lost connections and refusals are as src/sdk/pieces.ts has them.
  */
-export function storeRead(storeUrl: string): ZarrArrayRead {
+export function storeRead(storeUrl: string, gap?: number): ZarrArrayRead {
   /** Shards the server refused: their other chunks are not asked for. */
   const refused = new Map<string, RefusedError>();
   return coalesceRangeReads(async (path, { signal, byteRange }) => {
@@ -387,7 +413,7 @@ export function storeRead(storeUrl: string): ZarrArrayRead {
     }
     if (from < 0) throw new Error(`${url}: the answer does not hold the bytes asked for`);
     return from === 0 && bytes.length <= length ? bytes : bytes.slice(from, from + length);
-  });
+  }, gap);
 }
 
 /** A file of this app's own: a store still being made from a file on this computer answers 503 for a while, and is asked again. */
@@ -478,6 +504,25 @@ async function fetchWatched(url: string, init: RequestInit, signal: AbortSignal 
   return { response, body };
 }
 
+/**
+ * The bytes a file has on its server, asked without reading it; 0 when it
+ * is not there, undefined when the server does not say (it answers no HEAD,
+ * or keeps the length from pages).
+ */
+async function sizeOnServer(url: string, signal?: AbortSignal): Promise<number | undefined> {
+  try {
+    const response = await fetch(gcsReadable(url), { method: "HEAD", signal });
+    // Refused, as a bucket that may not be listed answers for a piece never stored.
+    if (response.status === 404 || response.status === 403) return 0;
+    const length = response.ok ? response.headers.get("Content-Length") : null;
+    return length === null ? undefined : Number(length);
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!(error instanceof TypeError)) throw error;
+    return undefined;
+  }
+}
+
 /** Whether a store is on a server (http or https, not this page's own local and virtual stores). */
 function onServer(url: string): boolean {
   if (!/^https?:\/\//i.test(url)) return false;
@@ -493,9 +538,9 @@ export type StoreAccess = { read: ZarrArrayRead; shardIndexes: ShardIndexCache }
  * {@link mergeLevels}): its array's metadata, and how its chunks are read.
  * `accesses` holds one read per store, opened as needed.
  */
-export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal): Promise<RawLevel> {
+export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number): Promise<RawLevel> {
   let store = accesses.get(level.url);
-  if (store === undefined) accesses.set(level.url, (store = { read: storeRead(level.url), shardIndexes: new ShardIndexCache() }));
+  if (store === undefined) accesses.set(level.url, (store = { read: storeRead(level.url, gap), shardIndexes: new ShardIndexCache() }));
   const { shardIndexes } = store;
   const where = `${level.url}${level.path}`;
   // Zarr v2 arrays (OME-Zarr 0.4) read as v3.
@@ -552,6 +597,11 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
     dimOf,
     grid: shape.map((s, d) => Math.ceil(s / chunkShape[d])),
     chunkBytes: array.readChunkShape.reduce((a, b) => a * b, 1) * array.elementBytes,
+    stored: async (index, signal) => {
+      const at = await reader.stored(whole(index), signal);
+      return at === undefined ? 0 : (at.length ?? sizeOnServer(joinBaseUrlAndPath(level.url, stored?.keyOf(at.key) ?? at.key), signal));
+    },
+    ...(array.sharding && { shards: { chunks: kept.map((d) => array.sharding!.subGridShape[d]), indexBytes: array.sharding.indexByteLength } }),
   };
 }
 
@@ -588,6 +638,10 @@ export function openPrecomputedScale(url: string, scale: Scale, stored: string, 
     dimOf: [2, 1, 0],
     grid: [reader.grid[2], reader.grid[1], reader.grid[0]],
     chunkBytes: cx * cy * cz * width,
+    stored: async ([z, y, x], signal) => {
+      const at = await reader.stored([x, y, z], signal);
+      return typeof at === "string" ? sizeOnServer(at, signal) : at;
+    },
   };
 }
 
@@ -621,6 +675,7 @@ export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
     dimOf,
     grid: shape.map((s, d) => Math.ceil(s / chunk[d])),
     chunkBytes: chunk[0] * chunk[1] * chunk[2] * width,
+    stored: (index, signal) => sizeOnServer(`${level.url}${level.path}/${n5BlockKey(array, index)}`, signal),
   };
 }
 
@@ -634,10 +689,14 @@ export class VolumeReader {
    * `inFlightBytes`: the most bytes of chunks read at once
    * ({@link concurrencyFor}).  Decoded chunks are kept in the cache all the
    * tools share (./shared_chunks.ts), not by each reader.
+   * `gap`: the most bytes between (and on either side of) the chunks asked
+   * for that are read with them, to save requests; 0 downloads the chunks
+   * alone ({@link rawChunks}).
    */
   constructor(
     readonly maxReadBytes = MAX_READ_BYTES,
     readonly inFlightBytes = IN_FLIGHT_BYTES,
+    readonly gap?: number,
   ) {}
 
   /** How many of a level's chunks are read at once. */
@@ -714,6 +773,9 @@ export class VolumeReader {
         return bytes === undefined || type === "uint8" ? bytes : toUint8(values(bytes, type), this.window);
       },
       rawChunk,
+      direct: raw,
+      stored: level.stored,
+      shards: level.shards,
       type,
       fill: level.fill,
       dimOf: level.dimOf,
@@ -747,7 +809,7 @@ export class VolumeReader {
     const merged = mergeLevels(pyramids);
     // One read (and shard-index cache) per store.
     const accesses = new Map<string, StoreAccess>();
-    const opened = await Promise.all(merged.map((level) => openOmeLevel(level, accesses, signal)));
+    const opened = await Promise.all(merged.map((level) => openOmeLevel(level, accesses, signal, this.gap)));
     this.levels = opened.map((level) => this.adopt(level));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
@@ -998,6 +1060,50 @@ export class VolumeReader {
       progress?.(++done, indices.length);
     });
     chunks.end(unread);
+  }
+
+  /** How a level's chunks lie, for {@link rawChunks}. */
+  layout(index: number): ChunkLayout {
+    const { info, dimOf, grid, type, fill, chunkBytes, shards } = this.levels[index];
+    const steps = [info.chunk[1] * info.chunk[2], info.chunk[2], 1];
+    const xyz = (v: number[]) => dimOf.map((d) => v[d]) as [number, number, number];
+    return {
+      chunk: xyz(info.chunk),
+      grid: xyz(grid),
+      stride: xyz(steps),
+      order: [0, 1, 2].map((d) => dimOf.indexOf(d)) as [number, number, number],
+      type,
+      fill,
+      chunkBytes,
+      shards: shards && { chunks: xyz(shards.chunks), indexBytes: shards.indexBytes },
+    };
+  }
+
+  /**
+   * These chunks of a level (each its place among them along x, y and z),
+   * for a caller that reads each once and keeps them itself: they are read
+   * here, not through the cache the tools share.  `visit` gets each one's
+   * values (undefined where none is stored), as they come.  One the server
+   * refuses is as one not stored, and counted in `unread`; whether it
+   * refused them all is for the caller to see.
+   */
+  async rawChunks(index: number, chunks: number[][], signal: AbortSignal, visit: (at: number[], values: ArrayLike<number> | undefined) => void, unread: Unread): Promise<void> {
+    const level = this.levels[index];
+    await each(chunks, this.concurrency(level), signal, async (at) => {
+      const place = [0, 0, 0];
+      level.dimOf.forEach((d, k) => (place[d] = at[k]));
+      const bytes = await unlessAborted(level.direct(place), signal);
+      if (isRefused(bytes)) ++unread.count;
+      visit(at, bytes === undefined || isRefused(bytes) ? undefined : values(bytes, level.type));
+    });
+  }
+
+  /** The bytes reading a chunk of a level (its place along x, y and z) downloads: 0 when none is stored, undefined when the server does not say. */
+  storedBytes(index: number, at: number[], signal?: AbortSignal): Promise<number | undefined> {
+    const level = this.levels[index];
+    const place = [0, 0, 0];
+    level.dimOf.forEach((d, k) => (place[d] = at[k]));
+    return level.stored(place, signal);
   }
 
   /**
