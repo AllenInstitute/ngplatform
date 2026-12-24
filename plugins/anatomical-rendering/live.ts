@@ -33,6 +33,7 @@ import type { Surfaces } from "./geometry/surfaces.js";
 import { drawColourBlended } from "./blend.js";
 import { APRON, BRICK_SIDE, MAX_LEVELS, REGION, regionGrid, SLOT } from "./adaptive.js";
 import { MS_NONE, MS_TABLE_W, type MsTable, multiscale, POOL_X, POOL_Y, slotAt } from "./adaptive_bricks.js";
+import { nextRow, samplesHad } from "./rows.js";
 import type { MapInput } from "./surface_map.js";
 
 /** The voxels of the level read for the object by default (Quality › Object); this browser's path tracer shares its own. */
@@ -2245,7 +2246,7 @@ export class LiveVolume {
     else if (frames === 1 && t.rows > 1) t.rows /= 2;
     t.last = performance.now();
     const u = (name: string) => gl.getUniformLocation(p, name);
-    const row = t.pass % t.rows;
+    const row = nextRow(this.counts, t.rows);
     this.offscreen(gl, fb, w, h, () => {
       gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.sumFill!, 0);
       gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
@@ -2271,8 +2272,9 @@ export class LiveVolume {
     this.putCounts(gl);
     this.tracePacer.sent(gl);
     t.pass++;
-    t.samples += 1 / t.rows;
-    if (Math.floor(t.samples) !== Math.floor(t.samples - 1 / t.rows)) this.onChange?.();
+    const before = t.samples;
+    t.samples = samplesHad(this.counts);
+    if (Math.floor(t.samples) !== Math.floor(before)) this.onChange?.();
   }
 
   /** The samples each row has had, to the GPU (a texture a texel wide). */
