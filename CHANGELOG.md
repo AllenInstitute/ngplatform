@@ -81,6 +81,13 @@ MedSAM2, the first model in Segmentation, is marked **Research and education
 only** where it is chosen and when it is downloaded: that is what its authors
 allow the weights for. We had called it Apache-2.0, which only its code is.
 
+### Installing ngplatform on your computer
+
+- The guide installs it from the repository. It said `pip install ngplatform`,
+  but that name is not registered on PyPI yet, so it could one day have
+  fetched someone else's package.
+- `ngplatform update` works. It refused every deployed app it downloaded.
+
 ### Where a result came from
 
 A saved table, tractogram, transform, image, picture or movie has a record of
@@ -467,7 +474,7 @@ correctly.
 - Segmentation: the tool bar's tools are in two groups, **Draw** (Move, Brush, Erase, Lasso, Fill, Pick segment, Quick select by threshold) and **AI segmentation**: the new **AI segment** tool (++a++), which runs a model in the page (SAM-Med3D, MedSAM2 or MobileSAM, chosen on the bar or in the panel). Quick select keeps the threshold method.
 - Segmentation: **AI 3-D (SAM-Med3D)**, AI segment's default model, segments a structure in 3-D at once from a box or a click in a 2-D view, in a 19 cm cube at 1.5 mm, and refines it with more clicks in any section. SAM-Med3D-turbo (Apache-2.0) runs in the page as two ONNX graphs (tools/sammed3d/ makes them and checks them against PyTorch). It does well when the cube is centred on the structure, so draw the box on a slice through the structure's middle (on an abdominal CT, mean Dice 0.65 over 15 organs so, against 0.71 for SAM-Med3D's own pipeline). The model files (202 MB) download from Hugging Face on first use.
 - Segmentation: **AI 3-D (MedSAM2)**, a quick select method that segments a section from a box or clicks and, with Spread (Track), follows it through the volume as MedSAM2 follows an organ through a scan. MedSAM2 runs in the page as four ONNX graphs on ONNX Runtime Web (tools/medsam2/ makes them and checks each against MedSAM2's PyTorch; the tracker matches MedSAM2's own to a voxel in tens of thousands). The model files (86 MB) download from Hugging Face on first use. Quick select methods may now give `propagate`, which Spread uses.
-- ngplatform on your computer (docs/guide/local-app.md): `pip install ngplatform`, then `ngplatform [FILE …]` opens the app in a window of its own (Chrome, Chromium or Edge in app mode), served by its runner at `http://127.0.0.1:8766/app/` with the CUDA renderer when `ngplatform[gpu]` is installed; the files named open as layers. It follows the deployed site: each build now writes `build.json` and `files.json`, and `ngplatform` downloads a newer deployed build (each file checked) for its next start, or now with `ngplatform update`, unless that build needs a newer runner (`RUNNER_API`). The Python package is now named `ngplatform` and versioned with the app; the Deploy workflow builds its wheel from the deployed build.
+- ngplatform on your computer (docs/guide/local-app.md): installed from the repository, `ngplatform [FILE …]` opens the app in a window of its own (Chrome, Chromium or Edge in app mode), served by its runner at `http://127.0.0.1:8766/app/` with the CUDA renderer when it is installed; the files named open as layers. It follows the deployed site: each build now writes `build.json` and `files.json`, and `ngplatform` downloads a newer deployed build (each file checked) for its next start, or now with `ngplatform update`, unless that build needs a newer runner (`RUNNER_API`). The Python package is now named `ngplatform` and versioned with the app; the Deploy workflow builds its wheel from the deployed build.
 - The browser path tracer's batches of GPU work are kept short and sent one at a time, and a lost WebGL context is said as such. Debugging switches: `localStorage ngplatform.gputiming` logs each batch's GPU time, `ngplatform.gpucut` leaves parts of the trace out; `npm run e2e:gpu-timing` times the surface traversal alone (it uses the hardware GPU: not on a GPU that drives a display you are using).
 - With WebGPU, an image with geometry layers (EM and its cells, say) gets its path-traced picture at rest from the WebGPU tracer, with the surfaces in it.
 - Surfaces less than opaque are drawn whole: blended front to back while the view moves (they showed as a dither of specks), and path-traced at their opacity without rays dropping through them by chance.

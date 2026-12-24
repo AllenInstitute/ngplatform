@@ -4,22 +4,30 @@ ngplatform can run as an app on your own computer, started from a terminal
 as FreeView is:
 
 ```
-pip install ngplatform                 # the app and its runner
-pip install "ngplatform[gpu]"          # …with the CUDA renderer (NVIDIA GPU)
+pip install "ngplatform @ git+https://github.com/AllenInstitute/ngplatform#subdirectory=runner"
+ngplatform update                      # downloads the app (about 14 MB)
 
 ngplatform                             # the app, in a window of its own
 ngplatform t1.nii.gz brain.ome.zarr    # …with these opened as layers
 ```
+
+This installs from the repository, and needs Python 3.10 or later and git.
+For the CUDA renderer too, on a computer with an NVIDIA GPU, write
+`ngplatform[gpu] @ git+…` in the first line.
+
+!!! warning "Not `pip install ngplatform` yet"
+    ngplatform is not on PyPI, the index `pip` looks names up in. A package
+    found there under that name is not ours.
 
 The app opens in a window of its own: Chrome, Chromium or Edge in app
 mode, with no tabs or address bar. Closing the window stops it. If none of
 those browsers is installed, the app opens in your default browser instead,
 and Ctrl-C in the terminal stops it.
 
-Until the package is published, install it from a wheel: the Deploy
-workflow builds one with each deploy (its `ngplatform-wheel-…` artifact),
-or build it from a checkout with `npm run package:local`, which puts it in
-`dist-wheel/`.
+For a computer that cannot reach the site, use a wheel, which has the app
+in it: the Deploy workflow builds one with each deploy (its
+`ngplatform-wheel-…` artifact), and `npm run package:local` in a checkout puts
+one in `dist-wheel/`. Install it with `pip install` and the file's name.
 
 ## What runs where
 
@@ -45,9 +53,9 @@ by hand.
 
 ## Kept level with the site
 
-The app comes in the package, built from the same commit as the release.
-After that it follows the deployed site
-(`https://alleninstitute.github.io/ngplatform/`):
+`ngplatform update` downloads the app from the deployed site
+(`https://alleninstitute.github.io/ngplatform/`); a wheel comes with one. After
+that it follows the site:
 
 - **At each start**, `ngplatform` asks the site which build it serves
   (its `build.json`). When the site's build is newer than the one here, it
@@ -62,8 +70,12 @@ After that it follows the deployed site
 
 A deployed app may come to need a newer runner than the one installed: the
 runner's API version is part of each build. Such a build is not
-downloaded. `ngplatform update` says so, and `pip install -U ngplatform`
-brings the runner level.
+downloaded. `ngplatform update` says so. To bring the runner level,
+install it again:
+
+```
+pip install --force-reinstall --no-deps "ngplatform @ git+https://github.com/AllenInstitute/ngplatform#subdirectory=runner"
+```
 
 `ngplatform --version` prints the package's version and the app it would
 serve: its version, commit, build date, and whether it came in the package

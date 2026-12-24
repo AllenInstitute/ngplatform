@@ -176,7 +176,7 @@ class UpdateTest(unittest.TestCase):
         make_build(self.site.dir, "future", "2026-11-18T00:00:00Z", runner_api=RUNNER_API + 1)
         result = app_source.update(home, self.site.url)
         self.assertEqual(result.state, "needs-runner")
-        self.assertIn("pip install -U ngplatform", result.message())
+        self.assertIn("guide/local-app", result.message())
         self.assertEqual(app_source.choose(home).commit, "old")
 
     def test_a_manifest_of_another_build_is_refused(self):

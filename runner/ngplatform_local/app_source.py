@@ -30,6 +30,9 @@ from ngplatform_runner import DEFAULT_APP, RUNNER_API
 
 #: The deployed site, as each release channel publishes it.
 CHANNELS = {"stable": DEFAULT_APP, "dev": DEFAULT_APP + "dev/"}
+#: How to install or update this package, as the messages say it.  Not `pip install ngplatform`: the name is not
+#: on PyPI yet, so that could fetch someone else's package (docs/contributing.md, "The name on PyPI").
+INSTALL = "see https://ngplatform.readthedocs.io/en/latest/guide/local-app/"
 #: The marker a downloaded build's folder gets once every file is in and checked.
 COMPLETE = ".complete"
 #: How many downloaded builds are kept (the newest).
@@ -143,7 +146,7 @@ class UpdateResult:
             return f"The app is current with the deployed site ({d.get('commit')})."
         if self.state == "needs-runner":
             return (f"The deployed app ({d.get('commit')}) needs a newer ngplatform than this one "
-                    f"(runner API {runner_api_of(d)}, this has {RUNNER_API}): pip install -U ngplatform")
+                    f"(runner API {runner_api_of(d)}, this has {RUNNER_API}). To update it, {INSTALL}")
         return f"Downloaded the deployed app {self.build.describe() if self.build else d.get('commit')}."
 
 

@@ -15,7 +15,8 @@ at the bottom lists each computer's jobs, with **Convert a tractogram…** and
 
 The user guide's page is [docs/guide/local-jobs.md](../docs/guide/local-jobs.md).
 
-This folder is also the `ngplatform` Python package: `pip install ngplatform`
+This folder is also the `ngplatform` Python package: `pip install ./runner`
+(or [from the repository](../docs/guide/local-app.md); it is not on PyPI yet)
 gives the `ngplatform` command, which starts the runner with the app served
 beside it and opens the app in a window of its own, kept level with the
 deployed site (`ngplatform_local/`; the guide's page is
