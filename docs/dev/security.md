@@ -137,8 +137,9 @@ The browser cannot fence it off, and the policy allows it (that is what
 - nothing runs until you agree, after seeing the plugin's manifest and a
   warning that names what it can reach;
 - only https addresses are taken (or http on this computer);
-- the address and your consent are remembered, and it loads on later visits
-  until you remove it in Plugins.
+- the address is remembered until you remove it in Plugins, and each visit
+  asks again before the plugin runs, naming it and its address: what is at an
+  address can change. A visit is one tab, and reloading it does not ask again.
 
 Add plugins only from people you trust, as you would install a browser
 extension.

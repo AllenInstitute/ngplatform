@@ -95,8 +95,9 @@ its `manifest.json` (the module named by `main` beside it) or of the module
 itself, over https and served with CORS (GitHub Pages and jsDelivr are).
 The manifest is read first and shown, with a warning that the code will run
 in the page with the app's access; nothing runs until the person agrees.
-The URL is remembered and the plugin loads again on later visits until it is
-removed; **Reload** fetches it afresh.
+The URL is remembered until the plugin is removed. Each visit asks once,
+naming the plugin and its address, before it runs again; **Reload** fetches it
+afresh.
 
 Owning a plugin is owning its folder: another team can amend or replace one
 without touching the platform or the other plugins, and review stays inside

@@ -12,8 +12,9 @@
  *
  * From a URL: a manifest.json (its `main` beside it) or a JavaScript module,
  * served with CORS.  Nothing runs until the person agrees, after seeing the
- * manifest where there is one; the URL and that consent are remembered, and
- * the plugin loads again on the next visit.
+ * manifest where there is one.  The URL is remembered, and the next visit asks
+ * again, naming the plugin and its address: what is at an address can change.
+ * A visit is one tab, reloads of the page among it.
  */
 import { idbRequest } from "../core/idb.js";
 import type { Manifest, PluginModule } from "../sdk/types.js";
@@ -77,12 +78,23 @@ export function readManifestJson(text: string): Manifest {
   return manifest;
 }
 
+const AGREED = "ngplatform.plugins-agreed";
+
 const isManifestUrl = (url: URL) => /\.json$/i.test(url.pathname);
 
 const idb = <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T>) => idbRequest<T>("localPlugins", mode, work);
 
+/** A plugin from a URL, remembered from an earlier visit. */
+export interface RememberedPlugin {
+  key: string;
+  name: string;
+  url: string;
+}
+
 export interface LocalPluginHooks {
   host: PluginHost;
+  /** Asks which of the plugins from a URL, remembered from an earlier visit, to run on this one; answers their keys. */
+  askToRun(plugins: RememberedPlugin[]): Promise<string[]>;
   /** Runs a Python plugin (and removes what an earlier run of it added). */
   runPython(owner: string, source: string): Promise<void>;
   forgetPython(owner: string): void;
@@ -93,7 +105,32 @@ export class LocalPlugins {
   private readonly entries = new Map<string, { stored: Stored; state: LocalPlugin; files?: Map<string, File> }>();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly hooks: LocalPluginHooks) {}
+  constructor(
+    private readonly hooks: LocalPluginHooks,
+    /** What was agreed to on this visit: the tab's. */
+    private readonly visit: Pick<Storage, "getItem" | "setItem"> | undefined = globalThis.sessionStorage,
+  ) {}
+
+  /** The addresses agreed to on this visit. */
+  private agreed(): string[] {
+    try {
+      const list: unknown = JSON.parse(this.visit?.getItem(AGREED) ?? "[]");
+      return Array.isArray(list) ? list.filter((u): u is string => typeof u === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private agree(url: string): void {
+    this.agreedNow.add(url);
+    try {
+      this.visit?.setItem(AGREED, JSON.stringify([...new Set([...this.agreed(), url])]));
+    } catch {
+      // Not kept: asked again when the page is reloaded.
+    }
+  }
+
+  private readonly agreedNow = new Set<string>();
 
   static get canRemember(): boolean {
     return "showOpenFilePicker" in window;
@@ -120,17 +157,30 @@ export class LocalPlugins {
     } catch {
       return;
     }
+    const agreed = this.agreed();
+    const ask: RememberedPlugin[] = [];
     for (const item of stored) {
       this.entries.set(item.key, { stored: item, state: { key: item.key, name: item.name, kind: item.kind, url: item.url, status: "needs-permission" } });
-      // Agreed to when it was added.
       if (item.url !== undefined) {
-        void this.reload(item.key);
+        if (agreed.includes(item.url)) void this.reload(item.key);
+        else ask.push({ key: item.key, name: item.name, url: item.url });
         continue;
       }
       const permission = await (item.handle as Permissioned | undefined)?.queryPermission?.({ mode: "read" });
       if (permission === "granted") void this.reload(item.key);
     }
     this.changed();
+    if (ask.length > 0) await this.askAndRun(ask);
+  }
+
+  /** Asks about plugins from a URL, and runs those agreed to. */
+  private async askAndRun(plugins: RememberedPlugin[]): Promise<void> {
+    const yes = await this.hooks.askToRun(plugins);
+    for (const { key, url } of plugins) {
+      if (!yes.includes(key)) continue;
+      this.agree(url);
+      void this.reload(key);
+    }
   }
 
   /** Asks for a plugin file (or folder) and loads it. */
@@ -188,14 +238,17 @@ export class LocalPlugins {
     const stored: Stored = { key, name, kind: "js", url: url.href };
     this.entries.set(key, { stored, state: { key, name, kind: "js", url: url.href, status: "loading" } });
     await idb("readwrite", (s) => s.put(stored)).catch(() => {});
+    this.agree(url.href);
     await this.reload(key);
   }
 
   /** Loads in progress, by key: a second Reload joins the first, and Remove waits for it. */
   private readonly loading = new Map<string, Promise<void>>();
 
-  /** Reads the plugin's files again and runs the new code in place of the old. */
+  /** Reads the plugin's files again and runs the new code in place of the old; asks first about one from a URL not agreed to on this visit. */
   reload(key: string): Promise<void> {
+    const { name, url } = this.entries.get(key)?.stored ?? {};
+    if (url !== undefined && !this.agreedNow.has(url) && !this.agreed().includes(url)) return this.askAndRun([{ key, name: name!, url }]);
     const running = this.loading.get(key);
     if (running !== undefined) return running;
     const load = this.load(key).finally(() => this.loading.delete(key));
