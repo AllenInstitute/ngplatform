@@ -284,9 +284,15 @@ def _open_v2(base: str, path: str, meta: dict) -> ShardedLevel:
                         meta.get("dimension_separator", "."), "", [{"compressor": comp, "dtype": stored.str}], True, False, "v2")
 
 
+def n5_compression(a: dict) -> dict:
+    """How an N5 dataset's blocks are compressed: `compression`, or `compressionType` as the first N5 stores have it."""
+    return a.get("compression") or {"type": a.get("compressionType") or "raw"}
+
+
 def _open_n5(base: str, path: str, a: dict) -> ShardedLevel:
-    """An N5 dataset (its attributes.json) as a level given z, y, x (as volumes.N5Array reads N5), a block an object."""
-    comp = a.get("compression") or {"type": "raw"}
+    """An N5 dataset (its attributes.json) as a level, its axes the store's turned round (as volumes.N5Array reads N5: z,
+    y, x for most), a block an object."""
+    comp = n5_compression(a)
     if comp.get("type", "raw") not in ("raw", "blosc", "gzip", "zstd", "xz", "bzip2"):
         raise ValueError(f"{base}: N5 compression {comp.get('type')!r} is not read here")
     shape = tuple(int(v) for v in reversed(a["dimensions"]))

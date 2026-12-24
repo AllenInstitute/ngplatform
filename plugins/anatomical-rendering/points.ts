@@ -6,6 +6,7 @@
  * them primitives: triangles, spheres and tubes.
  */
 import { type ColourByLook, groupPalette, unpackRgb } from "@ngplatform/sdk/colour_by";
+import { knownUnitMm } from "@ngplatform/sdk/units";
 import type { BuiltChunk } from "../luxar/chunk_build.js";
 import { keyOf } from "../luxar/chunks.js";
 import { StoreClient, type StoreInfo } from "../luxar/client.js";
@@ -18,22 +19,7 @@ export const GEOMETRY_BUDGET = 2e6;
 
 /** Millimetres a store unit along each axis. */
 export function mmPerUnit(info: Pick<StoreInfo, "axisScales" | "axisUnits">): number[] {
-  const unit = (u: string | undefined) => {
-    switch ((u ?? "").toLowerCase()) {
-      case "m":
-      case "meter":
-        return 1000;
-      case "um":
-      case "µm":
-      case "micrometer":
-        return 1e-3;
-      case "nm":
-      case "nanometer":
-        return 1e-6;
-      default:
-        return 1;
-    }
-  };
+  const unit = (u: string | undefined) => knownUnitMm(u ?? "") ?? 1;
   return [0, 1, 2].map((a) => (info.axisScales[a] ?? 1) * unit(info.axisUnits[a]));
 }
 

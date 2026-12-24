@@ -165,6 +165,19 @@ describe("Keep tissue", () => {
     expect(count(o.kept("extra"))).toBeGreaterThan(count(kept));
   });
 
+  it("where the background was taken away before (exactly 0), keeps the dim rim the model left out", () => {
+    const rim = (x: number, y: number, z: number, by: number) => ((x - 29) / (15 + by)) ** 2 + ((y - 30) / (18 + by)) ** 2 + ((z - 35) / (25 + by)) ** 2 < 1;
+    const all = (x: number, y: number, z: number) => rim(x, y, z, 2);
+    const image = (outside: number) => volume((x, y, z) => (body(x, y, z) ? 1500 : all(x, y, z) ? 300 : outside)).map((v, i) => (all(i % N[0], Math.floor(i / N[0]) % N[1], Math.floor(i / (N[0] * N[1]))) ? v : outside));
+    const o = new OrganMask(image(0), N, SPACING);
+    pass(o, body);
+    expect(score(o.kept("tight"), all).cut).toBeGreaterThan(3000);
+    const kept = score(o.kept("tissue"), all);
+    expect(kept.cut).toBeLessThan(20);
+    // And no more background than the margin.
+    expect(kept.extra / 34000).toBeLessThan(0.25);
+  });
+
   it("is written on a finer grid with nothing lost, and refused when too large", () => {
     const o = new OrganMask(jar.slice(), N, SPACING);
     pass(o, body);
@@ -257,6 +270,21 @@ describe("a mark", () => {
       expect(now.subarray(0, 60 * 60 * 25)).toEqual(was.subarray(0, 60 * 60 * 25));
     });
   }
+
+  it("stopped part way leaves the mask, its sections and undo as they were", () => {
+    const o = without();
+    const [mask, sections] = [o.kept("tight").slice(), o.sections.length];
+    const g = o.mark({ axis: 2, index: place[2], wanted: true, point: { u: place[0], w: place[1] } });
+    g.next();
+    expect(o.sections.length).toBeGreaterThan(sections);
+    o.stopMark(sections);
+    expect(o.sections.length).toBe(sections);
+    expect(o.kept("tight")).toEqual(mask);
+    expect(o.undoMark()).toBe(false);
+    // And the same mark can be made again.
+    run(o, { axis: 2, index: place[2], wanted: true, point: { u: place[0], w: place[1] } });
+    expect(inBall(o.kept("tight"))).toBeGreaterThan(400);
+  });
 
   it("refuses the background, and to take away most of the organ", () => {
     const o = without();

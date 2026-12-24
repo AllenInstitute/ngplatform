@@ -1,6 +1,8 @@
 /**
- * Registration: moving a layer by hand as Freeview's Transform Volume tool
- * does (./manual.ts); landmark pairs (a fixed point in the global space, a
+ * Registration: aligning one image to another by their brightness
+ * (./align.ts, in ./save_worker.ts) and comparing the two in the views
+ * (./compare.ts, ./wipe_line.ts); moving a layer by hand as Freeview's
+ * Transform Volume tool does (./manual.ts); landmark pairs (a fixed point in the global space, a
  * moving point in the moving layer's own) fitted to a transform (./fit.ts),
  * applied as the moving layer's source transform; transform files
  * (./formats.ts); and the moved image saved as NIfTI or OME-Zarr
@@ -38,9 +40,14 @@ import {
   statusLine,
   toggle,
 } from "@ngplatform/sdk/dom";
+import { mmText } from "@ngplatform/sdk/format";
+import { incomplete } from "@ngplatform/sdk/pieces";
+import { atLevel, makerText, makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { storeOf } from "../volume-view/sources.js";
+import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
+import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
 import { apply4, describe, fit, type Fit, identity4, invert4, type Mat4, MINIMUM, type Model, multiply4, type Vec3 } from "./fit.js";
 import { needsGeometry, readTransformFile, type VolumeGeometry, writeItk, writeLta, writePlain } from "./formats.js";
 import {
@@ -60,10 +67,11 @@ import {
   unpermute,
 } from "./manual.js";
 import { REGISTRATION_PANEL } from "./manifest.js";
-import type { SaveRequest } from "./save_worker.js";
+import type { AlignAnswer, AlignRequest, SaveRequest } from "./save_worker.js";
 import { DIRECTIONS, type Direction, straighten } from "./straighten.js";
 import { ENLARGE, type Method, zipFiles } from "./volume_io.js";
 import { withSharedChunks } from "../volume-view/chunk_host.js";
+import { WipeLine } from "./wipe_line.js";
 
 interface Pair {
   id: string;
@@ -90,6 +98,24 @@ export interface Saved {
   /** Straightening landmarks #1 to #4 (mm along the layer's output dimensions), and where the two lines go. */
   marks?: (number[] | null)[];
   lines?: [Direction, Direction];
+  /** The image that stays, which the moving one is aligned to and compared with (else the first other image shown). */
+  stays?: string;
+  /** What aligning by brightness may change, and whether it searches only near the present placement. */
+  allow?: AlignModel;
+  near?: boolean;
+  /**
+   * The transform last given by aligning, by going between its placements, by Apply or by a file.  A layer's transform alone is
+   * not an edit to the workspace's history (Neuroglancer rewrites it as it loads); this makes each an undo step.
+   */
+  at?: number[];
+  /** The two images compared in the views: how, on which layer (the upper of the two), and that layer's opacity before (null: the default). */
+  compare?: { mode: CompareMode; layer: string; opacity: number | null };
+}
+
+function readCompare(raw: unknown): Saved["compare"] {
+  const c = raw as Partial<NonNullable<Saved["compare"]>> | undefined;
+  if (c === undefined || c === null || !COMPARE_MODES.includes(c.mode as CompareMode) || typeof c.layer !== "string") return undefined;
+  return { mode: c.mode as CompareMode, layer: c.layer, opacity: typeof c.opacity === "number" ? c.opacity : null };
 }
 
 export function readSaved(raw: unknown): Saved {
@@ -105,6 +131,11 @@ export function readSaved(raw: unknown): Saved {
     all: s.all === true,
     marks: Array.isArray(s.marks) ? s.marks : undefined,
     lines: Array.isArray(s.lines) && s.lines.length === 2 && s.lines.every((d) => DIRECTIONS.includes(d)) ? s.lines : undefined,
+    stays: typeof s.stays === "string" ? s.stays : undefined,
+    allow: ALIGN_MODELS.includes(s.allow as AlignModel) ? s.allow : undefined,
+    near: s.near === true ? true : undefined,
+    at: Array.isArray(s.at) && s.at.length === 16 && s.at.every(Number.isFinite) ? s.at : undefined,
+    compare: readCompare(s.compare),
   };
 }
 
@@ -175,10 +206,59 @@ type Tab = "rotate" | "translate" | "scale" | "flip";
 type ImageFormat = SaveRequest["format"];
 
 /** The panel's places for progress and errors. */
-type Part = "straighten" | "warp" | "file" | "image";
+type Part = "align" | "straighten" | "warp" | "file" | "image";
 
 /** At most this much memory a save in memory uses (it takes the image's finest level that fits). */
 const MAX_BYTES = 512 * 2 ** 20;
+
+/** Where an alignment can put the layer: "plain" turned and shifted only, "sized" with its size (or shear) changed. */
+type Shown = "before" | "plain" | "sized";
+
+/** What an alignment did, kept while the panel's session lasts: the placements before and after (two when they differ), to go between. */
+interface Aligned {
+  layer: string;
+  stays: string;
+  before: { matrix: Float64Array; manual: Manual; start?: number[] };
+  /** What the placement with its size changed is called. */
+  sized: string;
+  after: { shows: Shown; matrix: Float64Array; found: Placement }[];
+  answer: AlignAnswer;
+}
+
+/** The same placement, but for rounding (Neuroglancer writes and reads it as text). */
+function samePlace(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
+  for (let i = 0; i < 16; ++i) if (Math.abs(a[i] - b[i]) > 1e-6 * Math.max(1, Math.abs(b[i]))) return false;
+  return true;
+}
+
+/** Why an alignment was not applied, in the panel's words. */
+function whyNot(failure: AlignFailure | undefined, { result }: AlignAnswer): string {
+  switch (failure) {
+    case "blank":
+      return "one of the images has the same value everywhere";
+    case "little-overlap":
+      return `where they match best, only ${Math.round(100 * result.overlap)} % of one lies in the other`;
+    case "unrelated":
+      return "the brightness of one says almost nothing about the other's, wherever it is put";
+    case "unsteady":
+      return `two searches ended ${fmt(result.repeat)} mm apart`;
+    case "ambiguous":
+      return `another place, far from the best, matches ${Math.round(100 * result.rival)} % as well`;
+    default:
+      return "no better place was found than where it is";
+  }
+}
+
+/** Two placements that differ: how far apart they are, why the one applied was, and what the images cannot say. */
+function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: string): string {
+  const first = resized ? sized : "Position, angle";
+  const [without, with_] = within === undefined ? [] : (resized ? [within.other, within.applied] : [within.applied, within.other]).map((v) => v.toFixed(2));
+  const why =
+    within === undefined
+      ? "too little overlaps away from the outlines to say that the size changed"
+      : `away from the outlines, the new size ${resized ? "improves" : "does not improve"} the match (${without} without, ${with_} with)`;
+  return `“Position, angle” and “${sized}” put the image ${fmt(apart!)} mm apart (root mean square over the box it fills). “${first}” was applied first: ${why}. When the images show different parts, they cannot say which is right: look at both.`;
+}
 
 /** What Registration asks of its worker (a fake one in the tests). */
 export interface SaveWorker {
@@ -222,6 +302,10 @@ export class Registration {
   private grid = "";
   private transformFormat: "lta" | "itk" | "plain" = "lta";
   private saving: AbortController | undefined;
+  private aligning: AbortController | undefined;
+  private aligned: Aligned | undefined;
+  /** The line between two images compared side by side, while they are. */
+  private wipe: WipeLine | undefined;
   /** The shown panel's status lines (progress and errors), by part. */
   private lines: Record<Part, StatusLine> | undefined;
   private client: SaveWorker | undefined;
@@ -260,11 +344,13 @@ export class Registration {
         seen = now;
         this.saved = readSaved(ctx.state.get());
         this.refit(false);
+        this.syncWipe();
         this.panelUpdate?.();
       }),
       ctx.views.onSelect(() => this.panelUpdate?.()),
       ctx.viewer.onLayersChanged(() => {
         this.syncFrame();
+        this.syncWipe();
         this.panelUpdate?.();
       }),
       // A landmark dragged in its annotation layer is read back into its pair, once the drag rests.
@@ -275,6 +361,9 @@ export class Registration {
       () => {
         clearTimeout(readBack);
         this.saving?.abort();
+        this.aligning?.abort();
+        this.endCompare();
+        this.wipe?.dispose();
         this.client?.dispose();
         this.placing?.();
         for (const { handle } of this.shapes.values()) handle.dispose();
@@ -282,6 +371,7 @@ export class Registration {
       },
     );
     this.refit(false);
+    this.syncWipe();
   }
 
   /** Reports progress in a part of the panel (when shown). */
@@ -445,8 +535,9 @@ export class Registration {
     const name = this.layer();
     const t = name && this.ctx.viewer.layerTransform(name);
     if (!name || !t || this.result === undefined || "error" in this.result) return;
-    if (this.saved.base === undefined) this.save({ base: Array.from(t.matrix) });
-    this.placed(name, neuroglancer(t, this.result.matrix));
+    const matrix = neuroglancer(t, this.result.matrix);
+    this.save({ base: this.saved.base ?? Array.from(t.matrix), at: Array.from(matrix) });
+    this.placed(name, matrix);
     this.showLandmarks();
   }
 
@@ -458,6 +549,203 @@ export class Registration {
     this.save({ base: undefined, start: undefined, manual: identityManual(this.saved.manual.around) });
     if (this.saved.all) this.syncFollowers();
     this.showLandmarks();
+  }
+
+  // ------------------------------------------------ aligning by brightness
+
+  /** The images that can stay while the moving layer is aligned to them: 3-D ones. */
+  private others(): string[] {
+    const images = new Set(this.ctx.viewer.layers().filter((l) => l.type === "image").map((l) => l.name));
+    const moving = this.layer();
+    return moving === undefined ? [] : this.candidates().filter((n) => n !== moving && images.has(n));
+  }
+
+  /** The image that stays: the one chosen, else the first other image shown. */
+  private stays(): string | undefined {
+    const others = this.others();
+    if (this.saved.stays !== undefined && others.includes(this.saved.stays)) return this.saved.stays;
+    const shown = new Set(this.ctx.viewer.layers().filter((l) => l.visible).map((l) => l.name));
+    return others.find((n) => shown.has(n)) ?? others[0];
+  }
+
+  /** Why the moving layer cannot be aligned by its brightness; undefined when it can. */
+  private cannotAlign(): string | undefined {
+    const name = this.layer();
+    const stays = this.stays();
+    const alone = "To align it automatically, open the image it should match.";
+    if (name === undefined) return this.candidates().length < 2 ? alone : "Choose the layer that moves.";
+    if (this.ctx.viewer.layers().find((l) => l.name === name)?.type !== "image") return "Only images can be aligned by their brightness. Place labels by hand or from landmarks, or align their image with them following it (Exact values).";
+    if (stays === undefined) return alone;
+    if (this.saved.all && this.followers().includes(stays)) return `“${stays}” moves with it: clear “Apply to all visible volumes” (Exact values) to align to it.`;
+    const unread = [name, stays].find((n) => this.storeOf(n) === undefined);
+    return unread === undefined ? undefined : `“${unread}” cannot be read here for aligning: OME-Zarr, NIfTI, N5 and precomputed images can.`;
+  }
+
+  /**
+   * Finds where the moving image best matches the one that stays, from
+   * where it is now, and moves it there: one undo step.  A result not to be
+   * trusted (./align.ts) moves nothing, and says why.
+   */
+  async align(): Promise<void> {
+    const name = this.layer();
+    const stays = this.stays();
+    if (name === undefined || stays === undefined || this.cannotAlign() !== undefined) return;
+    const moving = this.relative(name);
+    const fixed = this.relative(stays);
+    if (moving === undefined || fixed === undefined) return;
+    this.aligning?.abort();
+    const controller = (this.aligning = new AbortController());
+    this.aligned = undefined;
+    this.progress("align", "Reading the images…");
+    this.panelUpdate?.();
+    const request: AlignRequest = {
+      fixed: { store: this.storeOf(stays)!, move: Array.from(fixed.move) },
+      moving: { store: this.storeOf(name)!, move: Array.from(moving.move) },
+      model: this.saved.allow ?? "similarity",
+      near: this.saved.near === true,
+    };
+    try {
+      const answer = await this.worker().request<AlignAnswer>(
+        { type: "align", ...request },
+        (what, done, total) => this.progress("align", `${what}: ${Math.round((100 * done) / total)} %`),
+        controller.signal,
+      );
+      // Stopped (or another two images chosen) as the answer came.
+      if (controller.signal.aborted) return this.settle("align");
+      const { result } = answer;
+      const left = `Not aligned: “${name}” is where it was`;
+      const now = this.ctx.viewer.layerTransform(name);
+      const place = this.ctx.viewer.layerTransform(stays);
+      if (!result.ok) {
+        const next = result.failure === "blank" ? "" : ` Put it roughly in place by hand or from a few pairs, then align again${request.near ? ", or search every way round" : ", searching near where it is"}.`;
+        this.problem("align", `${left}, because ${whyNot(result.failure, answer)}.${next}`);
+      } else if (name !== this.layer() || stays !== this.stays() || now === undefined || place === undefined || !samePlace(now.matrix, moving.t.matrix) || !samePlace(place.matrix, fixed.t.matrix)) {
+        this.problem("align", "Not applied: the images, or where they are, changed meanwhile. Align again from where they are.");
+      } else {
+        const before = { matrix: Float64Array.from(now.matrix), manual: this.saved.manual, start: this.saved.start };
+        const after = [result, ...(result.other ? [result.other] : [])].map((found) => ({
+          shows: found.resized ? ("sized" as const) : ("plain" as const),
+          matrix: neuroglancer(now, multiply4(permute(Float64Array.from(found.move), axisOrder(now.output.names)), physical(now)!)),
+          found,
+        }));
+        this.settle("align");
+        this.save({ base: this.saved.base ?? Array.from(now.matrix), at: Array.from(after[0].matrix) });
+        this.placed(name, after[0].matrix);
+        this.showLandmarks();
+        this.aligned = { layer: name, stays, before, after, answer, sized: request.model === "affine" ? "With size, shear" : "With size" };
+        this.ctx.log.info(`Aligned ${name} to ${stays}: match ${result.before.toFixed(2)} to ${result.after.toFixed(2)}.`);
+      }
+    } catch (e) {
+      if (this.aligning !== controller) return;
+      if ((e as DOMException).name === "AbortError") this.settle("align");
+      else this.problem("align", `Could not align: ${(e as Error).message}.`, { label: "Retry", run: () => void this.align() });
+    } finally {
+      if (this.aligning === controller) this.aligning = undefined;
+      this.panelUpdate?.();
+    }
+  }
+
+  /** The last alignment, while the layer is where it was before it or where it put it. */
+  private alignment(): { aligned: Aligned; shows: Shown } | undefined {
+    const a = this.aligned;
+    if (a === undefined || a.layer !== this.layer() || a.stays !== this.stays()) return undefined;
+    const t = this.ctx.viewer.layerTransform(a.layer);
+    if (t === undefined) return undefined;
+    const shows = a.after.find((p) => samePlace(t.matrix, p.matrix))?.shows ?? (samePlace(t.matrix, a.before.matrix) ? "before" : undefined);
+    return shows && { aligned: a, shows };
+  }
+
+  /** Puts the layer back where it was before the last alignment, or at a place that found. */
+  private showAligned(which: Shown): void {
+    const now = this.alignment();
+    if (now === undefined || now.shows === which) return;
+    const { layer, before, after } = now.aligned;
+    const matrix = after.find((p) => p.shows === which)?.matrix ?? before.matrix;
+    this.save({ at: Array.from(matrix) });
+    this.placed(layer, matrix);
+    if (which === "before") this.save({ manual: before.manual, start: before.start });
+    this.showLandmarks();
+    this.panelUpdate?.();
+  }
+
+  // ------------------------------------------------ comparing in the views
+
+  /** How the two images are compared now; a comparison whose shader was replaced (by hand, say) is off. */
+  private comparing(): NonNullable<Saved["compare"]> | undefined {
+    const c = this.saved.compare;
+    const spec = c && (this.ctx.viewer.layerSpec(c.layer) as { shader?: string } | undefined);
+    if (c === undefined || spec === undefined) return undefined;
+    return c.mode === "blend" || modeOf(spec.shader) === c.mode ? c : undefined;
+  }
+
+  /** A comparison's number: the moving image's share of a blend, the line's place (both 0 to 1), or a square's side in pixels. */
+  private compareAmount(): number {
+    const c = this.comparing();
+    const spec = c && (this.ctx.viewer.layerSpec(c.layer) as { opacity?: number; shaderControls?: Record<string, unknown> } | undefined);
+    if (c === undefined || spec === undefined) return 0.5;
+    if (c.mode === "blend") {
+      // Neuroglancer's own opacity when the link gives none.
+      const opacity = spec.opacity ?? 0.5;
+      return c.layer === this.layer() ? opacity : 1 - opacity;
+    }
+    const v = spec.shaderControls?.[c.mode === "wipe" ? SPLIT : SQUARE];
+    return typeof v === "number" ? v : c.mode === "wipe" ? 0.5 : DEFAULT_SQUARE;
+  }
+
+  private setCompareAmount(v: number): void {
+    const c = this.comparing();
+    if (c === undefined) return;
+    const look = c.mode === "blend" ? { opacity: c.layer === this.layer() ? v : 1 - v } : { controls: { [c.mode === "wipe" ? SPLIT : SQUARE]: v } };
+    // A way of looking, as the view's position is: not an undo step of its own.
+    this.ctx.viewer.setImageLook?.(c.layer, look, { quiet: true });
+  }
+
+  /** Draws the images as they were as the plugin goes (nothing would be there to do it later): not an undo step of its own. */
+  endCompare(): void {
+    if (this.saved.compare !== undefined) this.setCompare(undefined, { quiet: true });
+  }
+
+  /** Compares the moving image with the one that stays, or (undefined) draws them as they were. */
+  setCompare(mode: CompareMode | undefined, options: { quiet?: boolean } = {}): void {
+    const was = this.saved.compare;
+    if (was !== undefined) {
+      const spec = this.ctx.viewer.layerSpec(was.layer) as { shader?: string } | undefined;
+      if (spec !== undefined) this.ctx.viewer.setImageLook?.(was.layer, { shader: uncompared(spec.shader), opacity: was.opacity }, options);
+    }
+    let compare: Saved["compare"];
+    const moving = this.layer();
+    const stays = this.stays();
+    if (mode !== undefined && moving !== undefined && stays !== undefined) {
+      const names = this.ctx.viewer.layers().map((l) => l.name);
+      // The one drawn over the other.
+      const layer = names.indexOf(moving) > names.indexOf(stays) ? moving : stays;
+      const spec = this.ctx.viewer.layerSpec(layer) as { shader?: string; opacity?: number } | undefined;
+      const shader = mode === "blend" ? undefined : compared(spec?.shader, mode, layer === moving);
+      if (mode !== "blend" && shader === undefined) this.ctx.ui.toast(`“${layer}” is drawn by a shader that cannot be divided: use Blend.`, "error");
+      else if (this.ctx.viewer.setImageLook?.(layer, mode === "blend" ? { opacity: 0.5 } : { shader, opacity: 1 })) {
+        compare = { mode, layer, opacity: was?.layer === layer ? was.opacity : (spec?.opacity ?? null) };
+        for (const n of [moving, stays]) if (this.ctx.viewer.layers().find((l) => l.name === n)?.visible === false) this.ctx.viewer.setLayerVisible(n, true);
+      }
+    }
+    if (compare !== undefined || was !== undefined) this.save({ compare });
+    this.syncWipe();
+    this.panelUpdate?.();
+  }
+
+  /** The line over the views, there while the images are compared either side of it. */
+  private syncWipe(): void {
+    const moving = this.layer();
+    const stays = this.stays();
+    if (this.comparing()?.mode !== "wipe" || moving === undefined || stays === undefined) {
+      this.wipe?.dispose();
+      this.wipe = undefined;
+      return;
+    }
+    this.wipe ??= new WipeLine(this.ctx, (at, done) => {
+      this.setCompareAmount(at);
+      if (done) this.panelUpdate?.();
+    });
+    this.wipe.set(this.compareAmount(), [moving, stays]);
   }
 
   // ------------------------------------------------ moving by hand
@@ -610,9 +898,8 @@ export class Registration {
 
   // ------------------------------------------------ files
 
-  /** The moving layer's placement relative to its own (as its file gives it), RAS mm along x, y, z. */
-  private relative(): { name: string; t: LayerTransform; move: Mat4 } | undefined {
-    const name = this.layer();
+  /** A layer's (the moving one's) placement relative to its own (as its file gives it), RAS mm along x, y, z. */
+  private relative(name = this.layer()): { name: string; t: LayerTransform; move: Mat4 } | undefined {
     const t = name && this.ctx.viewer.layerTransform(name);
     const p = t && physical(t);
     const d = t && physical(t, t.defaultMatrix);
@@ -668,7 +955,15 @@ export class Registration {
     } else {
       text = format === "itk" ? writeItk(r.move) : writePlain(r.move);
     }
-    downloadBlob(new Blob([text], { type: "text/plain" }), `${fileName(r.name)}_reg.${format === "lta" ? "lta" : "txt"}`);
+    const name = `${fileName(r.name)}_reg.${format === "lta" ? "lta" : "txt"}`;
+    const fixed = this.grid && this.grid !== ENLARGE ? this.grid : this.stays();
+    const record = makeRecord(this.ctx, {
+      tool: "Registration: transform",
+      settings: { format, moves: r.name, onto: fixed, matrix_ras_mm: r.move, landmarks: this.saved.pairs.filter((p) => p.on && p.fixed && p.moving).length },
+      images: [r.name, fixed].filter((layer) => layer !== undefined).map((layer) => ({ layer })),
+    });
+    downloadBlob(new Blob([text], { type: "text/plain" }), name);
+    void saveRecord(this.ctx, record, name);
   }
 
   private async importFile(file: File): Promise<void> {
@@ -680,14 +975,16 @@ export class Registration {
       const bytes = new Uint8Array(await file.arrayBuffer());
       let geometry: { moving?: VolumeGeometry; fixed?: VolumeGeometry } | undefined;
       if (needsGeometry(file.name, bytes)) {
-        // register.dat and FSL .mat are relative to both voxel grids: this layer's, and the fixed image chosen under "Onto the grid of".
-        if (!this.grid || this.grid === ENLARGE) throw new Error("it is relative to both images; choose the fixed image under “Onto the grid of” first");
-        geometry = { moving: await this.geometry(name), fixed: await this.geometry(this.grid) };
+        // register.dat and FSL .mat are relative to both voxel grids: this layer's, and the fixed image's (the one chosen under "Onto the grid of", else the one that stays).
+        const other = this.grid && this.grid !== ENLARGE ? this.grid : this.stays();
+        if (other === undefined) throw new Error("it is relative to both images; open the image it was made against, and choose it under Stays");
+        geometry = { moving: await this.geometry(name), fixed: await this.geometry(other) };
         if (!geometry.moving || !geometry.fixed) throw new Error("the images' voxel grids could not be read");
       }
       const r = permute(readTransformFile(file.name, bytes, geometry), axisOrder(t.output.names));
-      if (this.saved.base === undefined) this.save({ base: Array.from(t.matrix) });
-      this.placed(name, neuroglancer(t, multiply4(r, d)));
+      const matrix = neuroglancer(t, multiply4(r, d));
+      this.save({ base: this.saved.base ?? Array.from(t.matrix), at: Array.from(matrix) });
+      this.placed(name, matrix);
       this.ctx.log.info(`Placed ${name} with ${file.name}.`);
       this.showLandmarks();
       this.settle("file");
@@ -728,6 +1025,12 @@ export class Registration {
     const controller = (this.saving = new AbortController());
     this.panelUpdate?.();
     const label = this.ctx.viewer.layers().find((l) => l.name === r.name)?.type === "segmentation";
+    const onto = this.headerOnly || !this.grid || this.grid === ENLARGE ? undefined : this.grid;
+    const made = makeRecord(this.ctx, {
+      tool: "Registration: moved image",
+      settings: { matrix_ras_mm: r.move, ...(this.headerOnly ? { voxels: "kept, placed by the header" } : { sampled: label ? "nearest" : this.method, onto_grid_of: onto ?? (this.grid === ENLARGE ? "its own, enlarged to hold it" : "its own") }) },
+      images: [r.name, onto].filter((layer) => layer !== undefined).map((layer) => ({ layer })),
+    });
     const request: SaveRequest = {
       store,
       grid: this.headerOnly || !this.grid ? undefined : this.grid === ENLARGE ? ENLARGE : this.storeOf(this.grid),
@@ -737,6 +1040,7 @@ export class Registration {
       format,
       name: r.name,
       label,
+      maker: makerText("Registration"),
       maxBytes: MAX_BYTES,
       // A folder to write into: the full resolution is then saved in blocks if it is larger than fits.
       ...(folder ? { folder, folderName: base + suffix } : {}),
@@ -745,8 +1049,10 @@ export class Registration {
     };
     try {
       this.progress("image", "Reading…");
-      const saved = await this.worker().request<{ files: [string, Uint8Array][]; level: number; voxelSize: number; size: number[]; written?: boolean }>(
-        { type: "save", ...request },
+      const inside = format === "zarr" ? { record: await made } : {};
+      controller.signal.throwIfAborted();
+      const saved = await this.worker().request<{ files: [string, Uint8Array][]; level: number; voxelSize: number; size: number[]; written?: boolean; unread?: boolean }>(
+        { type: "save", ...request, ...inside },
         (what, done, total) => this.progress("image", total > 1 ? `${what}: ${Math.round((100 * done) / total)}%` : `${what}…`),
         controller.signal,
       );
@@ -789,10 +1095,21 @@ export class Registration {
       }
       this.settle("image");
       // Said once, as a toast: the status line reports progress and errors only.
-      const resolution = saved.voxelSize >= 0.1 ? `${+saved.voxelSize.toFixed(2)} mm` : `${+(saved.voxelSize * 1000).toFixed(2)} µm`;
-      const level = saved.level > 0 ? `, level ${saved.level} (${resolution}): the finest that fits in memory` : "";
-      this.ctx.ui.toast(`Saved ${where}: ${saved.size.join(" × ")}${level}.`);
-      this.ctx.log.info(`Saved ${r.name} as ${where}.`);
+      const level = saved.level > 0 ? `, level ${saved.level} (${mmText(saved.voxelSize)}): the finest that fits in memory` : "";
+      const said = `Saved ${where}: ${saved.size.join(" × ")}${level}.`;
+      if (saved.unread) {
+        // Kept in Activity too, for the file outlives the toast.
+        const marked = `${said} ${incomplete(true)}`;
+        this.ctx.ui.toast(marked, "error");
+        this.ctx.log.error(marked);
+      } else {
+        this.ctx.ui.toast(said);
+        this.ctx.log.info(`Saved ${r.name} as ${where}.`);
+      }
+      // An OME-Zarr has it inside.
+      const written = where;
+      const settings = { output_size: saved.size, ...(saved.unread ? { note: incomplete(true) } : {}) };
+      if (format !== "zarr") void made.then((record) => saveRecord(this.ctx, atLevel({ ...record, settings: { ...record.settings, ...settings } }, saved.level, saved.voxelSize), written));
     } catch (e) {
       // A cancelled or failed OME-Zarr leaves no partial store behind (a file being written is discarded by its writer).
       if (folder && fresh) await folder.removeEntry(base + suffix, { recursive: true }).catch(() => {});
@@ -846,6 +1163,10 @@ export class Registration {
   readBack(): void {
     // The views' centre may have moved: the box's ring (about the cursor) with it.
     this.syncFrame();
+    if (this.aligned !== undefined || this.saved.compare !== undefined) {
+      this.syncWipe();
+      this.panelUpdate?.();
+    }
     const name = this.layer();
     const t = name && this.ctx.viewer.layerTransform(name);
     const p = t ? physical(t) : undefined;
@@ -1212,19 +1533,95 @@ export class Registration {
    */
   render(host: HTMLElement): () => void {
     const ctx = this.ctx;
-    const lines: Record<Part, StatusLine> = { straighten: statusLine(), warp: statusLine(), file: statusLine(), image: statusLine() };
+    const lines: Record<Part, StatusLine> = { align: statusLine(), straighten: statusLine(), warp: statusLine(), file: statusLine(), image: statusLine() };
     this.lines = lines;
     const all = () => this.candidates();
 
     // Nothing to move: only this, and its action.
     const empty = region((text: string) => emptyState(text, { label: "Open data…", run: () => void ctx.commands.invoke("dataset.add") }));
 
-    // ---- the moving layer
-    const layer = select([], "", (v) => {
+    // ---- the two images: the one that moves and the one that stays. Another choice stops an alignment, and compares the new two.
+    const choose = (patch: Partial<Saved>) => {
+      this.aligning?.abort();
       for (const s of Object.values(lines)) s.clear();
-      this.save({ layer: v || undefined, base: undefined, pairs: [], marks: undefined, start: undefined, manual: identityManual(this.saved.manual.around) });
+      const compare = this.comparing()?.mode;
+      if (compare !== undefined) this.setCompare(undefined);
+      this.save(patch);
+      if (compare !== undefined) this.setCompare(compare);
+    };
+    const stays = select([], "", (v) => choose({ stays: v }), "Image that stays");
+    const layer = select([], "", (v) => {
+      choose({ layer: v || undefined, base: undefined, pairs: [], marks: undefined, start: undefined, manual: identityManual(this.saved.manual.around) });
     }, "Moving layer");
     const skipped = region((text: string) => (text ? el("p", { class: "hint" }, `Only 3-D layers can be moved: ${text}.`) : null), { class: "rg-wide" });
+
+    // ---- Align: by brightness, in the worker.
+    const allow = select(
+      [
+        ["rigid", "Position, angle"],
+        ["similarity", "Position, angle, size"],
+        ["affine", "All, with shear"],
+      ],
+      "similarity",
+      (v) => this.save({ allow: v as AlignModel }),
+      "May change",
+    );
+    const near = select(
+      [
+        ["all", "Every way round"],
+        ["near", "Near where it is"],
+      ],
+      "all",
+      (v) => this.save({ near: v === "near" ? true : undefined }),
+      "Search",
+    );
+    const align = button("Align", () => void this.align(), undefined, "btn primary small");
+    const stopAlign = button("Cancel", () => this.aligning?.abort());
+    const cannot = el("p", { class: "hint" });
+    const which = (["before", "plain", "sized"] as const).map((w) => el("button", { type: "button", "data-shows": w, onclick: () => this.showAligned(w) }));
+    const whichRow = el("div", { class: "segmented", role: "group", "aria-label": "Show the layer before or after aligning" }, ...which);
+    const outcome = region((key: { answer: AlignAnswer; found: Placement; sized: string } | null) => {
+      if (key === null) return null;
+      const { result, levels } = key.answer;
+      const { found } = key;
+      const level = ({ level, of, voxelSize }: AlignAnswer["levels"]["fixed"]) => readout(fmt(voxelSize), of > 1 ? `mm, level ${level + 1} of ${of}` : "mm");
+      const row = (label: string, ...values: HTMLElement[]) => [el("span", { class: "rg-label" }, label), el("span", { class: "rg-values" }, ...values)];
+      return el(
+        "div",
+        { class: "stack" },
+        result.other && result.apart !== undefined ? el("p", { class: "rg-two", role: "status" }, whichRight(result, key.sized)) : null,
+        el(
+          "div",
+          { class: "rg-lead" },
+          ...row("Moved", readout(fmt(found.shifted), "mm"), readout(found.turned.toFixed(1), "°"), readout(found.scale.toFixed(3), "× size")),
+          ...row("Match", readout(`${result.before.toFixed(2)} → ${found.after.toFixed(2)}`, "of 1")),
+          ...row("Two searches", readout(fmt(found.repeat), "mm apart")),
+          ...(JSON.stringify(levels.moving) === JSON.stringify(levels.fixed) ? row("Voxels read", level(levels.fixed)) : [...row("Voxels, moves", level(levels.moving)), ...row("Voxels, stays", level(levels.fixed))]),
+        ),
+        key.answer.unread ? el("p", { class: "hint" }, incomplete(true)) : null,
+        el("p", { class: "hint" }, "A better match is not proof of the right place, and gives no error in mm. Check it in the views."),
+      );
+    });
+
+    // ---- Check: the two images compared in the views.
+    const modes = ([undefined, ...COMPARE_MODES] as const).map((mode) =>
+      el("button", { type: "button", "data-mode": mode ?? "off", onclick: () => this.setCompare(mode) }, { off: "Off", blend: "Blend", checker: "Squares", wipe: "Wipe" }[mode ?? "off"]),
+    );
+    const modeRow = el("div", { class: "segmented", role: "group", "aria-label": "Compare in the views" }, ...modes);
+    /** The one number a comparison has: drawn again only when the comparison is another. */
+    let amount: Slider | undefined;
+    const amounts = region((mode: CompareMode | null) => {
+      amount = undefined;
+      if (mode === null) return null;
+      const set = (v: number) => {
+        this.setCompareAmount(mode === "checker" ? v : v / 100);
+        this.syncWipe();
+      };
+      const label = { blend: "Moving image", checker: "Square side", wipe: "Line at" }[mode];
+      const range = mode === "checker" ? { min: 8, max: 256, step: 1, unit: "px" } : { min: 0, max: 100, step: 1, unit: "%" };
+      amount = slider(this.compareAmount() * (mode === "checker" ? 1 : 100), { ...range, label, oninput: set, onchange: set });
+      return el("label", { class: "rg-amount" }, el("span", {}, label), amount);
+    });
 
     // ---- Transform: Freeview's Transform Volume, a tab for each of rotate, translate, scale and flip.
     const tabButtons = (
@@ -1345,12 +1742,11 @@ export class Registration {
 
     // ---- Landmark pairs.
     const pairCount = readout(0, "pairs");
-    const saveLta = button("Save LTA", () => void this.exportFile("lta"), "The layer's new placement as a FreeSurfer LTA (Transform file has the other formats)");
     const editInViews = button("Edit in views", () => this.ctx.views.select(this.ctx.views.selected() === "frame" ? undefined : "frame"), "The layer's box in the 2-D views: drag it to move the layer, its ring to turn it, its corners to scale it (Shift: alike)");
     const fixedHere = button("Fixed here", () => this.mark("fixed"));
     const movingHere = button("Moving here", () => this.mark("moving"));
     const placePairs = button("Place pairs", () => this.setPlacing(this.placing === undefined), "Clicks in the views place landmarks: a fixed point, then its partner in the moving layer");
-    const placeHint = el("p", { class: "hint rg-wide" });
+    const placeHint = el("p", { class: "hint" });
     const pairs = region((key: { pairs: Pair[]; errors: (number | undefined)[]; names: string[] }) => {
       if (key.pairs.length === 0) return null;
       // In x, y, z order (or the layer's own names'), whatever order the layer keeps its dimensions in.
@@ -1422,7 +1818,7 @@ export class Registration {
       file.value = "";
       if (chosen) void this.importFile(chosen);
     });
-    const saveTransform = button("Save transform", () => void this.exportFile(this.transformFormat), undefined, "btn small");
+    const saveTransform = button("Save transform", () => void this.exportFile(this.transformFormat));
     const importButton = button("Import…", () => file.click());
 
     // ---- Image.
@@ -1464,88 +1860,95 @@ export class Registration {
     const saveImage = button("Save image…", () => void this.saveImage(), undefined, "btn small");
     const cancel = button("Cancel", () => this.saving?.abort());
 
+    const part = (title: string, about: string | undefined, ...children: HTMLElement[]) =>
+      el("section", { class: "stack" }, el("h3", { class: "section-title" }, title, about === undefined ? null : info(about, `About ${title}`)), ...children);
     const main = el(
       "div",
-      { class: "stack" },
-      // The tools first, as one reads them: what moves, its landmarks, its box in the views.
-      el(
-        "div",
-        { class: "rg-lead" },
-        el("span", { class: "rg-label" }, "Moving layer"),
-        layer,
-        skipped,
-        el("span", { class: "rg-label" }, "Landmarks"),
-        pairCount,
-        el("span"),
-        el("div", { class: "row" }, placePairs, saveLta),
-        placeHint,
-        el("span", { class: "rg-label" }, "Transform"),
-        el("div", { class: "row" }, editInViews),
-      ),
-      card(
-        "registration.transform",
-        "Transform",
-        { open: false, info: "Exact values: the same transform the layer's box in the views moves, turns and scales." },
-        tabList,
-        transform,
-        el("div", { class: "row" }, restore),
-        following,
-      ),
-      card(
-        "registration.straighten",
-        "Straighten",
-        { info: "As Freeview's landmarks: mark four points at the views' centre; the line #1 → #2 is turned onto one axis and #3 → #4 as near another as it can, about the volume's centre (the AC to the PC onto P → A, say)." },
-        el("div", { class: "row" }, ...marks),
-        el("div", { class: "grid-2" }, field("#1 → #2 points", directions[0]), field("#3 → #4 points", directions[1])),
-        el("div", { class: "row" }, straighten),
-        lines.straighten,
-      ),
-      card(
-        "registration.landmarks",
-        "Pairs",
-        { info: "Place pairs: each click in a view is a landmark, a fixed point then its match in the moving layer. Or a fixed point at the mouse: Alt+F, its match: Alt+M. Drag a numbered point in a view to move it." },
-        el("div", { class: "row" }, fixedHere, movingHere),
-        placeHint,
-        pairs,
-        field("Model", model),
-        live,
-        stats,
-        el("div", { class: "row" }, apply, clearPairs),
-        el(
-          "div",
-          { class: "row" },
-          warp,
-          info("A new layer: the moving image warped so each fixed point lands on its pair, smoothly between (a thin-plate spline; four pairs or more, not all in one plane). It is computed as you view it; the moving layer stays as it is.", "About Warp"),
-        ),
-        lines.warp,
-      ),
-      card(
-        "registration.transformFile",
-        "Transform file",
-        {
-          info: "Saves the layer's new placement, relative to its file's, moving to fixed RAS mm. Imports LTA, ITK / ANTs (.txt, .mat), 4 × 4 text and MNI .xfm; register.dat and FSL .mat with the fixed image chosen under Image › Onto the grid of.",
-        },
-        field("Format", transformFormat),
-        el("div", { class: "row" }, saveTransform, importButton, file),
-        lines.file,
-      ),
-      card(
-        "registration.image",
-        "Image",
-        {},
+      { class: "rg" },
+      // In the order of the task: which image moves and which stays; align; check; save.
+      el("div", { class: "rg-lead" }, el("span", { class: "rg-label" }, "Moves"), layer, el("span", { class: "rg-label" }, "Stays"), stays, skipped),
+      part(
+        "Align",
+        "Finds where the brightness of one image best predicts the other's (mutual information), so the two may differ in contrast. It searches coarse to fine on small copies, in this browser. When it finds no place it can trust, nothing moves.",
         el(
           "div",
           { class: "grid-2" },
-          field("Format", imageFormat),
-          field("Voxels", voxels, { info: "Resampled: the voxels moved into the grid, as Freeview saves a moved volume. Unchanged: the voxels as they are, with the new placement in the header." }),
-          field("Sample method", method, { info: "Labels are always resampled nearest neighbour." }),
-          field("Onto the grid of", grid),
+          field("May change", allow, { info: "Position and angle for two scans of one head. Size too for another scanner, or tissue that shrank. When the images show different parts, size and shear can stretch one wrongly." }),
+          field("Search", near, { info: "Every way round finds an image lying in any direction. Near where it is trusts the present placement, for an image that shows only a part, or is alike from several sides." }),
         ),
-        el("div", { class: "row" }, saveImage, cancel),
-        lines.image,
+        el("div", { class: "row" }, align, stopAlign),
+        cannot,
+        lines.align,
+        whichRow,
+        outcome,
+      ),
+      part("Check", "Draws the two images together in the sections. Look along edges both show: the brain's outline, the ventricles. Off draws them as before.", modeRow, amounts),
+      part(
+        "By hand",
+        "Edit in views: drag the layer's box to move it, its ring to turn it, its corners to scale it. Place pairs: click a feature in the image that stays, then the same one in the image that moves, and so on; the layer is fitted to them.",
+        el("div", { class: "row" }, editInViews, placePairs, pairCount),
+        placeHint,
+        card(
+          "registration.transform",
+          "Exact values",
+          { open: false, info: "The same transform the layer's box in the views moves, turns and scales." },
+          tabList,
+          transform,
+          el("div", { class: "row" }, restore),
+          following,
+        ),
+        card(
+          "registration.landmarks",
+          "Pairs",
+          { info: "Each pair is a point in the image that stays (fixed) and its match in the image that moves. Mark a fixed point at the mouse: Alt+F, its match: Alt+M. Drag a numbered point in a view to move it." },
+          el("div", { class: "row" }, fixedHere, movingHere),
+          pairs,
+          field("Model", model),
+          live,
+          stats,
+          el("div", { class: "row" }, apply, clearPairs),
+          el(
+            "div",
+            { class: "row" },
+            warp,
+            info("A new layer: the moving image warped so each fixed point lands on its pair, smoothly between (a thin-plate spline; four pairs or more, not all in one plane). It is computed as you view it; the moving layer stays as it is.", "About Warp"),
+          ),
+          lines.warp,
+        ),
+        card(
+          "registration.straighten",
+          "Straighten",
+          { info: "As Freeview's landmarks: mark four points at the views' centre; the line #1 → #2 is turned onto one axis and #3 → #4 as near another as it can, about the volume's centre (the AC to the PC onto P → A, say)." },
+          el("div", { class: "row" }, ...marks),
+          el("div", { class: "grid-2" }, field("#1 → #2 points", directions[0]), field("#3 → #4 points", directions[1])),
+          el("div", { class: "row" }, straighten),
+          lines.straighten,
+        ),
+      ),
+      part(
+        "Save",
+        "The transform is the layer's new placement relative to its file's, moving to fixed RAS mm. Imports LTA, ITK / ANTs (.txt, .mat), 4 × 4 text and MNI .xfm; register.dat and FSL .mat are read against the image that stays.",
+        field("Format", transformFormat),
+        el("div", { class: "row" }, saveTransform, importButton, file),
+        lines.file,
+        card(
+          "registration.image",
+          "Moved image",
+          {},
+          el(
+            "div",
+            { class: "grid-2" },
+            field("Format", imageFormat),
+            field("Voxels", voxels, { info: "Resampled: the voxels moved into the grid, as Freeview saves a moved volume. Unchanged: the voxels as they are, with the new placement in the header." }),
+            field("Sample method", method, { info: "Labels are always resampled nearest neighbour." }),
+            field("Onto the grid of", grid),
+          ),
+          el("div", { class: "row" }, saveImage, cancel),
+          lines.image,
+        ),
       ),
     );
-    host.append(el("div", { class: "rg" }, empty, main));
+    host.append(empty, main);
 
     /** Brings the panel up to date with the state, the layers and the fit. */
     const sync = () => {
@@ -1562,6 +1965,41 @@ export class Registration {
       const has = name !== undefined;
       const t = name ? ctx.viewer.layerTransform(name) : undefined;
       setOptions(layer, [["", "Choose…"], ...candidates.map((n): [string, string] => [n, n])], name ?? "");
+
+      // Align.
+      const others = this.others();
+      const still = this.stays();
+      setOptions(stays, still === undefined ? [["", "No other image"]] : others.map((n): [string, string] => [n, n]), still ?? "");
+      stays.disabled = still === undefined;
+      allow.set(saved.allow ?? "similarity");
+      near.set(saved.near ? "near" : "all");
+      const running = this.aligning !== undefined;
+      const cannotSay = running ? undefined : this.cannotAlign();
+      cannot.textContent = cannotSay ?? "";
+      cannot.hidden = cannotSay === undefined;
+      align.disabled = running || cannotSay !== undefined;
+      allow.disabled = near.disabled = running;
+      stopAlign.hidden = !running;
+      const done = this.alignment();
+      const after = done?.aligned.after ?? [];
+      const sized = done?.aligned.sized ?? "";
+      outcome.update(done === undefined ? null : { answer: done.aligned.answer, found: (after.find((p) => p.shows === done.shows) ?? after[0]).found, sized });
+      whichRow.hidden = done === undefined;
+      for (const b of which) {
+        const w = b.getAttribute("data-shows") as Shown;
+        b.hidden = w !== "before" && !after.some((p) => p.shows === w);
+        b.textContent = w === "before" ? "Before" : after.length < 2 ? "Aligned" : w === "plain" ? "Position, angle" : sized;
+        b.setAttribute("aria-pressed", String(w === done?.shows));
+      }
+
+      // Check.
+      const comparing = this.comparing();
+      for (const b of modes) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-mode") === (comparing?.mode ?? "off")));
+        b.disabled = still === undefined || !has;
+      }
+      amounts.update(comparing?.mode ?? null);
+      amount?.set(this.compareAmount() * (comparing?.mode === "checker" ? 1 : 100));
 
       // Transform.
       const named = t !== undefined && ["x", "y", "z"].every((n) => t.output.names.includes(n));
@@ -1604,9 +2042,9 @@ export class Registration {
       // Landmarks.
       const r = this.result;
       pairs.update({ pairs: saved.pairs, errors: this.pairErrors(), names: t?.output.names ?? ["x", "y", "z"] });
+      pairCount.hidden = saved.pairs.length === 0;
       pairCount.set({ value: saved.pairs.length, unit: saved.pairs.length === 1 ? "pair" : "pairs" });
       fixedHere.disabled = movingHere.disabled = placePairs.disabled = !has;
-      saveLta.disabled = !has;
       editInViews.disabled = !has || this.frame === undefined;
       editInViews.setAttribute("aria-pressed", String(ctx.views.selected() === "frame"));
       if (!has && this.placing !== undefined) this.setPlacing(false);
@@ -1690,9 +2128,29 @@ function setOptions(s: Settable<HTMLSelectElement, string>, options: [string, st
 }
 
 const STYLE = `
-.rg { display: grid; gap: var(--sp-4); }
+.rg { display: grid; gap: var(--sp-6); }
+.rg .section-title { margin: 0; }
+.rg-two { margin: 0; }
+.rg-values { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
+.rg-amount { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
+.rg-amount > span:first-child { color: var(--muted); white-space: nowrap; }
+.rg-wipe { position: absolute; overflow: hidden; pointer-events: none; }
+.rg-wipe-line { position: absolute; top: 0; bottom: 0; left: var(--at); width: 1px; background: var(--view-ink-text); box-shadow: 0 0 0 1px var(--view-ink-keyline); }
+.rg-wipe-handle {
+  position: absolute; top: 50%; left: var(--at); width: 24px; height: 44px; transform: translate(-50%, -50%);
+  pointer-events: auto; cursor: ew-resize; touch-action: none;
+}
+.rg-wipe-handle::before { content: ""; position: absolute; inset: 8px 9px; background: var(--view-ink-text); outline: 1px solid var(--view-ink-keyline); }
+.rg-wipe-handle:hover::before { background: var(--view-ink-hover); }
+.rg-wipe-handle:focus-visible { outline: 2px solid var(--view-ink-hover); outline-offset: -2px; }
+.rg-wipe-left, .rg-wipe-right {
+  position: absolute; bottom: var(--sp-2); max-width: 40%; padding: 0 var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--fs-caption); color: var(--view-ink-text); background: var(--view-ink-label);
+}
+.rg-wipe-left { right: calc(100% - var(--at) + var(--sp-3)); }
+.rg-wipe-right { left: calc(var(--at) + var(--sp-3)); }
 .rg-lead { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: var(--sp-2) var(--sp-4); }
-.rg-lead > .rg-label { color: var(--muted); white-space: nowrap; }
+.rg-label { color: var(--muted); white-space: nowrap; }
 .rg-lead > .rg-wide { grid-column: 1 / -1; }
 .rg-lead > .rg-wide:empty, .rg-lead > [hidden] { display: none; }
 .rg-axis { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
@@ -1703,14 +2161,20 @@ const STYLE = `
 .rg-actions { white-space: nowrap; text-align: right; }
 `;
 
+let instance: Registration | undefined;
+
 export const plugin: PluginModule = {
   activate(ctx: PlatformContext) {
     const style = el("style", {}, STYLE);
     document.head.append(style);
     ctx.subscriptions.push(() => style.remove());
-    const registration = new Registration(ctx);
+    const registration = (instance = new Registration(ctx));
+    ctx.subscriptions.push(() => {
+      if (instance === registration) instance = undefined;
+    });
     ctx.ui.panel(REGISTRATION_PANEL, (host) => registration.render(host));
     ctx.commands.register("registration.fixedHere", () => registration.mark("fixed"));
     ctx.commands.register("registration.movingHere", () => registration.mark("moving"));
   },
+  turnedOff: () => instance?.endCompare(),
 };

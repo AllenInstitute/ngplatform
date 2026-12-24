@@ -4,6 +4,7 @@
  * redeploy, when a page loaded before it asks for a file the new build
  * replaced, and the one reload that fixes it.
  */
+import { cleanText } from "./clean_address.js";
 
 // ------------------------------------------------------------ stale chunks
 
@@ -132,9 +133,9 @@ export interface LogEntry {
   stack?: string;
 }
 
-/** The log as text, oldest first: time, level, source and message on a line, the stack indented below. */
+/** The log as text, oldest first: time, level, source and message on a line, the stack indented below; without any sign-in, as it is saved to be passed on. */
 export function logText(entries: LogEntry[]): string {
-  return entries
+  const text = entries
     .map((e) => {
       const head = [e.time.toISOString(), e.level.padEnd(5), e.source ?? "-", e.message].join("  ");
       const stack = e.stack?.trim();
@@ -142,10 +143,11 @@ export function logText(entries: LogEntry[]): string {
     })
     .join("\n")
     .concat(entries.length ? "\n" : "");
+  return cleanText(text);
 }
 
-/** A file name for the log saved at `time`: ngplatform-log-20261109-2015.txt. */
-export function logFileName(time: Date): string {
+/** A file name for the log (or `what`) saved at `time`: ngplatform-log-20261109-2015.txt. */
+export function logFileName(time: Date, what = "log"): string {
   const two = (n: number) => String(n).padStart(2, "0");
-  return `ngplatform-log-${time.getFullYear()}${two(time.getMonth() + 1)}${two(time.getDate())}-${two(time.getHours())}${two(time.getMinutes())}.txt`;
+  return `ngplatform-${what}-${time.getFullYear()}${two(time.getMonth() + 1)}${two(time.getDate())}-${two(time.getHours())}${two(time.getMinutes())}.txt`;
 }

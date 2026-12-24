@@ -315,19 +315,25 @@ export class RoiEngine {
 
   /**
    * The .trk file of `ids`' whole streamlines at a level, read and written
-   * in the worker: the page gets the file's bytes, ready to open.
+   * in the worker: the page gets the file's bytes, ready to open, and each
+   * streamline's length in mm.
    */
-  trk(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<ArrayBuffer> {
-    if (this.direct !== undefined) {
-      // Read from the file on this computer, then written in the worker (its buffers go with it).
-      return this.direct(ids, level).then((c) => {
-        signal?.throwIfAborted();
-        return this.request({ type: "call", op: "trk", offsets: c.offsets, positions: c.positions, space }, { signal, transfer: [c.offsets.buffer, c.positions.buffer] }).then(
-          (msg) => msg.value as ArrayBuffer,
-        );
-      });
-    }
-    return this.request({ type: "trk", level, ids, space }, { signal }).then((msg) => msg.bytes as ArrayBuffer);
+  async trk(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<{ bytes: ArrayBuffer; lengths: Float32Array }> {
+    return (await this.whole("trk", ids, level, space, signal)) as { bytes: ArrayBuffer; lengths: Float32Array };
+  }
+
+  /** Each of `ids`' streamlines' lengths in mm, read whole at a level. */
+  async lengths(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<Float32Array> {
+    return (await this.whole("lengths", ids, level, space, signal)).lengths;
+  }
+
+  private async whole(type: "trk" | "lengths", ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<{ bytes?: ArrayBuffer; lengths: Float32Array }> {
+    if (this.direct === undefined) return this.request({ type, level, ids, space }, { signal });
+    // Read from the file on this computer, then measured (and written) in the worker: its buffers go with it.
+    const c = await this.direct(ids, level);
+    signal?.throwIfAborted();
+    const msg = await this.request({ type: "call", op: "trk", offsets: c.offsets, positions: c.positions, space, file: type === "trk" }, { signal, transfer: [c.offsets.buffer, c.positions.buffer] });
+    return msg.value;
   }
 
   /**

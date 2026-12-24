@@ -11,7 +11,7 @@
  *
  * Light adds up in a float target over the whole canvas, is tone mapped
  * onto the canvas, and the canvas is blended over the views as light added
- * (CSS `plus-lighter`) for glow, or laid over them for emission and solid.
+ * (CSS `plus-lighter`) for glow, or laid over them for the others.
  *
  * Every layer draws with the 2-D views' one shared WebGL context
  * (./shared2d.ts), and its drawing is copied onto its own canvas, a plain
@@ -25,7 +25,7 @@ import { samplesFor } from "./objects.js";
 import type { LayerView } from "./layer_view.js";
 import type { GpuChunk } from "./render_gl.js";
 import { type Context2d, copyTo, Shared2d } from "./shared2d.js";
-import { extentMm, slabOf } from "./style.js";
+import { covers, extentMm, slabOf } from "./style.js";
 import { apply, boxInFrustum, coverage, invertAffine, measurePanel, modelToPanel, multiply, pixelsPerUnit, screenArea, shownShare } from "./view_math.js";
 
 const GPU_BYTES = 512 * 1024 * 1024;
@@ -166,6 +166,7 @@ export class View2d {
     const height = Math.max(1, Math.round(base.height * dpr));
     const style = view.style;
     this.canvas.style.mixBlendMode = style.blending === "glow" || style.blending === "glow-through" ? "plus-lighter" : "normal";
+    this.canvas.style.opacity = String(view.strength.sections);
     const state = view.ctx.viewer.getState() as { dimensions?: Record<string, [number, string]>; position?: number[] };
     const dims = state.dimensions ?? {};
     const names = Object.keys(dims);
@@ -336,14 +337,15 @@ export class View2d {
     }
     if (!solid) {
       const emission = style.blending === "emission";
+      const cover = covers(style.blending);
       // Bloom over the whole canvas (a panel's glow may reach a little into the next).
-      const bloom = style.bloom > 0 ? bloomPass.run(target.texture!, width, height, emission) : undefined;
+      const bloom = style.bloom > 0 ? bloomPass.run(target.texture!, width, height, emission || cover) : undefined;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, width, height);
       gl.enable(gl.BLEND);
-      if (emission) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      if (emission || cover) gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       else gl.blendFunc(gl.ONE, gl.ONE);
-      renderer.composite(target.texture!, { color: 0 }, { toneMap: view.toneIndex, emission, origin: [0, 0], bloom: bloom && { textures: bloom, amount: style.bloom } });
+      renderer.composite(target.texture!, { color: 0 }, { toneMap: view.toneIndex, emission, cover, origin: [0, 0], bloom: bloom && { textures: bloom, amount: style.bloom } });
       gl.disable(gl.BLEND);
     }
     this.more = more;
@@ -363,6 +365,7 @@ export class View2d {
     const base = this.overlay.element.getBoundingClientRect();
     context.save();
     context.globalCompositeOperation = this.canvas.style.mixBlendMode === "plus-lighter" ? "lighter" : "source-over";
+    context.globalAlpha = this.view.strength.sections;
     context.drawImage(this.canvas, (base.left - canvasRect.left) * scale, (base.top - canvasRect.top) * scale, base.width * scale, base.height * scale);
     context.restore();
   }

@@ -15,6 +15,7 @@
  * move of the views, and not when another dataset changes), and the
  * control that had the keyboard keeps it.
  */
+import { shortFailure } from "../../core/load_failure.js";
 import type { LayerInfo } from "../../engine/engine.js";
 import { checkbox, emptyState, type OnOff } from "../../sdk/dom.js";
 import { clear, h, iconButton } from "../dom.js";
@@ -37,7 +38,7 @@ type Status = { state: "ok" | "busy" | "err"; text: string };
 
 function statusOf(layers: LayerInfo[]): Status {
   const error = layers.find((l) => l.error !== undefined)?.error;
-  if (error !== undefined) return { state: "err", text: error };
+  if (error !== undefined) return { state: "err", text: shortFailure(error) };
   return layers.every((l) => l.ready) ? { state: "ok", text: "Ready" } : { state: "busy", text: "Loading" };
 }
 
@@ -169,7 +170,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
         // Only where the data lives when that is this computer: the type is plain from the views.
         where: where(url),
         url,
-        sub: layers[0]?.error ?? sourceName(url),
+        sub: layers[0]?.error !== undefined ? shortFailure(layers[0].error) : sourceName(url),
         number: numberOf.get(entry.layers[0]),
         kind: kindTag(where(url), layerKind(layers[0])),
         views:
@@ -206,7 +207,10 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
       },
       { label: "Rename…", run: () => void rename(id) },
       { label: "Add another view of it", run: () => store.addLayerView(id, entries[index].layers[0]) },
-      ...(canExport(wb, dataset) ? [{ label: "Export as…", run: () => void exportDataset(wb, dataset) }] : []),
+      // Always listed, so that nobody looks for it elsewhere.
+      canExport(wb, dataset)
+        ? { label: "Export as…", run: () => void exportDataset(wb, dataset) }
+        : { label: "Export as…", disabled: true, detail: "only data on this computer", run: () => {} },
       ...(url === undefined
         ? []
         : [

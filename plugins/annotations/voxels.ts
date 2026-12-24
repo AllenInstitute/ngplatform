@@ -1,10 +1,11 @@
 /**
  * The main thread's side of the annotations worker: an image layer's
  * levels, values at points, blocks on another grid, statistics in a region;
- * as promises, with progress and cancelling.  Also finding the store an
- * image layer reads.
+ * as promises, with progress and cancelling; `unread` is told the pieces the
+ * server refused (read as empty).  Also finding the store an image layer reads.
  */
 import type { PlatformContext } from "@ngplatform/sdk";
+import type { Unread } from "@ngplatform/sdk/pieces";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { storeOf } from "../volume-view/sources.js";
@@ -60,13 +61,17 @@ export class Voxels {
     return p;
   }
 
-  async points(store: string, level: number, points: Float64Array, method: "nearest" | "linear", signal?: AbortSignal): Promise<Float64Array> {
-    return (await this.request<{ values: Float64Array }>({ type: "points", store, level, points, method }, { signal, transfer: [points.buffer] })).values;
+  async points(store: string, level: number, points: Float64Array, method: "nearest" | "linear", signal?: AbortSignal, unread?: Unread): Promise<Float64Array> {
+    const answer = await this.request<{ values: Float64Array; unread: number }>({ type: "points", store, level, points, method }, { signal, transfer: [points.buffer] });
+    if (unread) unread.count += answer.unread;
+    return answer.values;
   }
 
   /** The image's values on another grid's block (nearest), `affine` taking that grid's voxels to the image level's. */
-  async block(store: string, level: number, lo: number[], size: number[], affine?: Mat4, signal?: AbortSignal): Promise<Float32Array> {
-    return (await this.request<{ data: Float32Array }>({ type: "block", store, level, lo, size, affine: affine && Array.from(affine) }, { signal })).data;
+  async block(store: string, level: number, lo: number[], size: number[], affine?: Mat4, signal?: AbortSignal, unread?: Unread): Promise<Float32Array> {
+    const answer = await this.request<{ data: Float32Array; unread: number }>({ type: "block", store, level, lo, size, affine: affine && Array.from(affine) }, { signal });
+    if (unread) unread.count += answer.unread;
+    return answer.data;
   }
 
   /**
@@ -74,8 +79,10 @@ export class Voxels {
    * (64-bit floats: labels above 2^24, which 32-bit floats would round; 64-bit
    * labels narrowed to 32 bits, an error past them).
    */
-  async labels(store: string, level: number, lo: number[], size: number[], affine?: Mat4, signal?: AbortSignal): Promise<Float64Array> {
-    return (await this.request<{ data: Float64Array }>({ type: "block", store, level, lo, size, affine: affine && Array.from(affine), exact: true }, { signal })).data;
+  async labels(store: string, level: number, lo: number[], size: number[], affine?: Mat4, signal?: AbortSignal, unread?: Unread): Promise<Float64Array> {
+    const answer = await this.request<{ data: Float64Array; unread: number }>({ type: "block", store, level, lo, size, affine: affine && Array.from(affine), exact: true }, { signal });
+    if (unread) unread.count += answer.unread;
+    return answer.data;
   }
 
   async stats(store: string, level: number, box: { lo: number[]; hi: number[] }, region: Region, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Summary> {

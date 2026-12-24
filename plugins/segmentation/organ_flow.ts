@@ -7,16 +7,19 @@
  * Its states: `running`; `review`, the mask shown (a click on a piece left
  * out, or a box round it, adds it; with Shift, one that does not belong is
  * taken away); `boxes`, the user drawing tight boxes in a few sections, for an
- * organ the automatic start did not find.
+ * organ the automatic start did not find; `failed`, the model could not be had
+ * (`problem` says why), to try again.  Whatever runs can be stopped: before
+ * there is a mask that ends it, after that the mask stays as it was.
  */
 import type { PlatformContext } from "@ngplatform/sdk";
 import { voxelEdges } from "../annotations/geometry.js";
 import { type Vec3, voxelIndex } from "./kernels.js";
+import { modelProblem } from "./model_files.js";
 import type { Keep, Mark, SectionBox } from "./organ_mask.js";
 import { OrganRun, readingGrid } from "./organ_model.js";
 import type { Mask } from "./quick_select.js";
 import { sectionAxes } from "./sam.js";
-import type { SamModel } from "./sam_model.js";
+import { MOBILE_SAM, type SamModel } from "./sam_model.js";
 import { MASK_BUDGET } from "./sammed3d.js";
 import type { Session } from "./session.js";
 
@@ -36,7 +39,9 @@ export interface OrganHost {
 }
 
 export class OrganFlow {
-  state: "running" | "review" | "boxes" = "running";
+  state: "running" | "review" | "boxes" | "failed" = "running";
+  /** Why it failed. */
+  problem = "";
   /** What is being done, and how far along. */
   status: { text: string; fraction?: number } | undefined = { text: "Reading the image…" };
   keep: Keep = "tissue";
@@ -51,8 +56,8 @@ export class OrganFlow {
   private runner: OrganRun | undefined;
   private abort = new AbortController();
   private ended = false;
-  /** A mask was made: a run stopped or failed after that goes back to it. */
-  private made = false;
+  /** A mask was made: a step stopped or failed after that goes back to it. */
+  made = false;
 
   constructor(
     private readonly ctx: PlatformContext,
@@ -60,6 +65,11 @@ export class OrganFlow {
     private readonly model: SamModel,
     private readonly host: OrganHost,
   ) {}
+
+  /** Stops the step under way: a mark or a change of edge goes back to the mask as it was. (Without a mask yet, the editor ends the whole of it.) */
+  stopStep(): void {
+    if (this.state === "running" && this.made) this.abort.abort();
+  }
 
   /** Ends it: the run stopped, the encodings let go. */
   end(): void {
@@ -117,6 +127,15 @@ export class OrganFlow {
       return true;
     } catch (e) {
       if (this.ended || signal.aborted) return false;
+      // Not the image's fault: the model's files did not come.
+      if (this.model.state === "failed") {
+        this.state = "failed";
+        this.status = undefined;
+        this.problem = modelProblem(MOBILE_SAM.name, (e as Error).message);
+        this.ctx.log.error(`${this.problem} (${(e as Error).message})`);
+        this.host.changed();
+        return false;
+      }
       throw e;
     }
   }
@@ -136,9 +155,17 @@ export class OrganFlow {
 
   async setKeep(keep: Keep): Promise<void> {
     if (this.state !== "review" || keep === this.keep) return;
+    const before = this.keep;
     this.keep = keep;
     this.state = "running";
-    await this.guarded(async () => void (await this.show()));
+    await this.guarded(async () => {
+      try {
+        await this.show();
+      } catch (e) {
+        this.keep = before;
+        throw e;
+      }
+    });
   }
 
   /** Boxes are drawn from here on, until Run. */
@@ -180,6 +207,7 @@ export class OrganFlow {
     const mark: Mark = { axis, index: to(a[axis], axis), wanted: !unwanted, ...(dragged ? { box: { lo: [lo[0] / f[u], lo[1] / f[w]], hi: [hi[0] / f[u], hi[1] / f[w]] } } : { point: { u: to(a[u], u), w: to(a[w], w) } }) };
     this.marks = { axis, index: a[axis], points: dragged ? [] : [{ at: a, positive: !unwanted }] };
     this.state = "running";
+    this.abort = new AbortController();
     this.tell(unwanted ? "Taking it away…" : "Adding it…");
     await this.guarded(async () => {
       const done = await this.runner!.mark(mark, (text, fraction) => this.tell(text, fraction), this.abort.signal);
@@ -214,7 +242,8 @@ export class OrganFlow {
       if (this.ended) return;
       this.state = "review";
       this.status = undefined;
-      this.ctx.ui.toast(`The mask was not changed: ${(e as Error).message}`, "error");
+      if (this.abort.signal.aborted) this.marks = undefined;
+      else this.ctx.ui.toast(`The mask was not changed: ${(e as Error).message}`, "error");
       this.host.changed();
     }
   }

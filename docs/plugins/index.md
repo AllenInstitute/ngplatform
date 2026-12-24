@@ -26,7 +26,7 @@ it on in the Plugins panel.
 | Plugin | Kind | Offered when you open | What it does |
 |---|---|---|---|
 | [Zarr Vectors](zarr-vectors.md) | data type | (on by default) | Points, streamlines, skeletons, graphs and meshes from Zarr Vectors stores, and local tractograms, meshes, neurons and point tables as virtual stores. |
-| [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: an orientation cube, labels with leader lines for point annotations, Hide graphics, and camera bookmarks. |
+| [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels with leader lines for point annotations, and one switch for a clean view. |
 | [Scale navigator](scale-navigator.md) | tool | (on by default) | For image layers nested in space (a HiP-CT overview and its zooms): a breadcrumb and the pyramid level drawn in the status line, zoom boxes in the views, Alt+↑ and Alt+↓ to step coarser and finer. |
 | [Track filtering](track-filtering.md) | tool | a tractogram or Zarr Vectors store | TrackVis-style groups of the objects that pass through regions. |
 | [Annotations](annotations.md) | tool | an annotation layer | Labels on the views for figures, measurements, and statistics in a region. |
@@ -42,17 +42,10 @@ it on in the Plugins panel.
 
 ## Switching, adding and writing plugins
 
-- **Turn on** a plugin in the Plugins panel, or from an offer: a tool comes
+- **Turn on** a plugin in the Plugins panel: a tool comes
   on at once, without a reload, and its panel opens in the Tools section. Turning one off reloads
   the page with the same link, so your workspace stays. The choice is kept
   in this browser.
-- **Offers.** When you open data a plugin that is off works with, the
-  Layers panel lists it under *Tools for this data*: click it to turn it on,
-  or × for "Not now" (remembered in this browser). Track filtering,
-  Annotations, Segmentation, Atlas, Time series, Orientations and
-  Collections are also offered once in a toast. Settings › View → *Offer tools that are off when
-  the data suits them* turns all offers off (ticking it again brings back
-  those you said "Not now" to).
 - **Shared links.** A link whose workspace uses a plugin that is off (track
   groups, annotation groups and comments, a Luxar style) says "This
   workspace uses Track filtering, which is off", with **Turn on**. Its

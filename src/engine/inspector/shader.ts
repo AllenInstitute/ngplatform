@@ -55,6 +55,8 @@ export function shaderSection(scope: Scope, layer: UserLayer, m: ShaderModels): 
     shaderControlState: m.shaderControlState,
   });
   scope.ng.registerDisposer(code);
+  // Tab moves on, as from every other field, and does not change the code: Ctrl+] and Ctrl+[ indent (⌘ on a Mac).
+  code.textEditor?.setOption("extraKeys", { Tab: false, "Shift-Tab": false });
   const editor = embed(code.element, "ins-code");
   // The editor may be gone by the next frame (the inspector closed or moved on).
   const refresh = () => requestAnimationFrame(() => code.textEditor?.refresh());

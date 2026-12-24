@@ -26,4 +26,23 @@ export const STYLE = `
 .status-item > .scale-nav-level { overflow: visible; }
 .scale-nav-approx { color: var(--muted); }
 .scale-nav-dot { color: var(--faint); white-space: pre; }
+/* The map, in the first section's corner. */
+.scale-nav-locator { position: absolute; pointer-events: auto; font: var(--fs-caption)/1.3 var(--ui); }
+.scale-nav-map { width: 142px; padding: 4px; background: var(--ink-1); border: 1px solid var(--line-strong); color: var(--muted); }
+.scale-nav-map-view { position: relative; display: flex; justify-content: center; background: var(--ink-0); }
+.scale-nav-map-canvas { display: block; cursor: crosshair; touch-action: none; }
+.scale-nav-map-view > .btn.icon, .scale-nav-open.btn.icon {
+  width: 24px; height: 24px; min-width: 24px; min-height: 0; padding: 0; background: var(--ink-1); border: 1px solid var(--line-strong); color: var(--muted);
+}
+.scale-nav-map-view > .btn.icon { position: absolute; right: 0; top: 0; opacity: 0; }
+.scale-nav-map:hover .scale-nav-map-view > .btn.icon, .scale-nav-map-view > .btn.icon:focus-visible { opacity: 1; }
+@media (hover: none) { .scale-nav-map-view > .btn.icon { opacity: 1; } }
+.scale-nav-locator .btn.icon:hover { color: var(--text); border-color: var(--line-hover); }
+.scale-nav-locator .btn.icon svg { width: 14px; height: 14px; }
+.scale-nav-scale { position: relative; height: 20px; margin-top: 4px; }
+.scale-nav-zoom { position: absolute; inset: 0; width: 100%; height: 20px; margin: 0; cursor: pointer; }
+/* Marks where a range's thumb (16 px) stands at those values. */
+.scale-nav-marks { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; pointer-events: none; }
+.scale-nav-marks > span { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--muted); }
+.scale-nav-sizes { display: flex; justify-content: space-between; gap: var(--sp-2); white-space: nowrap; }
 `;

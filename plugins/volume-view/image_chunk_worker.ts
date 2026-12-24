@@ -4,15 +4,19 @@
  * {@link SHARED_CHUNK_BYTES} (./shared_chunks.ts).
  *
  * In:  { type: "connect", port }  (from the page: a port to a tool's worker)
+ *      { type: "again" }  (from the page: ask again for what was refused)
  * On a port, in:  { type: "chunk", id, ref, index, keep, part? }
  *                 { type: "forget", ref }
  *            out: { id, data }  (undefined where no chunk is stored; with `part`, only that box of the chunk,
  *                                transferred, not copied)
- *                 { id, error }
+ *                 { id, error, tried? }  (`tried`: it could not be read, however often it was asked for)
+ * A refused chunk (403) is one of no bytes (REFUSED in ./shared_chunks.ts).  Which
+ * pieces could not be read is also told to the page (src/sdk/pieces.ts).
  */
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
-import { ChunkCache, type ChunkPart, chunkPart, levelKey } from "./shared_chunks.js";
+import type { UnreadError } from "@ngplatform/sdk/pieces";
+import { ChunkCache, type ChunkPart, chunkPart, isRefused, levelKey } from "./shared_chunks.js";
 import { type LevelRef, openN5Level, openOmeLevel, openPrecomputedScale, type RawLevel, type StoreAccess } from "./volume_reader.js";
 
 // zstd and the other codecs decode in the platform's async-computation worker.
@@ -60,13 +64,13 @@ export function serve(port: MessagePort): void {
       .then(
         (data) => {
           // A box of it: made here for this read alone, so handed over rather than copied.
-          if (data === undefined || part === undefined) port.postMessage({ id, data });
+          if (data === undefined || part === undefined || isRefused(data)) port.postMessage({ id, data });
           else {
             const box = chunkPart(data, part);
             port.postMessage({ id, data: box }, [box.buffer]);
           }
         },
-        (error: unknown) => port.postMessage({ id, error: (error as Error)?.message ?? String(error) }),
+        (error: unknown) => port.postMessage({ id, error: (error as Error)?.message ?? String(error), tried: (error as UnreadError)?.tried }),
       );
   };
 }
@@ -74,5 +78,11 @@ export function serve(port: MessagePort): void {
 if (typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== "undefined") {
   self.onmessage = (event: MessageEvent) => {
     if (event.data?.type === "connect") serve(event.data.port as MessagePort);
+    if (event.data?.type === "again") {
+      // The levels too: each remembers the shards it was refused.
+      levels.clear();
+      accesses.clear();
+      cache.forgetRefused();
+    }
   };
 }

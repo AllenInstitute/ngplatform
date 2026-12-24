@@ -26,6 +26,9 @@ function openAnnotations(url: string) {
   return source;
 }
 
+/** After what was read, beside the numbers found: that pieces of it were refused. */
+const refused = (unread: number) => (unread > 0 ? ` (incomplete: ${unread.toLocaleString()} ${unread === 1 ? "piece" : "pieces"} refused, counted as empty)` : "");
+
 /** Precomputed annotations meeting a region: read by the chunks around it, tested exactly, in nm. */
 async function annotationsInRegion(url: string, region: NmRegion, signal: AbortSignal) {
   const source = await openAnnotations(url);
@@ -33,10 +36,10 @@ async function annotationsInRegion(url: string, region: NmRegion, signal: AbortS
   const half = region.shape === "sphere" ? [region.radius, region.radius, region.radius] : region.size.map((v) => Math.abs(v) / 2);
   const lo = [0, 1, 2].map((k) => (region.center[k] - half[k]) / nm[k]);
   const hi = [0, 1, 2].map((k) => (region.center[k] + half[k]) / nm[k]);
-  const { annotations, chunks } = await source.inBox(lo, hi, signal);
+  const { annotations, chunks, unread } = await source.inBox(lo, hi, signal);
   const type = { POINT: "point", LINE: "line", AXIS_ALIGNED_BOUNDING_BOX: "axis_aligned_bounding_box", ELLIPSOID: "ellipsoid" }[source.info.annotation_type];
   const passing = annotations.filter((a) => annotationMeets(region, { id: "", type, points: a.points.map((p) => p.map((v, k) => v * nm[k])) }));
-  return { ids: passing.map((a) => String(a.id)), points: passing.map((a) => a.points), annotationType: type, nm, chunks, read: annotations.length };
+  return { ids: passing.map((a) => String(a.id)), points: passing.map((a) => a.points), annotationType: type, nm, chunks, unread, read: annotations.length };
 }
 
 const volumes = new Map<string, Promise<{ info: Info; scales: PrecomputedScale[] }>>();
@@ -67,15 +70,15 @@ self.onmessage = async (event: MessageEvent) => {
   try {
     if (msg.type === "annotations") {
       const r = await annotationsInRegion(msg.url, msg.region, controller.signal);
-      postMessage({ type: "result", id: msg.id, ...r, level: `${r.read.toLocaleString()} read`, voxels: 0, ms: performance.now() - started });
+      postMessage({ type: "result", id: msg.id, ...r, level: `${r.read.toLocaleString()} read${refused(r.unread)}`, voxels: 0, ms: performance.now() - started });
       return;
     }
     const { info, scales } = await open(msg.url);
     const index = chooseScale(info.scales, msg.region);
-    const { ids, chunks, voxels } = await labelsInRegion(scales[index], msg.region, controller.signal, (done, total) =>
+    const { ids, chunks, voxels, unread } = await labelsInRegion(scales[index], msg.region, controller.signal, (done, total) =>
       postMessage({ type: "progress", id: msg.id, done, total }),
     );
-    postMessage({ type: "result", id: msg.id, ids, level: info.scales[index].key, chunks, voxels, ms: performance.now() - started }, { transfer: [ids.buffer] });
+    postMessage({ type: "result", id: msg.id, ids, level: `${info.scales[index].key}${refused(unread)}`, chunks, voxels, ms: performance.now() - started }, { transfer: [ids.buffer] });
   } catch (e) {
     if (!controller.signal.aborted) postMessage({ type: "error", id: msg.id, message: (e as Error).message });
   } finally {

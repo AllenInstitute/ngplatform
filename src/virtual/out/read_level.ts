@@ -10,6 +10,7 @@
  * whose axes are z, y, x read x fastest.
  */
 import { invert4, type Mat4, multiply4 } from "../../core/mat4.js";
+import { unitMm } from "../../sdk/units.js";
 import type { VirtualStore } from "../images/store.js";
 import { ARRAYS, type Volume, type VoxelType } from "./volume.js";
 
@@ -50,8 +51,8 @@ function levelMatrix(transforms: any[] | undefined, spatial: number[]): Mat4 {
   return m;
 }
 
-/** Millimetres in a unit OME names (a length unit; none: millimetres). */
-const MM: Record<string, number> = { meter: 1000, m: 1000, centimeter: 10, cm: 10, millimeter: 1, mm: 1, micrometer: 1e-3, um: 1e-3, "µm": 1e-3, micron: 1e-3, nanometer: 1e-6, nm: 1e-6 };
+/** Millimetres in an axis's unit (none: millimetres). */
+const mmOf = (axis: any): number => (axis?.unit ? unitMm(String(axis.unit), `the ${axis.name} axis`) : 1);
 
 /** The store's levels, finest first, with their sizes and placements. */
 export async function storeLevels(store: VirtualStore): Promise<{ levels: LevelInfo[]; extra: number; label: boolean }> {
@@ -74,15 +75,15 @@ export async function storeLevels(store: VirtualStore): Promise<{ levels: LevelI
     // OME-Zarr 0.4, 0.5: the axes are the world's, in their units.
     ["x", "y", "z"].forEach((w, r) => {
       const c = spatial.findIndex((a) => names[a] === w);
-      const unit = String(arraySpace.axes[spatial[c]]?.unit ?? "millimeter");
-      for (let k = 0; k < 3; ++k) toWorld[4 * r + k] = k === c ? (MM[unit] ?? 1) : 0;
+      for (let k = 0; k < 3; ++k) toWorld[4 * r + k] = k === c ? mmOf(arraySpace.axes[spatial[c]]) : 0;
     });
   } else if (affine !== undefined) {
     ["x", "y", "z"].forEach((w, r) => {
       const row = affine[worldNames.indexOf(w)];
       if (row === undefined) return;
-      spatial.forEach((axis, c) => (toWorld[4 * r + c] = row[axis]));
-      toWorld[4 * r + 3] = row[row.length - 1];
+      const mm = mmOf(world.axes[worldNames.indexOf(w)]);
+      spatial.forEach((axis, c) => (toWorld[4 * r + c] = row[axis] * mm));
+      toWorld[4 * r + 3] = row[row.length - 1] * mm;
     });
   }
   const levels: LevelInfo[] = [];

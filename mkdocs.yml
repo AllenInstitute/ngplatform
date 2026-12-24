@@ -39,6 +39,7 @@ markdown_extensions:
 nav:
   - Home: index.md
   - User guide:
+      - First steps: guide/first-steps.md
       - The window, part by part: guide/interface.md
       - Loading and exporting data: guide/data.md
       - Signing in: guide/signing-in.md

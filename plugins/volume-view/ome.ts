@@ -8,14 +8,15 @@
  * Read: OME-Zarr 0.4 and 0.5 (`axes`, per-dataset scale and translation,
  * then the multiscale's own), and 0.6 (RFC 5): `coordinateSystems`, a
  * dataset's `sequence` into the first system, and the multiscale's
- * transforms between systems (`affine`, `scale`, `translation`,
- * `sequence`), followed to the system asked for.
+ * transforms between systems (`affine`, `rotation`, `mapAxis`, `scale`,
+ * `translation`, `sequence`), followed to the system asked for.
  *
  * Output axes named x, y, z are taken as right, anterior, superior.
  *
  * Also a Neuroglancer precomputed scale as a level (`scaleLevel`).
  */
 import type { Scale } from "@ngplatform/sdk/precomputed";
+import { unitMm } from "@ngplatform/sdk/units";
 
 /** A 4 × 4 matrix, row-major. */
 export type Mat4 = Float64Array;
@@ -34,6 +35,8 @@ export interface VolumeLevel {
    * x, y and z, and any non-spatial axes (t, c) the metadata names.
    */
   axes: string[];
+  /** The unit taken for x, y or z when the store names none for it: the sizes are then a guess. */
+  unitAssumed?: string;
 }
 
 export interface Pyramid {
@@ -90,25 +93,6 @@ export function apply(m: Mat4, p: ArrayLike<number>): [number, number, number] {
 
 // ------------------------------------------------------------- metadata
 
-const UNIT_MM: Record<string, number> = {
-  meter: 1000,
-  m: 1000,
-  centimeter: 10,
-  cm: 10,
-  millimeter: 1,
-  mm: 1,
-  micrometer: 1e-3,
-  um: 1e-3,
-  µm: 1e-3,
-  micron: 1e-3,
-  nanometer: 1e-6,
-  nm: 1e-6,
-  angstrom: 1e-7,
-  // The letter Å, and the Ångström sign, which looks the same.
-  "\u00c5": 1e-7,
-  "\u212b": 1e-7,
-};
-
 interface Axis {
   name: string;
   type?: string;
@@ -122,6 +106,9 @@ interface Transform {
   scale?: number[];
   translation?: number[];
   affine?: number[][] | number[];
+  rotation?: number[][];
+  /** For each output axis, the input axis it is. */
+  mapAxis?: number[];
   transformations?: Transform[];
   input?: { name?: string; path?: string } | string;
   output?: { name?: string; path?: string } | string;
@@ -147,6 +134,11 @@ function matrixOf(t: Transform, n: number): number[][] {
       for (let r = 0; r < n; ++r) for (let c = 0; c <= n; ++c) m[r][c] = rows[r][c];
       return m;
     }
+    case "rotation":
+      for (let r = 0; r < n; ++r) for (let c = 0; c < n; ++c) m[r][c] = t.rotation![r][c];
+      return m;
+    case "mapAxis":
+      return m.map((_, r) => m[r < n ? t.mapAxis![r] : n]);
     case "sequence":
       // Applied in order: the last is outermost.
       return (t.transformations ?? []).reduce((acc, step) => mul(matrixOf(step, n), acc), m);
@@ -212,11 +204,12 @@ export function parseOmeLevels(url: string, group: any, space?: string): Pyramid
   }
   // Output axes (in their order) to RAS millimetres.
   const toRas: number[][] = Array.from({ length: 4 }, (_, r) => Array.from({ length: n + 1 }, (_, c) => (r === 3 && c === n ? 1 : 0)));
+  let unitAssumed: string | undefined;
   outputAxes.forEach((axis, i) => {
     const row = { x: 0, y: 1, z: 2 }[axis.name as "x" | "y" | "z"];
     if (row === undefined) return;
-    const factor = UNIT_MM[axis.unit ?? "millimeter"] ?? 1;
-    toRas[row][i] = factor;
+    if (!axis.unit) unitAssumed = "millimeter";
+    toRas[row][i] = unitMm(axis.unit || "millimeter", `${url}: the ${axis.name} axis`);
   });
   // Voxel (x, y, z) to the array's axis order.
   const fromVoxel: number[][] = Array.from({ length: n + 1 }, (_, r) => Array.from({ length: 4 }, (_, c) => (r === n && c === 3 ? 1 : 0)));
@@ -236,6 +229,7 @@ export function parseOmeLevels(url: string, group: any, space?: string): Pyramid
       voxelToRas,
       voxelSize: (edges[0] + edges[1] + edges[2]) / 3,
       axes: inputAxes.map((a) => a.name),
+      ...(unitAssumed !== undefined ? { unitAssumed } : {}),
     };
   });
   const description = multiscale.metadata?.description;

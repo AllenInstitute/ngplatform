@@ -1,22 +1,28 @@
 /**
  * Registration's worker: reads an image layer's store (OME-Zarr, a NIfTI
- * read as virtual Zarr, or a precomputed image) and writes it moved, off
- * the main thread.
+ * read as virtual Zarr, or a precomputed image) and writes it moved, or
+ * aligns two of them by their brightness (./align.ts), off the main thread.
  *
  * In:  { type: "geometry", id, store }
- *      { type: "save", id, store, grid?, move, header, method, format, name, label, maxBytes }
+ *      { type: "save", id, store, grid?, move, header, method, format, name, label, maker, record?, maxBytes }
+ *      { type: "align", id, fixed: { store, move }, moving: { store, move }, model, near }
  *      { type: "cancel", id }
  * Out: { type: "geometry", id, size, voxelToRas, voxelSize, levels }
- *      { type: "saved", id, files: [path, bytes][], level, voxelSize, size, written }
+ *      { type: "saved", id, files: [path, bytes][], level, voxelSize, size, written, unread }
+ *      { type: "aligned", id, result, levels: { fixed, moving }, unread }
+ *        (`unread`: the server refused some of the pieces read, taken as empty)
  *      { type: "progress", id, what, done, total }
  *      { type: "error", id, message }
  */
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
+import type { Unread } from "@ngplatform/sdk/pieces";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
 import { VolumeReader } from "../volume-view/volume_reader.js";
+import { align, type AlignModel, type AlignResult, type AlignVolume, atMost, pickLevel } from "./align.js";
 import { saveInBlocks, saveInSlabs } from "./blocks.js";
 import { identity4, multiply4 } from "./fit.js";
 import { bytesText } from "@ngplatform/sdk/format";
+import { atLevel, recordAttributes, type ResultRecord } from "@ngplatform/sdk/record";
 import { ARRAYS, displayWindow, ENLARGE, enlargedGrid, finestThatFits, gzip, type Method, mghFile, niftiFile, omeZarrFiles, resample, saveBytes, typed, type Volume, type VoxelType } from "./volume_io.js";
 
 // zstd and the other codecs decode in the platform's async-computation worker.
@@ -39,6 +45,9 @@ export interface SaveRequest {
   format: "nii" | "nii.gz" | "mgz" | "mgh" | "zarr";
   name: string;
   label: boolean;
+  /** A NIfTI's description (the version and the tool), and an OME-Zarr's record of what it was made from, but for the level read. */
+  maker: string;
+  record?: ResultRecord;
   /**
    * A save in memory takes the finest level whose work (source, output,
    * file, and cubic's coefficients: `saveBytes`) needs at most this many
@@ -54,6 +63,46 @@ export interface SaveRequest {
   /** NIfTI and MGH: the file to write, here, slab by slab; then the full resolution is saved however large. */
   file?: FileSystemFileHandle;
 }
+
+/** An image to align: its store, and its move from where its file puts it to where it is shown (RAS mm, row-major). */
+export interface AlignImage {
+  store: string;
+  move: number[];
+}
+
+export interface AlignRequest {
+  /** The image that stays, and the one to be moved. */
+  fixed: AlignImage;
+  moving: AlignImage;
+  model: AlignModel;
+  near: boolean;
+}
+
+/** The level of an image that was compared: which (0 the finest), of how many, and its voxel's size (mm). */
+export interface AlignLevel {
+  level: number;
+  of: number;
+  voxelSize: number;
+}
+
+export interface AlignAnswer {
+  result: AlignResult;
+  levels: { fixed: AlignLevel; moving: AlignLevel };
+  /** The server refused some of the pieces compared, taken as empty. */
+  unread?: boolean;
+}
+
+/** The most voxels of an image that are compared: 256 x 256 x 256. */
+const ALIGN_VOXELS = 2 ** 24;
+
+/** An image without a coarser level is read whole and averaged down only up to this size. */
+const ALIGN_BYTES = 512 * 2 ** 20;
+
+/** An OME-Zarr's description, and its record with the level read. */
+const about = (msg: SaveRequest, level: number, voxelSize: number, unread = 0) => ({
+  description: `${msg.name}, moved by ngplatform registration${unread > 0 ? ", INCOMPLETE: pieces refused (403)" : ""}`,
+  attributes: msg.record && recordAttributes(atLevel(msg.record, level, voxelSize)),
+});
 
 const controllers = new Map<number, AbortController>();
 
@@ -108,16 +157,17 @@ async function saveLarge(msg: SaveRequest & { id: number }, reader: VolumeReader
     const g = (await new VolumeReader().open([msg.grid], undefined, signal)).levels[0];
     grid = { size: g.size, voxelToRas: g.voxelToRas };
   }
+  const unread: Unread = { count: 0 };
   // A store of that name already there (an earlier save) is not removed if this one stops.
   const fresh = !(await msg.folder!.getDirectoryHandle(msg.folderName!).then(() => true, () => false));
   const root = await msg.folder!.getDirectoryHandle(msg.folderName!, { create: true });
   try {
     await saveInBlocks(
-      { size: level.size, voxelToRas: level.voxelToRas, type, read: (lo, hi) => readExact(reader, type, lo, hi, signal) },
+      { size: level.size, voxelToRas: level.voxelToRas, type, read: (lo, hi) => readExact(reader, type, lo, hi, signal, unread) },
       grid,
       // Voxels kept: the image onto its own grid unmoved, the new placement written.
       msg.header ? identity4() : move,
-      { method: msg.method, label: msg.label, name: msg.name, description: `${msg.name}, moved by ngplatform registration`, placement: msg.header ? multiply4(move, level.voxelToRas) : undefined },
+      { method: msg.method, label: msg.label, name: msg.name, ...about(msg, 0, level.voxelSize), placement: msg.header ? multiply4(move, level.voxelToRas) : undefined },
       folderWriter(root),
       (done, total) => postMessage({ type: "progress", id: msg.id, what: "Saving in blocks", done, total }),
       signal,
@@ -127,7 +177,7 @@ async function saveLarge(msg: SaveRequest & { id: number }, reader: VolumeReader
     if (fresh) await msg.folder!.removeEntry(msg.folderName!, { recursive: true }).catch(() => {});
     throw e;
   }
-  postMessage({ type: "saved", id: msg.id, files: [], level: 0, voxelSize: level.voxelSize, size: grid.size, written: true });
+  postMessage({ type: "saved", id: msg.id, files: [], level: 0, voxelSize: level.voxelSize, size: grid.size, written: true, unread: unread.count > 0 });
 }
 
 /**
@@ -146,6 +196,7 @@ async function saveLargeFile(msg: SaveRequest & { id: number }, reader: VolumeRe
     const g = (await new VolumeReader().open([msg.grid], undefined, signal)).levels[0];
     grid = { size: g.size, voxelToRas: g.voxelToRas };
   }
+  const unread: Unread = { count: 0 };
   // The header's display window, from the coarsest level (the header is written before the voxels are seen).
   let window: [number, number] | undefined;
   if (!msg.label) {
@@ -159,10 +210,10 @@ async function saveLargeFile(msg: SaveRequest & { id: number }, reader: VolumeRe
   const writer = compress?.writable.getWriter();
   try {
     await saveInSlabs(
-      { size: level.size, voxelToRas: level.voxelToRas, type, read: (lo, hi) => readExact(reader, type, lo, hi, signal) },
+      { size: level.size, voxelToRas: level.voxelToRas, type, read: (lo, hi) => readExact(reader, type, lo, hi, signal, unread) },
       grid,
       msg.header ? identity4() : move,
-      { method: msg.method, label: msg.label, format: /^nii/.test(msg.format) ? "nii" : "mgh", description: `${msg.name}, moved by ngplatform registration`, window, placement: msg.header ? multiply4(move, level.voxelToRas) : undefined },
+      { method: msg.method, label: msg.label, format: /^nii/.test(msg.format) ? "nii" : "mgh", description: msg.maker, window, placement: msg.header ? multiply4(move, level.voxelToRas) : undefined },
       async (bytes) => (writer ? writer.write(bytes as unknown as BufferSource) : writable.write(bytes as unknown as BufferSource)),
       (done, total) => postMessage({ type: "progress", id: msg.id, what: "Saving in slabs", done, total }),
       signal,
@@ -175,7 +226,7 @@ async function saveLargeFile(msg: SaveRequest & { id: number }, reader: VolumeRe
     await (writer ? writer.abort(e) : writable.abort(e)).catch(() => {});
     throw e;
   }
-  postMessage({ type: "saved", id: msg.id, files: [], level: 0, voxelSize: level.voxelSize, size: grid.size, written: true });
+  postMessage({ type: "saved", id: msg.id, files: [], level: 0, voxelSize: level.voxelSize, size: grid.size, written: true, unread: unread.count > 0 });
 }
 
 async function save(msg: SaveRequest & { id: number }, signal: AbortSignal): Promise<void> {
@@ -208,7 +259,8 @@ async function save(msg: SaveRequest & { id: number }, signal: AbortSignal): Pro
     );
   }
   const level = levels[index];
-  const raw = await reader.rawVolume(index, signal, progress("Reading"));
+  const unread: Unread = { count: 0 };
+  const raw = await reader.rawVolume(index, signal, progress("Reading"), unread);
   const source: Volume = { data: typed(raw.type as VoxelType, raw.data), size: raw.size, type: raw.type as VoxelType, voxelToRas: level.voxelToRas };
   let out: Volume;
   if (msg.header) {
@@ -223,22 +275,55 @@ async function save(msg: SaveRequest & { id: number }, signal: AbortSignal): Pro
   }
   signal.throwIfAborted();
   const window = msg.label ? undefined : displayWindow(out.data);
-  const description = `${msg.name}, moved by ngplatform registration`;
+  // Said first: a NIfTI's description holds 80 characters.
+  const maker = unread.count > 0 ? `INCOMPLETE: pieces refused (403). ${msg.maker}` : msg.maker;
   postMessage({ type: "progress", id: msg.id, what: "Writing", done: 0, total: 1 });
   let files: [string, Uint8Array][];
   if (msg.format === "zarr") {
-    files = [...(await omeZarrFiles(out, msg.name, { label: msg.label, window, description }))];
+    files = [...(await omeZarrFiles(out, msg.name, { label: msg.label, window, ...about(msg, index, level.voxelSize, unread.count) }))];
   } else if (msg.format === "mgz" || msg.format === "mgh") {
     const mgh = mghFile(out);
     files = [[`image.${msg.format}`, msg.format === "mgz" ? await gzip(mgh) : mgh]];
   } else {
-    const nii = niftiFile(out, { label: msg.label, window, description: description.slice(0, 79) });
+    const nii = niftiFile(out, { label: msg.label, window, description: maker });
     files = [[msg.format === "nii.gz" ? "image.nii.gz" : "image.nii", msg.format === "nii.gz" ? await gzip(nii) : nii]];
   }
   postMessage(
-    { type: "saved", id: msg.id, files, level: index, voxelSize: level.voxelSize, size: out.size },
+    { type: "saved", id: msg.id, files, level: index, voxelSize: level.voxelSize, size: out.size, unread: unread.count > 0 },
     { transfer: [...new Set(files.map(([, b]) => b.buffer))] as ArrayBuffer[] },
   );
+}
+
+/** Reads both images, each at its finest level of at most ALIGN_VOXELS, and aligns the moving one. */
+async function alignImages(msg: AlignRequest & { id: number }, signal: AbortSignal): Promise<void> {
+  const unread: Unread = { count: 0 };
+  const read = async (image: AlignImage, what: string): Promise<{ volume: AlignVolume; level: AlignLevel }> => {
+    const reader = new VolumeReader();
+    const { levels } = await reader.open([image.store], undefined, signal);
+    const i = pickLevel(levels, ALIGN_VOXELS);
+    const bytes = levelBytes(levels[i]);
+    if (bytes > ALIGN_BYTES) throw new Error(`the ${what} has no level small enough to compare: its coarsest is ${bytesText(bytes)}, more than ${bytesText(ALIGN_BYTES)}`);
+    const raw = await reader.rawVolume(i, signal, (done, total) => {
+      signal.throwIfAborted();
+      postMessage({ type: "progress", id: msg.id, what: `Reading the ${what}`, done, total });
+    }, unread);
+    const volume = atMost({ data: typed(raw.type as VoxelType, raw.data), size: raw.size, placed: multiply4(Float64Array.from(image.move), levels[i].voxelToRas) }, ALIGN_VOXELS);
+    return { volume, level: { level: i, of: levels.length, voxelSize: levels[i].voxelSize } };
+  };
+  const fixed = await read(msg.fixed, "image that stays");
+  const moving = await read(msg.moving, "image that moves");
+  const result = await align(fixed.volume, moving.volume, {
+    model: msg.model,
+    near: msg.near,
+    progress: (done) => postMessage({ type: "progress", id: msg.id, what: "Searching", done, total: 1 }),
+    // A cancel is a message: this lets it in.
+    pause: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+    },
+  });
+  signal.throwIfAborted();
+  postMessage({ type: "aligned", id: msg.id, result, levels: { fixed: fixed.level, moving: moving.level }, unread: unread.count > 0 });
 }
 
 self.onmessage = (event: MessageEvent) => {
@@ -258,6 +343,8 @@ self.onmessage = (event: MessageEvent) => {
     });
   } else if (msg.type === "save") {
     work = save(msg, signal);
+  } else if (msg.type === "align") {
+    work = alignImages(msg, signal);
   } else {
     work = Promise.reject(new Error(`unknown request ${msg.type}`));
   }
@@ -272,7 +359,7 @@ self.onmessage = (event: MessageEvent) => {
  * A box of the finest level's values: 64-bit floats for types a 32-bit float
  * would round (labels above 2^24, 64-bit floats), 32-bit floats otherwise.
  */
-async function readExact(reader: VolumeReader, type: VoxelType, lo: [number, number, number], hi: [number, number, number], signal: AbortSignal): Promise<Float32Array | Float64Array> {
+async function readExact(reader: VolumeReader, type: VoxelType, lo: [number, number, number], hi: [number, number, number], signal: AbortSignal, unread: Unread): Promise<Float32Array | Float64Array> {
   const wide = type === "uint32" || type === "int32" || type === "float64";
-  return wide ? (await reader.exactRegion(0, { lo, hi }, signal)).data : (await reader.rawRegion(0, { lo, hi }, signal)).data;
+  return wide ? (await reader.exactRegion(0, { lo, hi }, signal, undefined, unread)).data : (await reader.rawRegion(0, { lo, hi }, signal, undefined, unread)).data;
 }

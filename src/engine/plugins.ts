@@ -4,6 +4,7 @@
  * starts from the platform's own scripts (./workers/) with the plugins named.
  * Runs before the viewer exists, once per page load.
  */
+import { passOnPieces } from "../sdk/pieces.js";
 import { setAsyncComputationWorkerFactory, setChunkWorkerFactory } from "./neuroglancer.js";
 import { workerName } from "./workers/plugins.js";
 
@@ -27,7 +28,8 @@ export async function loadDataTypePlugins(plugins: DataTypePlugin[], options: { 
     }
   }
   const name = workerName(plugins.filter((p) => !failed.has(p.id)).map((p) => p.id), options);
-  setChunkWorkerFactory(() => new Worker(new URL("./workers/chunk_worker.ts", import.meta.url), { type: "module", name }));
+  // Its notes of pieces it could not read come as messages of their own, taken before Neuroglancer's (src/ui/unread.ts).
+  setChunkWorkerFactory(() => passOnPieces(new Worker(new URL("./workers/chunk_worker.ts", import.meta.url), { type: "module", name })));
   setAsyncComputationWorkerFactory(() => new Worker(new URL("./workers/async_worker.ts", import.meta.url), { type: "module", name }));
   return failed;
 }

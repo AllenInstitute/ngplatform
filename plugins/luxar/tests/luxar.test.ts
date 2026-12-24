@@ -38,7 +38,8 @@ describe("the manifest", () => {
 describe("styles", () => {
   it("fills in and clamps what is saved", () => {
     const s = readStyle({ blending: "nonsense", width: 1000, exposure: -3, colour: "red", range: [1, "x"] });
-    expect(s.blending).toBe(DEFAULT_STYLE.blending);
+    // A link that does not say how its light combines was made when light was added to the image.
+    expect(s.blending).toBe("glow");
     expect(s.width).toBe(40);
     expect(s.exposure).toBe(-3);
     expect(s.colour).toBe(DEFAULT_STYLE.colour);
@@ -134,7 +135,7 @@ describe("building a chunk", () => {
   it("puts an attribute's value, or an object's colour key, in each vertex's fourth slot", () => {
     const a = buildChunk(input, { kind: "attribute", index: 0, components: 1 });
     expect(a.vertices[4 * 3 + 3]).toBe(3);
-    expect(a.valueRange?.[0]).toBeLessThanOrEqual(a.valueRange![1]);
+    expect(a.valueRange).toEqual([Math.min(...input.attributes[0]), Math.max(...input.attributes[0])]);
     const o = buildChunk(input, { kind: "object" });
     expect(o.vertices[3]).toBe(Math.fround(objectKey(7, 0)));
     expect(o.vertices[3]).toBe(o.vertices[7]);

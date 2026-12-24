@@ -1,91 +1,53 @@
 /**
- * The Annotations plugin: one panel, four cards, and the annotation table.
- *
- *  - Annotate (./annotate_panel.ts): the layer, tools, groups and fields of
- *    annotations; the annotation table (./table_panel.ts, in the bottom
- *    dock) lists them, with their values and comments.
- *  - Labels (./labels.ts): names pinned in the views, for figures.
- *  - Measure (./measure_panel.ts): lengths, areas and volumes of
- *    Neuroglancer's annotations, and an image's profile along a line.
- *  - Statistics (./statistics_panel.ts): an image's values in a region
- *    (a label of a volume drawn in the Segmentation plugin among them).
- *
- * Each card is folded or open as the user left it (kept in this browser).
+ * The Annotations plugin: one panel (./panel.ts) with the drawing tools,
+ * the list of what is drawn and everything about the one selected; and the
+ * annotation table (./table_panel.ts, in the Activity dock).
  */
-import type { Disposer, PlatformContext, PluginModule } from "@ngplatform/sdk";
-import { card, el } from "@ngplatform/sdk/dom";
+import type { PlatformContext, PluginModule } from "@ngplatform/sdk";
 import { Annotate } from "./annotate.js";
 import { AnnotatePanel } from "./annotate_panel.js";
+import { Drawing } from "./drawing.js";
 import { Labels, STYLE as LABELS_STYLE } from "./labels.js";
 import { ANNOTATIONS_PANEL, TABLE_PANEL } from "./manifest.js";
-import { Measure } from "./measure_panel.js";
+import { MainPanel } from "./panel.js";
+import { saveMeasurements } from "./readings.js";
 import { Statistics } from "./statistics_panel.js";
 import { STYLE } from "./style.js";
 import { TablePanel } from "./table_panel.js";
+import type { Tool } from "./tools.js";
 import { Voxels } from "./voxels.js";
-
-interface Section {
-  id: string;
-  title: string;
-  render(host: HTMLElement): Disposer;
-}
-
-/** The panel's sections as cards (the first open until toggled; each kept as left), each drawn only once opened. */
-function sections(list: Section[]): (host: HTMLElement) => Disposer {
-  return (host) => {
-    const offs: Disposer[] = [];
-    const root = el("div", { class: "an" });
-    list.forEach((s, i) => {
-      const details = card(`annotations.${s.id}`, s.title, { open: i === 0 });
-      details.dataset.section = s.id;
-      const body = details.querySelector<HTMLElement>(".card-body")!;
-      // A section draws only once opened: closed ones cost nothing.
-      let drawn = false;
-      const draw = () => {
-        if (drawn || !details.open) return;
-        drawn = true;
-        offs.push(s.render(body));
-      };
-      details.addEventListener("toggle", draw);
-      draw();
-      root.append(details);
-    });
-    host.append(root);
-    return () => offs.forEach((off) => off());
-  };
-}
 
 export const plugin: PluginModule = {
   activate(ctx: PlatformContext) {
     const style = document.createElement("style");
     style.textContent = LABELS_STYLE + STYLE;
     document.head.append(style);
-    // One worker reads images for every section.
+    // One worker reads images for every part.
     const voxels = new Voxels();
-    const annotate = new Annotate(ctx);
-    const annotatePanel = new AnnotatePanel(ctx, annotate);
-    const table = new TablePanel(ctx, annotate);
-    const labels = new Labels(ctx);
-    const measure = new Measure(ctx, voxels);
+    const model = new Annotate(ctx);
+    const labels = new Labels(ctx, (layer, id) => model.nameOrSize({ layer, id }));
+    const drawing = new Drawing(ctx, model, (at) => panel.selectLabel(labels.add({ kind: "point", position: at }, "Label").id, true));
     const statistics = new Statistics(ctx, voxels);
+    const panel = new MainPanel(ctx, { model, drawing, labels, voxels, setup: new AnnotatePanel(ctx, model), statistics });
+    const table = new TablePanel(ctx, model);
     ctx.subscriptions.push(() => {
-      voxels.dispose();
-      annotate.dispose();
+      panel.dispose();
+      drawing.dispose();
       labels.dispose();
-      measure.dispose();
       statistics.dispose();
+      model.dispose();
+      voxels.dispose();
       style.remove();
     });
-    ctx.ui.panel(
-      ANNOTATIONS_PANEL,
-      sections([
-        { id: "annotate", title: "Annotate", render: (host) => annotatePanel.render(host) },
-        { id: "labels", title: "Labels", render: (host) => labels.render(host) },
-        { id: "measure", title: "Measure", render: (host) => measure.render(host) },
-        { id: "statistics", title: "Statistics", render: (host) => statistics.render(host) },
-      ]),
-    );
+    ctx.ui.panel(ANNOTATIONS_PANEL, (host) => panel.render(host));
     ctx.ui.panel(TABLE_PANEL, (host) => table.render(host));
+    ctx.commands.register("annotations.tool", ({ tool }: { tool: Tool }) => {
+      ctx.ui.showPanel(ANNOTATIONS_PANEL);
+      drawing.set(tool);
+    });
+    ctx.commands.register("annotations.takeBack", () => drawing.takeBack());
     ctx.commands.register("annotations.showTable", () => ctx.ui.showPanel(TABLE_PANEL));
+    ctx.commands.register("annotations.exportMeasurements", () => saveMeasurements(ctx));
+    ctx.commands.register("annotations.exportStatistics", () => panel.saveStatistics());
   },
 };

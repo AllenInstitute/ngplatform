@@ -63,6 +63,9 @@ describe("steps read back", () => {
     { ...newStep("frangi"), sigmaLow: 1, sigmaHigh: 4, bright: false },
     { ...newStep("threshold"), low: 50, high: 90 },
     { ...newStep("threshold"), low: 7 },
+    { ...newStep("sharpen"), sigma: 2, amount: 3 },
+    { ...newStep("edges"), sigma: 1.5 },
+    { ...newStep("flatten"), sigma: 9 },
     { ...newStep("morphology"), operation: "close", radius: 2 },
     { ...newStep("python"), code: "#halo 1\ndef apply(block):\n    return block\n" },
   ];
@@ -113,6 +116,9 @@ describe("the sizes", () => {
       { ...newStep("median"), radius: LIMITS.radius },
       { ...newStep("morphology"), radius: LIMITS.radius },
       { ...newStep("frangi"), sigmaLow: LIMITS.frangiSigma, sigmaHigh: LIMITS.frangiSigma },
+      { ...newStep("sharpen"), sigma: LIMITS.sigma },
+      { ...newStep("edges"), sigma: LIMITS.sigma },
+      { ...newStep("flatten"), sigma: LIMITS.sigma },
     ];
     for (const op of opsOf(largest)) expect(reads(op)).toBeLessThanOrEqual(CHUNK[0] / 2);
   });

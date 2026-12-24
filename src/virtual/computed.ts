@@ -23,6 +23,7 @@ import { route } from "chunkmirage-web/routes";
 import { ZYX_PREFIX } from "./images/zyx.js";
 import type { Ask, PipelineView as EnginePipeline } from "chunkmirage-web/types";
 import { Cancelled, ComputeHost, Unanswered } from "./compute_host.js";
+import type { EnginePlacement } from "./engine_placement.js";
 import { ChainWarp, FieldWarp, fitTps, mmPerUnit, type Tps, type Vec3, type Warp, warpChunk } from "./warp.js";
 
 /** A buffer the engine read as numbers of its dtype. */
@@ -254,8 +255,10 @@ export class ComputedImages {
   /** Pipelines served, by their code: the engine's view name. */
   private served = new Map<string, Promise<string>>();
   private listeners = new Set<() => void>();
-  /** Views of a file on this computer read through its z, y, x view: that view's group metadata. */
-  private placed = new Map<string, unknown>();
+  /** Views whose group metadata is the engine's placed as the source is (./engine_placement.ts), by the view's name. */
+  private placed = new Map<string, EnginePlacement>();
+  /** What the engine leaves out of a source's placement, asked once a source. */
+  private placings = new Map<string, Promise<EnginePlacement | undefined>>();
   private message = "";
   private started?: Engine;
   private hosts?: ComputeHosts;
@@ -409,7 +412,7 @@ export class ComputedImages {
   async placeOf(spec: PipelineView): Promise<{ on?: string; why?: string }> {
     const on = this.computeOn;
     if (on === undefined) return {};
-    const why = this.onlyHere(spec, on) ?? (await this.refusesPython(spec, on));
+    const why = this.onlyHere(spec, on) ?? (await this.refusesPython(spec, on)) ?? (await this.placedHere(spec));
     return why === undefined ? { on } : { why };
   }
 
@@ -429,9 +432,34 @@ export class ComputedImages {
     return on === LOCAL_HOST ? undefined : "it is on this computer";
   }
 
+  /**
+   * Why `spec` is computed here for the sake of its source's place: this browser puts on what the engine leaves out
+   * (or says why it cannot).
+   */
+  private async placedHere(spec: PipelineView): Promise<string | undefined> {
+    const lacks = await this.placing(readableSource(engineSource(spec.source), this.base)).catch(() => true);
+    return lacks ? "the image's own affine or scales are put on in this browser" : undefined;
+  }
+
+  /** What the engine leaves out of the placement of `source` (`own`: in the image's own coordinate system); no answer from its server is as nothing found, and asked again. */
+  private placing(source: string, own = false): Promise<EnginePlacement | undefined> {
+    const key = `${own ? "own " : ""}${source}`;
+    let asked = this.placings.get(key);
+    if (asked === undefined) {
+      asked = import("./engine_placement.js").then((m) => m.enginePlacement(source, own));
+      this.placings.set(key, asked);
+      asked.catch(() => this.placings.delete(key));
+    }
+    // (A server that does not answer a page's requests: the engine says so where it matters.)
+    return asked.catch((e) => {
+      if (e?.cause === "unread") return undefined;
+      throw e;
+    });
+  }
+
   /** Why `on` would not run `spec`'s Python; its service knows the platform's own by their text, and says so. */
   private async refusesPython(spec: PipelineView, on: string): Promise<string | undefined> {
-    const code = pythonOf(spec).filter((c) => !OWN_PYTHON.has(anyHalo(c)));
+    const code = pythonOf(spec);
     if (code.length === 0) return undefined;
     let asked = this.abilities.get(on);
     if (asked === undefined) {
@@ -443,7 +471,9 @@ export class ComputedImages {
     if (said?.allow_code !== false) return undefined;
     // The plugin these come with may be off here, as for someone sent a link to a filtered view.
     const known = await Promise.all(code.map(async (c) => digest(anyHalo(c)).then((d) => said.own_python?.some((own) => own.startsWith(d)) === true)));
-    return known.every(Boolean) ? undefined : `${on} does not run Python written in a layer`;
+    if (known.every(Boolean)) return undefined;
+    // One of the platform's own that a service installed before it does not have, or anyone's.
+    return code.every((c, i) => known[i] || OWN_PYTHON.has(anyHalo(c))) ? `the filter service on ${on} does not have this filter` : `${on} does not run Python written in a layer`;
   }
 
   /** Answers for one piece (or the image's description) from the computer `on`. */
@@ -543,10 +573,9 @@ export class ComputedImages {
         }
         // A file on this computer read as an image (NIfTI, MGH, NumPy, TIFF): its axes in the order z, y, x.
         const zyx = await zyxSource(view[name].source, this.base);
-        if (zyx !== undefined) {
-          view[name].source = zyx.source;
-          this.placed.set(name, zyx.group);
-        }
+        if (zyx !== undefined) view[name].source = zyx.source;
+        const placing = zyx !== undefined ? { group: zyx.group } : await this.placing(view[name].source);
+        if (placing !== undefined) this.placed.set(name, placing);
         try {
           await add(await this.start(), view);
         } catch (e) {
@@ -571,6 +600,7 @@ export class ComputedImages {
    */
   private async serveWarp(name: string, spec: PipelineView): Promise<void> {
     const warp = spec.warp!;
+    await this.placedWhole(spec.source);
     const engine = await this.start();
     const from = `${name}s`;
     await add(engine, { [from]: { source: spec.source, chunk: spec.chunk, ...(spec.select ? { select: spec.select } : {}) } });
@@ -592,6 +622,11 @@ export class ComputedImages {
     });
   }
 
+  /** Refuses to warp with, or through, an image whose levels the engine places wrongly in the image's own coordinate system, where warps look places up. */
+  private async placedWhole(source: string): Promise<void> {
+    if ((await this.placing(source, true)) !== undefined) throw new Error(`${source} cannot be warped here: its scales would be read wrongly`);
+  }
+
   /**
    * A displacement field as a warp: its metadata read for the displacement
    * axis, then each component opened as a view of the engine (that axis
@@ -609,6 +644,7 @@ export class ComputedImages {
       throw new Error(`could not read the displacement field at ${warp.url}`);
     };
     const { displacement } = fieldAxes(await metadata());
+    await this.placedWhole(url);
     const views = [0, 1, 2].map((k) => `${name}f${k}`);
     await add(engine, Object.fromEntries(views.map((v, k) => [v, { source: url, chunk: [64, 64, 64], select: { [displacement]: k } }])));
     const info = engine.sources[views[0]];
@@ -673,7 +709,7 @@ export class ComputedImages {
       const relayed = { ...ask, path: `/virtual/${engine.page}/${view}/${rest.join("/")}` };
       const placed = this.placed.get(view);
       if (placed !== undefined && rest.join("/") === "zarr.json") {
-        // The group's metadata: placed by the source's own transforms (its affine to the world).
+        // The group's metadata: placed as the source is (its affine to the world, its levels' scales).
         const answer = await new Promise<{ status: number; body?: string | ArrayBuffer; type?: string } | null>((resolve) => {
           const channel = new MessageChannel();
           channel.port1.onmessage = (e) => {
@@ -684,7 +720,7 @@ export class ComputedImages {
         });
         if (answer?.status === 200 && answer.body !== undefined) {
           const text = typeof answer.body === "string" ? answer.body : new TextDecoder().decode(answer.body);
-          port.postMessage({ status: 200, body: JSON.stringify(placeLike(JSON.parse(text), placed)), type: "application/json" });
+          port.postMessage({ status: 200, body: JSON.stringify((await import("./engine_placement.js")).placeOutput(JSON.parse(text), placed)), type: "application/json" });
         } else port.postMessage(answer);
         return;
       }

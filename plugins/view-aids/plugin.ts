@@ -1,35 +1,51 @@
 /**
  * The view aids, after Siemens' Cinematic Anatomy, for every scene: the
- * orientation cube (./cube.ts), labels with leader lines (./labels.ts),
- * Hide graphics, and bookmarks of the camera (./strip.ts), over
- * Neuroglancer's 3-D view.  Its three switches sit beside Sections (in the
- * 3-D-only layout, where Neuroglancer has no Sections, in a group of their
- * own in that place); every action is also a command.
+ * orientation cube that turns the 3-D view (./cube.ts), labels with leader
+ * lines (./labels.ts), Hide graphics, and views kept as bookmarks and
+ * played as a tour (./strip.ts, ./tour.ts).  They lie over Neuroglancer's
+ * 3-D view; the bookmarks over a section when no 3-D view is shown, so a
+ * tour through layouts always has its controls.  Their three switches are
+ * in the View menu in the 3-D view's corner; every action is also a command.
  *
  * Only the labels go into screenshots and captures: the cube and the strip
  * are page elements over the view, which Neuroglancer's canvas does not
  * hold.
  */
 import type { Disposer, PlatformContext, PluginModule, ViewPanelInfo } from "@ngplatform/sdk";
-import { el } from "@ngplatform/sdk/dom";
-import { CameraMover, cameraNow } from "./camera.js";
-import { CUBE_SIZE, OrientationCube } from "./cube.js";
-import { type Axes, axesOf, FACES, lookingFrom, nearestStandard, quarterTurn, type QuarterTurn, readQuat, targetLetters, targetWords, type Vec3 } from "./geometry.js";
+import { atCamera, type Camera, CameraMover, cameraNow } from "./camera.js";
+import { CUBE_SIZES, OrientationCube } from "./cube.js";
+import { type Axes, axesOf, FACES, lookingFrom, nearestStandard, type Quat, quarterTurn, type QuarterTurn, readQuat, targetLetters, targetWords, type Vec3 } from "./geometry.js";
 import { PointLabels } from "./labels.js";
-import { type Bookmark, graphicsNow, graphicsOff, nextName, readSaved, type Saved, THUMB } from "./state.js";
+import { type Bookmark, graphicsNow, graphicsOff, layersShown, moved, nextName, readSaved, type Saved, showLayers, THUMB } from "./state.js";
 import { BookmarkStrip } from "./strip.js";
 import { STYLE } from "./style.js";
+import { Tour } from "./tour.js";
 
 /** Below Neuroglancer's own buttons in the panel's top right. */
-const CUBE_TOP = 32;
-const EDGE = 8;
-/** The cube with its buttons, and room under them. */
-const CUBE_BLOCK = CUBE_SIZE + 4 + 24 + 8;
-/** Time to turn to a face, and to fly to a bookmark; a hold at each while playing (ms). */
+const CUBE_TOP = 28;
+const EDGE = 4;
+/** A 3-D view smaller than ROOMY has the small cube, than TINY none; one lower than COMPACT the bookmarks' names without pictures. */
+const ROOMY = { width: 340, height: 320 };
+const TINY = { width: 200, height: 190 };
+const COMPACT = 300;
+/** The bookmarks' bar with its words is this wide. */
+const NARROW = 250;
+/** Kept clear at the view's right for what is there: the View menu over a 3-D view, the Scale navigator's map over a section. */
+const RIGHT_3D = 144;
+const RIGHT_2D = 172;
+/** Neuroglancer's scale bar, bottom left of a section (and of a 3-D view without perspective). */
+const SCALE_BAR = 36;
+/** The bar's height with its gap, and the cards' (pictures, names alone). */
+const BAR = 28;
+const CARDS = { pictures: 86, names: 30 };
+/** No view for this long: none is shown (less, the layout is changing), ms. */
+const GONE_MS = 250;
+/** Time to turn to a face, and to fly to a bookmark, pressed or in a tour (ms). */
 const TURN_MS = 300;
 const FLY_MS = 800;
-const PLAY_FLY_MS = 1600;
-const PLAY_HOLD_MS = 1200;
+const TOUR_FLY_MS = 1600;
+
+const NONE = "No views kept yet: press Keep this view first.";
 
 class ViewAids {
   private saved: Saved;
@@ -47,12 +63,16 @@ class ViewAids {
   private bookmarksKey = "";
   /** The bookmark last gone to. */
   private current: string | undefined;
-  private playing = 0;
-  private holdCancel: (() => void) | undefined;
+  /** The bookmark being flown to. */
+  private going: { id: string } | undefined;
+  private readonly tour: Tour;
+  /** The cube's drag, written once a frame. */
+  private dragTo: Quat | undefined;
   private panelRect: DOMRect | undefined;
-  /** The three switches, for a 3-D view that has no Sections group of its own (Neuroglancer's 3-D-only layout). */
-  private readonly fallback: { element: HTMLElement; inputs: Record<"cube" | "labels" | "graphics", HTMLInputElement> };
+  private layersAt: { generation: number | undefined; any: boolean } = { generation: undefined, any: false };
+  private seen = 0;
   private queued = false;
+  private disposed = false;
   private readonly offs: Disposer[] = [];
 
   constructor(private readonly ctx: PlatformContext) {
@@ -60,29 +80,40 @@ class ViewAids {
     this.style.textContent = STYLE;
     document.head.append(this.style);
     this.overlay = ctx.ui.overlay();
-    this.mover = new CameraMover(ctx);
+    this.tour = new Tour({
+      ids: () => this.saved.bookmarks.map((b) => b.id),
+      current: () => (this.current === undefined ? undefined : { id: this.current, there: this.standsAt(this.current) }),
+      go: (id, first) => this.go(id, TOUR_FLY_MS, !first),
+      changed: () => this.schedule(),
+    });
+    this.mover = new CameraMover(ctx, () => this.tour.pause());
     this.cube = new OrientationCube({
       pick: (target) => void this.lookFrom(target),
       realign: () => void this.realign(),
       turn: (how) => void this.turn(how),
-      bookmark: () => void this.addBookmark(),
+      orientation: () => this.orientation(),
+      drag: (q) => this.drag(q),
+      wheel: (e) => this.wheelBelow(e),
     });
     this.labels = new PointLabels(ctx);
     this.strip = new BookmarkStrip({
-      go: (id) => void this.go(id, FLY_MS),
-      rename: (id) => void this.rename(id),
+      go: (id) => this.press(id),
+      rename: (id, name) => this.edit(id, { name }),
       update: (id) => void this.replace(id),
+      keepLayers: (id, keep) => this.edit(id, { layers: keep ? layersShown(this.part("layers")) : undefined }),
+      move: (id, to) => this.write({ bookmarks: moved(this.saved.bookmarks, id, to) }),
       remove: (id) => this.remove(id),
-      play: () => void this.play(),
+      keep: () => void this.keep(),
+      playPause: () => this.playPause(),
+      fold: (folded) => this.write({ folded: folded ? true : undefined }),
     });
-    this.fallback = this.makeFallback();
-    this.overlay.element.append(this.labels.canvas, this.cube.element, this.strip.element, this.fallback.element);
+    this.overlay.element.append(this.labels.canvas, this.cube.element, this.strip.element);
     this.toggles = {
-      cube: ctx.ui.viewToggle({ label: "Cube", title: "The orientation cube (View aids)", value: this.saved.cube, order: 10, onChange: (v) => this.write({ cube: v }) }),
+      cube: ctx.ui.viewToggle({ label: "Orientation cube", title: "The cube in the 3-D view's corner: drag it to turn the view, press a side to look from there (View aids)", value: this.saved.cube, order: 10, onChange: (v) => this.write({ cube: v }) }),
       labels: ctx.ui.viewToggle({ label: "Labels", title: "Point annotations' descriptions, at the sides (View aids)", value: this.saved.labels, order: 11, onChange: (v) => this.write({ labels: v }) }),
       graphics: ctx.ui.viewToggle({
         label: "Graphics",
-        title: "Off hides the axis lines, the box, the scale bar and the view aids, for a clean picture (View aids)",
+        title: "Off hides the axis lines, the box, the scale bar, the cube, the bookmarks and every tool's shapes, for a clean view (View aids)",
         value: this.saved.hidden === undefined,
         order: 12,
         onChange: (v) => this.setGraphics(v),
@@ -114,7 +145,8 @@ class ViewAids {
   }
 
   dispose(): void {
-    this.stopPlaying();
+    this.disposed = true;
+    this.tour.pause();
     this.mover.dispose();
     this.offs.splice(0).forEach((off) => off());
     this.faceCommands.splice(0).forEach((off) => off());
@@ -122,7 +154,6 @@ class ViewAids {
     for (const toggle of Object.values(this.toggles)) toggle.dispose();
     this.ctx.views.setLabelsHidden?.(false);
     this.strip.dispose();
-    this.fallback.element.remove();
     this.overlay.dispose();
     this.style.remove();
   }
@@ -131,7 +162,8 @@ class ViewAids {
 
   private write(patch: Partial<Saved>): void {
     const next: Saved = { ...this.saved, ...patch };
-    if ("hidden" in patch && patch.hidden === undefined) delete next.hidden;
+    if (next.hidden === undefined) delete next.hidden;
+    if (next.folded === undefined) delete next.folded;
     this.saved = next;
     this.ctx.state.set(next);
     this.schedule();
@@ -164,35 +196,27 @@ class ViewAids {
     this.queued = true;
     requestAnimationFrame(() => {
       this.queued = false;
-      this.place();
+      if (!this.disposed) this.place();
     });
   }
 
-  /** Places and draws the aids over the 3-D panel (the first, when there are several). */
+  /** Places and draws the aids over the 3-D view (the first, when there are several); the bookmarks over the last section when there is none. */
   private place(): void {
-    const panel = this.ctx.viewer.panels().find((p) => p.kind === "3d");
+    const panels = this.ctx.viewer.panels();
+    // A change of layout takes the views away for a moment: the aids stay as they are, and keep the focus.
+    if (panels.length > 0) this.seen = performance.now();
+    else if (performance.now() - this.seen < GONE_MS) return void setTimeout(() => this.schedule(), GONE_MS);
+    const panel = panels.find((p) => p.kind === "3d");
     const axes = axesOf(this.part("dimensions"), this.part("displayDimensions"));
     this.setAxes(axes);
     this.syncBookmarkCommands();
     const base = this.overlay.element.getBoundingClientRect();
     const rect = panel?.element.getBoundingClientRect();
-    // Neuroglancer's switches, else the aids' own in their place.
-    let switches = panel && this.switchesLeft(panel);
-    const fallback = this.fallback;
-    fallback.element.hidden = panel === undefined || switches !== undefined;
-    if (!fallback.element.hidden && rect !== undefined) {
-      fallback.inputs.cube.checked = this.saved.cube;
-      fallback.inputs.labels.checked = this.saved.labels;
-      fallback.inputs.graphics.checked = this.saved.hidden === undefined;
-      fallback.element.style.right = `${base.right - rect.right + 4}px`;
-      fallback.element.style.bottom = `${base.bottom - rect.bottom + 4}px`;
-      switches = fallback.element.getBoundingClientRect().left;
-    }
     const clean = this.saved.hidden !== undefined;
+    this.placeStrip(clean ? undefined : (panel ?? panels[panels.length - 1]), base);
     if (panel === undefined || rect === undefined || clean) {
       this.panelRect = undefined;
       this.cube.element.hidden = true;
-      this.strip.element.hidden = true;
       this.labels.canvas.hidden = true;
       this.labels.clear();
       return;
@@ -201,22 +225,15 @@ class ViewAids {
     const left = rect.left - base.left;
     const top = rect.top - base.top;
     // The cube: under Neuroglancer's buttons, when the view has room for it.
-    const showCube = this.saved.cube && rect.width >= 220 && rect.height >= 200;
+    const showCube = this.saved.cube && rect.width >= TINY.width && rect.height >= TINY.height;
+    const size = rect.width >= ROOMY.width && rect.height >= ROOMY.height ? "large" : "small";
+    const { block } = CUBE_SIZES[size];
     this.cube.element.hidden = !showCube;
     if (showCube) {
-      this.cube.element.style.left = `${left + rect.width - EDGE - CUBE_SIZE}px`;
+      this.cube.resize(size);
+      this.cube.element.style.left = `${left + rect.width - EDGE - block}px`;
       this.cube.element.style.top = `${top + CUBE_TOP}px`;
-      this.cube.update(readQuat(this.part("projectionOrientation")), axes);
-    }
-    // The strip: along the bottom edge, left of the 3-D view's switches.
-    const bookmarks = this.saved.bookmarks;
-    this.strip.element.hidden = bookmarks.length === 0;
-    if (bookmarks.length > 0) {
-      const right = switches !== undefined ? switches - base.left - EDGE : left + rect.width * 0.6;
-      this.strip.element.style.left = `${left + 4}px`;
-      this.strip.element.style.bottom = `${base.bottom - rect.bottom + 4}px`;
-      this.strip.element.style.maxWidth = `${Math.max(0, right - left - 4)}px`;
-      this.strip.update(bookmarks, this.current, this.playing !== 0);
+      this.cube.update(this.orientation(), axes);
     }
     // The labels: over the whole panel.
     const canvas = this.labels.canvas;
@@ -226,33 +243,46 @@ class ViewAids {
       canvas.style.top = `${top}px`;
       canvas.style.width = `${rect.width}px`;
       canvas.style.height = `${rect.height}px`;
+      const cards = this.saved.bookmarks.length === 0 || this.saved.folded ? 0 : rect.height < COMPACT ? CARDS.names : CARDS.pictures;
       this.labels.update((p) => panel.project(p), rect.width, rect.height, {
         top: 64,
-        rightTop: showCube ? CUBE_TOP + CUBE_BLOCK : 64,
-        bottom: bookmarks.length > 0 ? 56 : 36,
+        rightTop: showCube ? CUBE_TOP + block + 8 : 64,
+        bottom: BAR + 8 + cards,
       });
     } else this.labels.clear();
   }
 
-  private makeFallback(): { element: HTMLElement; inputs: Record<"cube" | "labels" | "graphics", HTMLInputElement> } {
-    const make = (label: string, title: string, onChange: (on: boolean) => void) => {
-      const input = el("input", { type: "checkbox" }) as HTMLInputElement;
-      input.addEventListener("change", () => onChange(input.checked));
-      return { input, label: el("label", { class: "view-aids-switch", title }, label, input) };
-    };
-    const cube = make("Cube", "The orientation cube", (v) => this.write({ cube: v }));
-    const labels = make("Labels", "Point annotations' descriptions, at the sides", (v) => this.write({ labels: v }));
-    const graphics = make("Graphics", "Off hides the axis lines, the box, the scale bar and the view aids", (v) => this.setGraphics(v));
-    const element = el("div", { class: "view-aids-switches view-aids-control over-3d" }, cube.label, labels.label, graphics.label);
-    element.hidden = true;
-    return { element, inputs: { cube: cube.input, labels: labels.input, graphics: graphics.input } };
+  /** Whether the scene shows anything (asked for every frame: looked up when a layer changes). */
+  private hasLayers(): boolean {
+    const generation = this.ctx.viewer.layersGeneration?.();
+    if (generation === undefined || generation !== this.layersAt.generation) this.layersAt = { generation, any: this.ctx.viewer.layers().length > 0 };
+    return this.layersAt.any;
   }
 
-  /** Where the 3-D view's switches (Sections and the others) start, in page pixels. */
-  private switchesLeft(panel: ViewPanelInfo): number | undefined {
-    const group = panel.element.querySelector<HTMLElement>("div.perspective-panel-show-slice-views");
-    const r = group?.getBoundingClientRect();
-    return r !== undefined && r.width > 0 ? r.left : undefined;
+  /** The bookmarks along a view's bottom left, or nowhere: with no view, or nothing in the scene to keep. */
+  private placeStrip(panel: ViewPanelInfo | undefined, base: DOMRect): void {
+    const { bookmarks, folded } = this.saved;
+    const element = this.strip.element;
+    const rect = panel?.element.getBoundingClientRect();
+    const show = panel !== undefined && rect !== undefined && rect.width >= TINY.width && (bookmarks.length > 0 || this.hasLayers());
+    element.hidden = !show;
+    if (!show) return;
+    const flat = panel.kind === "2d";
+    element.classList.toggle("over-3d", !flat);
+    const layout = this.part("layout") as { orthographicProjection?: boolean } | string | undefined;
+    const scaleBar = this.part("showScaleBar") !== false && (flat || (typeof layout === "object" && layout.orthographicProjection === true));
+    element.style.left = `${rect.left - base.left + EDGE}px`;
+    element.style.bottom = `${base.bottom - rect.bottom + EDGE + (scaleBar ? SCALE_BAR : 0)}px`;
+    const width = Math.max(0, rect.width - EDGE - (flat ? RIGHT_2D : RIGHT_3D));
+    element.style.width = `${width}px`;
+    this.strip.update({
+      bookmarks,
+      current: this.current === undefined ? undefined : { id: this.current, there: this.going?.id === this.current || this.standsAt(this.current) },
+      playing: this.tour.playing,
+      folded: folded === true,
+      compact: rect.height < COMPACT,
+      narrow: width < NARROW,
+    });
   }
 
   // ------------------------------------------------------------- the cube
@@ -261,8 +291,28 @@ class ViewAids {
     return readQuat(this.part("projectionOrientation"));
   }
 
+  /** The view turned with the cube as it is dragged, once a frame. */
+  private drag(q: Quat): void {
+    const first = this.dragTo === undefined;
+    this.dragTo = q;
+    if (!first) return;
+    this.tour.pause();
+    this.mover.stop();
+    requestAnimationFrame(() => {
+      const to = this.dragTo;
+      this.dragTo = undefined;
+      if (to !== undefined) this.ctx.viewer.patchState((ng) => void (ng.projectionOrientation = to));
+    });
+  }
+
+  /** A scroll over the cube (with Ctrl, a zoom) does what it does anywhere else on the view. */
+  private wheelBelow(e: WheelEvent): void {
+    const panel = this.ctx.viewer.panels().find((p) => p.kind === "3d");
+    panel?.element.dispatchEvent(new WheelEvent("wheel", e));
+  }
+
   private lookFrom(target: Vec3): Promise<boolean> {
-    this.stopPlaying();
+    this.tour.pause();
     return this.mover.to({ projectionOrientation: lookingFrom(target, this.axes) }, TURN_MS);
   }
 
@@ -271,12 +321,12 @@ class ViewAids {
     // Clicked again while turning: on from where the turn was going, so turns add up to whole quarters.
     const going = this.mover.target?.projectionOrientation;
     const from = going !== undefined ? readQuat(going) : this.orientation();
-    this.stopPlaying();
+    this.tour.pause();
     return this.mover.to({ projectionOrientation: quarterTurn(from, how) }, TURN_MS);
   }
 
   private realign(): Promise<boolean> {
-    this.stopPlaying();
+    this.tour.pause();
     const view = nearestStandard(this.orientation(), this.axes);
     return this.mover.to({ projectionOrientation: view.orientation }, TURN_MS);
   }
@@ -300,29 +350,51 @@ class ViewAids {
 
   // ---------------------------------------------------------- bookmarks
 
-  private async addBookmark(): Promise<void> {
+  /** Changes a bookmark; with `quiet`, as part of the undo step before (its picture, when that arrives). */
+  private edit(id: string, patch: Partial<Bookmark>, quiet = false): void {
+    if (!this.saved.bookmarks.some((b) => b.id === id)) return;
+    const position = this.part("position");
+    if (quiet && Array.isArray(position)) this.ctx.viewer.setPosition(position as number[], { quiet: true });
+    this.write({
+      bookmarks: this.saved.bookmarks.map((b) => {
+        if (b.id !== id) return b;
+        const next = { ...b, ...patch };
+        if (next.layers === undefined) delete next.layers;
+        if (next.thumbnail === undefined) delete next.thumbnail;
+        return next;
+      }),
+    });
+  }
+
+  /** Keeps the view as it is: at once, its picture when what it shows has loaded. */
+  private async keep(): Promise<void> {
+    // Where the views are now, not where a move under way was taking them.
+    this.tour.pause();
+    this.mover.stop();
     const camera = cameraNow(this.ctx);
-    const thumbnail = await this.ctx.viewer.thumbnail?.(THUMB.width, THUMB.height, "3d").catch(() => undefined);
-    const bookmark: Bookmark = { id: crypto.randomUUID().slice(0, 8), name: nextName(this.saved.bookmarks), camera, ...(thumbnail ? { thumbnail } : {}) };
+    const bookmark: Bookmark = { id: crypto.randomUUID().slice(0, 8), name: nextName(this.saved.bookmarks), camera };
     this.current = bookmark.id;
     this.write({ bookmarks: [...this.saved.bookmarks, bookmark] });
-    if (this.saved.hidden !== undefined || this.ctx.viewer.panels().every((p) => p.kind !== "3d")) this.ctx.ui.toast(`Bookmarked as “${bookmark.name}”.`);
+    if (this.strip.element.hidden) this.ctx.ui.toast(`Kept as “${bookmark.name}”.`);
+    await this.picture(bookmark.id, camera);
   }
 
   private async replace(id: string): Promise<void> {
+    this.tour.pause();
+    this.mover.stop();
     const camera = cameraNow(this.ctx);
-    const thumbnail = await this.ctx.viewer.thumbnail?.(THUMB.width, THUMB.height, "3d").catch(() => undefined);
-    this.write({ bookmarks: this.saved.bookmarks.map((b) => (b.id === id ? { ...b, camera, ...(thumbnail ? { thumbnail } : {}) } : b)) });
+    const layers = this.saved.bookmarks.find((b) => b.id === id)?.layers;
     this.current = id;
+    this.edit(id, { camera, thumbnail: undefined, ...(layers ? { layers: layersShown(this.part("layers")) } : {}) });
+    await this.picture(id, camera);
   }
 
-  private async rename(id: string): Promise<void> {
+  /** Takes a bookmark's picture, unless the views have moved from it before it could be taken. */
+  private async picture(id: string, camera: Camera): Promise<void> {
+    const thumbnail = await this.ctx.viewer.thumbnail?.(THUMB.width, THUMB.height, "any").catch(() => undefined);
     const b = this.saved.bookmarks.find((x) => x.id === id);
-    if (b === undefined) return;
-    const answer = await this.ctx.ui.form<{ name: string }>("Rename the bookmark", { type: "object", properties: { name: { type: "string", title: "Name" } }, required: ["name"] }, { name: b.name });
-    const name = answer?.name?.trim();
-    if (!name) return;
-    this.write({ bookmarks: this.saved.bookmarks.map((x) => (x.id === id ? { ...x, name } : x)) });
+    if (this.disposed || thumbnail === undefined || b === undefined || b.thumbnail !== undefined || !atCamera(cameraNow(this.ctx), camera) || !atCamera(b.camera, camera)) return;
+    this.edit(id, { thumbnail }, true);
   }
 
   private remove(id: string): void {
@@ -330,61 +402,49 @@ class ViewAids {
     this.write({ bookmarks: this.saved.bookmarks.filter((b) => b.id !== id) });
   }
 
-  private go(id: string, ms: number): Promise<boolean> {
+  /** Whether the views stand at a bookmark. */
+  private standsAt(id: string): boolean {
     const b = this.saved.bookmarks.find((x) => x.id === id);
-    if (b === undefined) return Promise.resolve(false);
+    return b !== undefined && atCamera(cameraNow(this.ctx), b.camera);
+  }
+
+  /** Goes to a bookmark; `quiet`: as part of the undo step before (a tour's moves after its first). */
+  private async go(id: string, ms: number, quiet = false): Promise<boolean> {
+    const b = this.saved.bookmarks.find((x) => x.id === id);
+    if (b === undefined) return false;
     this.current = id;
+    const going = (this.going = { id });
     this.schedule();
-    return this.mover.to(b.camera, ms);
+    const { layers } = b;
+    const arrived = await this.mover.to(b.camera, ms, { quiet, withState: layers && ((ng) => showLayers(ng.layers, layers)) });
+    if (this.going === going) this.going = undefined;
+    this.schedule();
+    // One kept without a picture (the views moved on before it was drawn) gets it now.
+    if (arrived && b.thumbnail === undefined) void this.picture(id, b.camera);
+    return arrived;
+  }
+
+  private press(id: string): Promise<boolean> {
+    this.tour.pause();
+    return this.go(id, FLY_MS);
   }
 
   private step(by: number): void {
     const list = this.saved.bookmarks;
-    if (list.length === 0) return this.ctx.ui.toast("No bookmarks yet: Bookmark this view first.");
-    this.stopPlaying();
+    if (list.length === 0) return this.ctx.ui.toast(NONE);
     const at = list.findIndex((b) => b.id === this.current);
     const next = at < 0 ? (by > 0 ? 0 : list.length - 1) : (at + by + list.length) % list.length;
-    void this.go(list[next].id, FLY_MS);
+    void this.press(list[next].id);
   }
 
-  /** Moves through the bookmarks in order, holding at each; again stops. */
-  private async play(): Promise<void> {
-    if (this.playing !== 0) return this.stopPlaying();
-    const list = this.saved.bookmarks;
-    if (list.length < 2) return this.ctx.ui.toast("Two bookmarks or more to play through.");
-    const token = Date.now();
-    this.playing = token;
-    this.schedule();
-    for (const b of list) {
-      if (this.playing !== token) return;
-      const arrived = await this.go(b.id, PLAY_FLY_MS);
-      if (!arrived || this.playing !== token) break;
-      if (b !== list[list.length - 1] && !(await this.hold(PLAY_HOLD_MS))) break;
+  /** Plays the bookmarks from where the views are, or pauses. */
+  private playPause(): void {
+    if (this.tour.playing) {
+      this.tour.pause();
+      return this.mover.stop();
     }
-    if (this.playing === token) this.playing = 0;
-    this.schedule();
-  }
-
-  private hold(ms: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.holdCancel = undefined;
-        resolve(true);
-      }, ms);
-      this.holdCancel = () => {
-        clearTimeout(timer);
-        this.holdCancel = undefined;
-        resolve(false);
-      };
-    });
-  }
-
-  private stopPlaying(): void {
-    if (this.playing === 0) return;
-    this.playing = 0;
-    this.holdCancel?.();
-    this.mover.stop();
-    this.schedule();
+    if (this.saved.bookmarks.length < 2) return this.ctx.ui.toast("Keep two views or more to play them.");
+    void this.tour.play();
   }
 
   /** A command to go to each bookmark, by name. */
@@ -394,7 +454,7 @@ class ViewAids {
     this.bookmarksKey = key;
     this.bookmarkCommands.splice(0).forEach((off) => off());
     this.saved.bookmarks.forEach((b, i) => {
-      this.bookmarkCommands.push(this.ctx.commands.register(`viewAids.go.${b.id}`, () => this.go(b.id, FLY_MS), { title: `Go to bookmark ${i + 1}: ${b.name}`, group: "Bookmarks" }));
+      this.bookmarkCommands.push(this.ctx.commands.register(`viewAids.go.${b.id}`, () => this.press(b.id), { title: `Go to bookmark ${i + 1}: ${b.name}`, group: "Bookmarks" }));
     });
   }
 
@@ -402,7 +462,7 @@ class ViewAids {
   private async chooseBookmark(title: string, extra: Record<string, { type: "string"; title: string }> = {}): Promise<{ bookmark: Bookmark; answer: Record<string, string> } | undefined> {
     const list = this.saved.bookmarks;
     if (list.length === 0) {
-      this.ctx.ui.toast("No bookmarks yet: Bookmark this view first.");
+      this.ctx.ui.toast(NONE);
       return undefined;
     }
     const names = list.map((b, i) => `${i + 1}: ${b.name}`);
@@ -425,14 +485,14 @@ class ViewAids {
       commands.register("viewAids.cube", () => this.write({ cube: !this.saved.cube })),
       commands.register("viewAids.labels", () => this.write({ labels: !this.saved.labels })),
       commands.register("viewAids.graphics", () => this.setGraphics(this.saved.hidden !== undefined)),
-      commands.register("viewAids.bookmark", () => this.addBookmark()),
-      commands.register("viewAids.play", () => this.play()),
+      commands.register("viewAids.bookmark", () => this.keep()),
+      commands.register("viewAids.play", () => this.playPause()),
       commands.register("viewAids.next", () => this.step(1)),
       commands.register("viewAids.previous", () => this.step(-1)),
       commands.register("viewAids.rename", async () => {
         const chosen = await this.chooseBookmark("Rename a bookmark", { name: { type: "string", title: "New name" } });
         const name = chosen?.answer.name?.trim();
-        if (chosen && name) this.write({ bookmarks: this.saved.bookmarks.map((x) => (x.id === chosen.bookmark.id ? { ...x, name } : x)) });
+        if (chosen && name) this.edit(chosen.bookmark.id, { name });
       }),
       commands.register("viewAids.delete", async () => {
         const chosen = await this.chooseBookmark("Delete a bookmark");

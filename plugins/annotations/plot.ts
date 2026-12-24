@@ -1,14 +1,14 @@
 /**
  * A small line plot for a profile: one series, a 2 px line, recessive axes
  * with a few round ticks, and a crosshair that reads out the value under
- * the pointer.  Plain SVG, sized to its container's width.
+ * the pointer (`onPoint` hears which sample that is).  Plain SVG, sized to
+ * its container's width.
  */
 import { el, svgEl } from "@ngplatform/sdk/dom";
 import { ticks } from "@ngplatform/sdk/format";
 import { fmt } from "./ui.js";
 
-
-export function linePlot(xs: ArrayLike<number>, ys: ArrayLike<number>, labels: { x: string; y: string }, width = 276, height = 150): HTMLElement {
+export function linePlot(xs: ArrayLike<number>, ys: ArrayLike<number>, labels: { x: string; y: string }, onPoint?: (index: number | undefined) => void, width = 276, height = 130): HTMLElement {
   const pad = { left: 44, right: 8, top: 8, bottom: 26 };
   const w = width - pad.left - pad.right;
   const h = height - pad.top - pad.bottom;
@@ -73,11 +73,13 @@ export function linePlot(xs: ArrayLike<number>, ys: ArrayLike<number>, labels: {
       dot.setAttribute("visibility", "visible");
     } else dot.setAttribute("visibility", "hidden");
     readout.textContent = `${labels.x}: ${fmt(xs[best])} · ${labels.y}: ${fmt(ys[best])}`;
+    onPoint?.(best);
   });
   hit.addEventListener("pointerleave", () => {
     cross.setAttribute("visibility", "hidden");
     dot.setAttribute("visibility", "hidden");
     readout.textContent = " ";
+    onPoint?.(undefined);
   });
   return el("div", { class: "an-plot-wrap" }, root as unknown as Node, readout);
 }

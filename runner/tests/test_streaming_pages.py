@@ -293,3 +293,33 @@ def test_bricks_cut_by_the_cylinder(store):
         assert set(some) == {p for p in got if mm[p] != (src.fill, src.fill)}
         for p, b in some.items():
             assert np.array_equal(b, got[p])
+
+
+def test_waiting_is_for_the_requests_made_before_it(store, gpu):
+    """A still waits for its own pages, not for those a live view beside it goes on asking for."""
+    import threading
+
+    root, _ = store
+    src = pages.PageSource(reader.ChunkReader(str(root), "0", workers=4))
+    build, first, second = src.build, threading.Event(), threading.Event()
+    gates = iter([first, second])
+    src.build = lambda *a, **k: (next(gates).wait(20), build(*a, **k))[1]
+    pool = pages.PagePool([src], slots=200, batch=16)
+    try:
+        a, b = [(0, 4, 2, 2)], [(0, 3, 2, 2)]
+        pool.request(a)
+        done = threading.Event()
+        t = threading.Thread(target=lambda: (pool.wait(20), done.set()), daemon=True)
+        t.start()
+        while not pool._busy:
+            pass
+        pool.request(b)  # asked for once the first is being read: still not come when the wait ends
+        first.set()
+        assert done.wait(10)
+        assert pool.resident(a).all() and not pool.resident(b).any()
+        assert not pool.wait(0.2)  # a wait begun now is for the second too
+        second.set()
+        assert pool.wait(20) and pool.resident(b).all()
+    finally:
+        second.set()
+        pool.close()

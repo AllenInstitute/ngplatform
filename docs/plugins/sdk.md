@@ -20,7 +20,7 @@ The types, the manifest check and the parts a panel is built from.
 
 | Export | What |
 |---|---|
-| `PluginModule` | What a tool plugin's `plugin.ts` exports: `activate(ctx)`, and `deactivate()` if it needs one. |
+| `PluginModule` | What a tool plugin's `plugin.ts` exports: `activate(ctx)`, and `deactivate()` if it needs one; `turnedOff()` takes out of the workspace what it put there only for looking, before the person's turning it off reloads the page. |
 | `Manifest` | What the platform shows before loading a plugin: id, name, kind, `contributes` (commands, panels, scene kinds, state), `guide`. |
 | `PlatformContext` | The `ctx` a tool plugin is given: `commands`, `ui`, `workspace`, `viewer`, `views`, `state`, `settings`, `context`, `jobs`, `runner`, `hosts`, `services`, `open`, `log`, `auth` and `subscriptions`. |
 | `WorkspaceApi`, `ViewerApi` | Scenes, datasets and layers; the views, positions, layers' specs and drawing in the 3-D view; a layer's box, voxel size and pyramid levels (`LayerBounds`) and the level drawn (`RenderedLevel`). |
@@ -81,8 +81,10 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `ome` | `summariseOme`, `describeTransform` | OME-Zarr metadata and transforms in words. |
 | `sources` | `precomputedUrl`, `layerSourceUrl` | A layer's source as a URL. |
 | `precomputed` | `readInfo`, `PrecomputedScale`, `ShardedReader`, `httpRead`, `httpJson` | Neuroglancer precomputed volumes read in a plugin's worker: scales, chunks, sharding. |
+| `pieces` | `readFile`, `RefusedError`, `UnreadError`, `incomplete` | Reading an image's files so that one that could not be read is never taken for an empty piece; what to say beside a number made with some refused. |
 | `precomputed_annotations` | `PrecomputedAnnotations`, `readAnnotationInfo`, `decodeSpatialChunk` | Precomputed annotations that meet a box, by their spatial index. |
 | `lookup` | `parseLookupTable`, `hexColour`, `LookupTable` | Label lookup tables (FreeSurfer, ITK-SNAP, FSL, Allen and plain lists). |
+| `record` | `makeRecord`, `saveRecord`, `recordAttributes`, `pngWithRecord`, `makerText`, `cleanAddress` | Where a saved result came from: the version, when, the tool and its settings, each image's address (without its sign-in), level, voxel size and licence. Saved beside a file, or inside an OME-Zarr or PNG. |
 | `volume_out` | `niftiFile`, `mghFile`, `omeZarrFiles`, `zipFiles`, `pyramidGrids` | Writing images to NIfTI, MGH, OME-Zarr and zip. |
 | `filters` | `FilterSpec`, `filterName`, `parseFilterName` | The filters computed on the fly (Filters' steps). |
 | `tensors` | `eigenSym3` | The eigen-decomposition of a symmetric 3 × 3 tensor. |

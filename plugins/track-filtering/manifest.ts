@@ -7,32 +7,31 @@ export const FILTERING_STATE_KEY = "trackFiltering";
 export const TRACK_FILTERING_MANIFEST: Manifest = {
   id: "org.ngplatform.track-filtering",
   name: "Track filtering",
-  version: "0.3.0",
+  version: "0.4.0",
   kind: "tool",
   enabledByDefault: false,
-  description: "Groups of the objects that pass through regions: tracts, segments or annotations. Each group is a layer.",
-  guide: `TrackVis-style filtering for any dataset that is not an image: Zarr Vectors streamlines, skeletons, graphs or point clouds whose points belong to objects; segmentations; annotation layers. A **group** keeps the objects that pass through its regions, with attributes in range and the tags it keeps, and shows them as a layer of its own, in its own colour.
+  description: "Pick a bundle out of a tractogram by clicking it, and refine it with regions. Works on segments and annotations too.",
+  guide: `Pick a tract out of a tractogram by pointing at it, and refine it until it is the one you mean. It works on Zarr Vectors streamlines (and .trk files opened from this computer), skeletons and points, on segmentations, and on annotation layers.
 
-## Making a group
-- **+ New group** in the Filtering panel (the Tools dock, under Vectors), then add regions: **spheres**, **boxes**, **disks** and **masks**, each **AND** (must pass through), **OR** (through one of the OR regions) or **NOT** (must not). With no group, the first region makes one. Alt+Shift+S puts a sphere at the mouse, Alt+Shift+B a box.
-- A new region starts where you are looking (the place the mouse was last over in a view, else the views' centre), selected: drag it in any view. Its centre moves it; a box's corners and faces and a sphere's knobs size it; Alt+wheel over it scales it, the arrow keys move it. Its card over the view sets AND, OR or NOT, what tracks must do, its exact place and size, and deletes it. Click a region to select it; Escape or a click on an empty part of the view lets it go.
-- Its sliders in the panel move it too, or type a value in a box beside one: it applies on Enter or on leaving the box. **Move here** puts it at the views' centre, **Go to** takes the views to it.
-- On streamlines and skeletons a region can instead ask for **either end** or **both ends** of a track in it (TrackVis's endpoint modes).
-- **Attributes** (length, FA, …): a minimum and a maximum each, over its histogram.
-- **Stored groups** (the store's own groups and categories, as tags): **Keep** keeps only the objects in at least one kept group; **Leave out** drops those in any left-out group.
-- The count is first previewed from a coarse level (marked ~), then made exact from level 0.
-- Click a group's row to edit it; double-click its name, or the pencil, to rename it.
+## Picking a bundle
+- Press **Pick a bundle** in the Filtering panel (the Tools dock, under Vectors), then click a streamline in the 3-D view, or a place in a section. A small sphere goes there, and every streamline through it becomes a bundle: a layer of its own, in its own colour. The rest fades so that the bundle shows. Escape gives up; pressing the button again takes the views' centre.
+- **Drag the sphere** in any view, or a knob on its edge to size it: the count and the bundle follow. A region also has a card over the view with its exact place and size, and the arrow keys and Alt+wheel move and size it.
+- Each bundle has a row: its colour, whether it shows, its name (double-click to rename), **only this one**, delete, and how many streamlines it has, their share of all, and their mean length.
+- **The rest** is shown, faint or hidden. **Colour** draws the bundles each in its own colour, or by direction.
 
-## Output
-- **Export CSV**: the group's objects and their attributes, once the count is exact.
-- **Save .trk**: the group's streamlines, whole, as a TrackVis file (all of them, or a level's sample). In Chrome and Edge it is written in batches straight to the file you choose, so a large group takes time (the reading dominates) but not memory; other browsers build the file in memory and download it, up to 1 GB (larger: Chrome or Edge, or Run on this computer).
-- **Make density map**: how many of the group's streamlines pass through each voxel, at the **Density voxel** size (1 mm for a brain unless you choose another), shown as an image layer; **Save .nii** keeps it as a NIfTI file in the store's RAS+ millimetres.
-- **Run on this computer**: with the runner on this computer paired (Settings → Compute), the group goes to a Python job that tests the whole tractogram there and writes a new .trk, a Zarr Vectors store with coarser levels and/or a density map, then opens them here; it shows in Activity. For tractograms too large to save from the browser. Regions (with their end modes), attribute ranges and tags all go with it.
-- **Save groups into the store**: for a Zarr Vectors folder opened from this computer (in Chrome or Edge), every group with its exact answer is written into the store itself (level 0's \`groups\`, with names and counts, as zarr-vectors-py writes them), where other tools, and the viewer as tags, see them. A stored group of the same name is replaced; the store has its old groups or the new ones, never a mix.
-- **Statistics**: each group's count and an attribute's mean ± SD and median; **Export CSV** gives every attribute's n, mean, SD, median and range for every group.
+## Refining it
+- **Add** a Sphere, Box, Disk or **Label**, then click where it goes. A label is an area of a label image (an atlas, a segmentation), chosen by clicking it in a section. **Mask** takes a whole image: every voxel that is not 0, or at or above a value.
+- Beside each region is what is asked of it: through it, not through it, an end in it, both ends in it, and so on. A choice that starts with *Or* is needed of one such region among several. The sentence above the regions reads the whole rule back.
+- The arrow on a region's row opens its exact place and size. A disk is crossed, and can ask for an angle.
+- **Measures**: a minimum and a maximum for what the file has for each streamline (length, FA…). **Stored groups**: keep or leave out the file's own groups.
 
-## How it scales
-Regions read only the chunks they overlap, at level 0, cached as they are read, so a small region in a large tractogram is quick; a region covering the whole brain reads all of it. Attributes are held for every object (about 100 bytes each); a group of millions of objects is fine to show and save.`,
+## Saving
+- **Save .trk** writes the streamlines, whole, as a TrackVis file. **Save list** writes their ids and measures as a .csv table.
+- **Density map, files and jobs**: how many of the streamlines pass through each voxel, as an image layer and a NIfTI file; the same filter as a job on this computer, for a tractogram too large to save from the browser (with the runner paired in Settings → Compute); the groups written into a store opened from this computer.
+- **Compare**: every bundle's count and one measure, side by side, and a table of all of them.
+
+## What the count is
+Every streamline in the file, tested along its whole length at the file's full detail. On a file with coarser levels a count from a sample comes first, and says "about … in a sample". Only the parts of the file a region touches are read, so a small region is quick in a large tractogram; one that covers the brain reads all of it. A mask or label is looked up at points at most half a voxel apart, so a streamline that only clips a voxel's corner can be missed. Mean lengths are measured along the streamlines, in mm.`,
 
   links: [
     { title: "zarr-vectors-tools (convert TRK, TRX, TCK and skeletons)", url: "https://github.com/AllenInstitute/zarr-vectors-tools" },
@@ -40,21 +39,22 @@ Regions read only the chunks they overlap, at level 0, cached as they are read, 
   ],
   license: "Apache-2.0",
   requires: { plugins: ["org.ngplatform.zarr-vectors"] },
-  activation: ["onView:trackFiltering.panel", "onCommand:trackFiltering.sphereAtMouse", "onCommand:trackFiltering.boxAtMouse"],
+  activation: ["onView:trackFiltering.panel", "onCommand:trackFiltering.pick", "onCommand:trackFiltering.sphereAtMouse", "onCommand:trackFiltering.boxAtMouse"],
   contributes: {
     panels: [{ id: FILTERING_PANEL, title: "Filtering", slot: "left", group: "Vectors", order: 40 }],
     commands: [
-      { id: "trackFiltering.show", title: "Show the track groups", group: "Filtering" },
-      { id: "trackFiltering.newGroup", title: "New track group", group: "Filtering" },
-      { id: "trackFiltering.addSphere", title: "Add a sphere region to the group being edited", group: "Filtering" },
-      { id: "trackFiltering.addBox", title: "Add a box region to the group being edited", group: "Filtering" },
-      { id: "trackFiltering.sphereAtMouse", title: "A sphere region at the mouse (a new group if none is edited)", group: "Filtering" },
-      { id: "trackFiltering.boxAtMouse", title: "A box region at the mouse (a new group if none is edited)", group: "Filtering" },
-      { id: "trackFiltering.exportCsv", title: "Export the edited group's objects as CSV", group: "Filtering" },
-      { id: "trackFiltering.saveTrk", title: "Save the edited group's streamlines as .trk", group: "Filtering" },
-      { id: "trackFiltering.densityMap", title: "Make a density map of the edited group's streamlines", group: "Filtering" },
-      { id: "trackFiltering.runOnComputer", title: "Run the edited group on this computer (a job writing a .trk, store or density map)", group: "Filtering" },
-      { id: "trackFiltering.exportStatistics", title: "Export every group's statistics as CSV", group: "Filtering" },
+      { id: "trackFiltering.show", title: "Show the bundles", group: "Filtering" },
+      { id: "trackFiltering.pick", title: "Pick a bundle: click a streamline, or a place in a section", group: "Filtering" },
+      { id: "trackFiltering.newGroup", title: "New empty bundle (or group)", group: "Filtering" },
+      { id: "trackFiltering.addSphere", title: "Add a sphere where you are looking, to the bundle being edited", group: "Filtering" },
+      { id: "trackFiltering.addBox", title: "Add a box where you are looking, to the bundle being edited", group: "Filtering" },
+      { id: "trackFiltering.sphereAtMouse", title: "Add a sphere at the mouse, to the bundle being edited or a new one", group: "Filtering" },
+      { id: "trackFiltering.boxAtMouse", title: "Add a box at the mouse, to the bundle being edited or a new one", group: "Filtering" },
+      { id: "trackFiltering.exportCsv", title: "Save the edited bundle's list as .csv", group: "Filtering" },
+      { id: "trackFiltering.saveTrk", title: "Save the edited bundle's streamlines as .trk", group: "Filtering" },
+      { id: "trackFiltering.densityMap", title: "Make a density map of the edited bundle", group: "Filtering" },
+      { id: "trackFiltering.runOnComputer", title: "Filter the edited bundle on this computer (a job writing a .trk, store or density map)", group: "Filtering" },
+      { id: "trackFiltering.exportStatistics", title: "Save the table comparing every bundle, as .csv", group: "Filtering" },
     ],
     keybindings: [
       { key: "alt+shift+s", command: "trackFiltering.sphereAtMouse" },

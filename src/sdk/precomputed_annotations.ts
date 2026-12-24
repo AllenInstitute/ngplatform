@@ -8,6 +8,7 @@
  * float32, then the properties, padded to 4 bytes), then `count` uint64 ids
  * (Neuroglancer's src/datasource/precomputed/backend.ts, parseAnnotations).
  */
+import { RefusedError } from "./pieces.js";
 import { chunkId, httpRead, type RangeRead, type Sharding, ShardedReader } from "./precomputed.js";
 
 export type AnnotationType = "POINT" | "LINE" | "AXIS_ALIGNED_BOUNDING_BOX" | "ELLIPSOID";
@@ -81,11 +82,17 @@ export class PrecomputedAnnotations {
     private readonly read: RangeRead = httpRead,
   ) {}
 
-  /** Every annotation in a spatial chunk meeting the box [lo, hi] (source coordinates), once each. */
-  async inBox(lo: number[], hi: number[], signal?: AbortSignal): Promise<{ annotations: Annotation[]; chunks: number }> {
+  /**
+   * Every annotation in a spatial chunk meeting the box [lo, hi] (source
+   * coordinates), once each.  `unread`: how many of the chunks the server
+   * refused (403), taken as empty; all of them is an error.
+   */
+  async inBox(lo: number[], hi: number[], signal?: AbortSignal): Promise<{ annotations: Annotation[]; chunks: number; unread: number }> {
     const seen = new Set<bigint>();
     const out: Annotation[] = [];
     let chunks = 0;
+    let unread = 0;
+    let refusal: RefusedError | undefined;
     const base = this.info.lower_bound;
     for (let level = 0; level < this.info.spatial.length; ++level) {
       const spec = this.info.spatial[level];
@@ -93,7 +100,16 @@ export class PrecomputedAnnotations {
       const last = spec.grid_shape.map((g, k) => Math.min(g - 1, Math.floor((hi[k] - base[k]) / spec.chunk_size[k])));
       const positions: number[][] = [];
       for (let z = first[2]; z <= last[2]; ++z) for (let y = first[1]; y <= last[1]; ++y) for (let x = first[0]; x <= last[0]; ++x) positions.push([x, y, z]);
-      const results = await Promise.all(positions.map((p) => this.chunk(level, p, signal)));
+      const results = await Promise.all(
+        positions.map((p) =>
+          this.chunk(level, p, signal).catch((error: unknown) => {
+            if (!(error instanceof RefusedError)) throw error;
+            ++unread;
+            refusal = error;
+            return undefined;
+          }),
+        ),
+      );
       chunks += positions.length;
       for (const bytes of results) {
         if (bytes === undefined) continue;
@@ -104,7 +120,8 @@ export class PrecomputedAnnotations {
         }
       }
     }
-    return { annotations: out, chunks };
+    if (refusal !== undefined && unread === chunks) throw refusal;
+    return { annotations: out, chunks, unread };
   }
 
   private chunk(level: number, position: number[], signal?: AbortSignal): Promise<Uint8Array | undefined> {

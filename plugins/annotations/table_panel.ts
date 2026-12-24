@@ -6,15 +6,14 @@
  * as CSV, and CSV read into the layers.
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
-import { button, downloadBlob, el, emptyState, icon, iconButton, select } from "@ngplatform/sdk/dom";
-import { csv } from "@ngplatform/sdk/format";
+import { button, el, emptyState, icon, select } from "@ngplatform/sdk/dom";
 import type { Annotate, Selected } from "./annotate.js";
-import { groupOf, groupsOf, groupTree, setGroup, addGroup, writeGroups } from "./groups.js";
-import { findTerm, searchTerms, termLabel } from "./ontology.js";
-import { BUILTIN_COLUMNS, type Column, fieldColumns, importCsv, matches, parseQuery, type Row, rowName, sortRows, tableCsv, type TableLayer } from "./table.js";
+import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
+import { commentControls, valueControls } from "./editor.js";
+import { BUILTIN_COLUMNS, type Column, fieldColumns, matches, parseQuery, type Row, rowName, sortRows, type TableLayer } from "./table.js";
 import { ANNOTATIONS_PANEL } from "./manifest.js";
-import { fileName, physical } from "./ui.js";
-import { type Field, fieldsOf, readValue, setValue, valueText } from "./values.js";
+import { physical } from "./ui.js";
+import { type Field, fieldsOf } from "./values.js";
 
 /** A line icon inside a heading's text, at its size; `label` names it where it stands for a word. */
 function inline(name: string, label?: string): SVGSVGElement {
@@ -53,7 +52,7 @@ export class TablePanel {
       const builtin = BUILTIN_COLUMNS.filter((c) => c.key !== "id" && (c.key !== "layer" || several));
       return [...builtin.slice(0, 3), ...fieldColumns(f), ...builtin.slice(3)];
     };
-    const all = this.model.rows(layers);
+    const all = this.layer === "" ? this.model.allRows() : this.model.rows(layers);
     const terms = parseQuery(this.query);
     let rows = terms.length ? all.filter((r) => matches(r, terms, [...columnsOf(fields, true), BUILTIN_COLUMNS.find((c) => c.key === "id")!])) : all;
     // The fields of the layers whose annotations are found.
@@ -74,12 +73,7 @@ export class TablePanel {
     });
     const layerSlot = el("span", {});
     const count = el("span", { class: "faint an-count" });
-    const file = el("input", { type: "file", accept: ".csv,text/csv", hidden: true }) as HTMLInputElement;
-    file.addEventListener("change", () => {
-      const f = file.files?.[0];
-      file.value = "";
-      if (f) void this.importFile(f);
-    });
+    const file = csvChooser((f) => void openCsv(this.ctx, this.model, f, this.layer || undefined));
     const toolbar = el(
       "div",
       { class: "row an-toolbar" },
@@ -87,7 +81,10 @@ export class TablePanel {
       layerSlot,
       count,
       el("span", { class: "spacer" }),
-      button("Save CSV", () => this.exportCsv(), "The rows found, as CSV: values, sizes, comments and coordinates"),
+      button("Save CSV", () => {
+        const v = this.view();
+        saveCsv(this.ctx, v.rows, v.layers);
+      }, "The rows found, as CSV: values, sizes, comments and coordinates"),
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       button("Delete found…", () => void this.deleteFound(), "Delete every annotation the query finds"),
       file,
@@ -160,8 +157,8 @@ export class TablePanel {
     );
     count.textContent = v.rows.length === v.all ? `${v.all} annotation${v.all === 1 ? "" : "s"}` : `${v.rows.length} of ${v.all}`;
     if (v.all === 0) {
-      // The Annotations panel's Annotate card makes a layer and opens its tools.
-      host.replaceChildren(emptyState(names.length ? "No annotations yet." : "No annotation layer in this scene.", { label: "Annotate…", run: () => this.ctx.ui.showPanel(ANNOTATIONS_PANEL) }));
+      // The Annotations panel has the tools.
+      host.replaceChildren(emptyState("No annotations yet.", { label: "Draw…", run: () => this.ctx.ui.showPanel(ANNOTATIONS_PANEL) }));
       return;
     }
     const head = el(
@@ -217,14 +214,7 @@ export class TablePanel {
       return;
     }
     const name = selected.layer;
-    const fields = fieldsOf(l.spec, l.meta);
     const row = this.model.rows([{ ...l, spec: { ...l.spec, annotations: [a] } }])[0];
-    const edit = (change: (layer: TableLayer) => [TableLayer["spec"], TableLayer["meta"]]) => {
-      const now = this.model.layer(name);
-      if (now === undefined) return;
-      const [spec, meta] = change(now);
-      this.model.write(name, spec, meta);
-    };
     const parts: (HTMLElement | string)[] = [];
     parts.push(
       el(
@@ -243,150 +233,16 @@ export class TablePanel {
     if (l.managed) {
       parts.push(el("p", { class: "hint" }, "A region of track filtering: its name and shape are set in the Filtering tab. Comments are kept here."));
     } else {
-      const description = el("input", { class: "text-input", value: a.description ?? "", placeholder: "Name or description", "aria-label": "Description" }) as HTMLInputElement;
-      description.addEventListener("change", () =>
-        edit(({ spec, meta }) => [
-          {
-            ...spec,
-            annotations: spec.annotations.map((x) => {
-              if (x.id !== a.id) return x;
-              const { description: _old, ...rest } = x;
-              return description.value.trim() ? { ...rest, description: description.value.trim() } : rest;
-            }),
-          },
-          meta,
-        ]),
-      );
-      parts.push(el("label", { class: "field" }, el("span", {}, "Description"), description));
-      const groups = groupsOf(l.spec, l.meta);
-      const group = select(
-        [["0", "No group"], ...groupTree(groups).map(({ group: g, depth }) => [String(g.value), `${"  ".repeat(depth)}${g.name}`] as [string, string]), ["new", "New group…"]],
-        String(groupOf(l.spec, a)),
-        async (v) => {
-          if (v !== "new") return edit(({ spec, meta }) => [setGroup(spec, [a.id], Number(v)), meta]);
-          const answer = await this.ctx.ui.form<{ name: string }>("New group", { type: "object", properties: { name: { type: "string", title: "Name" } }, required: ["name"] });
-          if (!answer?.name.trim()) return this.drawEditor(host, selected);
-          edit(({ spec, meta }) => {
-            const { groups: next, value } = addGroup(groupsOf(spec, meta), answer.name);
-            const [s, m] = writeGroups(spec, meta, next);
-            return [setGroup(s, [a.id], value), m];
-          });
-        },
-        "Group",
-      );
-      parts.push(el("label", { class: "field" }, el("span", {}, "Group"), group));
-      for (const f of fields) parts.push(this.fieldControl(f, l, a.id, (value) => edit(({ spec, meta }) => setValue(spec, meta, [a.id], fieldsOf(spec, meta).find((x) => x.id === f.id)!, value))));
+      const description = el("input", { class: "text-input", value: a.description ?? "", placeholder: "Not named", "aria-label": "Name" }) as HTMLInputElement;
+      description.addEventListener("change", () => this.model.rename(selected, description.value));
+      parts.push(el("label", { class: "field" }, el("span", {}, "Name"), description));
+      parts.push(...valueControls(this.ctx, this.model, selected, () => this.drawEditor(host, selected)));
     }
-    // Comments.
-    const comments = l.meta.comments[a.id] ?? [];
-    const text = el("textarea", { class: "text-input an-textarea", rows: 2, placeholder: "A comment (Ctrl+Enter adds it)", "aria-label": "Comment" }) as HTMLTextAreaElement;
-    const add = () => {
-      if (!text.value.trim()) return;
-      this.model.addComment(selected, text.value);
-      text.value = "";
-    };
-    text.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        add();
-      }
-    });
-    parts.push(
-      el("h4", { class: "section-title" }, "Comments"),
-      ...comments.map((c, i) =>
-        el(
-          "div",
-          { class: "an-comment" },
-          el("div", { class: "faint", title: c.time }, localTime(c.time), iconButton("close", "Remove the comment", () => this.model.removeComment(selected, i))),
-          el("div", {}, c.text),
-        ),
-      ),
-      text,
-      el("div", { class: "row" }, button("Add comment", add)),
-    );
+    parts.push(el("h4", { class: "section-title" }, "Comments"), ...commentControls(this.model, selected));
     host.replaceChildren(...parts);
   }
 
-  /** The control setting one field's value. */
-  private fieldControl(f: Field, l: TableLayer, id: string, set: (value: string | number | { id: string; name: string } | undefined) => void): HTMLElement {
-    const a = l.spec.annotations.find((x) => x.id === id)!;
-    const value = readValue(f, a, l.spec, l.meta);
-    const where = f.storage === "property" ? "A Neuroglancer annotation property" : "Kept in this plugin's state";
-    let control: HTMLElement;
-    if (f.kind === "list") {
-      control = select([["", "–"], ...f.options!.map((o) => [o, o] as [string, string])], typeof value === "string" ? value : "", (v) => set(v), f.title);
-    } else if (f.kind === "number") {
-      const input = el("input", { class: "text-input", type: "number", step: "any", value: valueText(value), "aria-label": f.title }) as HTMLInputElement;
-      input.addEventListener("change", () => set(input.value === "" ? undefined : Number(input.value)));
-      control = input;
-    } else if (f.kind === "text") {
-      const input = el("input", { class: "text-input", value: valueText(value), "aria-label": f.title }) as HTMLInputElement;
-      input.addEventListener("change", () => set(input.value));
-      control = input;
-    } else if (f.kind === "ontology") {
-      const list = this.model.termList(f);
-      const listId = `an-terms-${Math.random().toString(36).slice(2)}`;
-      const options = el("datalist", { id: listId });
-      const input = el("input", { class: "text-input", value: valueText(value), placeholder: typeof list === "string" ? list : `Search ${list.length} terms`, list: listId, "aria-label": f.title }) as HTMLInputElement;
-      const suggest = () => {
-        const terms = this.model.termList(f);
-        if (typeof terms === "string") return;
-        options.replaceChildren(...searchTerms(terms, input.value, 40).map((t) => el("option", { value: termLabel(t) })));
-      };
-      input.addEventListener("focus", suggest);
-      input.addEventListener("input", suggest);
-      input.addEventListener("change", () => {
-        const terms = this.model.termList(f);
-        if (input.value.trim() === "") return set(undefined);
-        const t = typeof terms === "string" ? undefined : findTerm(terms, input.value);
-        if (t === undefined) {
-          this.ctx.ui.toast(`No term “${input.value}” in ${f.ontology?.title ?? "the list"}.`, "error");
-          input.value = valueText(value);
-          return;
-        }
-        set({ id: t.id, name: t.name });
-      });
-      control = el("span", { class: "an-inline-wide" }, input, options);
-    } else {
-      // The colour, shown (it is set in the layer's own controls).
-      const colour = /^#[0-9a-f]{6}/i.exec(String(value ?? ""))?.[0];
-      control = el("span", { class: "an-inline" }, colour ? el("input", { type: "color", class: "colour-input", value: colour, disabled: true, "aria-label": f.title }) : null, String(value ?? ""));
-    }
-    return el("label", { class: "field", title: where }, el("span", {}, f.title), control);
-  }
-
   // ------------------------------------------------------------- actions
-
-  private exportCsv(): void {
-    const v = this.view();
-    const titles = [...new Set(v.fields.map((f) => f.title))];
-    const name = v.layers.length === 1 ? v.layers[0].spec.name : "annotations";
-    downloadBlob(new Blob([csv(tableCsv(v.rows, titles))], { type: "text/csv" }), `${fileName(name)}.csv`);
-  }
-
-  private async importFile(file: File): Promise<void> {
-    const layers = new Map(this.model.layers().map((l) => [l.spec.name, l]));
-    const target = this.layer || this.model.chosen();
-    const terms = (f: Field) => {
-      const list = this.model.termList(f);
-      return typeof list === "string" ? undefined : list;
-    };
-    let result: ReturnType<typeof importCsv>;
-    try {
-      result = importCsv(await file.text(), layers, target, () => crypto.randomUUID().replace(/-/g, ""), terms);
-    } catch (e) {
-      this.ctx.ui.toast(`Could not read ${file.name}: ${(e as Error).message}`, "error");
-      return;
-    }
-    if (result.added + result.updated === 0 && result.skipped > 0 && !layers.has(target ?? "")) {
-      this.ctx.ui.toast(`${file.name}: no layer to add its rows to. Make one with + New layer in Annotations, then open it again.`, "error");
-      return;
-    }
-    for (const [name, l] of result.layers) this.model.write(name, l.spec, l.meta);
-    const message = `${file.name}: ${result.added} added, ${result.updated} updated${result.skipped ? `, ${result.skipped} skipped` : ""}.`;
-    this.ctx.ui.toast([message, ...result.notes.slice(0, 3)].join(" "), result.skipped && !result.added && !result.updated ? "error" : "info");
-    for (const n of result.notes) this.ctx.log.info(n);
-  }
 
   /** Deletes the annotations found, but track filtering's regions (deleted one at a time, or in its tab). */
   private async deleteFound(): Promise<void> {
@@ -397,12 +253,4 @@ export class TablePanel {
     if (!(await this.ctx.ui.confirm(`Delete the ${rows.length} annotation${rows.length === 1 ? "" : "s"} found${this.query ? ` by “${this.query}”` : ""}${kept ? ` (not the ${kept} track filtering region${kept === 1 ? "" : "s"})` : ""}? Undo brings them back.`))) return;
     this.model.delete(rows.map((r) => ({ layer: r.layer, id: r.id })));
   }
-}
-
-/** A comment's time (kept in UTC) as this computer's local time, to the minute. */
-function localTime(iso: string): string {
-  const t = new Date(iso);
-  if (Number.isNaN(t.getTime())) return iso.slice(0, 16).replace("T", " ");
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())} ${p(t.getHours())}:${p(t.getMinutes())}`;
 }

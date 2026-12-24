@@ -13,13 +13,14 @@
  *                 roi.ends: test the lines' ends (either, or both) instead;
  *                 roi.maskSource: a volume's voxels, read here once
  *               { type: "curves", id, level, ids }   whole streamlines of objects
- *               { type: "trk", id, level, ids, space }   the same, as a .trk file
+ *               { type: "trk", id, level, ids, space }   the same, as a .trk file, with their lengths
+ *               { type: "lengths", id, level, ids, space }   their lengths alone
  *               { type: "cancel", id }   stops a request between chunks
  * Messages out: { type: "opened", info } | { type: "error", id?, message }
  *               { type: "progress", id, done, total }
  *               { type: "result", id, ids, chunks, bytes, ms }
  *               { type: "curves", id, ids, offsets, positions, ms }
- *               { type: "trk", id, bytes }
+ *               { type: "trk", id, bytes?, lengths }   bytes: not for "lengths"; lengths in mm
  */
 import {
   httpAccess,
@@ -39,7 +40,7 @@ import { asyncComputationWorker } from "@ngplatform/sdk/workers";
 import { ARRAYS, type VoxelType } from "@ngplatform/sdk/volume_out";
 import { VolumeReader } from "../volume-view/volume_reader.js";
 import { type ChunkEnds, chunkEnds, type ChunkGeometry, compactChunk, IdSet, type MaskSource, type MaskVolume, maskBits, maskBounds, maskKey, type RoiGeometry, roiBounds, scanChunks, testChunk, testChunkMask, testEnds } from "./roi.js";
-import { type TrkSpace, writeTrk } from "./trk.js";
+import { curveLengths, type TrkSpace, writeTrk } from "./trk.js";
 
 // Compressed arrays (the object manifests, zstd) decode in the platform's
 // async-computation worker, with Zarr Vectors' decoders loaded, as the
@@ -244,9 +245,9 @@ async function evaluate(id: number, level: number, roi: RoiGeometry): Promise<vo
       (c) => (roi.ends === undefined ? chunk(level, c, roi.shape === "disk" || mask !== undefined) : ends(level, c)),
       (data) => {
         if (data === undefined) return;
-        if (mask !== undefined) testChunkMask(data as ChunkGeometry, mask, hits);
-        else if (roi.ends === undefined) testChunk(data as ChunkGeometry, roi, hits);
-        else testEnds(data as ChunkEnds, roi, endCounts);
+        if (roi.ends !== undefined) testEnds(data as ChunkEnds, roi, endCounts, mask);
+        else if (mask !== undefined) testChunkMask(data as ChunkGeometry, mask, hits);
+        else testChunk(data as ChunkGeometry, roi, hits);
         bytes += data.bytes;
       },
       stale,
@@ -288,15 +289,19 @@ async function curves(id: number, level: number, ids: BigUint64Array): Promise<v
   }
 }
 
-/** Objects' whole streamlines as a .trk file, read and written here: a group's own store, made off the page's thread. */
-async function trk(id: number, level: number, ids: BigUint64Array, space: TrkSpace): Promise<void> {
+/**
+ * Objects' whole streamlines read here, for their lengths and (unless only those are asked for) as a .trk file: a
+ * group's own store, made off the page's thread.
+ */
+async function trk(id: number, level: number, ids: BigUint64Array, space: TrkSpace, file: boolean): Promise<void> {
   const controller = new AbortController();
   controllers.set(id, controller);
   try {
     const out = await readCurves(id, level, ids, controller.signal);
     if (controller.signal.aborted) return;
-    const bytes = writeTrk(out, space);
-    postMessage({ type: "trk", id, bytes }, { transfer: [bytes] });
+    const lengths = curveLengths(out, space.scale);
+    const bytes = file ? writeTrk(out, space) : undefined;
+    postMessage({ type: "trk", id, bytes, lengths }, { transfer: bytes === undefined ? [lengths.buffer] : [bytes, lengths.buffer] });
   } finally {
     controllers.delete(id);
   }
@@ -304,10 +309,11 @@ async function trk(id: number, level: number, ids: BigUint64Array, space: TrkSpa
 
 /** Small questions about the store, answered with `{type: "answer", id, value}`. */
 const calls: Record<string, (msg: any) => Promise<{ value: unknown; transfer?: Transferable[] }>> = {
-  /** Streamlines read in the page (from a file on this computer) written as a .trk file here. */
-  async trk({ offsets, positions, space }: { offsets: Uint32Array; positions: Float32Array; space: TrkSpace }) {
-    const bytes = writeTrk({ offsets, positions }, space);
-    return { value: bytes, transfer: [bytes] };
+  /** Streamlines read in the page (from a file on this computer): their lengths, and (with `file`) a .trk file of them. */
+  async trk({ offsets, positions, space, file }: { offsets: Uint32Array; positions: Float32Array; space: TrkSpace; file: boolean }) {
+    const lengths = curveLengths({ offsets, positions }, space.scale);
+    const bytes = file ? writeTrk({ offsets, positions }, space) : undefined;
+    return { value: { bytes, lengths }, transfer: bytes === undefined ? [lengths.buffer] : [bytes, lengths.buffer] };
   },
   /** A mask's voxels as the region tests read them (for a job on this computer); a copy, sent whole. */
   async maskVolume({ source }: { source: MaskSource }) {
@@ -386,8 +392,8 @@ self.onmessage = (event: MessageEvent) => {
     );
   } else if (msg.type === "evaluate") {
     evaluate(msg.id, msg.level, msg.roi).catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
-  } else if (msg.type === "trk") {
-    trk(msg.id, msg.level, msg.ids, msg.space).catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
+  } else if (msg.type === "trk" || msg.type === "lengths") {
+    trk(msg.id, msg.level, msg.ids, msg.space, msg.type === "trk").catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
   } else if (msg.type === "curves") {
     curves(msg.id, msg.level, msg.ids).catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
   } else if (msg.type === "cancel") {

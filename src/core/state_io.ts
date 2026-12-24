@@ -54,6 +54,19 @@ export function fetchableUrl(url: string): string {
   return url;
 }
 
+/** A Zarr Vectors store's address by its ending (`….zarrvectors` or `….zv`), with nothing after it that names a format. */
+const VECTORS = /^[^|]+\.(zarrvectors|zv)\/?$/i;
+
+/**
+ * A pasted data address as the viewer reads it: a Zarr Vectors store gets
+ * its format named, as Neuroglancer cannot tell it from the files.  Any
+ * other address, and one that names a format already, is as given.
+ */
+export function withFormat(url: string): string {
+  if (!VECTORS.test(url) || /^zarr-vectors:\/\//i.test(url)) return url;
+  return `${url.replace(/\/$/, "")}/|zarr-vectors:`;
+}
+
 /** A short layer name from a data URL: its last path component. */
 export function layerNameFor(url: string): string {
   const path = url.split("|")[0].replace(/^[a-z][a-z\d+.-]*:\/\//i, "");
@@ -107,7 +120,7 @@ export function parseInput(text: string, parseFragment: FragmentParser): ParsedI
   if (SCHEME.test(input) || DATA_SOURCE.test(input)) {
     const isJson = !input.includes("|") && /\.json(\?.*)?$/i.test(input);
     if (isJson) return { kind: "remote", url: fetchableUrl(input) };
-    return { kind: "source", url: input, name: layerNameFor(input) };
+    return { kind: "source", url: withFormat(input), name: layerNameFor(input) };
   }
 
   throw new InputError(

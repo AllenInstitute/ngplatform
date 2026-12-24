@@ -14,6 +14,9 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 /** The elements under `root` matching `selector`, as an array. */
 const all = <E extends HTMLElement = HTMLElement>(root: Element, selector: string) => [...root.querySelectorAll(selector)] as E[];
 
+/** The button that opens the first region's exact place and size. */
+const exact = (host: Element) => all<HTMLButtonElement>(host.querySelector(".tf-roi")!, "button").find((b) => b.getAttribute("aria-label") === "Exact place and size of Sphere A")!;
+
 describe("the Filtering panel", () => {
   let dom: FakeDom;
   beforeEach(() => {
@@ -37,7 +40,7 @@ describe("the Filtering panel", () => {
 
   it("offers to open data when the scene has nothing to filter", async () => {
     const { w, host, groups } = await shown({}, { data: false });
-    expect(dom.text(host)).toBe("Nothing to filter in this scene. Open data…");
+    expect(dom.text(host)).toBe("No tractogram, segmentation or annotations in this scene. Open data…");
     dom.find(host, "button", "Open data…").click();
     expect(w.ctx.commands.invoke).toHaveBeenCalledWith("dataset.add");
     groups.dispose();
@@ -46,14 +49,17 @@ describe("the Filtering panel", () => {
   it("is cards of the shared controls, with every on/off control the SDK's", async () => {
     const { host, card, groups } = await shown({ groups: [sphereGroup()], editing: "g1" });
     const visible = all(host, "details.card").filter((c) => !c.hidden);
-    expect(visible.map((c) => dom.text(c.querySelector(".card-title")!))).toEqual(["Dataset", "Groups", "Regions", "Attributes", "Output", "Statistics"]);
+    expect(visible.map((c) => dom.text(c.querySelector(".card-title")!))).toEqual(["Bundles", "What is in Group 1", "Measures", "Density map, files and jobs", "Compare"]);
     // No tags in this store: no Stored groups card.
     expect(card("Stored groups").hidden).toBe(true);
     const boxes = all(host, "input[type=checkbox]");
-    expect(boxes.length).toBe(2);
+    expect(boxes.length).toBe(1);
     for (const box of boxes) expect((box.parentNode as Element).className).toBe("choice");
     expect(all(host, "[style]")).toEqual([]);
-    // A region: its values as the shared slider, no Apply (a typed value applies on Enter or leaving it).
+    // A region: what it asks as one choice; its exact values, once asked for, as the shared slider, no Apply (a typed
+    // value applies on Enter or leaving it).
+    expect(host.querySelector(".tf-roi")!.querySelectorAll(".slider").length).toBe(0);
+    exact(host).click();
     const region = host.querySelector(".tf-roi")!;
     expect(region.querySelectorAll(".slider").length).toBe(4);
     expect(() => dom.find(region, "button", "Apply")).toThrow();
@@ -69,7 +75,7 @@ describe("the Filtering panel", () => {
     expect(w.writes.length).toBe(writes);
     expect(rows().map((r) => r.className)).toEqual(["ds-row", "ds-row selected"]);
     // Its regions are the ones shown.
-    expect(dom.text(host.querySelector(".tf-roi")!)).toContain("Sphere 1");
+    expect(dom.text(host.querySelector(".tf-roi")!)).toContain("Sphere A");
     // Ticking a group's Show does not choose it.
     dom.check(rows()[0].querySelector<HTMLInputElement>("input[type=checkbox]")!, false);
     expect(rows().map((r) => r.className)).toEqual(["ds-row", "ds-row selected"]);
@@ -78,13 +84,16 @@ describe("the Filtering panel", () => {
   });
 
   it("makes a group with its sphere in one change when there is none", async () => {
-    const { w, host, card, groups } = await shown();
-    expect(dom.text(card("Groups").querySelector(".empty-state")!)).toBe("No groups yet. New group");
-    dom.find(host, "button", "+ Sphere").click();
+    const { w, host, groups } = await shown();
+    expect(host.querySelectorAll(".ds-row").length).toBe(0);
+    // Pressed, it waits for a click in a view, and nothing is made yet.
+    dom.find(host, "button", "Pick a bundle").click();
+    expect(w.writes).toHaveLength(0);
+    w.views.click([1, 2, 3], "3d");
     expect(w.writes).toHaveLength(1);
     expect(w.writes[0].groups).toHaveLength(1);
-    expect(w.writes[0].groups[0]).toMatchObject({ name: "Group 1", layer: "Group 1" });
-    expect(w.writes[0].groups[0].rois.map((r) => r.shape)).toEqual(["sphere"]);
+    expect(w.writes[0].groups[0]).toMatchObject({ name: "Bundle 1", layer: "Bundle 1" });
+    expect(w.writes[0].groups[0].rois.map((r) => [r.shape, r.center])).toEqual([["sphere", [1, 2, 3]]]);
     expect(w.addLayer).toHaveBeenCalledTimes(1);
     expect(w.addLayer.mock.calls[0][2]).toEqual({ quiet: true });
     groups.dispose();
@@ -92,6 +101,7 @@ describe("the Filtering panel", () => {
 
   it("updates in place: an answer redraws nothing, and a value being typed is kept", async () => {
     const { w, host, groups } = await shown({ groups: [sphereGroup()], editing: "g1" });
+    exact(host).click();
     const x = host.querySelector(".tf-roi")!.querySelector<HTMLInputElement>("input[type=number]")!;
     const status = host.querySelector<HTMLElement>(".status-line")!;
     expect(dom.text(status)).toBe("Counting…");
@@ -140,7 +150,7 @@ describe("the Filtering panel", () => {
 
   it("offers CSV only once the answer is exact", async () => {
     const { w, host, groups } = await shown({ groups: [sphereGroup()], editing: "g1" });
-    const csv = dom.find<HTMLButtonElement>(host, "button", "Export CSV");
+    const csv = dom.find<HTMLButtonElement>(host, "button", "Save list");
     expect(csv.disabled).toBe(true);
     w.readers[0].evaluations[0].answer([1n]);
     await settle();

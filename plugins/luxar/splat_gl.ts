@@ -78,7 +78,6 @@ const FS = `#version 300 es
 precision highp float;
 uniform float uGain;
 uniform float uAbsorption;
-uniform int uColormap;
 uniform bool uOneColour;
 uniform vec3 uColour;
 in vec2 vOffset;
@@ -93,7 +92,7 @@ void main() {
   float power = -0.5 * (vInvCov.x * vOffset.x * vOffset.x + 2.0 * vInvCov.y * vOffset.x * vOffset.y + vInvCov.z * vOffset.y * vOffset.y);
   if (power < -4.5) discard;
   float g = exp(power) * vWeight;
-  vec3 colour = uOneColour ? uColour : colormap(uColormap, vColourAt);
+  vec3 colour = uOneColour ? uColour : colormap(vColourAt);
   // Light, and (for emission and absorption) optical depth.
   outLight = vec4(colour * g * uGain, g * uAbsorption);
 }`;
@@ -111,7 +110,8 @@ export interface SplatUniforms {
   gain: number;
   /** Optical depth per unit of light (0: glow only). */
   absorption: number;
-  colormap: number;
+  /** The colour map (style.colourTable). */
+  lut: Float32Array;
   /** One colour (rgb 0..1) rather than the colormap. */
   colour?: [number, number, number];
   /** A 2-D view's section (mm from it, as a plane on the model's mm): each splat cut by it. */
@@ -187,7 +187,7 @@ export class SplatRenderer {
     gl.uniform2fv(this.u("uViewport"), u.viewport);
     gl.uniform1f(this.u("uGain"), u.gain);
     gl.uniform1f(this.u("uAbsorption"), u.absorption);
-    gl.uniform1i(this.u("uColormap"), u.colormap);
+    gl.uniform3fv(this.u("uLut"), u.lut);
     gl.uniform1i(this.u("uOneColour"), u.colour ? 1 : 0);
     gl.uniform3fv(this.u("uColour"), u.colour ?? [1, 1, 1]);
     gl.uniform1i(this.u("uSection"), u.plane ? 1 : 0);

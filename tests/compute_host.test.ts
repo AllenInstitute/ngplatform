@@ -196,7 +196,13 @@ async function relay(images: ComputedImages, spec: PipelineView, key: string) {
 }
 
 describe("choosing where images are computed", () => {
-  beforeEach(() => memory.clear());
+  /** The sources' metadata files a page can read, by their address: none unless a test gives some. */
+  const files = new Map<string, unknown>();
+  beforeEach(() => {
+    memory.clear();
+    files.clear();
+    vi.stubGlobal("fetch", async (url: string) => (files.has(url) ? Response.json(files.get(url)) : new Response(null, { status: 404 })));
+  });
 
   it("is this browser until a computer is chosen, and offers those with the filter service", async () => {
     const c = computers();
@@ -235,6 +241,23 @@ describe("choosing where images are computed", () => {
     for (const source of ["http://127.0.0.1:7000/stores/x/a.zarr", "gs://bucket/a.zarr", "precomputed://https://data.example/a"]) expect(await why({ source })).toBeUndefined();
   });
 
+  it("computes here an image with an affine of its own, which the service leaves out", async () => {
+    const images = new ComputedImages(BASE);
+    images.useHosts(computers().hosts);
+    images.computeOn = "workstation";
+    const space = (unit?: string) => ["z", "y", "x"].map((name) => ({ name, type: "space", ...(unit ? { unit } : {}) }));
+    const multiscale = {
+      coordinateSystems: [{ name: "array", axes: space("millimeter") }, { name: "world", axes: space("millimeter") }],
+      datasets: [{ path: "0", coordinateTransformations: [{ type: "scale", scale: [1, 1, 1], input: "0", output: "array" }] }],
+      coordinateTransformations: [] as unknown[],
+    };
+    files.set("https://data.example/a.ome.zarr/zarr.json", { attributes: { ome: { version: "0.6", multiscales: [multiscale] } } });
+    expect(await images.placeOf(SPEC)).toEqual({ on: "workstation" });
+    multiscale.coordinateTransformations.push({ type: "translation", translation: [0, 0, 5], input: "array", output: "world" });
+    files.set("https://data.example/b.ome.zarr/zarr.json", { attributes: { ome: { version: "0.6", multiscales: [multiscale] } } });
+    expect((await images.placeOf({ ...SPEC, source: "https://data.example/b.ome.zarr/" })).why).toMatch(/affine/);
+  });
+
   it("sends its own Python there, and other Python only where the service runs it", async () => {
     const c = computers();
     const images = new ComputedImages(BASE);
@@ -247,6 +270,9 @@ describe("choosing where images are computed", () => {
     expect(await images.placeOf(python(FRANGI.replace("#halo 9", "#halo 13")))).toEqual({ on: "workstation" });
     expect((await images.placeOf(python(`${FRANGI}# changed\n`))).why).toMatch(/does not run Python/);
     expect((await images.placeOf(python("def apply(b):\n    return b\n"))).why).toMatch(/does not run Python/);
+    // One of the platform's own that the service there does not have: said, and computed here, not refused there.
+    ownPython("# a newer filter\ndef apply(b):\n    return b\n");
+    expect((await images.placeOf(python("# a newer filter\ndef apply(b):\n    return b\n"))).why).toBe("the filter service on workstation does not have this filter");
     const free = computers();
     free.state.allowCode = true;
     const others = new ComputedImages(BASE);

@@ -38,8 +38,15 @@ async function opened(options: Parameters<typeof world>[1] = {}) {
 }
 
 describe("TrackGroups' answers", () => {
-  beforeEach(() => void vi.useFakeTimers());
-  afterEach(() => void vi.useRealTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // No store answers: a record is made without its licence.
+    vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("lets no late answer for an old query win over a newer one", async () => {
     const { w, groups, reader } = await opened();
@@ -193,6 +200,15 @@ describe("TrackGroups' answers", () => {
       expect(download).toHaveBeenCalledTimes(1);
       const csv = await (download.mock.calls[0][0] as Blob).text();
       expect(csv.split("\n").slice(1, -1).map((row) => row.split(",")[0])).toEqual(["1", "2", "3"]);
+      // Then the record: the tractogram, and the group's own regions.
+      await settle();
+      expect(download).toHaveBeenCalledTimes(2);
+      expect(JSON.parse(await (download.mock.calls[1][0] as Blob).text())).toMatchObject({
+        result: expect.stringMatching(/\.csv$/),
+        tool: "Track filtering: a group's objects",
+        settings: { groups: [{ objects: 3, regions: [{ radius: 9 }] }] },
+        images: [{ name: "tracts", address: "tracts.zarr (a file on this computer)" }],
+      });
     } finally {
       download.mockRestore();
       dom.restore();
@@ -322,8 +338,15 @@ describe("saving a group's streamlines", () => {
 });
 
 describe("a group run on this computer", () => {
-  beforeEach(() => void vi.useFakeTimers());
-  afterEach(() => void vi.useRealTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    // No store answers: a record is made without its licence.
+    vi.stubGlobal("fetch", async () => new Response("", { status: 404 }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("sends its tags as the objects they choose, and the density map's voxel size", async () => {
     const w = world({ groups: [{ ...sphereGroup(), filter: { ranges: {}, includeTags: ["left"], excludeTags: ["short"] } }], editing: "g1" }, { tags: true, runner: true });
@@ -406,7 +429,7 @@ describe("TrackGroups at scale", () => {
     expect(sets).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(100);
     expect(sets).toHaveBeenCalledTimes(1);
-    expect(dom.text(host)).toContain("Counting exactly: 100 of 100 chunks read…");
+    expect(dom.text(host)).toContain("Counting every one: 100 of 100 pieces of the file read…");
     dispose();
     groups.dispose();
   });

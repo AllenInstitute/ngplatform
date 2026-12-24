@@ -228,6 +228,88 @@ def test_the_pool_is_shared_counted_once_and_given_back(tmp_path, store):
         srv.server_close()
 
 
+class _Pool:
+    """A pool whose pages come as told: `version` moves when some have."""
+
+    def __init__(self):
+        self.version = 1
+        self.overflow = 0
+        self.queued = 0
+        self.asked = 0
+
+    def info(self):
+        return {"overflow": self.overflow, "queued": self.queued}
+
+    def request(self, keys):
+        self.asked += 1
+
+
+class _Drawn:
+    """A renderer whose passes lack pages in `share` of the pixels, and ask for `keys` pages."""
+
+    def __init__(self, share=0.0, keys=5):
+        self.streamed = type("Streamed", (), {"pool": _Pool()})()
+        self.share, self.keys = share, keys
+
+    def take_requests(self):
+        return np.zeros((self.keys, 4), np.int64)
+
+    def take_missed(self):
+        return self.share
+
+
+def _live():
+    s = server.Session.__new__(server.Session)
+    s._stream_seen, s._stream_full, s._stream_drawn, s._stream_lacked, s._stream_again = None, False, 0, 0.0, server.STREAM_AGAIN
+    return s
+
+
+def test_a_live_view_goes_on_while_only_rare_pages_come():
+    s, R = _live(), _Drawn(share=1.0)
+    assert not s._stream_pass(R, 1)  # nothing has come yet: the coarse picture goes on
+    R.streamed.pool.version += 1
+    assert s._stream_pass(R, 1)  # the first pages: every pixel lacked them
+    R.share = 0.0005  # a close view's rare paths: pages come after every pass, for few pixels
+    for _ in range(300):
+        R.streamed.pool.version += 1
+        assert not s._stream_pass(R, 1)
+    R.share = 1.0
+    R.streamed.pool.version += 1
+    assert not s._stream_pass(R, 2) and s._stream_drawn == 1  # a new view counts afresh
+    R.streamed.pool.version += 1
+    assert s._stream_pass(R, 2)
+
+
+def test_a_live_view_that_always_lacks_pages_comes_to_rest():
+    s, R = _live(), _Drawn(share=1.0)
+    again = 0
+    for _ in range(500):
+        R.streamed.pool.version += 1
+        again += s._stream_pass(R, 1)
+    assert 1 < again < 20, again
+
+
+def test_pages_waiting_their_turn_are_not_asked_for_again():
+    s, R = _live(), _Drawn(share=1.0)
+    s._stream_pass(R, 1)
+    R.streamed.pool.queued = 5
+    for _ in range(10):
+        s._stream_pass(R, 1)
+    assert R.streamed.pool.asked == 1
+    s._stream_pass(R, 2)  # the camera moved: what the new view needs joins the queue at once
+    assert R.streamed.pool.asked == 2
+
+
+def test_a_view_at_rest_waits_for_a_running_job():
+    s = _live()
+    s.gpu, s.max_samples = type("G", (), {"jobs": 0})(), 512
+    assert s._samples_now() == 512
+    s.gpu.jobs = 1
+    assert s._samples_now() == server.BESIDE_JOB
+    s.gpu = None
+    assert s._samples_now() == 512
+
+
 def test_streaming_is_asked_for_plainly():
     spec = server.session_spec({"volume": {"url": "/x", "streaming": True}})
     assert spec["volume"]["streaming"] == {"gpu_bytes": None, "host_bytes": server.STREAM_HOST_BYTES, "finest_level": 0}

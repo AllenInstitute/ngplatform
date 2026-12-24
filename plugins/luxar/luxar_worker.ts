@@ -22,7 +22,7 @@
  * reader's object index (`ObjectReader`): a batch of ids at a time, built
  * as one chunk (its segments sorted into pieces of space, for culling).
  *
- * Messages in:  { type: "open", storeUrl, epoch, headers, attributes? }   headers: the sign-in's (precomputed_meshes.AuthHeader); attributes: vertex attributes to read (else none)
+ * Messages in:  { type: "open", storeUrl, epoch, headers, attributes? }   headers: the sign-in's (precomputed_meshes.AuthHeader); attributes: the vertex attributes to know of (else those `storeUrl` names after "#attributes=", else the reader's choice); only the one a scalar names is read
  *               { type: "want", keys, scalar }    keys "<level>|x.y.z" (a chunk: LevelInfo.group cells a side); scalar as styles.scalarOf
  *               { type: "objects", key, level, mode, ids, scalar }   mode "curves" | "skeletons"
  *               { type: "cancelObjects" }         the objects being read are no longer wanted
@@ -48,7 +48,7 @@ import { decodeDracoPartitioned } from "neuroglancer/unstable/mesh/draco/index.j
 import { decodeDraco } from "neuroglancer/unstable/mesh/draco/index.js";
 import { type AuthHeader, MeshVolume, parseMeshStoreUrl, type PrecomputedMeshStore, storeAccess } from "./precomputed_meshes.js";
 import { ReadQueue } from "./read_queue.js";
-import { type BuiltChunk, buildChunk, cellGroup, type ChunkInput, curvesInput, mergeInputs, type ScalarSource, skeletonsInput, sortIntoPieces } from "./chunk_build.js";
+import { type BuiltChunk, buildChunk, cellGroup, type ChunkInput, curvesInput, mergeInputs, type ScalarSource, skeletonsInput, sortIntoPieces, withAttributes } from "./chunk_build.js";
 import { chunkRange } from "./view_math.js";
 
 // Compressed cells decode in the platform's async-computation worker, with
@@ -95,11 +95,15 @@ export interface StoreInfo {
   attributes: { id: string; name: string; components: number }[];
   warnings: string[];
   objectRead: ObjectRead;
+  /** The space its coordinates are in, when it says (`crs.output_space`: "RASmm"). */
+  space?: string;
 }
 
 let store: ZarrVectorsStore | undefined;
 let access: ZarrVectorsStoreAccess | undefined;
-const pipelines = new Map<number, LevelPipeline>();
+/** `store` as each scalar needs it: only the attributes it names, so colouring by direction reads no values. */
+const stores = new Map<string, ZarrVectorsStore>();
+const pipelines = new Map<string, LevelPipeline>();
 /** Per level, how many of its cells a side are read as one chunk. */
 let groups: number[] = [];
 /** The store's open: answers carry it, and a read for an earlier one says nothing. */
@@ -111,26 +115,42 @@ let meshVolume: { key: string; volume: Promise<MeshVolume> } | undefined;
 
 const post = (message: Record<string, unknown>, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage({ ...message, epoch }, transfer);
 
-function pipelineOf(level: number): LevelPipeline {
-  let pipeline = pipelines.get(level);
+/** The names in a scalar (styles.scalarOf): an attribute, or a group's and its colour's. */
+const namesIn = (scalar: string): string[] => (/^(attribute|group):/.test(scalar) ? scalar.split(":").slice(1) : []);
+
+function storeFor(scalar: string): ZarrVectorsStore {
+  const names = namesIn(scalar);
+  const key = names.join(":");
+  let s = stores.get(key);
+  if (s === undefined) {
+    s = withAttributes(store!, names);
+    stores.set(key, s);
+  }
+  return s;
+}
+
+function pipelineOf(level: number, scalar: string): LevelPipeline {
+  const key = `${level}|${namesIn(scalar).join(":")}`;
+  let pipeline = pipelines.get(key);
   if (pipeline === undefined) {
-    pipeline = levelPipeline(access!, store!, store!.levels[level]);
-    pipelines.set(level, pipeline);
+    const s = storeFor(scalar);
+    pipeline = levelPipeline(access!, s, s.levels[level]);
+    pipelines.set(key, pipeline);
   }
   return pipeline;
 }
 
-function scalarSource(name: string): ScalarSource {
+function scalarSource(name: string, store: ZarrVectorsStore): ScalarSource {
   if (name === "object") return { kind: "object" };
-  if (name.startsWith("attribute:") && store !== undefined) {
+  if (name.startsWith("attribute:")) {
     const id = name.slice("attribute:".length);
     const index = store.description.attributes.findIndex((a) => a.id === id);
     if (index >= 0) return { kind: "attribute", index, components: store.description.attributes[index].components };
   }
-  if (name.startsWith("group:") && store !== undefined) {
+  if (name.startsWith("group:")) {
     // "group:<attribute>[:<colour attribute>]": the vertex's group, and the store's colour for it.
     const [id, colour] = name.slice("group:".length).split(":");
-    const at = (x: string | undefined) => (x === undefined ? -1 : store!.description.attributes.findIndex((a) => a.id === x));
+    const at = (x: string | undefined) => (x === undefined ? -1 : store.description.attributes.findIndex((a) => a.id === x));
     const index = at(id);
     const c = at(colour);
     if (index >= 0) return { kind: "group", index, ...(c >= 0 ? { colour: c } : {}) };
@@ -209,12 +229,13 @@ function reset(): void {
   readingObjects.clear();
   store = undefined;
   access = undefined;
+  stores.clear();
   pipelines.clear();
   groups = [];
   objectReaders.clear();
 }
 
-async function open(storeUrl: string, headers: AuthHeader[], attributes: string[] = []): Promise<StoreInfo> {
+async function open(storeUrl: string, headers: AuthHeader[], attributes: string[] | undefined): Promise<StoreInfo> {
   const at = epoch;
   const meshes = parseMeshStoreUrl(storeUrl);
   let opening: ZarrVectorsStoreAccess;
@@ -233,16 +254,20 @@ async function open(storeUrl: string, headers: AuthHeader[], attributes: string[
     opening = storeAccess(meshStore);
   }
   // Listing where the server allows it: a mesh's faces that span chunks are found only so.
-  else opening = httpAccess(storeUrl, { listing: true });
-  const opened = await openZarrVectorsStore(opening, attributes);
+  else opening = httpAccess(storeUrl.split("#")[0], { listing: true });
+  const chosen = meshes === undefined ? storeUrl.split("#attributes=")[1] : undefined;
+  const opened = await openZarrVectorsStore(opening, attributes ?? chosen?.split(",").map(decodeURIComponent));
   // Another store was opened meanwhile: this one is not used.
   if (at !== epoch) throw new Superseded();
   access = opening;
   store = opened;
   // Said later (a fragment that still fails after its retries): passed on as it comes.
   offWarnings = meshStore?.onWarning((message) => post({ type: "warning", message }));
+  stores.clear();
   pipelines.clear();
   const { shares, counts } = await objectShares(store);
+  if (at !== epoch) throw new Superseded();
+  const space = (await readJson("zarr.json").catch(() => undefined))?.attributes?.zarr_vectors?.crs?.output_space;
   if (at !== epoch) throw new Superseded();
   const kind = store.description.geometryKind;
   const primitive = kind === "point_cloud" ? "points" : kind === "mesh" ? "triangles" : "lines";
@@ -256,6 +281,7 @@ async function open(storeUrl: string, headers: AuthHeader[], attributes: string[
   });
   return {
     objectRead,
+    ...(typeof space === "string" ? { space } : {}),
     axisNames: store.axisNames,
     axisUnits: store.axisUnits,
     axisScales: store.axisScales,
@@ -265,7 +291,7 @@ async function open(storeUrl: string, headers: AuthHeader[], attributes: string[
     primitive,
     attributes: store.description.attributes.filter((a) => a.objectValue === undefined).map((a) => ({ id: a.id, name: a.name, components: a.components })),
     // The mesh store's own (segments with no mesh) with the reader's.
-    warnings: [...store.warnings, ...(meshStore?.warnings ?? [])],
+    warnings: [...store.warnings.filter((w) => !w.startsWith("could not list vertex_attributes")), ...(meshStore?.warnings ?? [])],
   };
 }
 
@@ -277,13 +303,13 @@ async function read(key: string, forScalar: string, signal: AbortSignal): Promis
   const level = Number(levelText);
   const coords = coordsText.split(".").map(Number);
   try {
-    const data = await readGroup(level, coords, signal);
+    const data = await readGroup(level, coords, forScalar, signal);
     if (signal.aborted) return;
     if (data === undefined || data.numVertices === 0) {
       post({ type: "empty", key, scalar: forScalar });
       return;
     }
-    const chunk = buildChunk(data, scalarSource(forScalar));
+    const chunk = buildChunk(data, scalarSource(forScalar, storeFor(forScalar)));
     post({ type: "chunk", key, scalar: forScalar, chunk }, [chunk.vertices.buffer, chunk.segments.buffer, chunk.slots.buffer, chunk.objectIds.buffer, chunk.objectWeight.buffer, chunk.triangles.buffer, chunk.normals.buffer]);
   } catch (e) {
     // Cancelled: no longer wanted, so nothing to say (it is not a failure to try again later).
@@ -300,8 +326,8 @@ const GROUP_CONCURRENCY = 8;
  * (`groups`) read and merged into one.  Bridges: the segments that cross
  * into a neighbouring cell, so lines run on unbroken.
  */
-async function readGroup(level: number, coords: number[], signal: AbortSignal): Promise<ChunkInput | undefined> {
-  const pipeline = pipelineOf(level);
+async function readGroup(level: number, coords: number[], scalar: string, signal: AbortSignal): Promise<ChunkInput | undefined> {
+  const pipeline = pipelineOf(level, scalar);
   const g = groups[level] ?? 1;
   if (g === 1) return pipeline.download(coords, signal, { bridges: true });
   const cells: number[][] = [];
@@ -319,13 +345,15 @@ async function readGroup(level: number, coords: number[], signal: AbortSignal): 
   return found.length === 0 ? undefined : mergeInputs(found);
 }
 
-const objectReaders = new Map<number, ObjectReader>();
+const objectReaders = new Map<string, ObjectReader>();
 
-function objectReaderOf(level: number): ObjectReader {
-  let reader = objectReaders.get(level);
+function objectReaderOf(level: number, scalar: string): ObjectReader {
+  const key = `${level}|${namesIn(scalar).join(":")}`;
+  let reader = objectReaders.get(key);
   if (reader === undefined) {
-    reader = new ObjectReader(access!, store!.description, store!.levels[level]);
-    objectReaders.set(level, reader);
+    const s = storeFor(scalar);
+    reader = new ObjectReader(access!, s.description, s.levels[level]);
+    objectReaders.set(key, reader);
   }
   return reader;
 }
@@ -336,8 +364,9 @@ async function readObjects(key: string, level: number, mode: "curves" | "skeleto
   const signal = control.signal;
   readingObjects.add(control);
   try {
-    const reader = objectReaderOf(level);
-    const source = scalarSource(forScalar);
+    const reader = objectReaderOf(level, forScalar);
+    const own = storeFor(forScalar);
+    const source = scalarSource(forScalar, own);
     let input: ChunkInput;
     let found: bigint[];
     if (mode === "curves") {
@@ -356,7 +385,7 @@ async function readObjects(key: string, level: number, mode: "curves" | "skeleto
       };
       await Promise.all(Array.from({ length: Math.min(16, ids.length) }, work));
       found = parts.map((p) => p.id);
-      input = skeletonsInput(parts, store!.description.attributes.map((a) => a.components));
+      input = skeletonsInput(parts, own.description.attributes.map((a) => a.components));
     }
     if (signal.aborted) return;
     const foundIds = BigUint64Array.from(found);
@@ -394,7 +423,7 @@ self.onmessage = (event: MessageEvent) => {
   if (msg.type === "open") {
     reset();
     epoch = msg.epoch ?? epoch + 1;
-    open(msg.storeUrl, msg.headers ?? [], Array.isArray(msg.attributes) ? msg.attributes : []).then(
+    open(msg.storeUrl, msg.headers ?? [], Array.isArray(msg.attributes) ? msg.attributes : undefined).then(
       (info) => post({ type: "opened", info }),
       (e) => {
         if (!(e instanceof Superseded)) post({ type: "error", message: (e as Error).message ?? String(e), signIn: (e as { signIn?: boolean }).signIn === true });

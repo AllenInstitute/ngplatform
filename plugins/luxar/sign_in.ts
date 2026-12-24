@@ -4,9 +4,9 @@
  * header its reads carry in Luxar's reading worker, which cannot reach the
  * page's storage.  A Google sign-in needs none (the app's own route adds
  * the token); a middleauth one is the token Neuroglancer keeps for the
- * data server's sign-in server; an ngauth one is a token its server hands
- * out for the bucket.  No token yet: no header, and the server's refusal
- * says to sign in.
+ * data server's sign-in server, sent only to the servers that one lists;
+ * an ngauth one is a token its server hands out for the bucket.  No token
+ * yet: no header, and the server's refusal says to sign in.
  */
 import type { SourceSignInNeed } from "@ngplatform/sdk/sources";
 import type { AuthHeader } from "./precomputed_meshes.js";
@@ -52,6 +52,9 @@ export async function signInHeaders(need: SourceSignInNeed | undefined, env: Sig
       const raw = server === undefined ? null : (env.storage?.getItem(MIDDLEAUTH_TOKEN_PREFIX + server) ?? null);
       const token = raw === null ? undefined : JSON.parse(raw);
       if (typeof token?.accessToken !== "string") return [];
+      // Only to a server the sign-in server lists, as Neuroglancer has it: `auth_info` is the data server's own word, so
+      // any server can name a sign-in server, and would be sent its token.
+      if (!Array.isArray(token.appUrls) || !token.appUrls.includes(need.app)) return [];
       return [{ prefix: `${need.app}/`, value: `${token.tokenType ?? "Bearer"} ${token.accessToken}` }];
     }
     const r = await env.fetch(`${need.server}/token`, { method: "POST", credentials: "include" });

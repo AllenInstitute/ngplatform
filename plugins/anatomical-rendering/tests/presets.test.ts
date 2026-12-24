@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 import vector from "../../../runner/tests/class_matching.json";
 import mediumScans from "../../../runner/tests/data/medium_scans.json";
 import { classSplits, guessWindow, type LevelPreset, levelQuantiles, levelResolved, mediumSide, PRESETS, tissuePercentiles, windowSide } from "../local/local.js";
-import { presetChoices } from "../plugin.js";
+import { lookBar, lookGroups } from "../looks.js";
 
 /** A scan of tissue (values about 160) in a medium (about 60) filling a round jar: z slices of a disc. */
 function scan(n = 48) {
@@ -168,19 +168,32 @@ describe("the general presets", () => {
     expect(down[0] - down[down.length - 1]).toBeGreaterThan(60);
   });
 
-  it("are grouped in the Preset box: General, the organs, the rest by modality, then those from a file", () => {
-    const list = [
-      { name: "HiP-CT brain", modality: "HiP-CT" },
-      { name: "HiP-CT organ: kidney", modality: "HiP-CT" },
-      { name: "General: greyscale", modality: "" },
-      { name: "mine", modality: "from a file" },
-    ];
-    expect(presetChoices(list)).toEqual([
-      ["General: greyscale", "Greyscale", "General"],
-      ["HiP-CT organ: kidney", "Kidney", "HiP-CT organs"],
-      ["HiP-CT brain", "HiP-CT brain (HiP-CT)", "By modality"],
-      ["mine", "mine", "From a file"],
+  it("are grouped in the gallery: any scan, organs, cinematic, the rest, then those from a file", () => {
+    const list = ["HiP-CT organ: kidney", "Cinematic: noir", "General: greyscale", "HiP-CT brain", "CT bone", "mine"].map((name) => ({ name, description: `About ${name}.` }));
+    expect(lookGroups(list, [{ name: "mine" }]).map((g) => [g.title, ...g.looks.map((l) => [l.preset, l.name, l.about])])).toEqual([
+      // The most natural first, whatever the renderer's own order.
+      ["Any scan", ["HiP-CT brain", "HiP-CT brain", "About HiP-CT brain."], ["General: greyscale", "Greyscale", "About General: greyscale."]],
+      ["Organs", ["HiP-CT organ: kidney", "Kidney", "About HiP-CT organ: kidney."]],
+      ["Cinematic", ["Cinematic: noir", "Noir", "About Cinematic: noir."]],
+      ["Other", ["CT bone", "CT bone", "About CT bone."]],
+      // One from a file that has a built-in's name stands for it, as it does when it is rendered.
+      ["From files", ["mine", "mine", ""]],
     ]);
+  });
+
+  it("a look's bar runs from its lowest visible value to where its colours stop changing, in its own colours", () => {
+    const at = (value: number, k: number, opacity: number) => ({ value, color: [k, 0, 0], opacity });
+    expect(lookBar([at(0, 1, 0), at(20, 0.1, 0.5), at(30, 0.2, 0.5), at(60, 1, 1), at(90, 0, 0)])).toEqual([[0, "rgb(26 0 0)"], [0.25, "rgb(51 0 0)"], [1, "rgb(255 0 0)"]]);
+    expect(lookBar([at(5, 0.5, 1)])).toEqual([[0, "rgb(128 0 0)"]]);
+    expect(lookBar([at(0, 0, 1), at(10, 0.9, 1), at(20, 0.93, 1), at(90, 0.93, 1)])).toEqual([[0, "rgb(0 0 0)"], [1, "rgb(230 0 0)"]]);
+    expect([lookBar([]), lookBar(undefined)]).toEqual([[], []]);
+    // Every look that comes with the app has one.
+    for (const l of lookGroups(PRESETS).flatMap((g) => g.looks)) expect(lookBar(l.stops).length, l.preset).toBeGreaterThan(0);
+  });
+
+  it("leave none of this browser's out, and each once", () => {
+    const names = lookGroups(PRESETS).flatMap((g) => g.looks.map((l) => l.preset));
+    expect([...names].sort()).toEqual(PRESETS.map((p) => p.name).sort());
   });
 });
 

@@ -20,7 +20,7 @@ import type { GpuSplats, SplatRenderer } from "./splat_gl.js";
 import { type Context2d, copyTo, Shared2d } from "./shared2d.js";
 import type { SplatView } from "./splat_view.js";
 import { CELL } from "./splat_worker.js";
-import { COLORMAP_INDEX, rgbOf, slabOf, TONE_INDEX } from "./style.js";
+import { colourTable, rgbOf, slabOf, TONE_INDEX } from "./style.js";
 import { apply, boxInFrustum, columnMajor, type Globals, invertAffine, measurePanel, multiply, rasToPanel, sectionPlane } from "./view_math.js";
 
 /** GPU memory for the 2-D views' splats. */
@@ -258,7 +258,7 @@ export class SplatView2d {
         gain: 2 ** style.exposure * SECTION_GAIN,
         widen: WIDEN,
         absorption: 0,
-        colormap: COLORMAP_INDEX[style.colormap],
+        lut: colourTable(style.colormap),
         colour: style.colourBy === "solid" ? rgbOf(style.colour) : undefined,
         plane,
       });

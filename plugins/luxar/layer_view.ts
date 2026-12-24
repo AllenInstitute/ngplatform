@@ -9,14 +9,14 @@
 /** Tables made by any layer view: each new shading gets a new version. */
 let shadingVersions = 0;
 import type { Disposer, LayerTransform, PlatformContext } from "@ngplatform/sdk";
-import { type ColourByLook, colormapSamples, groupPalette } from "@ngplatform/sdk/colour_by";
+import { type ColourByLook, groupPalette } from "@ngplatform/sdk/colour_by";
 import type { Selection } from "./chunks.js";
 import { StoreClient } from "./client.js";
 import { type ObjectPlan, objectPlan } from "./objects.js";
-import { type DrawUniforms, LUT_COLORMAP, LUT_SIZE } from "./render_gl.js";
+import type { DrawUniforms } from "./render_gl.js";
 import type { AuthHeader } from "./precomputed_meshes.js";
 import { needsTable, type ObjectShading } from "./segments.js";
-import { COLORMAP_INDEX, COLOUR_INDEX, type LayerStyle, rgbOf, scalarOf, TONE_INDEX } from "./style.js";
+import { builtUp, COLOUR_INDEX, colourTable, covers, type LayerStyle, rgbOf, scalarOf, type Strength, TONE_INDEX } from "./style.js";
 import { View2d } from "./view2d.js";
 import { View3d } from "./view3d.js";
 import { autoGain, directionMatrix, vertexBudget } from "./view_math.js";
@@ -54,8 +54,6 @@ export class LayerView {
   private readonly colours = new Map<bigint, [number, number, number]>();
   /** The layer's Colour by look (its shader's), drawn when the style colours "as the layer". */
   private look: ColourByLook | undefined;
-  /** The look's colour map as a table, for the shaders (made when the map changes). */
-  private lut: { id: string; table: Float32Array } | undefined;
   /** Per view, the share of what it last drew that showed (a layer's chosen segments). */
   private readonly shares = new Map<string, { version: number; share: number }>();
   /** Per view, how many samples of the chosen objects read whole it draws. */
@@ -134,6 +132,20 @@ export class LayerView {
     this.current = undefined;
     this.redraw();
     this.onStatus?.();
+  }
+
+  /** How strongly the layer is drawn, by its own opacities (its Rendering tab; Track filtering's Faint): 1 is in full. */
+  strength: Strength = { views3d: 1, sections: 1 };
+
+  setStrength(strength: Strength): void {
+    if (strength.views3d === this.strength.views3d && strength.sections === this.strength.sections) return;
+    this.strength = strength;
+    this.redraw();
+  }
+
+  /** The style in the 3-D view: solid tubes cannot be seen through, so a layer made faint is drawn as light there. */
+  get style3d(): LayerStyle {
+    return this.style.blending === "solid" && this.strength.views3d < 1 ? { ...this.style, blending: "cover" } : this.style;
   }
 
   /** The look drawn: the layer's, when the style colours as the layer does. */
@@ -278,28 +290,25 @@ export class LayerView {
 
   /**
    * The shared uniforms for a draw, given the view's matrix and size and how
-   * many times over its lines cover it (see view_math.coverage).
+   * many times over its lines cover it (see view_math.coverage), and the layer's `opacity`.
    */
-  uniforms(modelToClip: Float32Array, viewport: [number, number], cover: number): DrawUniforms {
-    const { style } = this;
+  uniforms(modelToClip: Float32Array, viewport: [number, number], times: number, style = this.style, opacity = 1): DrawUniforms {
     const transform = this.transform();
-    const density = style.autoBrightness ? autoGain(cover) : 1;
-    const gain = 2 ** style.exposure * density;
+    const density = style.autoBrightness ? autoGain(times) : 1;
+    const strength = style.autoBrightness ? builtUp(opacity, times) : opacity;
+    const gain = 2 ** style.exposure * density * strength;
+    const cover = covers(style.blending);
     let range = style.range ?? this.client.valueRange ?? [0, 1];
     let colourBy = COLOUR_INDEX[style.colourBy];
-    let colormap = COLORMAP_INDEX[style.colormap];
-    let lut: Float32Array | undefined;
+    let lut = colourTable(style.colormap);
     let hideOutside = false;
     const look = this.layerLook();
     if (look?.by === "attribute") {
       // The layer's colour map between its low and high, what lies outside hidden if it hides it.
-      const id = look.colormap ?? "viridis";
-      if (this.lut?.id !== id) this.lut = { id, table: Float32Array.from((colormapSamples(id, LUT_SIZE) ?? colormapSamples("viridis", LUT_SIZE)!).flat()) };
+      lut = colourTable(look.colormap ?? "viridis");
       const [lo, hi] = look.range ?? this.client.valueRange ?? [0, 1];
       range = [look.low ?? lo, look.high ?? hi];
       colourBy = COLOUR_INDEX.attribute;
-      colormap = LUT_COLORMAP;
-      lut = this.lut.table;
       hideOutside = look.hideOutside === true;
     }
     return {
@@ -310,12 +319,12 @@ export class LayerView {
       sharpness: style.sharpness,
       colourBy,
       colour: rgbOf(style.colour),
-      colormap,
       range,
       lut,
       hideOutside,
       gain,
-      absorption: style.blending === "emission" ? style.absorption * density : 0,
+      absorption: cover ? gain : style.blending === "emission" ? style.absorption * density * strength : 0,
+      cover,
       plane: [0, 0, 0, 0],
       slab: 0,
       depthCut: 0.3,

@@ -4,6 +4,7 @@
  * sharded spatial levels) which meet a small box.
  */
 import { describe, expect, it } from "vitest";
+import { RefusedError } from "../src/sdk/pieces.js";
 import { decodeSpatialChunk, PrecomputedAnnotations, readAnnotationInfo, recordBytes } from "../src/sdk/precomputed_annotations.js";
 
 const dims = { x: [8e-9, "m"], y: [8e-9, "m"], z: [8e-9, "m"] } as Record<string, [number, string]>;
@@ -27,6 +28,19 @@ describe("precomputed annotations", () => {
       { id: 41n, points: [[1, 2, 3], [4, 5, 6]] },
       { id: 2n ** 60n, points: [[7, 8, 9], [10, 11, 12]] },
     ]);
+  });
+
+  it("counts the pieces the server refused, and fails when it refused them all", async () => {
+    const info = { annotation_type: "POINT" as const, dimensions: dims, properties: [], lower_bound: [0, 0, 0], upper_bound: [20, 10, 10], spatial: [{ key: "s", grid_shape: [2, 1, 1], chunk_size: [10, 10, 10], limit: 10 }] };
+    const one = new Uint8Array(8 + 12 + 8);
+    new DataView(one.buffer).setUint32(0, 1, true);
+    const source = (refused: RegExp) =>
+      new PrecomputedAnnotations("http://x/", info as never, async (url) => {
+        if (refused.test(url)) throw new RefusedError(url);
+        return one;
+      });
+    expect(await source(/s\/1_/).inBox([0, 0, 0], [19, 9, 9])).toMatchObject({ annotations: [{ id: 0n }], chunks: 2, unread: 1 });
+    await expect(source(/./).inBox([0, 0, 0], [19, 9, 9])).rejects.toThrow(/refused access.*403/);
   });
 
   it.skipIf(!process.env.NET)("finds the hemibrain synapses in a small box (NET=1)", async () => {

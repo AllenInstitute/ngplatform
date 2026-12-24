@@ -10,8 +10,17 @@
  * system and transform; and, for a member whose system a scene transform
  * maps into the collection's, where the collection places it (a 4 × 4 on
  * x, y, z), so a scene can show the members together.  The RFC is a draft;
- * this follows it as of its 2026-10 text and reads what it can.
+ * this follows its text of October 2026 (version 1) and reads what it can.
+ * Its version 3 (18 December 2026) lays documents out differently (an
+ * envelope with `content`, `ref` locators, `traits`); one is recognised and
+ * refused by name.
+ *
+ * Numbers in a transform are in its two systems' own units, as OME-NGFF has
+ * them.  A member whose own system the document does not name has no unit
+ * there: its coordinates are read in the unit of the system it is placed in
+ * (`endUnits`), as this app wrote its documents before it named them.
  */
+import { knownUnitMm, OME_LENGTHS, UNIT_MM } from "@ngplatform/sdk/units";
 
 export type Mat4 = number[];
 
@@ -22,7 +31,7 @@ export interface CollectionNode {
   /** Where it is, resolved against the document's URL ("zarr": a Zarr group; "json": another document). */
   location?: { type: string; url: string };
   nodes: CollectionNode[];
-  /** A label image by its node's own metadata (`image-label` in its attributes). */
+  /** A label image by its node's own metadata (the RFC's `labels`, or `image-label`, in its attributes). */
   label?: boolean;
   /** Coordinate systems, with each axis's name and unit ("" when none). */
   systems: { id: string; name?: string; axes: string[]; units: string[] }[];
@@ -39,9 +48,15 @@ export interface Transform {
   document: string;
 }
 
-const IDENTITY: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+export const IDENTITY: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
 
 const refId = (r: unknown): string => (typeof r === "string" ? r : r && typeof r === "object" ? String((r as any).id ?? (r as any).name ?? "") : "");
+
+/** A reference as read: what it names here, and, for one into another document (`path`), that document. */
+const refUrl = (r: any, documentUrl: string): string | undefined => {
+  const path = r !== null && typeof r === "object" ? r.path : undefined;
+  return path === undefined || path === null ? undefined : resolvePath(String(path.path ?? path), documentUrl);
+};
 
 /** Resolves a node's path (relative, http(s) or file) against the document it is in. */
 export function resolvePath(path: string, documentUrl: string): string {
@@ -56,19 +71,47 @@ export function resolvePath(path: string, documentUrl: string): string {
 export function readCollection(document: any, documentUrl: string): CollectionNode {
   const root = document?.ome ?? document?.attributes?.ome ?? document;
   if (root === null || typeof root !== "object") throw new Error("not a collection document");
+  if (root.type === undefined && root.nodes === undefined && root.content !== null && typeof root.content === "object")
+    throw new Error("it is written as version 3 of the collections proposal (RFC-8, December 2026) has it, and only version 1 (October 2026) is read here");
   if (root.type === undefined && root.nodes === undefined) throw new Error("not an OME collection (no type or nodes)");
-  return readNode(root, documentUrl);
+  const tree = readNode(root, documentUrl);
+  // A transform may name an image's own system by the image's address (`input: {path, id}`, the RFC's example):
+  // it is then the member at that address, whatever its system is called there.
+  const at = new Map<string, string>();
+  const visit = (n: CollectionNode, run: (n: CollectionNode) => void) => {
+    run(n);
+    n.nodes.forEach((c) => visit(c, run));
+  };
+  visit(tree, (n) => n.location !== undefined && !at.has(n.location.url) && at.set(n.location.url, n.id ?? n.name));
+  visit(tree, (n) =>
+    n.transforms.forEach((t) => {
+      const [i, o] = [refUrl(t.raw?.input, documentUrl), refUrl(t.raw?.output, documentUrl)];
+      if (i !== undefined) t.input = at.get(i) ?? t.input;
+      if (o !== undefined) t.output = at.get(o) ?? t.output;
+    }),
+  );
+  return tree;
+}
+
+/** The names a transform may give a member: its id, its name, its own systems. */
+export function keysOf(node: CollectionNode): string[] {
+  return [node.id, node.name, ...node.systems.map((s) => s.id)].filter((k): k is string => !!k);
+}
+
+/** A coordinate system as written: its id (its name, when it has none), its axes and their units. */
+function readSystem(c: any): { id: string; name?: string; axes: string[]; units: string[] } {
+  return {
+    id: String(c.id ?? c.name ?? ""),
+    name: c.name,
+    axes: (c.axes ?? []).map((a: any) => (typeof a === "string" ? a : String(a.name))),
+    units: (c.axes ?? []).map((a: any) => (typeof a === "string" ? "" : String(a.unit ?? ""))),
+  };
 }
 
 function readNode(n: any, documentUrl: string): CollectionNode {
   const attributes = n.attributes ?? {};
   const scene = attributes.scene ?? attributes;
-  const systems = (scene.coordinateSystems ?? attributes.coordinateSystems ?? []).map((c: any) => ({
-    id: String(c.id ?? c.name ?? ""),
-    name: c.name,
-    axes: (c.axes ?? []).map((a: any) => (typeof a === "string" ? a : String(a.name))),
-    units: (c.axes ?? []).map((a: any) => (typeof a === "string" ? "" : String(a.unit ?? ""))),
-  }));
+  const systems = (scene.coordinateSystems ?? attributes.coordinateSystems ?? []).map(readSystem);
   const transforms = (scene.coordinateTransformations ?? attributes.coordinateTransformations ?? []).map((t: any) => ({
     type: String(t.type),
     input: refId(t.input),
@@ -82,14 +125,14 @@ function readNode(n: any, documentUrl: string): CollectionNode {
     name: String(n.name ?? n.id ?? "(unnamed)"),
     id: n.id,
     location: path === undefined ? undefined : { type: String(path.type ?? "zarr"), url: resolvePath(String(path.path ?? path), documentUrl) },
-    ...(attributes["image-label"] !== undefined || attributes.ome?.["image-label"] !== undefined ? { label: true } : {}),
+    ...(attributes["image-label"] !== undefined || attributes.labels !== undefined || attributes.ome?.["image-label"] !== undefined ? { label: true } : {}),
     nodes: Array.isArray(n.nodes) ? n.nodes.map((c: any) => readNode(c, documentUrl)) : [],
     systems,
     transforms,
   };
 }
 
-const multiply = (a: Mat4, b: Mat4): Mat4 => {
+export const multiply = (a: Mat4, b: Mat4): Mat4 => {
   const out = new Array(16).fill(0);
   for (let r = 0; r < 4; ++r) for (let c = 0; c < 4; ++c) for (let k = 0; k < 4; ++k) out[4 * r + c] += a[4 * r + k] * b[4 * k + c];
   return out;
@@ -191,7 +234,7 @@ export function members(root: CollectionNode): Member[] {
     const holder = node.type === "collection" ? node : scene;
     const image = node.type === "multiscale" || (node.location?.type === "zarr" && node.type !== "collection");
     if (image && node.location !== undefined) {
-      const keys = new Set([node.id, node.name, ...node.systems.map((s) => s.id)].filter((k): k is string => !!k));
+      const keys = new Set(keysOf(node));
       const t = holder?.transforms.find((x) => keys.has(x.input));
       const axes = holder?.systems.find((s) => s.id === t?.output)?.axes ?? ["x", "y", "z"];
       out.push({ node, trail: here.join(" / "), placement: t === undefined ? undefined : transformMatrix(t.raw, axes) });
@@ -202,8 +245,18 @@ export function members(root: CollectionNode): Member[] {
   return out;
 }
 
+/** `work` on a tree, done once for each (a tree is not changed once read). */
+function oncePerTree<T>(work: (root: CollectionNode) => T): (root: CollectionNode) => T {
+  const done = new WeakMap<CollectionNode, T>();
+  return (root) => {
+    if (!done.has(root)) done.set(root, work(root));
+    return done.get(root)!;
+  };
+}
+
 /** Every coordinate system and transform in the tree, with the node each belongs to. */
-export function graph(root: CollectionNode): { systems: { node: string; id: string; axes: string[] }[]; transforms: { node: string; input: string; output: string; type: string; raw: any; document: string }[] } {
+export const graph = oncePerTree(readGraph);
+function readGraph(root: CollectionNode): { systems: { node: string; id: string; axes: string[] }[]; transforms: { node: string; input: string; output: string; type: string; raw: any; document: string }[] } {
   const systems: { node: string; id: string; axes: string[] }[] = [];
   const transforms: { node: string; input: string; output: string; type: string; raw: any; document: string }[] = [];
   const visit = (n: CollectionNode) => {
@@ -233,34 +286,94 @@ export function invert(m: Mat4): Mat4 | undefined {
   ];
 }
 
-/** The axes a system id names in the tree (x, y, z when it is not a system: a member's own space). */
-function axesOf(root: CollectionNode, id: string): string[] {
-  return graph(root).systems.find((s) => s.id === id)?.axes ?? ["x", "y", "z"];
+/** Each named system's axes. */
+const axesAt = oncePerTree((root) => {
+  const out = new Map<string, string[]>();
+  for (const s of graph(root).systems) if (!out.has(s.id)) out.set(s.id, s.axes);
+  return out;
+});
+
+/**
+ * The axes a transform's numbers are on: its output's, as the tree names
+ * them; for an output it does not name (an image's own space), its input's;
+ * for neither, z, y, x, as an image's are.
+ */
+export function axesOf(root: CollectionNode, t: { input: string; output: string }): string[] {
+  const axes = axesAt(root);
+  return axes.get(t.output) ?? axes.get(t.input) ?? ["z", "y", "x"];
 }
+
+/** A system's unit in millimetres by its id (a collection's or a member's own); undefined when the tree names no such system. */
+const unitAt = oncePerTree((root: CollectionNode): ((id: string) => number | undefined) => {
+  const units = new Map<string, number>();
+  const visit = (n: CollectionNode) => {
+    for (const s of n.systems) if (!units.has(s.id)) units.set(s.id, unitOf(s).mm);
+    n.nodes.forEach(visit);
+  };
+  visit(root);
+  // A member named by its id or its name: its own (first) system's unit, when the document gives it one.
+  const own = (n: CollectionNode) => {
+    if (n.type !== "collection" && n.systems.length) for (const k of [n.id, n.name]) if (k && !units.has(k)) units.set(k, unitOf(n.systems[0]).mm);
+    n.nodes.forEach(own);
+  };
+  own(root);
+  return (id) => units.get(id);
+});
+
+/** The units (mm) of a transform's two ends: an end the document gives none has the other's; neither, millimetres. */
+export function endUnits(root: CollectionNode, input: string, output: string): [number, number] {
+  const unit = unitAt(root);
+  const [a, b] = [unit(input), unit(output)];
+  return [a ?? b ?? 1, b ?? a ?? 1];
+}
+
+/** A matrix in its ends' units (`from`, `to`, mm each) as one between places in millimetres. */
+export const toPhysical = (m: Mat4, from: number, to: number): Mat4 => m.map((v, i) => (i >= 12 ? v : i % 4 === 3 ? v * to : (v * to) / from));
+
+/** The opposite of `toPhysical`: a matrix between places in millimetres as a transform's numbers. */
+export const toNumbers = (m: Mat4, from: number, to: number): Mat4 => m.map((v, i) => (i >= 12 ? v : i % 4 === 3 ? v / to : (v * from) / to));
+
+/** What a transform does between places in millimetres (x, y, z); undefined when it is not an affine this composes. */
+export function linkMatrix(root: CollectionNode, t: { input: string; output: string; raw: any }): Mat4 | undefined {
+  const m = transformMatrix(t.raw, axesOf(root, t));
+  return m && toPhysical(m, ...endUnits(root, t.input, t.output));
+}
+
+/** The affine transforms walked either way, by the end each leaves, as matrices between places in millimetres. */
+const affineEdges = oncePerTree((root) => {
+  const out = new Map<string, { to: string; m: Mat4 }[]>();
+  const add = (from: string, to: string, m: Mat4 | undefined) => {
+    if (m === undefined) return;
+    if (!out.has(from)) out.set(from, []);
+    out.get(from)!.push({ to, m });
+  };
+  for (const t of graph(root).transforms) {
+    const m = linkMatrix(root, t);
+    add(t.input, t.output, m);
+    add(t.output, t.input, m && invert(m));
+  }
+  return out;
+});
 
 /**
  * Where `member` sits in coordinate system `system`: the transforms of the
  * tree from the member (its id, name or one of its systems) to `system`,
  * walked either way (a transform walked backwards is inverted) and
  * composed, shortest first.  Undefined when no chain of transforms this can
- * compose (affine ones) joins them.
+ * compose (affine ones) joins them.  In the system's units, the linear part
+ * between places in millimetres (as a layer's placement is).
  */
 export function placeInto(root: CollectionNode, member: CollectionNode, system: string): Mat4 | undefined {
-  const edges = graph(root).transforms.flatMap((t) => {
-    const m = transformMatrix(t.raw, axesOf(root, t.output));
-    if (m === undefined) return [];
-    const back = invert(m);
-    return [{ from: t.input, to: t.output, m }, ...(back ? [{ from: t.output, to: t.input, m: back }] : [])];
-  });
-  const starts = [member.id, member.name, ...member.systems.map((s) => s.id)].filter((k): k is string => !!k);
+  const edges = affineEdges(root);
+  const starts = keysOf(member);
   const seen = new Map<string, Mat4>(starts.map((s) => [s, [...IDENTITY]]));
   const queue = [...starts];
   while (queue.length > 0) {
     const at = queue.shift()!;
     const here = seen.get(at)!;
-    if (at === system) return here;
-    for (const e of edges) {
-      if (e.from !== at || seen.has(e.to)) continue;
+    if (at === system) return inUnits(here, unitAt(root)(system) ?? 1);
+    for (const e of edges.get(at) ?? []) {
+      if (seen.has(e.to)) continue;
       seen.set(e.to, multiply(e.m, here));
       queue.push(e.to);
     }
@@ -342,28 +455,37 @@ export function invertSteps(steps: Step[]): Step[] | undefined {
   return out;
 }
 
+/** The most displacement fields a chain may go through (each read box by box as the image is viewed). */
+export const MAX_FIELDS = 3;
+
 /**
  * The chain of steps taking `member` into `system`, as `placeInto` finds
  * it but through displacement fields too (at most MAX_FIELDS in the chain; a
  * field walked backwards is its inverse; a `bijection` walked backwards is
- * its `inverse` as written), shortest first.  Undefined when none joins them.
+ * its `inverse` as written), shortest first, every step in the system's
+ * units.  Undefined when none joins them.
  */
-/** The most displacement fields a chain may go through (each read box by box as the image is viewed). */
-export const MAX_FIELDS = 3;
-
 export function chainInto(root: CollectionNode, member: CollectionNode, system: string): Step[] | undefined {
-  const known = (id: string) => graph(root).systems.find((s) => s.id === id)?.axes;
+  const known = (id: string) => axesAt(root).get(id);
+  const target = unitAt(root)(system) ?? 1;
+  // A transform's steps with their lengths in the target's units: its numbers are in its input's (`a` mm) and its output's (`b`).
+  const inTarget = (steps: Step[] | undefined, a: number, b: number): Step[] | undefined => {
+    if (steps === undefined || (a === b && b === target)) return steps;
+    const start: Step[] = a === b ? [] : [{ kind: "affine", m: IDENTITY.map((v, i) => (i < 12 ? (v * b) / a : v)) }];
+    return [...start, ...steps.map((s) => (s.kind === "affine" ? { ...s, m: s.m.map((v, i) => (i % 4 === 3 && i < 12 ? (v * b) / target : v)) } : s))];
+  };
   const edges = graph(root).transforms.flatMap((t) => {
+    const [a, b] = endUnits(root, t.input, t.output);
     // A system the tree does not name (a member's own) has the axes of the other side.
     const output = known(t.output) ?? known(t.input);
     const input = known(t.input) ?? known(t.output);
-    const there = transformSteps(t.raw, output, t.document);
+    const there = inTarget(transformSteps(t.raw, output, t.document), a, b);
     // Backwards: a bijection's stated inverse wherever it sits (alone or in a sequence); the rest inverted.
-    const back = transformSteps(inverseOf(t.raw), input, t.document);
+    const back = inTarget(transformSteps(inverseOf(t.raw), input, t.document), b, a);
     return [...(there ? [{ from: t.input, to: t.output, steps: there }] : []), ...(back ? [{ from: t.output, to: t.input, steps: back }] : [])];
   });
   const fields = (steps: Step[]) => steps.filter((s) => s.kind === "field").length;
-  const starts = [member.id, member.name, ...member.systems.map((s) => s.id)].filter((k): k is string => !!k);
+  const starts = keysOf(member);
   // States: a system and how many fields the chain to it has (0 or 1).
   const seen = new Map<string, Step[]>(starts.map((s) => [`0:${s}`, []]));
   const queue = starts.map((s) => ({ at: s, steps: [] as Step[] }));
@@ -404,7 +526,7 @@ function kindsNotApplied(t: any, axes: string[] | undefined): string[] {
 export function unappliedKinds(root: CollectionNode, member: CollectionNode): string[] {
   const g = graph(root);
   const known = (id: string) => g.systems.find((s) => s.id === id)?.axes;
-  const reached = new Set([member.id, member.name, ...member.systems.map((s) => s.id)].filter((k): k is string => !!k));
+  const reached = new Set(keysOf(member));
   const out = new Set<string>();
   for (let grew = true; grew; ) {
     grew = false;
@@ -486,11 +608,16 @@ const V2_DTYPE: Record<string, string> = { u1: "uint8", i1: "int8", u2: "uint16"
  * warped copy (float32 too) shows the same way by default.
  */
 export function displayRangeOf(group: any, array: any): [number, number] | undefined {
-  const ome = group?.attributes?.ome ?? group?.ome ?? group?.attributes ?? group;
-  const w = ome?.omero?.channels?.[0]?.window;
-  if (Number.isFinite(w?.start) && Number.isFinite(w?.end) && w.end > w.start) return [w.start, w.end];
+  const window = omeroWindow(group);
+  if (window !== undefined) return window;
   const dtype = typeof array?.data_type === "string" ? array.data_type : V2_DTYPE[String(array?.dtype ?? "").replace(/^[<>|=]/, "")];
   return dtype === undefined ? undefined : DTYPE_RANGE[dtype];
+}
+
+/** The contrast range an image's own metadata asks for (OME's omero window). */
+export function omeroWindow(group: any): [number, number] | undefined {
+  const w = (group?.attributes?.ome ?? group?.ome ?? group?.attributes ?? group)?.omero?.channels?.[0]?.window;
+  return Number.isFinite(w?.start) && Number.isFinite(w?.end) && w.end > w.start ? [w.start, w.end] : undefined;
 }
 
 /** The path of an image's first (finest) level, from its group's metadata. */
@@ -552,6 +679,8 @@ export function zarrGroupUrl(source: unknown): string | undefined {
   if (!zarr) return undefined;
   const clean = text
     .replace(/\|.*$/, "")
+    // "./" is no other address (see askedAnew in ./plugin.ts).
+    .replace(/\/(\.\/)+/g, "/")
     .replace(/^(zarr3?|zarr2|ome-zarr):\/\//, "")
     .replace(/\/+$/, "")
     .replace(/^gs:\/\/([^/]+)/, "https://storage.googleapis.com/$1")
@@ -589,66 +718,55 @@ export function transformJson(m: Mat4, axes: string[] = ["z", "y", "x"]): any {
   return { type: "affine", affine: at.map((r) => [...at.map((c) => v[4 * r + c]), v[4 * r + 3]]) };
 }
 
-/**
- * Where a layer is placed relative to where its image places itself: `now`
- * and `own` are its physical matrices (rows and columns in the order of
- * `names`, translations in mm) as shown and as its metadata gives; the
- * result is `now` · `own`⁻¹ on x, y, z (mm), or undefined when the layer
- * has no x, y and z or `own` is singular.
- */
-export function placementOf(now: Mat4, own: Mat4, names: string[]): Mat4 | undefined {
-  const back = invert(own);
-  const order = ["x", "y", "z"].map((n) => names.indexOf(n));
-  if (back === undefined || order.some((k) => k === -1)) return undefined;
-  const p = multiply(now, back);
-  const out = [...IDENTITY];
-  order.forEach((r, i) => {
-    order.forEach((c, j) => (out[4 * i + j] = p[4 * r + c]));
-    out[4 * i + 3] = p[4 * r + 3];
-  });
-  return out;
-}
-
 /** Units the panel offers for a new coordinate system, with their size in millimetres. */
-export const UNITS: Record<string, number> = { meter: 1000, millimeter: 1, micrometer: 1e-3, nanometer: 1e-6 };
+export const UNITS: Record<string, number> = Object.fromEntries(["meter", "millimeter", "micrometer", "nanometer"].map((u) => [u, UNIT_MM[u]]));
 
 /** Every space unit OME-NGFF names (UDUNITS-2), in millimetres. */
-const SPACE_UNITS: Record<string, number> = {
-  ...UNITS,
-  angstrom: 1e-7,
-  attometer: 1e-15,
-  centimeter: 10,
-  decimeter: 100,
-  exameter: 1e21,
-  femtometer: 1e-12,
-  foot: 304.8,
-  gigameter: 1e12,
-  hectometer: 1e5,
-  inch: 25.4,
-  kilometer: 1e6,
-  megameter: 1e9,
-  mile: 1609344,
-  parsec: 30856775814913670000,
-  petameter: 1e18,
-  picometer: 1e-9,
-  terameter: 1e15,
-  yard: 914.4,
-  yoctometer: 1e-21,
-  yottameter: 1e27,
-  zeptometer: 1e-18,
-  zettameter: 1e24,
-};
+const SPACE_UNITS: Record<string, number> = Object.fromEntries(OME_LENGTHS.map((u) => [u, UNIT_MM[u]]));
 
 /**
  * A coordinate system's unit (the first of its axes that has one) in
- * millimetres, and the unit when it is not one OME-NGFF names, which is
- * then read as a millimetre.  No unit at all is a millimetre too.
+ * millimetres, and the unit when it is not one known, which is then read
+ * as a millimetre.  No unit at all is a millimetre too.
  */
 export function unitOf(system: { units: string[] } | undefined): { mm: number; unknown?: string } {
   const unit = system?.units.find((u) => u !== "");
   if (unit === undefined) return { mm: 1 };
-  const mm = SPACE_UNITS[unit.toLowerCase()];
+  const mm = knownUnitMm(unit);
   return mm === undefined ? { mm: 1, unknown: unit } : { mm };
+}
+
+/** The unit an image's own metadata (a group's zarr.json or .zattrs) places it in, when OME-NGFF names it. */
+export function imageUnit(group: any): string | undefined {
+  const ms = (group?.attributes?.ome ?? group?.ome ?? group?.attributes ?? group)?.multiscales?.[0];
+  const axes: any[] = ms?.axes ?? ms?.coordinateSystems?.[0]?.axes ?? [];
+  const unit = axes.find((a) => a?.type === "space" || ["x", "y", "z"].includes(a?.name))?.unit;
+  return typeof unit === "string" && SPACE_UNITS[unit.toLowerCase()] !== undefined ? unit.toLowerCase() : undefined;
+}
+
+/**
+ * A document with its addresses in full (its members', its displacement
+ * fields', those its transforms name images by), so a copy of it opens from
+ * anywhere; the one given is left as it was.
+ */
+export function withFullAddresses(document: any, documentUrl: string): any {
+  const doc = structuredClone(document);
+  const full = (holder: any) => {
+    if (typeof holder?.path === "string") holder.path = resolvePath(holder.path, documentUrl);
+    else if (typeof holder?.path?.path === "string") holder.path.path = resolvePath(holder.path.path, documentUrl);
+  };
+  const transform = (t: any) => {
+    [t, t?.input, t?.output].forEach(full);
+    [...(t?.transformations ?? []), t?.forward, t?.inverse].filter(Boolean).forEach(transform);
+  };
+  const visit = (node: any) => {
+    full(node);
+    const a = node?.attributes;
+    [...(a?.scene?.coordinateTransformations ?? []), ...(a?.coordinateTransformations ?? [])].forEach(transform);
+    (node?.nodes ?? []).forEach(visit);
+  };
+  visit(doc?.ome ?? doc?.attributes?.ome ?? doc);
+  return doc;
 }
 
 /**
@@ -665,16 +783,19 @@ export function isLabelImage(group: any, url = ""): boolean {
  * A collection document of images as a scene shows them: each image a
  * member, placed into one coordinate system (`system`, axes z, y, x in
  * `unit`) by where the scene puts it (`placement`, x, y, z in mm, relative
- * to where the image places itself; none: as it places itself).
+ * to where the image places itself; none: as it places itself).  An image
+ * whose own `unit` is given has its own coordinate system named in its node,
+ * and its transform starts there, so the document says every unit; labels
+ * are marked with the RFC's `labels`.
  */
-export function collectionFromScene(name: string, system: { name: string; unit: string }, images: { name: string; url: string; placement?: Mat4 }[]): any {
+export function collectionFromScene(name: string, system: { name: string; unit: string }, images: { name: string; url: string; placement?: Mat4; unit?: string; labels?: boolean }[]): any {
   const taken = new Set<string>();
   const systemId = freshId(system.name, taken);
   const mm = SPACE_UNITS[system.unit] ?? 1;
-  const nodes = images.map((image) => ({ type: "multiscale", name: image.name, id: freshId(image.name, taken), path: { type: "zarr", path: image.url } }));
+  const nodes = images.map((image) => nodeOf(image, taken));
   const transforms = images.map((image, i) => ({
-    ...transformJson(inUnits(image.placement ?? IDENTITY, mm)),
-    input: { id: nodes[i].id },
+    ...transformJson(toNumbers(image.placement ?? IDENTITY, (image.unit !== undefined ? SPACE_UNITS[image.unit] : undefined) ?? mm, mm)),
+    input: startOf(nodes[i]),
     output: { id: systemId },
   }));
   return {
@@ -688,11 +809,29 @@ export function collectionFromScene(name: string, system: { name: string; unit: 
   };
 }
 
+/** A member's node: its address, its own coordinate system when its unit is known, and the mark of labels. */
+function nodeOf(image: { name: string; url: string; unit?: string; labels?: boolean }, taken: Set<string>): any {
+  const id = freshId(image.name, taken);
+  const own = image.unit !== undefined && SPACE_UNITS[image.unit] !== undefined ? [systemOf(freshId(`${id}-own`, taken), `${image.name}, as its file places it`, image.unit)] : undefined;
+  const attributes = { ...(own ? { coordinateSystems: own } : {}), ...(image.labels ? { labels: {} } : {}) };
+  return { type: "multiscale", name: image.name, id, path: { type: "zarr", path: image.url }, ...(Object.keys(attributes).length ? { attributes } : {}) };
+}
+
+/** What a transform from a member's node names: its own coordinate system when the document has it, else the node. */
+const startOf = (node: { id?: string; name?: string; attributes?: any }) => ({ id: node.attributes?.coordinateSystems?.[0]?.id ?? node.id ?? node.name });
+
+/** A transform putting an image (its node, as written) into a system where its own file puts it. */
+function asItsFileSays(node: any, system: ReturnType<typeof readSystem>): any {
+  const { mm } = unitOf(system);
+  const own = node.attributes?.coordinateSystems?.[0];
+  return { ...transformJson(toNumbers(IDENTITY, own === undefined ? mm : unitOf(readSystem(own)).mm, mm), system.axes), input: startOf(node), output: { id: system.id } };
+}
+
+/** What a new transform from (or to) a member read from a document names. */
+export const refTo = (node: CollectionNode): { id: string } => ({ id: node.systems[0]?.id ?? node.id ?? node.name });
+
 /** A matrix in mm (its translation) as one in units of `mm` millimetres. */
 const inUnits = (m: Mat4, mm: number): Mat4 => m.map((v, i) => (i % 4 === 3 && i < 12 ? v / mm : v));
-
-/** A matrix's translation from units of `mm` millimetres to units of the system (as `inUnits`), for a placement read off a layer. */
-export const toSystemUnits = inUnits;
 
 const systemOf = (id: string, name: string, unit: string) => ({
   id,
@@ -703,9 +842,12 @@ const systemOf = (id: string, name: string, unit: string) => ({
 /** A change to a collection document: to its top collection (its members, systems and transforms). */
 export type Edit =
   | { op: "rename"; name: string }
-  | { op: "addSystem"; name: string; unit: string }
+  /** `join`: the top collection's images are joined to it, each where its own file puts it. */
+  | { op: "addSystem"; name: string; unit: string; join?: boolean }
+  | { op: "renameSystem"; id: string; name: string }
   | { op: "removeSystem"; id: string }
-  | { op: "addMember"; name: string; url: string }
+  /** `into`: the system it is placed in as its own file places it (none: joined to nothing yet). */
+  | { op: "addMember"; name: string; url: string; unit?: string; labels?: boolean; into?: string }
   | { op: "removeMember"; id: string }
   | { op: "addTransform"; transform: any }
   | { op: "setTransform"; index: number; transform: any }
@@ -748,9 +890,20 @@ export function editCollection(document: any, edit: Edit): any {
     case "rename":
       ome.name = edit.name;
       break;
-    case "addSystem":
-      listOf(ome, "coordinateSystems").push(systemOf(freshId(edit.name, idsIn(ome)), edit.name, edit.unit));
+    case "addSystem": {
+      const system = systemOf(freshId(edit.name, idsIn(ome)), edit.name, edit.unit);
+      listOf(ome, "coordinateSystems").push(system);
+      if (edit.join) for (const node of ome.nodes ?? []) if (node.type === "multiscale") listOf(ome, "coordinateTransformations").push(asItsFileSays(node, readSystem(system)));
       break;
+    }
+    case "renameSystem": {
+      const system = listOf(ome, "coordinateSystems").find((s) => String(s.id ?? s.name) === edit.id);
+      if (system === undefined) break;
+      // A system known only by its name keeps that as its id, which its transforms use.
+      system.id ??= system.name;
+      system.name = edit.name;
+      break;
+    }
     case "removeSystem": {
       const systems = listOf(ome, "coordinateSystems");
       systems.splice(0, systems.length, ...systems.filter((s) => String(s.id ?? s.name) !== edit.id));
@@ -758,16 +911,25 @@ export function editCollection(document: any, edit: Edit): any {
       ts.splice(0, ts.length, ...ts.filter((t) => key(t.input) !== edit.id && key(t.output) !== edit.id));
       break;
     }
-    case "addMember":
+    case "addMember": {
       ome.nodes ??= [];
-      ome.nodes.push({ type: "multiscale", name: edit.name, id: freshId(edit.name, idsIn(ome)), path: { type: "zarr", path: edit.url } });
+      // Names are unique within a collection.
+      const names = new Set(ome.nodes.map((n: any) => String(n.name)));
+      let name = edit.name;
+      for (let n = 2; names.has(name); ++n) name = `${edit.name} ${n}`;
+      const node = nodeOf({ ...edit, name }, idsIn(ome));
+      ome.nodes.push(node);
+      const into = listOf(ome, "coordinateSystems").find((s) => String(s.id ?? s.name) === edit.into);
+      if (into === undefined) break;
+      listOf(ome, "coordinateTransformations").push(asItsFileSays(node, readSystem(into)));
       break;
+    }
     case "removeMember": {
       const gone = (ome.nodes ?? []).find((n: any) => String(n.id ?? n.name) === edit.id);
       if (gone === undefined) break;
       ome.nodes = ome.nodes.filter((n: any) => n !== gone);
       // Its transforms go with it: those from or to it, or to its own systems.
-      const its = new Set([gone.id, gone.name, ...(gone.coordinateSystems ?? gone.attributes?.coordinateSystems ?? []).map((s: any) => s.id ?? s.name)].filter(Boolean).map(String));
+      const its = new Set([gone.id, gone.name, ...(gone.attributes?.scene?.coordinateSystems ?? gone.coordinateSystems ?? gone.attributes?.coordinateSystems ?? []).map((s: any) => s.id ?? s.name)].filter(Boolean).map(String));
       const ts = listOf(ome, "coordinateTransformations");
       ts.splice(0, ts.length, ...ts.filter((t) => !its.has(key(t.input)) && !its.has(key(t.output))));
       break;

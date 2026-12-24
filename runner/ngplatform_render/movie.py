@@ -25,8 +25,12 @@ it (``python -m ngplatform_render.movie render plan.json --out movie.mp4``)::
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import threading
@@ -137,6 +141,9 @@ DEFAULT_BLEND = "smooth"
 OBJECT_SURFACE, OBJECT_MIX, LABEL_MIX = 0.3, 0.0, 1.0
 #: A movie plan's format: a movie's request, with its scene.
 PLAN_FORMAT = "ngplatform-movie"
+#: In a folder of frames (render --into): what they are of.
+FRAMES_FILE = "movie.json"
+FRAMES_FORMAT = "ngplatform-movie-frames"
 PLAN_VERSION = 1
 
 
@@ -384,14 +391,126 @@ def plan_summary(plan: dict[str, Any]) -> list[str]:
     return lines
 
 
+def part_frames(frames: int, part: int, parts: int) -> range:
+    """The frames (from 0) of part `part` (from 1) of `parts`: frames in a row, which share the most of what is read."""
+    if not 1 <= parts <= frames:
+        raise ValueError(f"a movie of {frames} frames is 1 to {frames} parts, not {parts}")
+    if not 1 <= part <= parts:
+        raise ValueError(f"there is no part {part} of {parts}")
+    return range(frames * (part - 1) // parts, frames * part // parts)
+
+
+def made_of(plan: dict[str, Any], voxels: int | None, streaming: float | None) -> str:
+    """A digest of all that decides a movie's pictures. Not its name, nor how much memory its pages may take."""
+    movie = {k: v for k, v in (plan.get("movie") or {}).items() if k not in ("name", "format", "crf")}
+    what = [plan.get("scene"), plan.get("keyframes"), movie, voxels, streaming is not None]
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()
+
+
+def _frames_made(folder: Path) -> dict[str, Any] | None:
+    """What the frames in a folder are of (its FRAMES_FILE), or None."""
+    try:
+        made = json.loads((folder / FRAMES_FILE).read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    return made if isinstance(made, dict) and made.get("format") == FRAMES_FORMAT else None
+
+
+def frames_folder(folder: Path, made: dict[str, Any]) -> Path:
+    """The folder for the frames of the movie `made` describes, made if need be. Several parts may ask at once: the
+    first says what the folder is for, and the others find the same there. A ValueError when it is another movie's, or
+    holds other files."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (folder / FRAMES_FILE).exists():
+        # A frame is written only after FRAMES_FILE: anything here without one is not ours (looked for again, for another
+        # part may have written it since).
+        if any(not f.name.startswith(".") for f in folder.iterdir()) and not (folder / FRAMES_FILE).exists():
+            raise ValueError(f"{folder} holds other files: choose a new folder")
+        fd, mine = tempfile.mkstemp(prefix=".movie-", dir=folder)
+        with os.fdopen(fd, "w") as f:
+            json.dump({**made, "format": FRAMES_FORMAT, "version": 1}, f, indent=1)
+        os.chmod(mine, 0o666 & ~_umask())
+        try:
+            os.link(mine, folder / FRAMES_FILE)  # never over another part's
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(mine)
+    there = _frames_made(folder)
+    if there is None or there.get("made_of") != made["made_of"]:
+        raise ValueError(f"{folder} holds the frames of another movie, or of this one with other settings: choose a new folder")
+    return folder
+
+
+def _umask() -> int:
+    now = os.umask(0)
+    os.umask(now)
+    return now
+
+
+def _ranges(numbers: list[int]) -> str:
+    """1, 2, 3, 7 as "1-3, 7"."""
+    out: list[list[int]] = []
+    for n in numbers:
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
+
+
+def encoding(ffmpeg: str, frames: Path, fps: int, crf: int, out: Path) -> list[str]:
+    """The ffmpeg command for an MP4 (H.264, which needs even sides) of numbered frames."""
+    return [ffmpeg, "-y", "-loglevel", "error", "-framerate", str(fps), "-i", str(frames / "%05d.png"),
+            "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", str(crf), str(out)]
+
+
+def join(folder: Path, out: Path | None = None) -> Path:
+    """The MP4 of a folder of frames (`render --into`), once every one is drawn; the frames stay. A RuntimeError says
+    which are missing, or why it failed."""
+    from PIL import Image
+
+    made = _frames_made(folder)
+    if made is None:
+        raise RuntimeError(f"{folder} is not a folder of movie frames (it has no {FRAMES_FILE})")
+    n, size = int(made["frames"]), (int(made["width"]), int(made["height"]))
+    missing = [i + 1 for i in range(n) if not (folder / f"{i:05d}.png").is_file()]
+    if missing:
+        raise RuntimeError(f"{len(missing)} of {n} frames are not drawn yet: {_ranges(missing)}. Render again into the same folder: only these are drawn")
+    for i in range(n):
+        try:
+            with Image.open(folder / f"{i:05d}.png") as im:
+                ok = im.size == size
+        except OSError:
+            ok = False
+        if not ok:
+            raise RuntimeError(f"frame {i + 1} is not a whole picture of {size[0]} x {size[1]}: delete {i:05d}.png and render again into the same folder")
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise RuntimeError("ffmpeg is not on this computer: join the folder on one that has it")
+    out = out or folder.parent / f"{made.get('name') or 'movie'}.mp4"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    # Under its own name only once it is whole.
+    part = out.with_name(f".{out.stem}.{os.getpid()}.mp4")
+    try:
+        r = subprocess.run(encoding(ffmpeg, folder, int(made["fps"]), int(made["crf"]), part), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise RuntimeError(f"ffmpeg ended with {r.returncode}: {r.stderr.strip()[-800:] or 'no message'}")
+        part.replace(out)
+    finally:
+        part.unlink(missing_ok=True)
+    return out
+
+
 def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: str | None = None, voxels: int | None = None,
-                say=print, streaming: float | None = None, first_frame: int = 1) -> Path:
+                say=print, streaming: float | None = None, first_frame: int = 1, part: tuple[int, int] | None = None) -> Path:
     """Renders a movie plan on this computer, as the render service would (its scene opened as a session, then the
     movie as a job), and puts the MP4 (or the folder of PNG frames) at `out`. With `streaming` (GB of GPU memory for
     the pages; 0: a share of what the budget has free), the finer levels are streamed for every frame (the plan's own
     scene.volume.streaming otherwise). From `first_frame` (counted from 1) the frames before it are skipped (PNG
-    frames only: to go on with a movie stopped part way, its frames keeping their numbers). A RuntimeError says why
-    it failed."""
+    frames only: to go on with a movie stopped part way, its frames keeping their numbers). With `part` (k of n; (1, 1)
+    is all) `out` is a folder that keeps each PNG frame as it is drawn, and only frames not there yet are drawn. A
+    RuntimeError says why it failed."""
     from . import server
     from .gpu import Gpu, free_memory, parse_budget
 
@@ -406,11 +525,22 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
         mplan = server.movie_plan(movie_spec, ffmpeg)
     except server.BadRequest as e:
         raise RuntimeError(str(e)) from None
-    for part in ("volume", "labels", "objects"):
-        url = (spec.get(part) or {}).get("url")
+    for store in ("volume", "labels", "objects"):
+        url = (spec.get(store) or {}).get("url")
         note = _source_note(str(url)) if url and not server.objects_only(spec) else None
         if note:
             raise RuntimeError(note)
+    wanted: set[int] | None = None
+    if part is not None:
+        try:
+            mine = part_frames(mplan["frames"], *part)
+            frames_folder(out, {**{k: mplan[k] for k in ("frames", "fps", "width", "height", "crf")}, "name": file_name(plan), "made_of": made_of(plan, voxels, streaming)})
+        except ValueError as e:
+            raise RuntimeError(str(e)) from None
+        wanted = {i for i in mine if not (out / f"{i:05d}.png").is_file()}
+        say(f"part {part[0]} of {part[1]}: frames {mine[0] + 1} to {mine[-1] + 1}, {len(mine) - len(wanted)} drawn already")
+        if not wanted:
+            return out
     if voxels:
         spec["volume"]["budget"] = int(voxels)
     if streaming is not None:
@@ -424,9 +554,13 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
     spec["volume"]["detail_budget"] = 0
     free = free_memory(device)[0]
     gpu = Gpu(device, parse_budget(gpu_budget, free) if gpu_budget or free else None)
+    if spec["volume"].get("streaming"):
+        # The pages' share of the memory, as the service reckons it: without it they get the least there is, and every
+        # frame is drawn in many small tiles.
+        server.session_need(spec, gpu)
     session = server.Session("plan", spec, device, gpu)
     job = None
-    work = Path(tempfile.mkdtemp(prefix=".movie-", dir=out.parent))
+    work = Path(tempfile.mkdtemp(prefix=".movie-", dir=None if part is not None else out.parent))
     try:
         last = ""
         while session.status == "loading":
@@ -439,28 +573,44 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
             raise RuntimeError(f"the scene did not open: {session.error or session.message}")
         say(f"scene open: {session.message}")
         job = server.Movie("plan", session, movie_spec, mplan, work, ffmpeg)
+        if part is not None:
+            job.into, job.wanted = out, wanted
         done = threading.Event()
 
+        told = 0
+
+        def tell_frames() -> None:
+            """A line for each frame drawn since: when it was done (GMT), its time and its pages."""
+            nonlocal told
+            fp = list(job.frame_pages)
+            for f in fp[told:]:
+                say(f"{time.strftime('%H:%M:%S', time.gmtime())} GMT frame {f['frame'] + 1}: {f['seconds']} s (find "
+                    f"{f['find_s']} s, {f.get('rounds')} rounds), pages asked {f['asked'] or 0:,}, loaded {f['loaded']:,}, "
+                    f"tiles {f['tiles']}, pixels taken again {f.get('redone_pixels') or 0:,}, misses left {f['misses']}")
+            told = len(fp)
+
         def report() -> None:
-            # A line a frame (when it was done, GMT; its time; its pages), and the job's other messages but its samples
-            # counting up.
-            last, shown = "", 0
+            # A line a frame, and the job's other messages but its samples counting up.
+            last, within_at = "", time.time()
             while not done.wait(2.0):
-                fp = list(job.frame_pages)
-                for f in fp[shown:]:
-                    say(f"{time.strftime('%H:%M:%S', time.gmtime())} GMT frame {f['frame'] + 1}: {f['seconds']} s (find "
-                        f"{f['find_s']} s, {f.get('rounds')} rounds), pages asked {f['asked'] or 0:,}, loaded {f['loaded']:,}, "
-                        f"tiles {f['tiles']}, pixels taken again {f.get('redone_pixels') or 0:,}, misses left {f['misses']}")
-                shown = len(fp)
+                tell_frames()
+                # What a frame is doing changes every second or two: said once a minute, so a long movie's log stays short.
+                within = "pages" in job.message
+                if within and time.time() - within_at < 60:
+                    continue
+                within_at = time.time() if within else within_at
                 if job.message != last and not job.message.endswith(" samples"):
                     say(f"{time.strftime('%H:%M:%S', time.gmtime())} GMT {job.message} ({job.progress:.0%})")
                 last = job.message
 
-        threading.Thread(target=report, daemon=True).start()
+        teller = threading.Thread(target=report, daemon=True)
+        teller.start()
         try:
             job.run()
         finally:
             done.set()
+            teller.join(5)
+            tell_frames()
         if job.status != "done" or job.file is None:
             raise RuntimeError(job.error or job.status)
         say(job.message)
@@ -470,6 +620,8 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
             say(f"pages: frame 1 loaded {fp[0]['loaded']:,}; later frames loaded {min(f['loaded'] for f in later):,} to "
                 f"{max(f['loaded'] for f in later):,} (mean {sum(f['loaded'] for f in later) / len(later):,.0f}); "
                 f"{max(f['tiles'] or 1 for f in fp)} tiles at most")
+        if part is not None:
+            return out
         if out.exists():
             shutil.rmtree(out) if out.is_dir() else out.unlink()
         shutil.move(str(job.file), str(out))
@@ -481,6 +633,18 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
     finally:
         session.close()
         shutil.rmtree(work, ignore_errors=True)
+
+
+def file_name(plan: dict[str, Any]) -> str:
+    """The movie's name, as a file's."""
+    return "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in str((plan.get("movie") or {}).get("name") or "movie"))
+
+
+def _part(text: str) -> tuple[int, int]:
+    k, slash, n = text.partition("/")
+    if not (slash and k.isdigit() and n.isdigit()):
+        raise argparse.ArgumentTypeError(f"a part is K/N, such as 2/8 (not {text!r})")
+    return int(k), int(n)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -501,19 +665,34 @@ def main(argv: list[str] | None = None) -> int:
                    help="stream the finer levels for every frame, in pages within GB of GPU memory (no value, or 0: a share of what is free)")
     r.add_argument("--from-frame", type=int, default=1, metavar="N",
                    help="start at frame N (from 1; PNG frames only), to go on with a movie stopped part way")
+    r.add_argument("--into", metavar="FOLDER",
+                   help="keep each PNG frame here as it is drawn, and draw only those not there yet: run it again to go on with a movie "
+                        "stopped part way; then `join` makes the MP4")
+    r.add_argument("--part", type=_part, metavar="K/N", help="with --into: draw part K of N only, each on a GPU of its own")
     r.add_argument("--detail-ratio", type=float, metavar="R",
                    help="streamed detail: each sample reads the finest level whose voxel is at least R of its footprint "
                         "(default 0.7; 1: no finer than the pixel, fewer pages, a little softer)")
     r.add_argument("--blend", help=f"how layers switched on or off change between keyframes: {', '.join(BLENDS)} (default: the plan's, else {DEFAULT_BLEND})")
+    j = sub.add_parser("join", help="make the MP4 of a folder of frames drawn with render --into (needs ffmpeg, no GPU)")
+    j.add_argument("folder")
+    j.add_argument("--out", help="the MP4 to write (default: the movie's name, beside the folder)")
     args = p.parse_args(argv)
+    if args.command == "render":
+        if args.part and not args.into:
+            p.error("--part needs --into")
+        if args.into and (args.out or args.format == "mp4" or args.from_frame != 1):
+            p.error("--into keeps PNG frames, and goes on by itself: no --out, --format mp4 or --from-frame beside it")
     try:
+        if args.command == "join":
+            print(f"written: {join(Path(args.folder).expanduser().resolve(), Path(args.out).expanduser().resolve() if args.out else None)}")
+            return 0
         plan = read_plan(args.plan)
         if args.command == "check":
             print("\n".join(plan_summary(plan)))
             return 0
         movie = dict(plan.get("movie") or {})
-        if args.format:
-            movie["format"] = args.format
+        if args.format or args.into:
+            movie["format"] = args.format or "png"
         if args.samples:
             movie["samples"] = args.samples
         if args.blend:
@@ -523,20 +702,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.detail_ratio is not None:
             plan["keyframes"] = [{**k, "view": {**k["view"], "detail_ratio": args.detail_ratio}} for k in plan["keyframes"]]
         fmt = movie.get("format", "mp4")
-        name = "".join(ch if ch.isalnum() or ch in "-_." else "-" for ch in str(movie.get("name") or "movie"))
-        out = Path(args.out or (name if fmt == "png" else f"{name}.mp4")).expanduser().resolve()
+        name = file_name(plan)
+        out = Path(args.into or args.out or (name if fmt == "png" else f"{name}.mp4")).expanduser().resolve()
         out.parent.mkdir(parents=True, exist_ok=True)
         print("\n".join(plan_summary(plan)), flush=True)
+        if args.into:
+            # A scheduler's stop, as Ctrl+C: what is drawn stays, and the rest is cleared up.
+            signal.signal(signal.SIGTERM, _stop)
         made = render_plan(plan, out, args.device, args.gpu_budget, int(args.voxels) if args.voxels else None,
-                           say=lambda m: print(m, flush=True), streaming=args.streaming, first_frame=args.from_frame)
+                           say=lambda m: print(m, flush=True), streaming=args.streaming, first_frame=args.from_frame,
+                           part=(args.part or (1, 1)) if args.into else None)
         print(f"written: {made}")
         return 0
     except (ValueError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
-        print("stopped", file=sys.stderr)
+        print("stopped" + (": the frames drawn are kept, and the same command goes on from them" if getattr(args, "into", None) else ""), file=sys.stderr)
         return 130
+
+
+def _stop(*_: Any) -> None:
+    raise KeyboardInterrupt
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@
  * voxels look up.  Served by chunkmirage's engine as a view the page
  * computes (`Engine.serve`, in ./computed.ts).
  */
+import { unitMm } from "../sdk/units.js";
 
 export type Vec3 = [number, number, number];
 
@@ -436,12 +437,7 @@ export class ChainWarp implements Warp {
   }
 }
 
-/** Millimetres in one unit of an axis (OME's names). */
+/** Millimetres in one unit of an axis (OME's names; none: a millimetre). */
 export function mmPerUnit(unit: string): number {
-  const u = unit.toLowerCase();
-  if (u === "micrometer" || u === "µm" || u === "um") return 1e-3;
-  if (u === "nanometer" || u === "nm") return 1e-6;
-  if (u === "meter" || u === "m") return 1e3;
-  if (u === "centimeter" || u === "cm") return 10;
-  return 1;
+  return unit === "" ? 1 : unitMm(unit, "an axis of the image");
 }

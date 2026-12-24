@@ -28,6 +28,11 @@ DENOISE_UNTIL = 12
 #: A streamed still whose find ended unsettled is drawn in one pass when the pool has this share of the pages the find
 #: asked for free (room for the pages its rare paths still read), else in tiles.
 TAIL_ROOM = 0.1
+# A streamed still's progress: the share of it (or of a tile of it) given to finding its pages, the rest to its samples.
+STILL_FIND_SHARE = 0.2
+#: Bricks whose greatest value at the coarse level is within this (of 65,535) of the least the preset shows are looked into
+#: for thin structures that level has averaged away (0: none).
+SEEK_MARGIN = 2000.0
 #: The most rounds a tile's find takes (the whole frame's: still's `rounds`). A tile's rounds rarely settle (each finds
 #: a few per cent new pages, read by rare paths deep in the tissue), so a tile took all 24. With 8, the placenta's wide
 #: cut (1440 x 1920, 9 tiles) took 114 s, not 244 s, and differed from 24 rounds only in loose debris outside the
@@ -509,6 +514,11 @@ class Renderer:
             self._aux.fill(0)
         if self._sg.get("miss") is not None:
             self._sg["miss"].fill(0)
+
+    def number_passes_from(self, n: int) -> None:
+        """The next pass takes the random numbers of pass `n` (a pass's are its number's)."""
+        with self.lock:
+            self._frame = int(n)
 
     def set_view(self, state: RenderState) -> None:
         """A new camera or look: the mean starts again."""
@@ -1052,9 +1062,17 @@ class Renderer:
         if g["smaj"].size != self._maj.size:
             g["smaj"] = cp.zeros(self._maj.size, cp.float32)
         g["smaj"][...] = self._maj
+        below = pool.empty_below
+        if SEEK_MARGIN > 0 and below is not None:
+            # Bricks the coarse level shows as empty, but only just: rays look into them (kernels: seek), for what is too
+            # thin for that level.
+            g["smaj"][(self._maj <= 0) & (self._bmax * 65535.0 >= below - SEEK_MARGIN)] = 1e-20
         keys = cp.asarray(pool.slot_keys())
         m = pool.atlas.slots
         mod.get_function("pagebricks")((-(-m // 128),), (128,), (self._params, g["slv"], keys, g["cmaj"], g["smaj"], np.int32(m)))
+        # A brick rays go into takes the greatest majorant a cell in it may (kernels: seek, at the finest level).
+        finest = float(g["slv"].reshape(-1, 32)[:, 24].min())
+        g["smaj"][...] = cp.where(g["smaj"] > 0, cp.maximum(g["smaj"], 2.0 / (16.0 * finest)), 0)
         self._stream_version = key
 
     def take_requests(self) -> np.ndarray:
@@ -1080,6 +1098,18 @@ class Renderer:
         py = (local // dims[:, 0]) % dims[:, 1]
         pz = local // (dims[:, 0] * dims[:, 1])
         return np.stack([lv, px, py, pz], 1)
+
+    def take_missed(self) -> float:
+        """The share of the frame's pixels whose samples since the last call wanted a page not on the GPU (they read a
+        coarser level there); the marks cleared."""
+        cp = self.cp
+        with self.lock, self.device:
+            miss = self._sg.get("miss")
+            if miss is None or miss.size == 0:
+                return 0.0
+            share = float(cp.count_nonzero(miss & 1)) / miss.size
+            miss.fill(0)
+        return share
 
     def set_rect(self, rect: tuple[int, int, int, int] | None) -> None:
         """Passes over a tile only: pixels x0, y0 to x1, y1 (exclusive) of the frame, each with the ray and random
@@ -1197,7 +1227,15 @@ class Renderer:
         f0 = self._frame if frame is None else int(frame)
         say = progress or (lambda msg: None)
         self.redone_pixels = 0
+        self.still_done = 0.0  # how much of the still is made (0..1), as `progress` is told of each step
         self.partial: dict[str, int] | None = None
+
+        def share(find: float = 1.0, samples: float = 0.0) -> None:
+            """How far the tile in hand is (its find, then its samples), as a share of the whole still."""
+            of = max(1, part["tiles"])
+            tile = STILL_FIND_SHARE * min(1.0, find) + (1.0 - STILL_FIND_SHARE) * min(1.0, samples)
+            self.still_done = max(self.still_done, min(1.0, (part["done"] + tile) / of))
+
         # What the samples so far are, for a still stopped part way: the finished tiles' sums ("result"), the tile
         # being sampled ("rect"), the tiles done and in all.
         part: dict[str, Any] = {"result": None, "rect": None, "done": 0, "tiles": 1, "started": False}
@@ -1235,6 +1273,7 @@ class Renderer:
                 if cancelled is not None and cancelled():
                     raise RuntimeError("cancelled")
                 self.step_beside(min(8, n - i))
+                share(samples=min(n, i + 8) / n)
                 say(f"{label}{min(n, i + 8)} of {n} samples")
             return self.misses()
 
@@ -1323,6 +1362,7 @@ class Renderer:
             def told(r, new, asked):
                 if cancelled is not None and cancelled():  # a cancel is honoured between the find's rounds too
                     raise RuntimeError("cancelled")
+                share(find=(r + 1) / max(1, rounds if whole else (TILE_ROUNDS if tile_rounds is None else int(tile_rounds))))
                 say(f"{label}finding pages: round {r + 1}, {asked:,} asked ({new:,} new)")
 
             # The whole frame: given up on (not loaded) once a round asks for more new pages than the pool holds; it

@@ -82,7 +82,8 @@ export function meshFragmentShader(pass: Pass, outputs: Outputs): string {
         }
       }
       // Seen edge on, the path through the surface is longer: it absorbs more.
-      outColour = vec4(vColour * (light * uGain * behind), uAbsorption / max(facing, 0.2)) * vWeight;
+      light *= uGain * behind;
+      outColour = vec4(vColour * light, uCover ? light : uAbsorption / max(facing, 0.2)) * vWeight;
       ${writeRest}`,
     solid: `
       vec3 shaded = vColour * (0.25 + 0.75 * facing) + vec3(0.2) * pow(facing, 24.0);
@@ -101,6 +102,7 @@ export function meshFragmentShader(pass: Pass, outputs: Outputs): string {
 precision highp float;
 uniform float uGain;
 uniform float uAbsorption;
+uniform bool uCover;
 uniform bool uDepthNear;
 // The nearest surface's depth at each pixel, and how quickly light behind it fades (store units; 0: it does not).
 uniform highp sampler2D uFront;

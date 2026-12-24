@@ -293,6 +293,18 @@ describe("saving a segmentation edited in place", () => {
     r();
   });
 
+  it("names the original without what opens it, and keeps the record of the save beside the edits", async () => {
+    const { cow } = await edited();
+    Object.assign(cow.original, { store: `${BASE}?X-Amz-Signature=5ECRET`, source: "zarr3://gs+google://b/labels.zarr" });
+    const files = await editsZarr(cow, "test", undefined, [], { ngplatform: { version: "1.2.3", commit: "abc", built: "" }, made: "2026-12-24T09:31:07Z", tool: "Segmentation" });
+    const text = new TextDecoder().decode(files.get("zarr.json"));
+    expect(text).not.toContain("5ECRET");
+    const { ngplatform } = JSON.parse(text).attributes;
+    expect(ngplatform.edits.original).toMatchObject({ store: BASE, source: "zarr3://gs://b/labels.zarr" });
+    expect(ngplatform.record).toMatchObject({ tool: "Segmentation", ngplatform: { version: "1.2.3" } });
+    expect((await readEdits(files)).note.original.store).toBe(BASE);
+  });
+
   it("writes the whole volume, the original's chunks copied in blocks and the edited ones as edited, which the reader reads back", async () => {
     const { original, cow } = await edited();
     const release = await cow.prepare([120, 10, 10], [121, 11, 11]);

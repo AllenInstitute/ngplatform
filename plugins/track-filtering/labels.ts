@@ -9,6 +9,7 @@
  * at full resolution and large ones still answer in about a second.  Pure
  * code over a chunk reader, run by ./labels_worker.ts and tested without one.
  */
+import { RefusedError } from "@ngplatform/sdk/pieces";
 import type { PrecomputedScale, Scale } from "@ngplatform/sdk/precomputed";
 
 export interface NmRegion {
@@ -61,14 +62,15 @@ export function inside(region: NmRegion, p: ArrayLike<number>): boolean {
 
 /**
  * The segment ids (not 0) with a voxel centre inside `region`, read from
- * `reader` (one scale), chunks a few at a time.
+ * `reader` (one scale), chunks a few at a time.  `unread`: how many of them
+ * the server refused (403), taken as empty; all of them is an error.
  */
 export async function labelsInRegion(
   reader: Pick<PrecomputedScale, "scale" | "chunk" | "readLabels">,
   region: NmRegion,
   signal?: AbortSignal,
   progress?: (done: number, total: number) => void,
-): Promise<{ ids: BigUint64Array; chunks: number; voxels: number }> {
+): Promise<{ ids: BigUint64Array; chunks: number; voxels: number; unread: number }> {
   const { scale, chunk } = reader;
   const { lo, hi } = voxelBox(scale, region);
   const offset = scale.voxel_offset ?? [0, 0, 0];
@@ -79,6 +81,7 @@ export async function labelsInRegion(
   for (let z = first[2]; z <= last[2]; ++z) for (let y = first[1]; y <= last[1]; ++y) for (let x = first[0]; x <= last[0]; ++x) positions.push([x, y, z]);
   const ids = new Set<bigint>();
   let voxels = 0;
+  let unread = 0;
   let done = 0;
   let next = 0;
   const p = [0, 0, 0];
@@ -86,7 +89,10 @@ export async function labelsInRegion(
     while (next < positions.length) {
       signal?.throwIfAborted();
       const at = positions[next++];
-      const data = await reader.readLabels(at, signal);
+      const data = await reader.readLabels(at, signal).catch((error: unknown) => {
+        if (!(error instanceof RefusedError) || ++unread === positions.length) throw error;
+        return undefined;
+      });
       if (data !== undefined) {
         const origin = [0, 1, 2].map((k) => at[k] * chunk[k]);
         const from = [0, 1, 2].map((k) => Math.max(lo[k], origin[k]));
@@ -111,5 +117,5 @@ export async function labelsInRegion(
   };
   await Promise.all(Array.from({ length: Math.min(8, positions.length) }, work));
   signal?.throwIfAborted();
-  return { ids: BigUint64Array.from([...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))), chunks: positions.length, voxels };
+  return { ids: BigUint64Array.from([...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))), chunks: positions.length, voxels, unread };
 }

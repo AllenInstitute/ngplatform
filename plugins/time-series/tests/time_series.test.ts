@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform } from "@ngplatform/sdk";
 import { openNifti } from "../../../src/virtual/images/nifti.js";
 import { ticks } from "@ngplatform/sdk/format";
+import { TRIES } from "@ngplatform/sdk/pieces";
 import { bandPath, linePath, valueRange } from "../plot.js";
 import { ChunkCache, describePlan, levelVoxel, movingPlan, readBytes, type SeriesInfo, type SeriesLevel, SeriesReader, timeAxisOf } from "../reader.js";
 import { inside, regionVoxels, shapeOf } from "../region.js";
@@ -104,6 +105,55 @@ describe("reading time courses", () => {
     // Voxel x 4, y 3, z 2: in the last, partial chunk along each axis.
     const values = await v2.mean(Int32Array.from([0, 2, 3, 4]), new AbortController().signal);
     expect(Array.from(values)).toEqual(Array.from({ length: 10 }, (_, t) => 1000 * t + 234));
+  });
+
+  it("counts the pieces the server refused, and fails on ones it could not read", async () => {
+    const files = new Map<string, Uint8Array | string>([
+      [".zattrs", JSON.stringify({ multiscales: [{ version: "0.4", axes: [{ name: "t", type: "time" }, ...["z", "y", "x"].map((name) => ({ name, type: "space" }))], datasets: [{ path: "0", coordinateTransformations: [{ type: "scale", scale: [1, 1, 1, 1] }] }] }] })],
+      ["0/.zarray", JSON.stringify({ zarr_format: 2, shape: [4, 1, 1, 2], chunks: [1, 1, 1, 2], dtype: "|u1", compressor: null, fill_value: 0, order: "C", filters: null })],
+      ...[0, 1, 2, 3].map((t): [string, Uint8Array] => [`0/${t}.0.0.0`, Uint8Array.of(100 + t, 200 - t)]),
+    ]);
+    let bad: () => Response = () => new Response(null, { status: 403 });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      const key = String(url).replace("http://some.test/", "");
+      asked.push(key);
+      if (/^0\/[23]\./.test(key)) return bad();
+      const data = files.get(key);
+      return data === undefined ? new Response(null, { status: 404 }) : new Response(data as BodyInit);
+    });
+    const never = new AbortController().signal;
+    const some = new SeriesReader(new ChunkCache(1 << 20));
+    await some.open("http://some.test/");
+    const unread = { count: 0 };
+    expect(Array.from(await some.mean(Int32Array.of(0, 0, 0, 0), never, undefined, undefined, unread))).toEqual([100, 101, 0, 0]);
+    expect(unread.count).toBe(2);
+    // Counted again from the cache, not asked for again; and for a map.
+    unread.count = 0;
+    await some.mean(Int32Array.of(0, 0, 0, 1), never, undefined, undefined, unread);
+    expect(unread.count).toBe(2);
+    expect(asked.filter((k) => k === "0/2.0.0.0").length).toBe(1);
+    expect((await some.curves(0, [0, 0, 0, 0], false, never)).unread).toBe(2);
+    // The connection lost: no curve, rather than one with zeros.
+    const { waitMs } = TRIES;
+    TRIES.waitMs = 1;
+    try {
+      bad = () => {
+        throw new TypeError("Failed to fetch");
+      };
+      const cut = new SeriesReader(new ChunkCache(1 << 20));
+      await cut.open("http://some.test/");
+      await expect(cut.mean(Int32Array.of(0, 0, 0, 0), never)).rejects.toThrow(/connection was lost/);
+      // Every piece refused: no access.
+      bad = () => new Response(null, { status: 403 });
+      const none = new SeriesReader(new ChunkCache(1 << 20));
+      files.delete("0/0.0.0.0");
+      await none.open("http://some.test/");
+      vi.stubGlobal("fetch", async () => new Response(null, { status: 403 }));
+      await expect(none.mean(Int32Array.of(0, 0, 0, 0), never)).rejects.toThrow(/refused access.*403/);
+    } finally {
+      TRIES.waitMs = waitMs;
+    }
   });
 
   it("names the time axis by type, else by name", () => {
@@ -246,7 +296,7 @@ function imageTransform(rows?: number[][]): LayerTransform {
     defaultMatrix: matrix,
   };
 }
-const INFO: SeriesInfo = { url: "http://nifti.test/", path: "0", name: "tiny", axes: ["t", "x", "y", "z"], shape: [12, 6, 5, 4], timeAxis: 0, timeUnit: "second", type: "int16", levels: [{ path: "0", shape: [12, 6, 5, 4], chunk: [1, 6, 5, 4], factor: [1, 1, 1, 1], offset: [0, 0, 0, 0] }] };
+const INFO: SeriesInfo = { url: "http://nifti.test/", path: "0", name: "tiny", axes: ["t", "x", "y", "z"], shape: [12, 6, 5, 4], timeAxis: 0, spatial: [1, 2, 3], timeUnit: "second", type: "int16", levels: [{ path: "0", shape: [12, 6, 5, 4], chunk: [1, 6, 5, 4], factor: [1, 1, 1, 1], offset: [0, 0, 0, 0] }] };
 
 describe("positions, voxels and time points", () => {
   const map = new LayerMap(imageTransform(), SPACE);

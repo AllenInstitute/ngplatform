@@ -15,6 +15,8 @@
  * nothing: every request waiting fails with `stopped`'s text.
  */
 
+import { passOnPieces } from "./pieces.js";
+
 export interface RequestOptions {
   /** Interim messages for this request (`{ type: "progress", done, total }` and the like). */
   progress?: (msg: any) => void;
@@ -55,7 +57,8 @@ export class WorkerRpc {
 
   private started(): Worker {
     if (this.worker !== undefined) return this.worker;
-    const worker = this.start();
+    // What it could not read of an image is told to the page (src/ui/unread.ts).
+    const worker = passOnPieces(this.start());
     worker.onmessage = (event: MessageEvent) => {
       const msg = event.data;
       const p = this.pending.get(msg?.id);

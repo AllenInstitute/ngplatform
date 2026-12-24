@@ -75,8 +75,12 @@ A third multires mode, **Streamed**, beside Off and the current Box.
 
 ## Limits
 
-- Requests start only where the coarse level shows tissue: a thin bright structure averaged away at coarse levels
-  can be missed (a looser request threshold than the display's narrows this).
+- Requests start where the coarse level shows tissue, or is within `SEEK_MARGIN` (2,000 of 65,535) of what the preset
+  shows; a thinner or fainter structure than that can be missed. Until 24 Dec 2026 there was no margin: thin vessels and
+  debris in fluid were drawn only when a page beside them was in the pool, so a frame drawn in tiles, or with a smaller
+  pool, lost some. On the I74 close view (1280 x 720) the margin gives the picture of looking everywhere (no 16 x 16 patch
+  off by more than 3 of 255; 4 % of them were off by more than 10 before), for 168 k pages asked against 81 k, and the find
+  settles in 8 rounds instead of running out at 24. Shadow and scattered rays do not look for them (kernels: `seek`).
 - An orbit of the whole organ needs pages from every side: the disk and host caches matter more than the pool.
 
 ## Progress

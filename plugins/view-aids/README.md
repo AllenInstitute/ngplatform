@@ -4,9 +4,9 @@
 
 A tool plugin, on by default, that adds aids to Neuroglancer's 3-D view in
 every scene, after Siemens' Cinematic Anatomy (see
-`docs/dev/cinematic-roadmap.md`, Phase 2): an orientation cube with Realign,
-labels with leader lines for described point annotations, Hide graphics, and
-camera bookmarks with a strip of thumbnails and Play.
+`docs/dev/cinematic-roadmap.md`, Phase 2): a cube that turns the view,
+labels with leader lines for described point annotations, one switch for a
+clean view, and views kept as a strip of pictures that plays as a tour.
 
 It is a plugin rather than part of the shell because everything it needs is
 in the plugin API (the 3-D panel's projection, `onRendered`, state patches,
@@ -24,14 +24,15 @@ User guide: [docs/plugins/view-aids.md](../../docs/plugins/view-aids.md)
 | File | What it does |
 |---|---|
 | `manifest.ts` | Id, commands, state key, the user guide. |
-| `plugin.ts` | Places the aids over the 3-D panel each frame; the three switches (and their own group in the 3-D-only layout); Hide graphics; bookmarks, Play; commands. |
-| `geometry.ts` | Pure: quaternions (slerp, easing), the data's axes and their letters, looking from a face, edge or corner upright, the standard views and the nearest, picking on the cube, the cube's faces and zones. |
+| `plugin.ts` | Places the aids each frame; the three switches; Hide graphics; keeping, going to and picturing bookmarks; commands. |
+| `geometry.ts` | Pure: quaternions (slerp, easing), the data's axes and their letters, looking from a face, edge or corner upright, quarter turns and the cube's drag, the standard views and the nearest, picking on the cube, the cube's faces and zones. |
 | `placement.ts` | Pure: labels to the sides, ordered by angle, spaced by a least-squares fit in order (pool adjacent violators), leaders uncrossed. |
-| `cube.ts` | The cube drawn on a 2-D canvas, hover and click, Realign and Bookmark buttons. |
+| `cube.ts` | The cube drawn on a 2-D canvas, in two sizes: drag, hover and click; the quarter turns and Straighten round it, shown while the pointer or keyboard is there. |
 | `labels.ts` | Described point annotations in global coordinates (through each layer's transform), laid out and drawn on a canvas, and painted into screenshots. |
-| `camera.ts` | A bookmark's camera, read from the state and written to it; eased moves (instant with reduced motion), stopped by the user's input. |
-| `state.ts` | The saved state: switches, what Hide graphics turned off, bookmarks. |
-| `strip.ts` | The bookmark strip and its context menu. |
+| `camera.ts` | A bookmark's camera, read from the state and written to it; whether the views stand at one; eased moves (instant with reduced motion), stopped by the user's input. |
+| `state.ts` | The saved state: switches, what Hide graphics turned off, bookmarks and their order, the layers one brings back. |
+| `strip.ts` | The bookmarks' bar and cards: reordering by drag, renaming in place, the card's menu. |
+| `tour.ts` | Playing the bookmarks in order: rest, pause, go on from there. Pure but for its timer. |
 | `style.ts` | Styles. |
 
 ## Notes
@@ -39,7 +40,18 @@ User guide: [docs/plugins/view-aids.md](../../docs/plugins/view-aids.md)
 - Points behind tissue are not greyed: that needs the 3-D view's depth read
   back from the GPU, not available cheaply to a plugin.
 - Only annotations kept in the state are labelled (local annotation layers).
-- The strip finds the right end of Neuroglancer's switch group
-  (`div.perspective-panel-show-slice-views`) in the panel to stop short of it.
+- The bar stays put and the cards grow above it, so Keep this view is always
+  in one place. They keep `RIGHT_3D` / `RIGHT_2D` px clear at the view's
+  right, for the View menu and the Scale navigator's map. With no 3-D view
+  they lie over the last section, above its scale bar, so a tour through
+  layouts always has its Pause.
+- A bookmark is written at once and its picture when `viewer.thumbnail` has
+  it, as part of the same undo step. If the views have moved by then it has
+  no picture until it is gone to again.
+- A tour is one undo step: its first move is a step, the later ones are quiet
+  (`setPosition(…, { quiet: true })` at their start marks them so).
+- State fields added since the first version (`folded`, a bookmark's `layers`)
+  are optional: the slice is still version 1, and older builds read it.
 
-Tests: `plugins/view-aids/tests` (geometry, placement, state and cameras).
+Tests: `plugins/view-aids/tests` (geometry, placement, state and cameras, the
+tour).

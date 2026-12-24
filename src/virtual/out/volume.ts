@@ -340,13 +340,14 @@ export function pyramidGrids(grid: LevelGrid, label: boolean, chunk = CHUNK): Le
 /**
  * The metadata of an OME-Zarr image (Zarr v3) of these levels: the group's
  * zarr.json and each array's, by path.  Chunks are `chunk` voxels a side,
- * stored with `codecs` (raw bytes, then gzip, unless given).
+ * stored with `codecs` (raw bytes, then gzip, unless given).  `attributes`:
+ * others for the group, beside `ome` (the record of what made it).
  */
 export function omeZarrMetadata(
   levels: LevelGrid[],
   type: VoxelType,
   name: string,
-  options: { label?: boolean; window?: [number, number]; description?: string; chunk?: number; codecs?: unknown[] } = {},
+  options: { label?: boolean; window?: [number, number]; description?: string; chunk?: number; codecs?: unknown[]; attributes?: object } = {},
 ): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
   const chunk = options.chunk ?? CHUNK;
@@ -417,7 +418,7 @@ export function omeZarrMetadata(
       ...metadata,
     };
   }
-  files.set("zarr.json", json({ zarr_format: 3, node_type: "group", attributes: { ome: { version, multiscales: [multiscale], ...omero } } }));
+  files.set("zarr.json", json({ zarr_format: 3, node_type: "group", attributes: { ...options.attributes, ome: { version, multiscales: [multiscale], ...omero } } }));
   return files;
 }
 
@@ -425,7 +426,7 @@ export function omeZarrMetadata(
  * An OME-Zarr image (Zarr v3) as files by path in the store: a pyramid
  * halved down to about 64 voxels a side, chunks 64³ gzipped.
  */
-export async function omeZarrFiles(volume: Volume, name: string, options: { label?: boolean; window?: [number, number]; description?: string } = {}): Promise<Map<string, Uint8Array>> {
+export async function omeZarrFiles(volume: Volume, name: string, options: { label?: boolean; window?: [number, number]; description?: string; attributes?: object } = {}): Promise<Map<string, Uint8Array>> {
   const levels = [volume];
   while (levels.length < 12 && Math.max(...levels[levels.length - 1].size) > CHUNK) levels.push(halve(levels[levels.length - 1], options.label === true));
   const files = omeZarrMetadata(levels, volume.type, name, options);

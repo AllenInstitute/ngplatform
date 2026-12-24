@@ -3,16 +3,19 @@
  * plugin's state): one entry per layer that has it on.  Pure data and
  * small helpers, so they can be tested without a page.
  */
-import type { ColourByLook } from "@ngplatform/sdk/colour_by";
+import { type ColourByLook, colormapSamples } from "@ngplatform/sdk/colour_by";
 
 /**
- * How the light of overlapping lines combines:
- *  - glow: added up and tone mapped, hidden by what is in front (Luxar's "luminous");
- *  - glow-through: added up, drawn over everything (Luxar's "additive");
+ * How the light of overlapping lines combines, and how it meets the image:
+ *  - cover: added up among the lines and laid over the image, the more light the less of the image shows
+ *    through, so the lines keep their colour over bright tissue and on white; hidden by what is in front;
+ *  - cover-through: the same, drawn over everything;
+ *  - glow: added up and added to the image, tone mapped, hidden by what is in front (Luxar's "luminous");
+ *  - glow-through: the same, drawn over everything (Luxar's "additive");
  *  - emission: emission and absorption, so dense bundles darken what is behind them (Luxar's "volumetric");
  *  - solid: opaque shaded tubes, the nearest wins (Luxar's "opaque").
  */
-export type Blending = "glow" | "glow-through" | "emission" | "solid";
+export type Blending = "cover" | "cover-through" | "glow" | "glow-through" | "emission" | "solid";
 
 /**
  * What colours a line: its direction (RGB of |tangent|), its object, a
@@ -28,6 +31,27 @@ export type ColourBy = "direction" | "object" | "attribute" | "solid" | "segment
 export type Colormap = "viridis" | "magma" | "inferno" | "plasma" | "turbo" | "grey";
 
 export type ToneMap = "aces-hue" | "aces" | "reinhard" | "clamp";
+
+/** How strongly a layer is drawn, 0 to 1. */
+export interface Strength {
+  views3d: number;
+  sections: number;
+}
+
+/** Neuroglancer's opacity of a layer's lines in a section unless set. */
+const SECTION_ALPHA = 0.5;
+
+/** A layer's strength by its opacities in the scene: in full at Neuroglancer's defaults (or above). */
+export function strengthOf(spec: { objectAlpha?: unknown; selectedAlpha?: unknown } | undefined): Strength {
+  const share = (alpha: unknown, full: number) => (typeof alpha === "number" && Number.isFinite(alpha) ? Math.min(1, Math.max(0, alpha / full)) : 1);
+  return { views3d: share(spec?.objectAlpha, 1), sections: share(spec?.selectedAlpha, SECTION_ALPHA) };
+}
+
+/**
+ * The opacity lines of `opacity` come to where they overlap `times` over, as Neuroglancer lays them over one another: what
+ * a layer's light is scaled by once its brightness has been evened out for that overlap.
+ */
+export const builtUp = (opacity: number, times: number): number => 1 - (1 - opacity) ** Math.max(1, times);
 
 export interface LayerStyle {
   on: boolean;
@@ -71,7 +95,7 @@ export interface LayerStyle {
 
 export const DEFAULT_STYLE: LayerStyle = {
   on: true,
-  blending: "glow",
+  blending: "cover",
   colourBy: "direction",
   colormap: "viridis",
   colour: "#ffb347",
@@ -86,31 +110,37 @@ export const DEFAULT_STYLE: LayerStyle = {
   glowDepth: 0.02,
 };
 
-const BLENDINGS: Blending[] = ["glow", "glow-through", "emission", "solid"];
+const BLENDINGS: Blending[] = ["cover", "cover-through", "glow", "glow-through", "emission", "solid"];
 const COLOUR_BY: ColourBy[] = ["direction", "object", "attribute", "solid", "segment", "layer"];
 const COLORMAPS: Colormap[] = ["viridis", "magma", "inferno", "plasma", "turbo", "grey"];
 const TONE_MAPS: ToneMap[] = ["aces-hue", "aces", "reinhard", "clamp"];
 
 export const BLENDING_LABELS: [Blending, string][] = [
-  ["glow", "Glow (behind what is in front)"],
-  ["glow-through", "Glow through (over everything)"],
-  ["emission", "Emission and absorption"],
-  ["solid", "Solid tubes"],
+  ["cover", "Light laid over the image"],
+  ["cover-through", "Light laid over everything in front"],
+  ["glow", "Light added to the image (not seen on white)"],
+  ["glow-through", "Light added, over everything in front"],
+  ["emission", "Dense bundles hide what is behind"],
+  ["solid", "Solid, the nearest in front"],
 ];
+/** Its light covers what is behind it (render_gl's `cover`). */
+export const covers = (b: Blending) => b === "cover" || b === "cover-through";
+/** It is drawn over what is in front of it. */
+export const through = (b: Blending) => b === "cover-through" || b === "glow-through";
 export const COLOUR_LABELS: [ColourBy, string][] = [
-  ["direction", "Direction (x red, y green, z blue)"],
-  ["object", "Each object its own colour"],
-  ["attribute", "An attribute, through a colormap"],
+  ["direction", "Direction"],
+  ["attribute", "A value stored with the lines"],
   ["solid", "One colour"],
-  ["segment", "The layer's segment colours"],
-  ["layer", "As the layer (its Colour by)"],
+  ["object", "Each its own colour"],
+  ["segment", "As Neuroglancer colours each segment"],
+  ["layer", "As set in the layer's card"],
 ];
 export const COLORMAP_LABELS: [Colormap, string][] = COLORMAPS.map((c) => [c, c === "grey" ? "Grey" : c[0].toUpperCase() + c.slice(1)]);
 export const TONE_LABELS: [ToneMap, string][] = [
-  ["aces-hue", "ACES filmic, keeping colour"],
-  ["aces", "ACES filmic (bright light turns white)"],
-  ["reinhard", "Reinhard"],
-  ["clamp", "None (clamp)"],
+  ["aces-hue", "Keeps its colour (ACES)"],
+  ["aces", "Turns white, as film does (ACES)"],
+  ["reinhard", "Levels off slowly (Reinhard)"],
+  ["clamp", "Cut off at full brightness"],
 ];
 
 const num = (v: unknown, lo: number, hi: number, fallback: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
@@ -127,7 +157,8 @@ export function readStyle(raw: unknown, legacy = false): LayerStyle {
   const range = Array.isArray(s.range) && s.range.length === 2 && s.range.every((v) => typeof v === "number" && Number.isFinite(v)) ? ([s.range[0], s.range[1]] as [number, number]) : undefined;
   return {
     on: s.on !== false,
-    blending: pick(s.blending, BLENDINGS, d.blending),
+    // Unsaid by a link made before there was a choice of covering the image: added to it, as then.
+    blending: pick(s.blending, BLENDINGS, "glow"),
     colourBy: pick(s.colourBy, COLOUR_BY, d.colourBy),
     attribute: typeof s.attribute === "string" ? s.attribute : undefined,
     colormap: pick(s.colormap, COLORMAPS, d.colormap),
@@ -242,7 +273,27 @@ export function rgbOf(hex: string): [number, number, number] {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-export const COLORMAP_INDEX: Record<Colormap, number> = { viridis: 0, magma: 1, inferno: 2, plasma: 3, turbo: 4, grey: 5 };
+/** The colours in a colour map's table (evenly over 0 to 1), as the shaders hold it. */
+export const LUT_SIZE = 33;
+const tables = new Map<string, Float32Array>();
+
+/** A colour map's table, LUT_SIZE RGB triples: what the shaders draw with and what the panel's bar shows. */
+export function colourTable(id: string): Float32Array {
+  let table = tables.get(id);
+  if (table === undefined) {
+    table = Float32Array.from((colormapSamples(id === "grey" ? "grayscale" : id, LUT_SIZE) ?? colormapSamples("viridis", LUT_SIZE)!).flat());
+    tables.set(id, table);
+  }
+  return table;
+}
+
+/** RGB triples (0 to 1), evenly spaced, as a CSS background from left to right. */
+export function barOf(table: ArrayLike<number>): string {
+  const stops: string[] = [];
+  for (let i = 0; i + 2 < table.length; i += 3) stops.push(`rgb(${[0, 1, 2].map((k) => Math.round(255 * table[i + k])).join(" ")})`);
+  return `linear-gradient(to right, ${stops.join(", ")})`;
+}
+
 export const TONE_INDEX: Record<ToneMap, number> = { aces: 0, reinhard: 1, clamp: 2, "aces-hue": 3 };
 /** "layer" is drawn as "segment" (its table's colours) or "attribute" (layer_view.ts resolves it). */
 export const COLOUR_INDEX: Record<ColourBy, number> = { direction: 0, object: 1, attribute: 2, solid: 3, segment: 4, layer: 4 };

@@ -1,5 +1,6 @@
 /** Which image sources the volume view reads, kept apart from the readers so the main thread loads no decoders. */
-import { precomputedUrl } from "@ngplatform/sdk/sources";
+import { precomputedUrl, signedAddress } from "@ngplatform/sdk/sources";
+import { needSignIn } from "./signed_reads.js";
 
 export { precomputedUrl };
 
@@ -27,8 +28,20 @@ export function storeHttpUrl(address: string): string | undefined {
   return url.endsWith("/") ? url : `${url}/`;
 }
 
-/** The store the reader opens for an image layer: an OME-Zarr URL or `precomputed:<url>`; undefined for formats it does not read. */
+/**
+ * The store the reader opens for an image layer: an OME-Zarr URL or `precomputed:<url>`; undefined for formats it does
+ * not read.  A private one is given at the address the app reads it at, its sign-in noted for the reads (./signed_reads.ts).
+ */
 export function storeOf(source: string | undefined): string | undefined {
+  const m = /^((?:zarr[23]?|n5|precomputed):\/\/)?(.+)$/i.exec(source?.trim() ?? "");
+  if (m === null) return undefined;
+  const { address, signIn } = signedAddress(m[2]);
+  const store = storeAt(`${m[1] ?? ""}${address}`);
+  if (store !== undefined && signIn !== undefined) needSignIn(signIn);
+  return store;
+}
+
+function storeAt(source: string): string | undefined {
   const pre = precomputedUrl(source);
   if (pre !== undefined) return PRECOMPUTED + pre;
   const n5 = n5Url(source);

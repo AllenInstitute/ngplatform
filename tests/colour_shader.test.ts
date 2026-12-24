@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import { groupColourShader } from "../plugins/zarr-vectors/src/geometry_kind.js";
 import { taxonomyGroups } from "../plugins/zarr-vectors/src/store.js";
-import { attributeRange, attributeShaderId, colourLookOf, colourShader, groupPalette, layerColourLook, lookAttributes, MAX_RUNS, runs, unpackRgb } from "../src/engine/colour_shader.js";
+import { attributeRange, attributeShaderId, colourLookOf, colourShader, groupPalette, layerColourLook, lookAttributes, MAX_RUNS, runs, unpackRgb, writtenLook } from "../src/engine/colour_shader.js";
 import { colormapSamples } from "../src/engine/colormaps.js";
 
 describe("colour by shader", () => {
@@ -63,6 +63,36 @@ describe("colour by shader", () => {
     expect(attributeRange(values)).toEqual({ range: [0, 100], low: 2, high: 98 });
     expect(attributeRange([NaN, 4, 4])).toEqual({ range: [4, 5], low: 4, high: 4 });
     expect(attributeRange([])).toEqual({ range: [0, 1], low: 0, high: 1 });
+    // Nearly all of them one value: the others are still told apart.
+    expect(attributeRange([1, ...Array.from({ length: 99 }, () => 3)])).toEqual({ range: [1, 3], low: 1, high: 3 });
+    // A handful of values keeps its largest.
+    expect(attributeRange([10, 20, 30, 40, 50, 60, 70])).toEqual({ range: [10, 70], low: 10, high: 70 });
+  });
+
+  it("spans every value as the 32-bit number the shader compares, never a rounding short", () => {
+    for (const v of [0.123456789, -0.123456789, 1234567.89, 1e-7 / 3, -98765.4321, 0.1]) {
+      const { range } = attributeRange([Math.fround(v), Math.fround(v * 1.7), Math.fround(v * 0.4)]);
+      for (const w of [v, v * 1.7, v * 0.4]) {
+        expect(Math.fround(range[0])).toBeLessThanOrEqual(Math.fround(w));
+        expect(Math.fround(range[1])).toBeGreaterThanOrEqual(Math.fround(w));
+      }
+    }
+  });
+
+  it("colours by direction, and tells its own shaders from those written or edited by hand", () => {
+    const direction = colourShader({ by: "direction" });
+    expect(direction).toMatch(/emitRGB\(abs\(prop_tangent\(\)\)\);/);
+    expect(writtenLook(direction)).toEqual({ by: "direction" });
+    expect(writtenLook("void main() { emitRGB(abs(prop_tangent())); }")).toEqual({ by: "direction" });
+    expect(writtenLook("void main() {\n  emitDefault();\n}\n")).toEqual({ by: "segment" });
+    const look = { by: "attribute" as const, attribute: "FA", colormap: "magma", range: [0, 1] as [number, number], low: 0.2, high: 0.8, hideOutside: true };
+    const text = colourShader(look);
+    expect(writtenLook(text)).toEqual(look);
+    // Edited below its first line: the person's own from then on, though the line still reads as a look.
+    const edited = text.replace("emitRGB(", "emitRGB(0.5 * ");
+    expect(colourLookOf(edited)).toEqual(look);
+    expect(writtenLook(edited)).toBeUndefined();
+    expect(writtenLook("void main() { emitRGB(vec3(prop_FA())); }")).toBeUndefined();
   });
 });
 

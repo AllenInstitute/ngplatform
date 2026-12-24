@@ -2,8 +2,8 @@
 
 ## Data from a URL
 
-**+ → Dataset from a URL…** in the Layers panel (or a link typed in
-**Open**) takes anything Neuroglancer reads, with its usual prefixes, plus
+**Open** (or **+** in the Layers panel) takes the
+address of anything Neuroglancer reads, with its usual prefixes, plus
 Zarr Vectors stores:
 
 | Data | Example source |
@@ -11,7 +11,7 @@ Zarr Vectors stores:
 | OME-Zarr (0.4 to 0.6), Zarr v2 and v3, N5 | `zarr://https://example.org/brain.ome.zarr/` |
 | Neuroglancer precomputed: images, segmentations, meshes, skeletons, annotations | `precomputed://gs://bucket/dataset` |
 | NIfTI on a web server | `nifti://https://example.org/t1.nii.gz` |
-| Zarr Vectors: streamlines, meshes, skeletons, points, graphs | `https://example.org/tracts.zarrvectors/|zarr-vectors:` |
+| Zarr Vectors: streamlines, meshes, skeletons, points, graphs | `https://example.org/tracts.zarrvectors/` |
 | Others Neuroglancer supports (graphene, DVID, BOSS, render, deep zoom) | as in Neuroglancer |
 
 Or paste it: ++ctrl+v++ anywhere on the window but a text field. A data
@@ -164,6 +164,23 @@ What can be saved today, and where:
 | A picture of the views | Camera icon → **Picture…** (the Capture sheet): magnified, trimmed | PNG |
 | A movie of the views | Camera icon → **Movie: sweep slices or time…** or **Movie: turn the 3-D view…**: a sweep through slices or time, or a turn of the 3-D view | GIF, WebM, MP4, PNG frames (zip or folder); MP4 and a folder in Chrome and Edge only |
 | The workspace itself | the link in the address bar, or **Share** | link or JSON |
+
+### Where a result came from
+
+Each file saved has a record of what made it: the version of ngplatform, the
+time (UTC), the tool and its settings, and for each image its name, address,
+the level read, the voxel size and, when the store's own metadata says, its
+DOI, licence and citation. An address never has its sign-in, a token or a
+signed ending; a file on your computer is given by its name.
+
+- **OME-Zarr**: in the store's attributes, as `ngplatform.record`.
+- **PNG**: in the picture's text (`exiftool picture.png` shows it).
+- **Every other file**: beside it, as `<name>.record.json`. It is not written
+  into a table as `#` lines, which spreadsheets and most readers of CSV take
+  for rows. The browser may ask once to allow several downloads. When you
+  choose where to save a file, its record still goes to your downloads.
+
+The runner writes the files of its own jobs, without a record.
 
 !!! note "Coming"
     Saving large data without making terabyte files: only your edits as a

@@ -29,6 +29,16 @@ function access(store: StreamlineStore) {
 }
 
 describe("line ends", () => {
+  it("are tested against a mask's voxels too", () => {
+    // Two lines along x: ends at x = 0 and 2, and at 1 and 3; the mask holds voxel 0 and voxel 3 of a row of four.
+    const ends = { idLow: Uint32Array.from([1, 1, 2, 2]), idHigh: undefined, positions: Float32Array.from([0, 0, 0, 2, 0, 0, 1, 0, 0, 3.2, 0, 0]) };
+    const mask = { size: [4, 1, 1], bits: Uint8Array.from([1, 0, 0, 1]), storeToVoxel: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]) };
+    const roi = { shape: "mask", center: [1.5, 0, 0], radius: 0, size: [4, 1, 1] } as unknown as RoiGeometry;
+    const counts = new Map<number | bigint, number>();
+    testEnds(ends as never, roi, counts, mask as never);
+    expect([...counts]).toEqual([[1, 1], [2, 1]]);
+  });
+
   it("are the vertices with one segment, or none (listed twice), counting links", () => {
     // Vertices 0-1-2 one run, 3-4 another whose 4 a link carries on, 5 alone.
     // (A one-vertex fragment with a link in and one out is no end: see below.)

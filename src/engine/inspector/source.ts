@@ -6,6 +6,7 @@
  * and removed.
  */
 import { omeBase, summariseOme } from "./ome.js";
+import { shortFailure, whyNotLoaded } from "../../core/load_failure.js";
 import {
   type CoordinateSpace,
   DataType,
@@ -77,8 +78,15 @@ export function sourceTab(scope: Scope, layer: UserLayer): HTMLElement[] {
   const add = button("Add a data source", () => {
     focusNext = layer.addDataSource(undefined);
   }, "Another source of data for this layer (each with its own transform)");
-  const layerMessages = messagesView(scope, layer.messages as never);
+  // A source that did not load says so in its own card, once.
+  const layerMessages = messagesView(scope, layer.messages as never, (text) => layer.dataSources.some((s) => failureOf(s) === text));
   return [list, el("div", { class: "ins-actions" }, add), layerMessages];
+}
+
+/** Why a source did not load, in Neuroglancer's words; undefined when it loaded or is loading. */
+function failureOf(source: LayerDataSource): string | undefined {
+  const error = source.loadState?.error as Error | undefined;
+  return error === undefined ? undefined : (error.message ?? String(error));
 }
 
 function sourceCard(scope: Scope, layer: UserLayer, source: LayerDataSource): { element: HTMLElement; focus: () => void } {
@@ -89,7 +97,7 @@ function sourceCard(scope: Scope, layer: UserLayer, source: LayerDataSource): { 
   const remove = button("Remove", () => {
     source.spec = { ...source.spec, url: "" };
   }, "Remove this data source from the layer", "outline ins-remove");
-  element.append(el("div", { class: "ins-section-head" }, el("h4", { class: "ins-section-title" }, "Data source"), el("div", { class: "ins-head-tools" }, remove)), url.element, status, messagesView(scope, source.messages as never), body);
+  element.append(el("div", { class: "ins-section-head" }, el("h4", { class: "ins-section-title" }, "Data source"), el("div", { class: "ins-head-tools" }, remove)), url.element, status, messagesView(scope, source.messages as never, (text) => failureOf(source) === text), body);
 
   let loadedFor: unknown = null;
   let loadedScope: Scope | undefined;
@@ -112,7 +120,13 @@ function sourceCard(scope: Scope, layer: UserLayer, source: LayerDataSource): { 
     }
     if (state.error !== undefined) {
       status.textContent = "";
-      body.append(el("p", { class: "ins-message sev-2" }, `Could not load: ${(state.error as Error).message ?? String(state.error)}`));
+      const message = failureOf(source)!;
+      const why = el("p", { class: "ins-message sev-2", role: "status" }, shortFailure(message));
+      body.append(why);
+      if (shortFailure(message) !== message) body.append(el("details", { class: "ins-details" }, el("summary", {}, "Details"), el("p", { class: "ins-message" }, message)));
+      void whyNotLoaded(source.spec.url, message).then((text) => {
+        if (text !== undefined && loadedFor === state) why.textContent = text;
+      });
       return;
     }
     status.textContent = "";

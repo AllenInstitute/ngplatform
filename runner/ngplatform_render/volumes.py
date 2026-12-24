@@ -39,10 +39,7 @@ from typing import Any, Callable
 
 import numpy as np
 
-UNIT_MM = {
-    "nanometer": 1e-6, "micrometer": 1e-3, "micron": 1e-3, "millimeter": 1.0, "centimeter": 10.0,
-    "meter": 1e3, "nm": 1e-6, "um": 1e-3, "µm": 1e-3, "mm": 1.0, "cm": 10.0, "m": 1e3, "": 1.0,
-}
+from .units import unit_mm
 
 
 def is_n5(url: str) -> bool:
@@ -109,6 +106,8 @@ class Level:
     dtype: str
     affine: np.ndarray  # 4x4: (x, y, z voxel index, 1) -> physical mm (x, y, z)
     voxel_mm: tuple[float, float, float]  # x, y, z
+    #: The unit taken for x, y or z when the store names none for it: the sizes are then a guess.
+    unit_assumed: str | None = None
 
 
 @dataclass
@@ -228,72 +227,69 @@ class Cancelled(Exception):
 
 
 class N5Array:
-    """A level of an N5 multiscale as an array (z, y, x) that can be sliced like a zarr array: blocks
-    (x, y, z fastest-last, big-endian, blosc/gzip/raw) read over HTTP or from disk, in parallel."""
+    """A level of an N5 multiscale as an array that can be sliced like a zarr array, its axes the store's turned round
+    (z, y, x for most): blocks (the store's first axis fastest, big-endian) read over HTTP or from disk, in parallel."""
 
     def __init__(self, base: str, path: str):
+        from .streaming.reader import _codec, n5_compression
+
         self.base, self.path = base.rstrip("/"), path
         a = _n5_json(f"{self.base}/{path}/attributes.json")
-        dims, block = a["dimensions"], a["blockSize"]  # x, y, z
-        self.shape = (int(dims[2]), int(dims[1]), int(dims[0]))
-        self.chunks = (int(block[2]), int(block[1]), int(block[0]))
+        self.shape = tuple(int(n) for n in reversed(a["dimensions"]))
+        self.chunks = tuple(int(n) for n in reversed(a["blockSize"]))
         self.dtype = np.dtype(a["dataType"])
-        comp = a.get("compression") or {"type": "raw"}
-        self._codec = None
-        if comp.get("type") == "blosc":
-            from numcodecs import Blosc
+        try:
+            self._codec = _codec(n5_compression(a))
+        except ValueError as e:
+            raise ValueError(f"{self.base}/{path}: N5 {e}") from None
 
-            self._codec = Blosc(cname=comp.get("cname", "lz4"), clevel=int(comp.get("clevel", 5)), shuffle=int(comp.get("shuffle", 1)))
-        elif comp.get("type") == "gzip":
-            from numcodecs import GZip
-
-            self._codec = GZip(level=int(comp.get("level", 5)))
-        elif comp.get("type") not in (None, "raw"):
-            raise ValueError(f"N5 compression {comp.get('type')!r} is not read here")
-
-    def _block(self, bz: int, by: int, bx: int) -> np.ndarray:
-        cz, cy, cx = self.chunks
-        full = (min(cz, self.shape[0] - bz * cz), min(cy, self.shape[1] - by * cy), min(cx, self.shape[2] - bx * cx))
-        raw = _n5_bytes(f"{self.base}/{self.path}/{bx}/{by}/{bz}")
+    def _block(self, *at: int) -> np.ndarray:
+        full = tuple(min(c, n - k * c) for c, n, k in zip(self.chunks, self.shape, at))
+        raw = _n5_bytes(f"{self.base}/{self.path}/{'/'.join(str(k) for k in reversed(at))}")
         if raw is None:
             return np.zeros(full, self.dtype)
         mode, nd = int.from_bytes(raw[0:2], "big"), int.from_bytes(raw[2:4], "big")
-        dims = [int.from_bytes(raw[4 + 4 * i: 8 + 4 * i], "big") for i in range(nd)]  # x, y, z
+        dims = [int.from_bytes(raw[4 + 4 * i: 8 + 4 * i], "big") for i in range(nd)]  # in the store's order
         off = 4 + 4 * nd + (4 if mode == 1 else 0)
         data = raw[off:]
         if self._codec is not None:
             data = self._codec.decode(data)
         a = np.frombuffer(data, self.dtype.newbyteorder(">"), count=int(np.prod(dims))).astype(self.dtype)
-        a = a.reshape(dims[::-1])  # z, y, x
+        a = a.reshape(dims[::-1])[tuple(slice(0, n) for n in full)]
+        if a.shape == full:
+            return a
         out = np.zeros(full, self.dtype)
-        out[: a.shape[0], : a.shape[1], : a.shape[2]] = a[: full[0], : full[1], : full[2]]
+        out[tuple(slice(0, n) for n in a.shape)] = a
         return out
 
     def __getitem__(self, sel):
+        import itertools
         from concurrent.futures import ThreadPoolExecutor
 
         sl = [s if isinstance(s, slice) else slice(s, s + 1) for s in sel]
+        # An axis read at one index is left out of what is returned, as zarr leaves it out.
+        kept = tuple(slice(None) if isinstance(s, slice) else 0 for s in sel)
+        axes = range(len(self.shape))
         lo = [s.start or 0 for s in sl]
         hi = [s.stop if s.stop is not None else n for s, n in zip(sl, self.shape)]
-        rng = [range(lo[k] // self.chunks[k], (hi[k] - 1) // self.chunks[k] + 1) for k in range(3)]
-        keys = [(z, y, x) for z in rng[0] for y in rng[1] for x in rng[2]]
-        if len(keys) == 1 and all(lo[k] == keys[0][k] * self.chunks[k] for k in range(3)):
+        keys = list(itertools.product(*(range(lo[k] // self.chunks[k], (hi[k] - 1) // self.chunks[k] + 1) for k in axes)))
+        if len(keys) == 1 and all(lo[k] == keys[0][k] * self.chunks[k] for k in axes):
             # One whole block (as detail.read_region asks for them): no copy, no threads.
             a = self._block(*keys[0])
             if tuple(h - l for l, h in zip(lo, hi)) == a.shape:
-                return a
+                return a[kept]
         out = np.zeros([h - l for l, h in zip(lo, hi)], self.dtype)
 
         def one(b):
             a = self._block(*b)
-            o = [b[k] * self.chunks[k] for k in range(3)]
-            s_out = tuple(slice(max(lo[k], o[k]) - lo[k], min(hi[k], o[k] + a.shape[k]) - lo[k]) for k in range(3))
-            s_in = tuple(slice(max(lo[k], o[k]) - o[k], min(hi[k], o[k] + a.shape[k]) - o[k]) for k in range(3))
+            o = [b[k] * self.chunks[k] for k in axes]
+            s_out = tuple(slice(max(lo[k], o[k]) - lo[k], min(hi[k], o[k] + a.shape[k]) - lo[k]) for k in axes)
+            s_in = tuple(slice(max(lo[k], o[k]) - o[k], min(hi[k], o[k] + a.shape[k]) - o[k]) for k in axes)
             out[s_out] = a[s_in]
 
         with ThreadPoolExecutor(max_workers=16) as ex:
             list(ex.map(one, keys))
-        return out
+        return out[kept]
 
 
 _connections = threading.local()
@@ -390,27 +386,49 @@ def _n5_json(url: str) -> dict:
 
 
 def _open_n5(url: str) -> Multiscale:
-    """An N5 multiscale (s0, s1, ... with downsamplingFactors and resolution at the top) as levels (z, y, x arrays)."""
+    """An N5 multiscale (s0, s1, ... with downsamplingFactors and resolution at the top) as levels, their arrays' axes
+    the store's turned round. The store's `axes` name them (x, y, z, t, c when it does not say, as Neuroglancer takes
+    it); one that is not x, y or z must be of length 1."""
     base = http_url(url)
     top = _n5_json(f"{base}/attributes.json")
-    res = np.asarray(top.get("resolution") or top.get("pixelResolution", {}).get("dimensions") or [1, 1, 1], np.float64)  # x, y, z
-    units = top.get("units") or [top.get("pixelResolution", {}).get("unit", "um")] * 3
-    mm = np.array([UNIT_MM.get(u, UNIT_MM.get({"um": "micrometer", "nm": "nanometer", "mm": "millimeter"}.get(u, u), 1.0)) for u in units])
-    factors = top.get("downsamplingFactors") or top.get("scales") or [[1, 1, 1]]
+    pixel = top.get("pixelResolution") or {}
+    # n5-viewer's attributes (pixelResolution, scales) before the others, as Neuroglancer has them.
+    res = pixel.get("dimensions") or top.get("resolution")
+    units = top.get("units")
+    factors = top.get("scales") or top.get("downsamplingFactors") or [None]
+    axes: list[str] = []
     levels = []
     for k, f in enumerate(factors):
         try:
             arr = N5Array(base, f"s{k}")
         except FileNotFoundError:
             break
-        f = np.asarray(f, np.float64)
+        rank = len(arr.shape)
+        axes = [str(a) for a in top.get("axes") or ["x", "y", "z", "t", "c"][:rank]]
+        if len(axes) != rank or not {"x", "y", "z"} <= set(axes):
+            raise ValueError(f"{base}/s{k}: {rank} axes, named {', '.join(axes)}; a 3-D image (x, y and z) is needed")
+        for name, n in zip(axes, reversed(arr.shape)):
+            if name not in ("x", "y", "z") and n != 1:
+                raise ValueError(f"{base}/s{k} is {n} long along {name}; a single 3-D image (one time point, one channel) is needed")
+        for what, listed in (("resolution", res), ("units", units), ("downsamplingFactors", f)):
+            if listed and len(listed) != rank:
+                raise ValueError(f"{base}: {what} has {len(listed)} entries for {rank} axes")
+        where = [axes.index(a) for a in "xyz"]
+        # The unit of each of x, y and z. None named: micrometres, and an empty name: millimetres; assumed, not known.
+        unit = [units[w] if units else pixel.get("unit") for w in where]
+        assumed = "millimeter" if units or pixel.get("unit") == "" else "micrometer"
+        mm = np.array([unit_mm(u or assumed, f"{base}: the {a} axis") for a, u in zip("xyz", unit)])
+        edge = np.array([float(res[w] if res else 1) * float(f[w] if f else 1) for w in where]) * mm
         A = np.eye(4)
-        A[:3, :3] = np.diag(res * f * mm)
-        A[:3, 3] = (f - 1) / 2 * res * mm  # a coarse voxel's centre: the mean of the fine voxels it holds
-        levels.append(Level(f"s{k}", arr.shape, str(arr.dtype), A, tuple(float(x) for x in res * f * mm)))
+        A[:3, :3] = np.diag(edge)
+        # Voxel i of a level spans [i, i + 1) of its own voxels from the store's origin, its centre at i + 0.5 (as
+        # Neuroglancer places an N5 level).
+        A[:3, 3] = 0.5 * edge
+        levels.append(Level(f"s{k}", arr.shape, str(arr.dtype), A, tuple(float(x) for x in edge), None if all(unit) else assumed))
     levels.sort(key=lambda lv: math.prod(lv.shape))
     levels.reverse()
-    return Multiscale(url, ["z", "y", "x"], [2, 1, 0], levels, base.rstrip("/").split("/")[-1], False, True)
+    names = axes[::-1]
+    return Multiscale(url, names, [names.index(a) for a in "xyz"] if levels else [2, 1, 0], levels, base.rstrip("/").split("/")[-1], False, True)
 
 
 def level_array(url: str, ms: Multiscale, path: str):
@@ -446,11 +464,24 @@ def _mat_scale_translate(transforms: list[dict], ndim: int) -> np.ndarray:
             if A.shape == (ndim, ndim + 1):
                 A = np.vstack([A, np.eye(ndim + 1)[-1]])
             M = A @ M
+        elif kind == "rotation":
+            R = np.eye(ndim + 1)
+            R[:ndim, :ndim] = t["rotation"]
+            M = R @ M
+        elif kind == "mapAxis":
+            # For each output axis, the input axis it is.
+            M = M[[*t["mapAxis"], ndim]]
         elif kind == "identity":
             pass
         else:
             raise ValueError(f"unsupported OME-Zarr transformation {kind!r}")
     return M
+
+
+def _system(ref: Any) -> str | None:
+    """The coordinate system a transform's input or output names: a string, or an object with its name."""
+    name = ref.get("name") if isinstance(ref, dict) else ref
+    return name if isinstance(name, str) else None
 
 
 def open_multiscale(url: str) -> Multiscale:
@@ -479,33 +510,48 @@ def _open_multiscale(url: str) -> Multiscale:
     ome = attrs.get("ome", attrs)
     ms = ome["multiscales"][0]
     labels = "image-label" in ome or "labels" in url.lower().split("/")[-1]
-    if "axes" in ms:
-        axes_meta = ms["axes"]
-    else:
-        cs = ms.get("coordinateSystems") or []
-        axes_meta = cs[0]["axes"] if cs else []
+    # OME-Zarr 0.6: the array's axes are those of the system the levels' transforms name, wherever it is listed.
+    systems = {str(s.get("name")): s["axes"] for s in ms.get("coordinateSystems") or []}
+    inner = _system((ms["datasets"][0].get("coordinateTransformations") or [{}])[0].get("output"))
+    if inner not in systems:
+        inner = next(iter(systems), None)
+    axes_meta = systems[inner] if inner is not None else ms.get("axes") or []
     names = [a["name"] if isinstance(a, dict) else str(a) for a in axes_meta]
     types = [str(a.get("type") or "") if isinstance(a, dict) else "" for a in axes_meta]
-    units = [a.get("unit", "") if isinstance(a, dict) else "" for a in axes_meta]
     ndim = len(names)
     spatial = [names.index(k) for k in ("x", "y", "z") if k in names]
     if len(spatial) != 3:
         raise ValueError(f"{url}: needs x, y and z axes (has {names})")
-    top = _mat_scale_translate(ms.get("coordinateTransformations", []) or [], ndim)
+    # Transforms applied after each level's: 0.4 and 0.5's shared ones, then 0.6's first from the levels' system to
+    # another, where Neuroglancer (and plugins/volume-view/ome.ts) shows the image.
+    shared = ms.get("coordinateTransformations") or []
+    between = [t for t in shared if _system(t.get("input")) is not None or _system(t.get("output")) is not None]
+    top = _mat_scale_translate([t for t in shared if t not in between], ndim)
+    step = next((t for t in between if _system(t.get("input")) == inner and _system(t.get("output")) in systems), None)
+    out_meta = axes_meta
+    if step is not None:
+        top = _mat_scale_translate([step], ndim) @ top
+        out_meta = systems[_system(step["output"])]
+    out_axes = [a if isinstance(a, dict) else {"name": str(a)} for a in out_meta]
+    out_names = [a["name"] for a in out_axes]
+    if any(k not in out_names for k in ("x", "y", "z")):
+        raise ValueError(f"{url}: needs x, y and z axes (has {out_names})")
+    rows = [out_names.index(k) for k in ("x", "y", "z")]
+    units = [out_axes[i].get("unit") for i in rows]
+    mm = np.array([unit_mm(u or "millimeter", f"{url}: the {k} axis") for k, u in zip("xyz", units)])
     levels = []
     for d in ms["datasets"]:
         arr = g[d["path"]]
         M = top @ _mat_scale_translate(d.get("coordinateTransformations", []) or [], ndim)
         # Rows/columns of x, y, z only, then units to mm.
         A = np.eye(4)
-        for r, ar in enumerate(spatial):
+        for r, ar in enumerate(rows):
             for c, ac in enumerate(spatial):
                 A[r, c] = M[ar, ac]
             A[r, 3] = M[ar, ndim]
-        mm = np.array([UNIT_MM.get(units[i], 1.0) for i in spatial])
         A[:3, :] *= mm[:, None]
         vox = tuple(float(np.linalg.norm(A[:3, c])) for c in range(3))
-        levels.append(Level(d["path"], tuple(arr.shape), str(arr.dtype), A, vox))
+        levels.append(Level(d["path"], tuple(arr.shape), str(arr.dtype), A, vox, None if all(units) else "millimeter"))
     levels.sort(key=lambda lv: math.prod(lv.shape))
     levels.reverse()  # finest first
     return Multiscale(url, names, spatial, levels, ms.get("name", ""), labels, types=types)

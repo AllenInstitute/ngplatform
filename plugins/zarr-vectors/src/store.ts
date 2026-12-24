@@ -245,7 +245,8 @@ export function kvStoreAccess(
         return await readOnce(path, options);
       } catch (e) {
         options.signal?.throwIfAborted();
-        if (!isNetworkError(e)) throw e;
+        // (One a host's own `fetch` tried again already, ngplatform's src/sdk/pieces.ts, is not tried here too.)
+        if (!isNetworkError(e) || (e as { tried?: boolean }).tried) throw e;
         if (attempt >= retry.attempts) {
           warnOnce(
             "some data could not be read (network error); it is read again " +
@@ -343,6 +344,19 @@ for (const base of ["meter", "second"]) {
   }
 }
 
+/** Lengths that are no power of ten of a metre, or whose spelling is not above, in metres (the app's table: src/sdk/units.ts). */
+const OTHER_LENGTHS = new Map<string, number>([
+  ["\u03bcm", 1e-6],
+  ["angstrom", 1e-10],
+  ["\u00c5", 1e-10],
+  ["\u212b", 1e-10],
+  ["inch", 0.0254],
+  ["foot", 0.3048],
+  ["yard", 0.9144],
+  ["mile", 1609.344],
+  ["parsec", 3.085677581491367e16],
+]);
+
 /**
  * Folds an SI prefix into the scale: `(1, "mm")` becomes `(0.001, "m")`. An
  * unknown or missing unit stays unitless rather than defaulting to metres,
@@ -350,6 +364,8 @@ for (const base of ["meter", "second"]) {
  */
 export function normalizeUnitScale(scale: number, unit: unknown) {
   if (typeof unit !== "string" || unit === "") return { unit: "", scale };
+  const metres = OTHER_LENGTHS.get(unit);
+  if (metres !== undefined) return { unit: "m", scale: scale * metres };
   const known = LONG_UNITS.get(unit) ?? supportedUnits.get(unit);
   return known === undefined
     ? { unit: "", scale }

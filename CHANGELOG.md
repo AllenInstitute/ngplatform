@@ -11,6 +11,134 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### Security
+
+- Luxar's segment meshes send a CAVE (middleauth) token only to the data
+  servers its sign-in server lists, as Neuroglancer does. Before, a server
+  that named that sign-in server as its own could be sent the token.
+
+### Close views and long movies on the render computer
+
+- A close view of a streamed image comes to rest. It started again whenever
+  a late piece of the image arrived, and never got past a few samples.
+- A movie can be drawn in parts, on several GPUs, and goes on after it was
+  stopped: `movie render plan.json --into FOLDER --part 2/8`, then
+  `movie join FOLDER`. A frame's grain is its own, whichever part draws it.
+- `python -m ngplatform_runner cluster movie NAME PLAN --parts N --dry-run`
+  writes a Grid Engine job for it, one GPU a part. It submits nothing.
+- Streamed views draw thin things floating in fluid, such as loose vessels and
+  debris. The coarse level averages them away, and they came or went with
+  what else was in the GPU's memory.
+- Movies rendered with `--streaming` and no size give the image its share of
+  the GPU's memory. They took the least there is, and drew every frame in
+  many tiles.
+- The runner installed with pip has the parts for streaming and splats.
+
+### The same place and value in every reader
+
+- The sections, the tools and the runner place an image alike, checked on one
+  set of small test images. N5 images rendered by the runner were half a voxel
+  off, and OME-Zarr 0.6 ones could be the wrong size with axes swapped. An N5
+  store's own axis order is followed, and one with several channels is refused.
+- Every reader knows the same units. Inches were read as millimetres; an
+  unknown unit is now an error that names it.
+- A filtered image keeps the affine or rotation of its source.
+- Private images (`gs+google://`, `s3+aws://`, ngauth and middleauth) can be
+  measured, segmented and registered.
+
+### Pieces of an image that could not be read
+
+A lost connection or a server in trouble is no longer taken for an empty
+piece of the image. It is asked again, then Activity says which image has
+parts missing and how many, with **Try again**. Numbers and saved images made
+with pieces the server refused (403) are marked as incomplete; when it
+refused them all, or the connection was lost, they fail and say why.
+
+### Where a result came from
+
+A saved table, tractogram, transform, image, picture or movie has a record of
+its app version, time (UTC), tool and settings, and each image's address
+(never its sign-in), level, voxel size and, when its store says, DOI, licence
+and citation: in `<name>.record.json` beside it, or inside an OME-Zarr or PNG.
+Settings › Developer › **Save problem report…** writes the facts for a bug
+report, shown first and sent nowhere.
+
+### First use
+
+- A link that does not open says why, once: the server did not answer or
+  refused, nothing is at the address, it is a web page, or it does not let
+  other sites read it. Zarr Vectors links open without naming their format.
+- Every tool writes a length the same way: "138 mm", not "0.1379 m".
+- A cross-section saved alone as a picture has its own scale bar, and the
+  views to choose from no longer count a layer's brightness chart as one.
+- Tab moves on from the shader code box instead of typing into it
+  (Ctrl+] and Ctrl+[ indent).
+- **Export as…** is listed for every dataset, greyed with the reason where
+  it cannot be used. The guide has a First steps page.
+
+### Every plugin reviewed
+
+Each plugin was gone through for what it is for and how it is used, and its
+panel made again round that. Colour schemes are shown as the colour maps
+themselves, everywhere.
+
+- **Atlas** says which table of names fits a label image and applies it in
+  one click. Left and right volumes stand side by side with the level they
+  were measured at. Click a region in a view to find it in the tree, or in
+  the tree to go to it. Label images without a table are listed by number.
+- **Filters** shows what each filter does to the image in view; pressing one
+  applies it. New: sharpen, find edges, even background (in the browser
+  only for now). A line over the sections, or a button held, compares before
+  and after.
+- **Scale navigator** has a map of the whole image in the corner of the first
+  section once zoomed in, with the view and the finer images outlined: press
+  or drag to go there.
+- **Registration** aligns one image to another by their brightness, whatever
+  their contrasts. A result it cannot trust is not applied, and the panel
+  says why. Check compares the two blended, in squares, or either side of a
+  line you drag.
+- **Time series** plots the voxel at the crosshair from the start. A map
+  shows the voxels whose curves change like it, a region's mean or blocks of
+  a stimulus.
+- **View aids**: a cube with the directions named turns the 3-D view. Kept
+  views are pictures to press, reorder and play as a tour. The 3-D view's
+  switches are in one **View** menu.
+- **Orientations** shows directions as soon as an image that holds them is
+  open, reads one voxel out in words, says how the file is read, and offers a
+  fix when an axis, the order or the basis looks wrong.
+- **Segmentation** asks what you want to do (find the whole organ, pick out a
+  structure, paint, correct labels) and shows only that job's tools. It
+  always says whether your work is saved. The organ mask no longer cuts the
+  rim of a brain whose background was already removed. A structure is
+  followed section by section (MedSAM2) unless you choose another way.
+- **Anatomical rendering**: Take a picture path-traces the view, says how
+  long is left and saves it. The looks are listed by name with their colour
+  maps. Without a graphics card the 3-D view is drawn simply, and the panel
+  says so.
+- **Annotations** has one row of tools (P, L, Y, B, O, T) that draw at once,
+  with the size shown as you draw. Selecting one shows the image's value,
+  profile or statistics there. The statistics of all of them save as CSV.
+- **Collections** shows the scene's images as a collection and makes it with
+  one button. Each image says where it lies and what is wrong with it. Links
+  between spaces in different units are now scaled correctly, so an old file
+  that has them opens at its true size.
+- **Luxar**: pick a layer and press Glow, Solid tubes or See through. Lines
+  can be coloured by a stored value such as FA. Lines keep their colour over
+  bright tissue and on white. The layer's own opacity makes its light
+  fainter, so an old link whose layer had a low opacity looks fainter.
+- **Track filtering**: press Pick a bundle and click a streamline. Those
+  through that place become a bundle, with their count, share and mean
+  length, and the rest fades. Counts follow a region as it is dragged.
+- **Zarr Vectors**: a layer of streamlines, neurons, points or meshes has a
+  card of its own: how many it holds, its colours (by direction, object,
+  group or any value, with the colour map, its ends and a histogram), how it
+  is drawn and what shows. A shader written by hand is kept until you choose
+  another colouring.
+
+For plugin authors: a drawer added with `draw3d(…, { afterSections: true })`
+is drawn among Neuroglancer's annotations, so the two hide one another
+correctly.
+
 ### Mask the organ
 
 - Segmentation has a new card, **Mask the organ**: a 3-D mask of the whole

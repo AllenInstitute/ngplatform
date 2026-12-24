@@ -6,9 +6,10 @@
 **Time series** panel in the Activity dock at the bottom, and **Alt+P** to pin ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/time-series)
 
-The values of an image along time: the time course of the voxel under the
-mouse, of voxels you pin, and the mean over a region, plotted against time
-with the time shown in the views marked; and playing through time. It works
+The values of an image along time: the time course of the voxel at the
+crosshair, of voxels you pin, and the mean over a region, plotted against time
+with the time shown in the views marked; playing through time; and a map of
+the voxels whose curves change alike. It works
 on images with a time axis: a 4-D NIfTI opened from this computer (fMRI,
 say: its fourth axis is time, one step every repetition time) and OME-Zarr
 images with a `t` axis. Neuroglancer shows time as the dimension `t`, and
@@ -25,22 +26,23 @@ along it.
    line: click the line (or the icon at its end) to open the dock, then
    **Time series** in its tab bar. Drag the dock's top edge up for a
    taller plot.
-2. Choose the **Image** if there are several. Move the mouse over the
-   image: the plot shows that voxel's values at every time point. The x
-   axis is in the image's time unit (seconds for NIfTI); the yellow line
-   is the time the views show. An image layer the panel cannot read (a
+2. The plot shows the voxel at the crosshair at every time point, and
+   follows it. The voxel under the mouse is drawn beside it as a thin line
+   while the mouse is over the image. Choose the **Image** if there are
+   several. The x axis is in the image's time unit (seconds for NIfTI);
+   the vertical line is the time the views show. An image layer the panel cannot read (a
    precomputed or N5 image, a NIfTI from a URL) is named under **Image**
    with the reason; with none it can read, the panel says so, names the
    image layers and why each is left out, and offers **Open data…**.
-3. **Pin** (or **Alt+P** with the mouse over the views) keeps the voxel's
-   series in a colour of its own; **×** in the legend removes it. Up to
+3. **Pin** keeps the series of the voxel at the crosshair (**Alt+P** with
+   the mouse over the views: the one under the mouse) in a colour of its own; **×** in the legend removes it. Up to
    eight pins; they are kept in the link.
 4. For a region, draw a box or an ellipsoid in an annotation layer, choose
    it under the transport buttons and **Pin mean**: the mean, at each time
    point, of the voxels whose centres are inside it. Moving the annotation
    reads it again.
-5. Point at the plot to read every series at that time; click it to show
-   that time in the views.
+5. Point at the plot to read every series at that time; click it, or drag
+   along it, to show that time in the views.
 6. **Play** steps through time at the chosen rate (time points a second),
    from the start again when **Loop** is on; the other buttons go to the
    first, previous, next and last time point, and the **Time point**
@@ -63,6 +65,50 @@ progress), and voxels near it are then immediate. When that read is large
 coarsely first: a sample of the time points, or a coarser resolution
 where that is cheaper. The plot draws it dashed and says **coarse** until
 the mouse rests on a voxel for a moment and its full values arrive.
+
+## Voxels that change alike
+
+**Show the map** (at the right of the panel) compares every voxel's curve
+with the one at the crosshair and adds a layer coloured by **r**, how
+closely they follow one another: 1, they rise and fall together; 0,
+unrelated; −1, one rises as the other falls. Move the crosshair and the map
+follows it.
+
+- **Compare with** the crosshair, a pin (a region's mean too), or stimulus
+  blocks. With a pin or blocks, **Go to the strongest** moves the crosshair
+  to the voxel that follows them most.
+- **Hide within ±** leaves out weak likeness, in the views and in the
+  colour bar.
+- **Take off drift** (on at first) removes a straight line from every curve
+  before they are compared, so that voxels are not alike only because the
+  scanner drifted. Slower waves of other shapes stay.
+- The line under the slider says what the map is compared with, how many
+  time points were used, the size of the voxels and how many voxels were
+  left out: those that never change, and those with no value at some time
+  point.
+
+**What it is not.** r is a measure of likeness, not a statistical test.
+Among many voxels some pass any cut-off by chance, neighbouring time points
+resemble one another, and nothing here corrects for either. Nothing is
+smoothed, and head motion and breathing are not removed.
+
+**Size.** The map needs every voxel at every time point. It is made at the
+finest level whose curves fit in 600 MB of memory (100 000 voxels at 1 500 time
+points, say); a coarser one can be chosen. The panel says how much it would
+read before you press the button, and **Stop** ends it. An image that does
+not fit at its coarsest level is not mapped, and the panel says why. A map
+in a link is made again when the link is opened; if that would read more
+than 100 MB, the panel asks first.
+
+### Stimulus blocks
+
+**Blocks…** takes when something was on, in the image's time unit: a start
+and a length a line, `0 20 every 40` to repeat to the end, or a pasted
+table (FSL's three columns, or BIDS events with `onset` and `duration`; every
+row is used, whatever its type). The blocks are shaded in the plot and can be
+what the map compares with, either as they are or as blood flow's response to
+them (for fMRI: the usual double-gamma shape, peaking about 5 s after a
+brief event).
 
 ## Time series on surfaces
 

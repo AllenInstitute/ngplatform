@@ -291,10 +291,10 @@ export function growingInput(value: string, commit: (v: string) => void, attrs: 
 }
 
 /** The text of a list of Neuroglancer messages (errors first). */
-export function messagesView(scope: Scope, list: Iterable<{ severity: number; message: string }> & { changed: { add(f: () => void): () => void } }): HTMLElement {
+export function messagesView(scope: Scope, list: Iterable<{ severity: number; message: string }> & { changed: { add(f: () => void): () => void } }, skip?: (text: string) => boolean): HTMLElement {
   const host = el("div", { class: "ins-messages" });
   scope.watch({ value: undefined, changed: list.changed }, () => {
-    const messages = [...list].sort((a, b) => b.severity - a.severity);
+    const messages = [...list].filter((m) => !skip?.(m.message)).sort((a, b) => b.severity - a.severity);
     host.hidden = messages.length === 0;
     host.replaceChildren(...messages.map((m) => el("p", { class: `ins-message sev-${m.severity}` }, m.message)));
   });

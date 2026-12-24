@@ -691,6 +691,8 @@ class PagePool:
         self._queue: list[list[Page]] = []
         self._ahead: list[list[Page]] = []  # prefetch(): pages to build into RAM when no request waits
         self._busy = False  # a request is being worked on (reading, building or uploading)
+        self._asked = 0  # requests made, and the last of them done: wait() waits for those made before it, not later ones
+        self._finished = 0
         self._uploading = False  # the GPU's pages or tables are being changed
         self._frozen = False
         self._kept: set[Page] = set()  # pages not evicted (keep(): a find's pages, while it runs)
@@ -706,6 +708,7 @@ class PagePool:
         ps = [tuple(int(v) for v in p) for p in np.asarray(pages, np.int64).reshape(-1, 4)]
         with self._cond:
             self.stats.requested += len(ps)
+            self._asked += 1
             self._queue.append(ps)
             self._cond.notify_all()
 
@@ -732,10 +735,12 @@ class PagePool:
 
     def wait(self, timeout: float | None = None) -> bool:
         """Until every request so far is done (or, frozen, waiting only for the GPU), and the uploads are on
-        the GPU; False on timeout. Raises what the loading thread raised."""
+        the GPU; False on timeout. Requests made meanwhile (a live view of the same image asks after every pass) are
+        not waited for. Raises what the loading thread raised."""
         end = None if timeout is None else time.monotonic() + timeout
         with self._cond:
-            while (self._queue or self._busy) and not self._frozen and self.error is None:
+            upto = self._asked
+            while self._finished < upto and not self._frozen and self.error is None:
                 left = None if end is None else end - time.monotonic()
                 if left is not None and left <= 0:
                     return False
@@ -855,6 +860,7 @@ class PagePool:
                         ahead = None
                         req = list(dict.fromkeys(p for q in self._queue for p in q))
                         self._queue.clear()
+                        taken = self._asked
                         self._busy = True
                 if ahead is not None:
                     try:
@@ -869,6 +875,7 @@ class PagePool:
                 finally:
                     with self._cond:
                         self._busy = False
+                        self._finished = taken
                         self._cond.notify_all()
 
     def _take_ahead(self) -> list[Page]:

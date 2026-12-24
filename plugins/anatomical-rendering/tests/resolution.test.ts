@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lengthText, resolutionUse } from "../resolution.js";
+import { resolutionUse } from "../resolution.js";
 
 const levels = [
   { path: "s2", size: [100, 100, 100], voxelMm: 0.026 },
@@ -27,12 +27,5 @@ describe("the levels drawn", () => {
     const u = resolutionUse([], { path: "4", size: [10, 10, 10], voxelMm: 1.5 });
     expect(u.levels).toHaveLength(1);
     expect(u.shares).toEqual([1]);
-  });
-
-  it("says lengths in the units people use", () => {
-    expect(lengthText(0.0065)).toBe("6.5 µm");
-    expect(lengthText(1.5)).toBe("1.5 mm");
-    expect(lengthText(4e-6)).toBe("4 nm");
-    expect(lengthText(0.1)).toBe("100 µm");
   });
 });

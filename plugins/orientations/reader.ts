@@ -20,7 +20,12 @@ import { httpJson } from "@ngplatform/sdk/precomputed";
 import { httpAccess, openZarrArray, ShardIndexCache, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
 import { mergeLevels, parseOmeLevels, type VolumeLevel } from "../volume-view/ome.js";
 import { stepsOf, storedOrder } from "../volume-view/volume_reader.js";
+import { type CheckResult, checkReading } from "./check.js";
+import type { GlyphOptions } from "./glyphs.js";
 import { spatialGroup } from "./ome4.js";
+import { strengthOf } from "./shader.js";
+import { applyAffine, invert4 } from "./view.js";
+import { type Sides, sidesOf } from "./words.js";
 import { withZarr2 } from "../volume-view/zarr2.js";
 
 export interface OrientationLevel extends VolumeLevel {
@@ -53,6 +58,8 @@ export interface Opened {
   /** The component axis's name in the array ("c" or "t"). */
   componentAxis: string;
   metadata: OrientationMetadata | undefined;
+  /** What the image's x, y and z axes point to, when its metadata names them. */
+  sides?: Sides;
   /**
    * A NIfTI read in place by the app (whose coarser levels the app makes):
    * its intent code, and the tensor order its coarser levels are
@@ -65,8 +72,8 @@ export interface Opened {
 export interface VoxelRequest {
   lo: [number, number, number];
   hi: [number, number, number];
-  /** A voxel (index v) is in a slab when -h <= n·v - d < h; none: every voxel of the box. */
-  slabs?: { n: [number, number, number]; d: number; h: number }[];
+  /** A voxel (index v) is in a slab when -h <= n·v - d < h (and it is one of `every` so many along each axis); none: every voxel of the box. */
+  slabs?: { n: [number, number, number]; d: number; h: number; every?: [number, number, number] }[];
 }
 
 export interface Voxels {
@@ -101,6 +108,9 @@ const NUMERIC = {
 } as const;
 
 const CONCURRENCY = 8;
+
+/** The most a block read to measure how directional an image is may decode. */
+const STRENGTH_BYTES = 64 * 1024 * 1024;
 
 /** A chunk's bytes (little-endian unless said) as float32. */
 function toFloat(bytes: Uint8Array, type: keyof typeof NUMERIC, bigEndian: boolean): Float32Array {
@@ -198,11 +208,14 @@ export class OrientationReader {
     const metadata = attributes?.orientations as OrientationMetadata | undefined;
     const nifti = attributes?.nifti as { intent_code?: unknown; tensor_order?: unknown } | undefined;
     const first = this.levels[0];
+    const multiscale = (attributes?.ome ?? attributes)?.multiscales?.[0];
+    const sides = sidesOf(multiscale?.axes ?? multiscale?.coordinateSystems?.at(-1)?.axes ?? []);
     return {
       levels: this.levels.map((l) => l.info),
       name: pyramid.name,
       componentAxis: first === undefined ? name : first.info.axes[first.componentDim],
       metadata: typeof metadata === "object" && metadata !== null ? metadata : undefined,
+      ...(sides === undefined ? {} : { sides }),
       ...(typeof nifti === "object" && nifti !== null
         ? { nifti: { intent: Number(nifti.intent_code ?? 0), ...(typeof nifti.tensor_order === "string" ? { tensorOrder: nifti.tensor_order } : {}) } }
         : {}),
@@ -251,7 +264,8 @@ export class OrientationReader {
     const slabs = request.slabs;
     const inSlabs = (x: number, y: number, z: number) => {
       if (slabs === undefined || slabs.length === 0) return true;
-      for (const { n, d, h } of slabs) {
+      for (const { n, d, h, every } of slabs) {
+        if (every !== undefined && (x % every[0] !== 0 || y % every[1] !== 0 || z % every[2] !== 0)) continue;
         const s = n[0] * x + n[1] * y + n[2] * z - d;
         if (s >= -h && s < h) return true;
       }
@@ -305,5 +319,70 @@ export class OrientationReader {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, work.length) }, run));
     signal.throwIfAborted();
     return { indices, values, count };
+  }
+
+  /**
+   * Whole voxels of a level for measuring: a box of at most `most` each way
+   * about `at` (a voxel index; else the middle), started on a chunk's edge
+   * where it can be so that it passes through few chunks. `bytes` is what
+   * reading it decodes.
+   */
+  block(index: number, most: number, at?: [number, number, number]): { lo: [number, number, number]; hi: [number, number, number]; bytes: number } {
+    const level = this.levels[index];
+    const { dimOf, componentDim } = level;
+    const { chunk, size, components, type } = level.info;
+    const lo = [0, 0, 0] as [number, number, number];
+    const hi = [0, 0, 0] as [number, number, number];
+    let chunks = 1;
+    for (let k = 0; k < 3; ++k) {
+      const n = Math.min(most, size[k]);
+      const c = chunk[dimOf[k]];
+      let from = Math.max(0, Math.min(size[k] - n, Math.round((at?.[k] ?? size[k] / 2) - n / 2)));
+      const edge = Math.round(from / c) * c;
+      if (edge + n <= size[k]) from = edge;
+      lo[k] = from;
+      hi[k] = from + n;
+      chunks *= Math.ceil(hi[k] / c) - Math.floor(from / c);
+    }
+    const each = chunk.reduce((p, v) => p * v, 1) * NUMERIC[type as keyof typeof NUMERIC].BYTES_PER_ELEMENT;
+    return { lo, hi, bytes: chunks * Math.ceil(components / chunk[componentDim]) * each };
+  }
+
+  /**
+   * How directional the image's voxels are: percentiles over a block in the
+   * middle of its finest level (whose values are not yet averaged down),
+   * else of the first coarser level where that block has enough voxels with
+   * anything in them and is small enough to read.
+   */
+  async strength(options: GlyphOptions, signal: AbortSignal): Promise<{ low: number; high: number }> {
+    let sorted = new Float32Array(0);
+    for (let index = 0; index < this.levels.length; ++index) {
+      const last = index === this.levels.length - 1;
+      const block = this.block(index, 32);
+      if (block.bytes > STRENGTH_BYTES && !last) continue;
+      const { components } = this.levels[index].info;
+      const { values, count } = await this.voxels(index, block, signal);
+      const found: number[] = [];
+      for (let i = 0; i < count; ++i) {
+        const s = strengthOf(values, i * components, components, options);
+        if (s > 0) found.push(s);
+      }
+      sorted = Float32Array.from(found).sort();
+      if (sorted.length >= 0.1 * count) break;
+    }
+    const at = (p: number) => sorted[Math.floor(p * (sorted.length - 1))] ?? 0;
+    return { low: at(0.05), high: at(0.98) };
+  }
+
+  /** Whether the image is read the right way (check.ts), from a block of its finest level about `at` (RAS mm; else its middle). */
+  async check(options: GlyphOptions, at: [number, number, number] | undefined, most: number, signal: AbortSignal): Promise<{ result: CheckResult | null; voxelSize: number; bytes: number }> {
+    const { info } = this.levels[0];
+    const voxel = at === undefined ? undefined : applyAffine(invert4(info.voxelToRas), at);
+    const inside = voxel?.every((v, k) => v >= 0 && v <= info.size[k] - 1);
+    const block = this.block(0, 48, inside ? voxel : undefined);
+    if (block.bytes > most) return { result: null, voxelSize: info.voxelSize, bytes: block.bytes };
+    const { values } = await this.voxels(0, block, signal);
+    const size = block.hi.map((h, k) => h - block.lo[k]) as [number, number, number];
+    return { result: checkReading({ size, values, components: info.components, voxelToRas: info.voxelToRas }, options), voxelSize: info.voxelSize, bytes: block.bytes };
   }
 }

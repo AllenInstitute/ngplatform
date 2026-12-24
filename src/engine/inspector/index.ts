@@ -17,6 +17,8 @@ import { renderTab } from "./render.js";
 import { segmentsTab } from "./segments.js";
 import { sourceTab } from "./source.js";
 import { el, embed, Scope, type Watch } from "./ui.js";
+import { vectorState, vectorsViewOf } from "./vector_layer.js";
+import { vectorsHead } from "./vectors.js";
 
 type Builder = (scope: Scope, layer: UserLayer) => HTMLElement[];
 
@@ -33,6 +35,12 @@ const NATIVE: Record<string, { label: string; build: Builder }> = {
     build: (scope, layer) => (layer instanceof AnnotationUserLayer ? schemaTab(scope, layer) : []),
   },
 };
+
+/** The Segments tab is named for what a layer of vectors holds (Streamlines, Neurons, Points…). */
+function segmentsLabel(layer: UserLayer): string {
+  const many = layer instanceof SegmentationUserLayer && vectorState(layer) === "vectors" ? vectorsViewOf(layer)?.nouns.many : undefined;
+  return many === undefined ? "Segments" : many.charAt(0).toUpperCase() + many.slice(1);
+}
 
 interface TabOption {
   label: string;
@@ -60,7 +68,7 @@ export function mountInspector(host: HTMLElement, layer: UserLayer, without: rea
     [...options]
       .filter(([id, o]) => !without.includes(id) && !(o.hidden?.value ?? false))
       .sort(([a, x], [b, y]) => (a === "rendering" ? -1 : 0) - (b === "rendering" ? -1 : 0) || (x.order ?? 0) - (y.order ?? 0))
-      .map(([id, o]) => ({ id, label: NATIVE[id]?.label ?? o.label }));
+      .map(([id, o]) => ({ id, label: id === "segments" ? segmentsLabel(layer) : (NATIVE[id]?.label ?? o.label) }));
   // Neuroglancer opens a layer on Source; here it opens on Rendering, the controls used most,
   // without changing the layer's state (that would be a change to undo) until a tab is clicked.
   let override: string | undefined;
@@ -68,6 +76,11 @@ export function mountInspector(host: HTMLElement, layer: UserLayer, without: rea
     seen.add(layer);
     if ((selected.value === undefined || selected.value === "source") && options.has("rendering") && layer.dataSources.some((s) => s.spec.url !== "")) override = "rendering";
   }
+
+  // The Segments tab asked for from the card of a layer of vectors is a choice too.
+  scope.add(selected.changed.add(() => {
+    if (selected.value === "segments") override = undefined;
+  }));
 
   let shown: { id: string; scope: Scope } | undefined;
   const show = () => {
@@ -123,6 +136,8 @@ export function mountInspector(host: HTMLElement, layer: UserLayer, without: rea
   const changed: Watch<unknown>[] = [selected, { value: undefined, changed: (layer as any).tabs.changed }];
   if (annotationStates !== undefined) changed.push({ value: undefined, changed: annotationStates.changed });
   for (const o of options.values()) if (o.hidden !== undefined) changed.push(o.hidden);
+  // What a layer of vectors holds is known once it is read: its tab is named then.
+  if (layer instanceof SegmentationUserLayer) changed.push({ value: undefined, changed: (layer as any).layersChanged }, (layer.displayState as any).segmentPropertyMap);
   scope.watchSoon(changed, show);
 
   return () => {
@@ -131,10 +146,10 @@ export function mountInspector(host: HTMLElement, layer: UserLayer, without: rea
   };
 }
 
-/** A layer's data sources (the Source tab's contents) on their own: in a dataset's card, above its tabs. */
+/** A layer's data sources (the Source tab's contents) on their own: in a dataset's card, above its tabs; a layer of vectors first says what it is. */
 export function mountSource(host: HTMLElement, layer: UserLayer): () => void {
   const scope = new Scope();
-  const root = el("div", { class: "ins-root ins-source-part" }, ...sourceTab(scope, layer));
+  const root = el("div", { class: "ins-root ins-source-part" }, layer instanceof SegmentationUserLayer ? vectorsHead(scope, layer) : null, ...sourceTab(scope, layer));
   host.append(root);
   return () => {
     scope.dispose();

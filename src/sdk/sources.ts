@@ -37,37 +37,37 @@ export function layerSourceUrl(spec: unknown): string | undefined {
 export type SourceSignInNeed = { kind: "google" } | { kind: "aws" } | { kind: "middleauth"; app: string } | { kind: "ngauth"; server: string; bucket: string };
 
 /**
+ * A store's address with a sign-in in its scheme, as the app reads it, and
+ * the sign-in its reads need: `gs+google://` and `s3+aws://` through the
+ * app's own signed-in routes under `base` (`gcs-google/` and `s3-aws/`),
+ * `gs+ngauth+https://server/bucket/…` and `middleauth+https://…` at their
+ * plain address.  Any other address is as it was.
+ */
+export function signedAddress(address: string, base: string = defaultBase()): { address: string; signIn?: SourceSignInNeed } {
+  let g: RegExpExecArray | null;
+  if ((g = /^gs\+google:\/\/(.+)$/.exec(address)) !== null) return { address: `${base}gcs-google/${g[1]}`, signIn: { kind: "google" } };
+  if ((g = /^s3\+aws:\/\/(.+)$/.exec(address)) !== null) return { address: `${base}s3-aws/${g[1]}`, signIn: { kind: "aws" } };
+  if ((g = /^gs\+ngauth\+(https?:\/\/[^/]+)\/([^/]+)\/?(.*)$/.exec(address)) !== null) {
+    return { address: `https://storage.googleapis.com/${g[2]}/${g[3]}`, signIn: { kind: "ngauth", server: g[1], bucket: g[2] } };
+  }
+  if ((g = /^middleauth\+(https?:\/\/.+)$/.exec(address)) !== null) return { address: g[1], signIn: { kind: "middleauth", app: new URL(g[1]).origin } };
+  return { address };
+}
+
+/**
  * Where a segmentation's meshes are read from: `volume`, the volume's
  * http(s) URL ending in "/" (`graphene+https://…/` for a graphene one,
  * whose manifests come from its meshing server), and the sign-in its reads
  * need, if any.  For `precomputed://` and `graphene://` sources, with the
- * sign-in schemes Neuroglancer takes: `gs+google://` and `s3+aws://` (read
- * through the app's own signed-in routes under `base`, `gcs-google/` and
- * `s3-aws/`),
- * `gs+ngauth+https://server/`, and `middleauth+https://`.  Undefined for
+ * sign-in schemes Neuroglancer takes (`signedAddress`).  Undefined for
  * other sources.
  */
 export function meshSourceOf(source: string | undefined, base: string = defaultBase()): { volume: string; signIn?: SourceSignInNeed } | undefined {
   const m = /^(precomputed|graphene):\/\/(.+)$/i.exec(source?.trim() ?? "");
   if (m === null) return undefined;
   const graphene = m[1].toLowerCase() === "graphene";
-  let url = m[2].replace(/\|.*$/, "");
-  let signIn: SourceSignInNeed | undefined;
-  let g: RegExpExecArray | null;
-  if ((g = /^gs\+google:\/\/(.+)$/.exec(url)) !== null) {
-    url = `${base}gcs-google/${g[1]}`;
-    signIn = { kind: "google" };
-  } else if ((g = /^s3\+aws:\/\/(.+)$/.exec(url)) !== null) {
-    url = `${base}s3-aws/${g[1]}`;
-    signIn = { kind: "aws" };
-  } else if ((g = /^gs\+ngauth\+(https?:\/\/[^/]+)\/([^/]+)\/?(.*)$/.exec(url)) !== null) {
-    url = `https://storage.googleapis.com/${g[2]}/${g[3]}`;
-    signIn = { kind: "ngauth", server: g[1], bucket: g[2] };
-  } else if ((g = /^middleauth\+(https?:\/\/.+)$/.exec(url)) !== null) {
-    url = g[1];
-    signIn = { kind: "middleauth", app: new URL(url).origin };
-  }
-  url = url.replace(/^gs:\/\/([^/]+)\/?/, "https://storage.googleapis.com/$1/").replace(/^s3:\/\/([^/]+)\/?/, "https://$1.s3.amazonaws.com/");
+  const { address, signIn } = signedAddress(m[2].replace(/\|.*$/, ""), base);
+  let url = address.replace(/^gs:\/\/([^/]+)\/?/, "https://storage.googleapis.com/$1/").replace(/^s3:\/\/([^/]+)\/?/, "https://$1.s3.amazonaws.com/");
   if (!/^https?:\/\//.test(url)) return undefined;
   if (!url.endsWith("/")) url = `${url}/`;
   return { volume: graphene ? `graphene+${url}` : url, ...(signIn ? { signIn } : {}) };

@@ -395,7 +395,7 @@ export interface ViewerApi {
   /** Calls back when what a segmentation layer shows, or how its segments are coloured, changes. */
   onSegmentsChanged(layer: string, callback: () => void): Disposer;
   /**
-   * A Zarr Vectors layer's Colour by look (Display, Vertex colour) as it
+   * A Zarr Vectors layer's Colour by look (Colour by in its card) as it
    * draws now, the default a store chose included (a taxonomy's coarsest
    * group), for a plugin that draws the layer itself in its colours;
    * undefined when it colours by segment or with a shader of its own.
@@ -412,6 +412,23 @@ export interface ViewerApi {
    * temporary set made meanwhile included, and its notSelectedAlpha).
    */
   hideLayerDrawing(layer: string, hidden: boolean): void;
+  /**
+   * Draws a layer only from `at` (0 to 1 across each section) to the right,
+   * so what is beneath it shows on the left of that line (a before and
+   * after), or whole again with undefined.  Not saved in the link; the
+   * plugin draws the line.  By the layer's name: a renamed layer is wiped
+   * again by its new one.
+   */
+  wipeLayer?(layer: string, at: number | undefined): void;
+  /**
+   * Changes how an image layer is drawn, in place and in the link, as its
+   * own Display controls do: its shader and opacity (null: the default)
+   * and values of its shader's controls; what is not given stays.  Unlike
+   * `patchState`, the layer is not made afresh, so nothing is read or
+   * blinks: fit for a value that is dragged.  One undo step; with `quiet`,
+   * as for setPosition.  False when the layer is not an image.
+   */
+  setImageLook?(layer: string, look: { shader?: string | null; opacity?: number | null; controls?: Json }, options?: { quiet?: boolean }): boolean;
   /** Shows a surface map (an attribute of a surface layer's store) as its overlay, as Display → Surface's Overlay does; false when the layer is not a surface. */
   setSurfaceOverlay(layer: string, map: string): boolean;
   /** Whether an annotation is being drawn in steps (a polyline, a line, a box): a plugin's edits to annotation layers wait for it. */
@@ -548,6 +565,8 @@ export interface RenderedLevel {
   drawn?: number;
   /** The finest level Neuroglancer asked for at this zoom (it may still be loading). */
   wanted?: number;
+  /** How many of its pieces (chunks) on screen are not there yet, loading or failed: one that several sections show counts in each. */
+  missing?: number;
   /** The size of a screen pixel in the cross-sections, in the same unit. */
   pixelSize: number;
   /** The layer's Resolution (slice) target: screen pixels per voxel it aims for (1 by default). */
@@ -745,7 +764,7 @@ export interface Frame3d {
   registerPicks?(layer: string, segments: readonly bigint[]): number;
   /**
    * The cross-sections are already drawn (in colour and depth): the drawer
-   * asked for `afterSections` and this Neuroglancer honours it.
+   * asked for `afterSections`.
    */
   sectionsDrawn?: boolean;
 }
@@ -762,10 +781,8 @@ export interface Drawer3d {
   isReady?(): boolean;
   /**
    * Draw after Neuroglancer's cross-sections rather than before them, so
-   * light can be added over a section, depth-tested against it.  Needs a
-   * Neuroglancer whose 3-D panel draws such layers then; elsewhere the
-   * drawer draws with the other opaque layers, and `frame.sectionsDrawn`
-   * says which happened.
+   * light can be added over a section, depth-tested against it.  It draws
+   * among Neuroglancer's annotations, and leaves the GL state as it was.
    */
   afterSections?: boolean;
   dispose?(): void;
@@ -968,8 +985,9 @@ export interface PlatformContext {
     view(render: (host: HTMLElement) => Disposer | void): Disposer;
     toast(message: string, kind?: "info" | "error"): void;
     /**
-     * A switch beside "Sections" in the 3-D panel, for something the plugin
-     * draws there; until the disposer is called.  Switches sit in `order`
+     * A switch in the 3-D panel's View menu, beside "Sections" (or, the only
+     * one, in the row itself), for something the plugin draws there; until
+     * the disposer is called.  Switches sit in `order`
      * (lower first, 100 when not given), so one plugin's stay together.
      */
     viewToggle(spec: { label: string; title?: string; value: boolean; order?: number; onChange(value: boolean): void }): { set(value: boolean): void; dispose(): void };
@@ -1112,4 +1130,12 @@ export interface SourceSignIn {
 export interface PluginModule {
   activate(context: PlatformContext): void | Promise<void>;
   deactivate?(): void | Promise<void>;
+  /**
+   * The person turns the plugin off: called while it still runs, before its
+   * workspace is kept in the link and the page reloads without it
+   * (`deactivate` is not: the page goes).  Take out here what the plugin put
+   * in the workspace only for looking (two images compared, say), with
+   * `quiet` where a change offers it; what it made or saved stays.
+   */
+  turnedOff?(): void;
 }

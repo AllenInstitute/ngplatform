@@ -10,8 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, PlatformContext } from "@ngplatform/sdk";
+import type { VirtualStore } from "@ngplatform/sdk/virtual";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import { openNifti } from "../../../src/virtual/images/nifti.js";
+import { correlateWith, type LevelCurves } from "../correlate.js";
 import { notRead, type SeriesSource, TimeSeries } from "../plugin.js";
 import { ChunkCache, SeriesReader } from "../reader.js";
 
@@ -63,6 +65,7 @@ interface FakeLayer {
   name: string;
   source: string;
   transform: LayerTransform;
+  shaderControls?: Record<string, unknown>;
 }
 
 function fakeContext() {
@@ -79,11 +82,11 @@ function fakeContext() {
   const invoked: string[] = [];
   const ctx = {
     viewer: {
-      layers: () => layers.map((l) => ({ name: l.name, type: "image", visible: true })),
+      layers: () => layers.map((l) => ({ name: l.name, type: "image", visible: true, sources: [l.source], dataset: l.name })),
       layerTransform: (name: string) => layers.find((l) => l.name === name)?.transform,
       layerSpec: (name: string) => {
         const l = layers.find((x) => x.name === name);
-        return l && { type: "image", source: l.source };
+        return l && { type: "image", source: l.source, shaderControls: l.shaderControls };
       },
       localPosition: () => undefined,
       getState: () => ng,
@@ -96,6 +99,13 @@ function fakeContext() {
         fire(listeners.ng);
       }),
       setLocalPosition: vi.fn(),
+      patchState: vi.fn((edit: (ng: Json) => void, _options?: { quiet?: boolean }) => {
+        const next = { layers: layers.map((l) => ({ name: l.name, source: l.source, shaderControls: l.shaderControls })) };
+        edit(next as unknown as Json);
+        const left = next.layers.map((l) => ({ ...layers.find((x) => x.name === l.name)!, shaderControls: l.shaderControls, source: typeof l.source === "string" ? l.source : (l.source as { url: string }).url }));
+        layers.splice(0, layers.length, ...left);
+        fire(listeners.layers);
+      }),
       setSurfaceOverlay: vi.fn(),
       reloadData: vi.fn(),
     },
@@ -107,7 +117,15 @@ function fakeContext() {
     settings: { get: (key: string) => (key === "rate" ? 30 : undefined), set: vi.fn() },
     ui: { toast: vi.fn() },
     commands: { invoke: async (id: string) => void invoked.push(id) },
-    workspace: { local: { locate: () => undefined, send: vi.fn() } },
+    workspace: {
+      selectedLayer: () => "bold",
+      selectLayer: vi.fn(),
+      addLayer: vi.fn((_dataset: string, l: { name: string; source: { url: string } }, _options?: { quiet?: boolean }) => {
+        layers.push({ name: l.name, source: l.source.url, transform: stillTransform() });
+        fire(listeners.layers);
+      }),
+      local: { locate: () => undefined, send: vi.fn() },
+    },
   };
   return {
     ctx: ctx as unknown as PlatformContext,
@@ -131,6 +149,7 @@ function fakeContext() {
 function fixtureSource(store: { get(key: string): Promise<Uint8Array | undefined> }) {
   const reader = new SeriesReader(new ChunkCache(1 << 20));
   let failOpen = 0;
+  let held: { curves: LevelCurves; line: boolean } | undefined;
   const opened: string[] = [];
   const source: SeriesSource = {
     open: async (url: string) => {
@@ -143,6 +162,14 @@ function fixtureSource(store: { get(key: string): Promise<Uint8Array | undefined
     },
     mean: async (_url, voxels, options = {}) => reader.mean(voxels, options.signal ?? new AbortController().signal, options.progress, options.plan),
     meanIfCached: async (_url, voxels) => reader.meanIfCached(voxels),
+    curves: async (_url, { level, at, line }, options = {}) => {
+      const curves = await reader.curves(level, at, line, options.signal ?? new AbortController().signal, options.progress);
+      held = { curves, line };
+      const { parts: _parts, ...counts } = curves;
+      return counts;
+    },
+    correlate: async (reference) => correlateWith(held!.curves, reference, held!.line),
+    forget: vi.fn(),
     dispose: vi.fn(),
   };
   return { source, opened, failNextOpen: () => void failOpen++, store };
@@ -179,6 +206,7 @@ describe("the Time series panel", () => {
   let f: ReturnType<typeof fakeContext>;
   let src: ReturnType<typeof fixtureSource>;
   let series: TimeSeries | undefined;
+  let served: VirtualStore | undefined;
 
   beforeEach(async () => {
     dom = fakeDocument();
@@ -200,7 +228,7 @@ describe("the Time series panel", () => {
   });
 
   const open = () => {
-    series = new TimeSeries(f.ctx, src.source);
+    series = new TimeSeries(f.ctx, src.source, (store) => ((served = store), { url: "http://app.test/virtual/page/p-1/", close: vi.fn() }));
     const host = dom.host();
     series.render(host);
     return host;
@@ -234,9 +262,9 @@ describe("the Time series panel", () => {
     const selects = host.querySelectorAll("select");
     const options = [...selects].map((s) => [...s.children]);
     const play = byLabel(host, "Play (Alt+Shift+P)")!;
-    // Voxel (2, 3, 1) at x 2·2 − 6, y 3·2 − 4, z 1·3 + 1 mm.
-    f.point([-2, 2, 4, 5.5]);
-    await settle(() => dom.text(host).includes("Mouse: x 2, y 3, z 1"));
+    // Voxel (3, 3, 1) at x 3·2 − 6, y 3·2 − 4, z 1·3 + 1 mm.
+    f.point([0, 2, 4, 5.5]);
+    await settle(() => dom.text(host).includes("Mouse: x 3, y 3, z 1"));
     expect(host.querySelectorAll("select")).toEqual(selects);
     expect([...host.querySelectorAll("select")].map((s) => [...s.children])).toEqual(options);
     expect(byLabel(host, "Play (Alt+Shift+P)")!).toBe(play);
@@ -248,6 +276,7 @@ describe("the Time series panel", () => {
     const host = open();
     await ready(host);
     const legend = host.querySelector(".ts-legend")!;
+    await settle(() => dom.text(legend).includes("Crosshair: x 2, y 3, z 1"));
     const keys = [...legend.children];
     const selects = host.querySelectorAll("select");
     const range = host.querySelector("input[type=range]") as HTMLInputElement;
@@ -278,18 +307,76 @@ describe("the Time series panel", () => {
     expect(f.raw.viewer.setPosition.mock.calls.at(-1)![1]).toEqual({ quiet: false });
   });
 
-  it("pins the voxel under the mouse, and removes the pin from the legend", async () => {
+  it("plots the voxel at the crosshair with nothing done, and follows it", async () => {
+    f.add("bold", "zarr://http://nifti.test/", movieTransform());
+    const host = open();
+    await settle(() => dom.text(host).includes("Crosshair: x 2, y 3, z 1") && host.querySelectorAll(".ts-key").length === 1);
+    f.raw.viewer.setPosition([4, NaN, NaN, NaN]);
+    await settle(() => dom.text(host).includes("Crosshair: x 5, y 3, z 1"));
+    // Over the views the mouse's voxel beside it, gone when the mouse leaves.
+    f.point([0, 2, 4, 5.5]);
+    await settle(() => dom.text(host).includes("Mouse: x 3, y 3, z 1"));
+    f.point(undefined);
+    await settle(() => !dom.text(host).includes("Mouse"));
+  });
+
+  it("pins the crosshair's voxel, or the one under the mouse, and removes a pin from the legend", async () => {
     f.add("bold", "zarr://http://nifti.test/", movieTransform());
     const host = open();
     await ready(host);
-    f.point([-2, 2, 4, 5.5]);
-    await settle(() => dom.text(host).includes("Mouse: x 2, y 3, z 1"));
+    f.point([0, 2, 4, 5.5]);
+    series!.pinCursor();
+    f.point(undefined);
     dom.find(host, "button", "Pin").click();
+    expect(f.saved().pins.map((p) => p.label)).toEqual(["x 3, y 3, z 1", "x 2, y 3, z 1"]);
+    await settle(() => !dom.text(host.querySelector(".ts-legend")!).includes("…"));
+    byLabel(host, "Remove x 3, y 3, z 1")!.click();
     expect(f.saved().pins.map((p) => p.label)).toEqual(["x 2, y 3, z 1"]);
-    await settle(() => !dom.text(host).includes("…"));
-    byLabel(host, "Remove x 2, y 3, z 1")!.click();
-    expect(f.saved().pins).toEqual([]);
-    expect(byLabel(host, "Remove x 2, y 3, z 1")).toBeUndefined();
+    expect(byLabel(host, "Remove x 3, y 3, z 1")).toBeUndefined();
+  });
+
+  it("shows the map of the crosshair's voxel, follows it, and takes it away", async () => {
+    f.add("bold", "zarr://http://nifti.test/", movieTransform());
+    const host = open();
+    await settle(() => !(dom.find(host, "button", "Show the map") as HTMLButtonElement).disabled);
+    // The fixture's voxels all rise along a straight line: with that taken off nothing is left, and the panel says so.
+    dom.find(host, "button", "Show the map").click();
+    await settle(() => dom.text(host).includes("No map: that voxel's values do not change (once the drift is taken off)"));
+    expect(f.raw.workspace.addLayer).not.toHaveBeenCalled();
+    const drift = [...host.querySelectorAll("label")].find((l) => dom.text(l).includes("Take off drift"))!.querySelector("input")!;
+    dom.check(drift, false);
+    dom.find(host, "button", "Show the map").click();
+    await settle(() => f.raw.workspace.addLayer.mock.calls.length === 1);
+    // Part of the step the plugin's state makes, and the image stays selected.
+    expect(f.raw.workspace.addLayer.mock.calls[0][2]).toEqual({ quiet: true });
+    expect(f.raw.workspace.selectLayer).toHaveBeenCalledWith("bold");
+    expect(f.saved()).toMatchObject({ map: { layer: "bold", compare: "here", line: false } });
+    // x fastest last: the store's axes are the image's, x, y, z.
+    const at = async (x: number, y: number, z: number) => new Float32Array((await served!.get("correlation/1/0/c/0/0/0"))!.buffer)[(x * 64 + y) * 64 + z];
+    expect(await at(2, 3, 1)).toBeCloseTo(1, 5);
+    expect(dom.text(host)).toContain("r with the crosshair (x 2, y 3, z 1), over 12 time points");
+    f.raw.viewer.setPosition([4, NaN, NaN, NaN]);
+    await settle(() => dom.text(host).includes("r with the crosshair (x 5, y 3, z 1)"));
+    expect(await at(5, 3, 1)).toBeCloseTo(1, 5);
+    expect(f.raw.viewer.reloadData).toHaveBeenLastCalledWith("http://app.test/virtual/page/p-1/correlation/1/");
+    expect(f.raw.workspace.addLayer.mock.calls.length).toBe(1);
+    // The map is not one of the images to plot.
+    expect(dom.text(host.querySelector("select")!)).not.toContain("correlation");
+    dom.find(host, "button", "Remove the map").click();
+    expect(f.ctx.viewer.layers().map((l) => l.name)).toEqual(["bold"]);
+    expect(f.saved()).not.toHaveProperty("map");
+    expect(src.source.forget).toHaveBeenCalled();
+  });
+
+  it("makes the map of a visit before again, and points its layer at it", async () => {
+    f.raw.state.set({ pins: [], map: { layer: "bold", compare: "here", line: false } });
+    f.add("bold", "zarr://http://nifti.test/", movieTransform());
+    f.add("mine", "zarr3://http://app.test/virtual/page/old-1/correlation/4/", stillTransform());
+    // The panel is not open.
+    series = new TimeSeries(f.ctx, src.source, () => ({ url: "http://app.test/virtual/page/p-1/", close: vi.fn() }));
+    await settle(() => f.ctx.viewer.layers()[1].sources[0] === "zarr3://http://app.test/virtual/page/p-1/correlation/1/");
+    expect(f.raw.viewer.patchState.mock.calls.every(([, o]) => o?.quiet === true)).toBe(true);
+    expect(f.raw.workspace.addLayer).not.toHaveBeenCalled();
   });
 
   it("offers Retry when the image could not be opened, and opens it again", async () => {

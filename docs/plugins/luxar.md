@@ -6,55 +6,80 @@
 **Luxar** panel in the Tools section (under Vectors), and a command ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/luxar)
 
-Draws a Zarr Vectors layer (a tractogram, skeletons, a point cloud, a mesh, or a
-`.trk`, `.tck`, `.trx` or SWC file opened in place) the way the
-[Luxar](https://github.com/royerlab/luxar) viewer draws lines: as light,
-added up and tone mapped, with smooth thick lines and mitred joins. It
-does this inside Neuroglancer's own 2-D and 3-D views, for the layers you
-choose, so a Luxar tractogram sits on a plain or volume-rendered image in
-one viewer. The data is read in place, level by level as you zoom; nothing
-is converted.
+Draws a tractogram (or skeletons, a point cloud, a mesh, or an image) as
+smooth light over the image, in the manner of the
+[Luxar](https://github.com/royerlab/luxar) viewer, for looking or for a
+figure. It draws inside Neuroglancer's own sections and 3-D view, so the
+rest of the scene is as it was. It reads Zarr Vectors stores and `.trk`,
+`.tck`, `.trx` and SWC files in place, level by level as you zoom; nothing is
+converted.
 
 ## Using it
 
-- Switch the plugin on, open the **Luxar** panel and switch a layer on
-  (each is listed by its name). Or select the layer and run *Toggle Luxar
-  for the selected layer* from the command palette.
-- With more than one layer, **Settings for** chooses whose settings the
-  cards below show: **Look**, **Lines** (or **Points**, or **Surface**),
-  **2-D sections** and **Detail**.
-- **Blending**: *Glow* adds the light of overlapping lines (bundles glow),
-  hidden by what is in front of it; *Glow through* shows it over everything;
-  *Emission and absorption* also darkens what is behind dense bundles;
-  *Solid tubes* draws opaque, shaded lines.
-- **Colour**: by direction (x red, y green, z blue), each streamline its own
-  colour, a vertex attribute through a colormap (with its range), one
-  colour, or **as the layer** is coloured: its **Vertex colour** (Display
-  tab, see [Zarr Vectors](zarr-vectors.md)). As the layer, a group colours
-  each vertex in the store's colour for it or a palette's, the groups not
-  chosen hidden; an attribute goes through the layer's colour map between
-  its low and high, what lies outside hidden when the layer hides it. The
-  store's own default (a cell atlas's coarsest group) counts too. Dragging
-  the layer's low and high, or choosing groups, redraws at once; another
-  attribute reads the store again. A layer coloured by a group or an
-  attribute starts as the layer.
-- **Width** in pixels, **Brightness** in stops, **Sharpness** (soft glow to
-  hard edge) and the **Tone map**. **Automatic brightness** dims lines where
-  many crowd the view, so a whole brain glows rather than turning white and
-  zooming in (finer levels, more lines) keeps the picture's brightness.
-- **Bloom**: a glow around bright light, as Luxar has: the brightest
-  parts, blurred, are added back around them (0 is off). For lines,
-  points and images drawn as splats, in 2-D and 3-D.
-- **Slab thickness** (2-D sections): in a 2-D view, lines within half
-  this distance of the section show, fading away from it, as Luxar slices
-  by proximity. It follows the data's size, a fortieth of it (about 4 mm
-  for a human brain's tractogram, tens of micrometres for EM in
-  nanometres), and reads in the unit that suits the data (mm, µm or nm),
+1. Switch the plugin on, select the layer and open the **Luxar** panel. With
+   several layers it could draw, **Layer** chooses; it follows the layer
+   selected in the scene.
+2. Press a look. The layer is drawn that way at once, in place of
+   Neuroglancer's own drawing:
+    - **Glow**: light adds up where lines crowd, so dense bundles stand out.
+    - **Solid tubes**: shaded tubes, the nearest in front. Shows shape.
+    - **See through**: thin and faint, over everything, the sections in the
+      3-D view included, so deep bundles show.
+3. Set its **Width** and **Brightness**. Width is on the screen, from edge to
+   edge, whatever the zoom; with soft edges a line looks about two fifths as
+   wide. Each step of brightness doubles the light.
+
+**Draw with Luxar** switched off gives Neuroglancer's drawing back as it was.
+Other layers drawn with Luxar are listed under it, each with **Stop**. The
+command *Toggle Luxar for the selected layer* does the same from the
+keyboard.
+
+In Glow and See through the lines cover the image as much as they are bright,
+so they keep their colour over bright tissue and on the white background of
+the light theme, and where many overlap the colour is their mean, never
+whiter. Links made before this choice existed keep their light *added* to
+the image, which cannot show on white; press a look to change them.
+
+## Colour
+
+- **Direction**: x red, y green, z blue, a line between two axes mixing
+  their colours. The axes are the scene's, so a layer turned in the scene is
+  coloured by where its lines run now. The panel adds left–right,
+  front–back and up–down when the store says its coordinates are RAS (or it
+  is a `.trk`, `.tck` or `.trx` file) and the layer has not been moved.
+- **A value stored with the lines** (FA along a streamline, say): through a
+  colour map, shown as a bar with the values at its ends. They are the lowest
+  and highest of what has been read until you type others; **Whole range**
+  goes back.
+- **One colour**, or **each its own colour**.
+- **As Neuroglancer colours each segment**: a track-filtering group is drawn
+  in its colour.
+- **As set in the layer's card** (Colour in its Rendering tab, see
+  [Zarr Vectors](zarr-vectors.md)), when it has one: a group colours each
+  vertex, groups not chosen hidden; a value goes through the layer's own
+  colour map between its low and high, shown as a bar.
+
+## More
+
+- **Thickness** (sections): a section shows what lies within half this
+  distance on either side of it, fainter the further away: half as bright
+  at a fifth of the thickness. It follows the data's size, a fortieth of it
+  (about 4 mm for a human brain's tractogram, tens of micrometres for EM),
   until you set it; **Reset** follows the data again.
-- **Detail**: about how many vertices a view reads. The coarsest level shows
-  first; finer levels replace it as you zoom in, only for the chunks in view.
-- **Momentum** (the **3-D view** card): let go of a rotation in the 3-D view while
-  moving and it keeps turning, slowing to a stop.
+- **Detail**: about how many vertices each view reads and draws, in
+  millions. The coarsest level shows first; finer ones replace it as you zoom
+  in, only for what is in view.
+- **How light combines**: the looks' own ways, and two more: light added to
+  the image, and dense bundles hiding what is behind them.
+- **Even out crowded views** dims lines where many crowd the view, so a whole
+  brain does not fill in, and zooming in keeps the brightness.
+- **Edges** from soft to hard; **Halo**, a blurred glow around the brightest
+  parts.
+- **Keep turning** (3-D view): let go of a rotation while moving and it goes
+  on, slowing to a stop.
+
+## What it draws
+
 - **Segments**: when the layer shows only some objects (segments chosen in
   its Segments tab or in the link, or another tool's choice, such as a
   track-filtering group), only those are drawn. Up to about 8 million
@@ -64,8 +89,8 @@ is converted.
   view draws about the Detail of them: zoomed out on a big group, the 3-D
   view draws an even sample of its streamlines, each whole; raise the
   Detail to draw them all. More than
-  that are drawn from the level's chunks, as when every object shows. *Colour: the layer's segment colours* colours each object as
-  Neuroglancer does.
+  that are drawn from the level's chunks, as when every object shows. *As
+  Neuroglancer colours each segment* gives each object the layer's colour for it.
 - **The others, faintly**: with the layer's *Opacity (off)*
   (notSelectedAlpha, in its Display tab) above 0, the objects not chosen
   are drawn too, that much fainter, as Neuroglancer does (not with Solid
@@ -80,13 +105,13 @@ is converted.
   loaded, so the group does not blink out in between. The group's answer
   can change (move a region) and Luxar follows it, reading only the
   streamlines it has not read yet.
-- Hiding the layer hides its Luxar drawing too. A link opened where the
+- Hiding the layer hides its Luxar drawing too, and the layer's own opacity
+  (its Rendering tab, or **Faint** in Track filtering) makes it fainter. A link opened where the
   plugin is off shows the layer drawn by Neuroglancer as usual.
-- **Meshes** (surfaces): lit in the 3-D view and, with Glow or Emission,
-  added up as light the way lines are (so other Luxar layers' lines and
-  splats mix with them); Solid draws them opaque. In Glow the light of
+- **Meshes** (surfaces): lit in the 3-D view, as a glowing shell or, with
+  Solid, opaque. In Glow the light of
   surfaces behind the nearest one fades with how far behind they are
-  (**Glow depth**, a share of the layer's size; 2 % by default, about 4 mm
+  (**Depth of glow**, a share of the layer's size; 2 % by default, about 4 mm
   for a cortex), so a folded surface such as FreeSurfer's `lh.white` shows
   as a surface with a glow from its folds rather than a white blob; at 0
   every fold adds up as lines do. In the 2-D views the outline where the
@@ -115,9 +140,9 @@ Not yet: fitted Gaussian splats (Luxar's GPU fit, which makes new files).
 
 ## Images as splats
 
-Switch an image layer on and it is drawn as Gaussian splats made from its voxels
-as they are read, in place of Neuroglancer's drawing of it: in the 3-D view
-as a glowing or absorbing cloud, and in the 2-D views as the splats cut by
+Press **Cloud** or **Glow** with an image layer chosen and it is drawn as Gaussian
+splats (soft spots) made from its voxels as they are read, in place of
+Neuroglancer's drawing of it: in the 3-D view as an absorbing or glowing cloud, and in the 2-D views as the splats cut by
 each section, which look like the image itself. Switch it off and
 Neuroglancer draws it again. The link keeps the layer as it was (its opacity
 included).

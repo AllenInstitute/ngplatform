@@ -3,7 +3,7 @@
  * annotation layers and their annotations placed in it, and image layers
  * placed through their transforms.
  */
-import type { Disposer, Json, PlatformContext } from "@ngplatform/sdk";
+import type { Disposer, Json, LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import { annotationToGlobal, type GlobalSpace, globalSpace, invertOr, type Mat4, placement, type Placement } from "./geometry.js";
 import type { AnnotationJson } from "./measure.js";
 import type { ImageLevel } from "./voxels.js";
@@ -73,9 +73,29 @@ export function rankOf(a: AnnotationJson): number {
   return (a.point ?? a.pointA ?? a.center ?? a.points?.[0] ?? []).length;
 }
 
+/** Each annotation layer's transform as last known, with what it was known for (its source as written, the global space). */
+const transforms = new WeakMap<PlatformContext, Map<string, { key: string; transform: LayerTransform }>>();
+
+/**
+ * A layer's transform.  A layer whose annotations are written is made
+ * afresh, and has none for the moment it takes to load: the one it had,
+ * while its source and the global space are the same.
+ */
+export function transformOf(ctx: PlatformContext, layer: string): LayerTransform | undefined {
+  let known = transforms.get(ctx);
+  if (known === undefined) transforms.set(ctx, (known = new Map()));
+  const now = ctx.viewer.layerTransform(layer);
+  const last = known.get(layer);
+  if (now === undefined && last === undefined) return undefined;
+  const key = JSON.stringify([stateLayers(ctx).find((l) => l.name === layer)?.source, statePart(ctx, "dimensions")]);
+  if (now === undefined) return last!.key === key ? last!.transform : undefined;
+  known.set(layer, { key, transform: now });
+  return now;
+}
+
 /** An annotation layer's coordinates to global positions. */
 export function toGlobalOf(ctx: PlatformContext, layer: string, rank: number): (p: ArrayLike<number>) => number[] {
-  return annotationToGlobal(ctx.viewer.layerTransform(layer), space(ctx), rank);
+  return annotationToGlobal(transformOf(ctx, layer), space(ctx), rank);
 }
 
 /**

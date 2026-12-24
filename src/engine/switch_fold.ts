@@ -1,17 +1,20 @@
 /**
- * The 3-D view's switches folded on a narrow panel: Neuroglancer lays out
- * the plugins' switches (`viewToggle`: Cube, Labels, Graphics, Zoom
- * boxes, Render…) beside its own Sections in one row in the panel's
- * corner; on a panel narrower than FOLD_BELOW they fold into one View
- * button, before Sections, that opens a small menu of them, so the row
- * never wraps.  Additive: a button put into Neuroglancer's group (again
- * whenever Neuroglancer fills the group anew) and the group marked
- * `data-folded`, which the stylesheet reads; Neuroglancer's own switches
- * are only hidden, and the menu's boxes set the same values.
+ * The 3-D view's switches in one View menu: Neuroglancer lays out the
+ * plugins' switches (`viewToggle`: Orientation cube, Labels, Graphics, Zoom
+ * boxes, Render…) beside its own Sections in one row along the panel's
+ * bottom.  Two or more (one, on a panel narrower than FOLD_BELOW) fold into
+ * one View button, before Sections, that opens a small menu of them, so the
+ * row does not run along the view.  Additive: a button put into
+ * Neuroglancer's group (again whenever Neuroglancer fills the group anew)
+ * and the group marked `data-folded`, which the stylesheet reads;
+ * Neuroglancer's own switches are only hidden, and the menu's boxes set the
+ * same values.  In the 3-D-only layout, where Neuroglancer shows no
+ * Sections and so no group, a group with the View button alone is put in
+ * its place.
  */
 import { el, icon } from "../sdk/dom.js";
 
-/** Below this width of its panel (CSS px), a 3-D view's switches fold into the View menu: about 600, kept just under the 3-D panel of a 4-panel layout beside the left column on a 1440 px screen, where the row fits. */
+/** Below this width of its panel (CSS px), even one plugin's switch folds into the View menu. */
 export const FOLD_BELOW = 560;
 
 /** A switch the menu lists: its label, and its value (got and set). */
@@ -22,12 +25,27 @@ export interface FoldedSwitch {
   set(on: boolean): void;
 }
 
-/** Whether a group folds: on a panel narrower than FOLD_BELOW, with at least one plugin's switch to fold. */
+/** Whether a group folds: with two plugins' switches or more, or one on a panel narrower than FOLD_BELOW. */
 export function folds(panelWidth: number, switches: number): boolean {
-  return switches > 0 && panelWidth > 0 && panelWidth < FOLD_BELOW;
+  return panelWidth > 0 && (switches > 1 || (switches === 1 && panelWidth < FOLD_BELOW));
 }
 
 const GROUP = "div.perspective-panel-show-slice-views";
+/** Marks a group put where Neuroglancer has none. */
+const OWN = "data-own";
+/** Neuroglancer's layout buttons: there only while it shows its panels' controls. */
+const CONTROLS = ".neuroglancer-data-panel-layout-controls";
+
+/** Gives a 3-D panel without a group its own while there are switches (and Neuroglancer shows its controls), and takes it away when not. */
+export function ownGroup(panel: HTMLElement, wanted: boolean): void {
+  const group = panel.querySelector<HTMLElement>(`:scope > ${GROUP}`);
+  if (group === null) {
+    if (wanted && panel.querySelector(CONTROLS) !== null) panel.append(el("div", { class: "perspective-panel-show-slice-views neuroglancer-noselect", [OWN]: "" }));
+  } else if (group.hasAttribute(OWN) && (!wanted || panel.querySelectorAll(`:scope > ${GROUP}`).length > 1 || panel.querySelector(CONTROLS) === null)) {
+    closeMenu(group);
+    group.remove();
+  }
+}
 
 /**
  * Puts the View button into a group (first, before Neuroglancer's
@@ -45,8 +63,7 @@ export function syncGroup(group: HTMLElement, panelWidth: number, switches: () =
     group.prepend(button);
     more = button;
   }
-  const count = group.querySelectorAll("label.perspective-panel-toggle").length - 1;
-  const folded = folds(panelWidth, count);
+  const folded = group.hasAttribute(OWN) || folds(panelWidth, group.querySelectorAll("label.perspective-panel-toggle").length - 1);
   if (folded !== group.hasAttribute("data-folded")) group.toggleAttribute("data-folded", folded);
   if (!folded) closeMenu(group);
 }
@@ -92,11 +109,12 @@ function toggleMenu(group: HTMLElement, button: HTMLButtonElement, switches: () 
 }
 
 /**
- * Keeps every 3-D view's group of switches under `root` folded on narrow
- * panels: watches for groups Neuroglancer makes (or fills anew) and for
- * their panels' sizes.  Returns the means to stop.
+ * Keeps every 3-D view's group of switches under `root` folded: watches for groups Neuroglancer makes (or fills anew) and for
+ * their panels' sizes.  `panels3d` lists the 3-D panels, for those
+ * Neuroglancer gives no group.  Returns the means to look again (the
+ * switches changed) and to stop.
  */
-export function watchSwitchGroups(root: HTMLElement, switches: () => FoldedSwitch[]): () => void {
+export function watchSwitchGroups(root: HTMLElement, switches: () => FoldedSwitch[], panels3d: () => HTMLElement[]): { sync(): void; dispose(): void } {
   const panels = new WeakSet<Element>();
   const sizes = new ResizeObserver((entries) => {
     for (const entry of entries) {
@@ -105,6 +123,8 @@ export function watchSwitchGroups(root: HTMLElement, switches: () => FoldedSwitc
     }
   });
   const scan = () => {
+    const wanted = switches().length > 0;
+    for (const panel of panels3d()) ownGroup(panel, wanted);
     for (const group of root.querySelectorAll<HTMLElement>(GROUP)) {
       const panel = group.parentElement;
       if (panel === null) continue;
@@ -117,14 +137,18 @@ export function watchSwitchGroups(root: HTMLElement, switches: () => FoldedSwitc
   };
   // At most once a frame, whatever Neuroglancer changes meanwhile.
   let queued = 0;
-  const changes = new MutationObserver(() => {
+  const sync = () => {
     if (queued === 0) queued = requestAnimationFrame(() => ((queued = 0), scan()));
-  });
+  };
+  const changes = new MutationObserver(sync);
   changes.observe(root, { childList: true, subtree: true });
   scan();
-  return () => {
-    cancelAnimationFrame(queued);
-    changes.disconnect();
-    sizes.disconnect();
+  return {
+    sync,
+    dispose: () => {
+      cancelAnimationFrame(queued);
+      changes.disconnect();
+      sizes.disconnect();
+    },
   };
 }

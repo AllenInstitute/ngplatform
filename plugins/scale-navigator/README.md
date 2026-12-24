@@ -10,8 +10,10 @@ to the status line, a box in the views where each finer layer lies, and
 commands to step coarser and finer.
 
 It is generic: it reads only each image layer's box and voxel size in the
-scene (`viewer.layerBounds`) and what Neuroglancer drew
-(`viewer.renderedLevel`), never a dataset's metadata about other datasets.
+scene (`viewer.layerBounds`), what Neuroglancer drew
+(`viewer.renderedLevel`) and, for the map's picture, one small level of the
+coarsest layer (`../volume-view`, in its worker, which is stopped once it is
+read), never a dataset's metadata about other datasets.
 Two layers nest when the finer one's box lies inside the coarser one's.
 
 User guide: [docs/plugins/scale-navigator.md](../../docs/plugins/scale-navigator.md)
@@ -24,6 +26,8 @@ User guide: [docs/plugins/scale-navigator.md](../../docs/plugins/scale-navigator
 | `manifest.ts` | Id, commands, keys (Alt+↑, Alt+↓), state key, the user guide. |
 | `plugin.ts` | Reads the image layers' boxes; the status items, the zoom boxes (`ctx.views`), framing, the commands, the **Zoom boxes** switch. |
 | `hierarchy.ts` | Pure: containment, each layer's smallest container, the chain at a position, stepping coarser and finer, the view that frames a box, the level Neuroglancer would draw at a zoom, lengths in SI units. |
+| `locator.ts` | Pure: how a section lies in space (from where `project` puts points of it, so any orientation), boxes on it, the slice of the small copy, which level to read, the zoom scale's marks. |
+| `map.ts` | The map and the zoom scale over the first section. |
 | `status.ts` | The breadcrumb (cut short at its left) and the level chip. |
 | `style.ts` | Styles. |
 
@@ -50,4 +54,4 @@ rule Neuroglancer's slice views use (`filterVisibleSources` in
   **Zoom boxes** is then only in the command palette.
 
 Tests: `plugins/scale-navigator/tests` (containment, chains, stepping,
-framing, level choice, lengths).
+framing, level choice, lengths; sections, the map's slice, the zoom scale).

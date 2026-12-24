@@ -30,6 +30,21 @@ export interface Counted {
   /** Cubic millimetres in one voxel. */
   voxelVolume: number;
   labels: Map<bigint, LabelStats>;
+  /** Only a box of this size in the middle was read (a look at a very large level): not a count. */
+  part?: [number, number, number];
+  /** Pieces the server refused, counted as empty: the volumes may be too small. */
+  unread?: number;
+}
+
+/** An image whose coarsest level is so large that it is counted only when asked. */
+export class LargeImage extends Error {
+  constructor(
+    readonly level: number,
+    readonly size: [number, number, number],
+  ) {
+    super(`its smallest level is ${size.join(" × ")} voxels`);
+    this.name = "LargeImage";
+  }
 }
 
 export class LabelClient {
@@ -44,13 +59,27 @@ export class LabelClient {
     return this.rpc.request<T>(message, { signal, progress: progress && ((msg) => progress(msg.done, msg.total)) });
   }
 
-  /** Every label's voxels in a store, at `level`, by default its finest level of at most 64 M voxels. */
-  async count(store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal, level?: number): Promise<Counted> {
+  /**
+   * Every label's voxels in a store, at `level`, by default its finest level
+   * of at most 64 M voxels; rejects with LargeImage when it has none and its
+   * smallest is too large to read unasked.
+   */
+  count(store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal, level?: number): Promise<Counted> {
+    return this.read({ type: "count", store, level }, store, progress, signal);
+  }
+
+  /** Which values an image has: every label's voxels at a small level (see `Counted.part` for a level still large). */
+  look(store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {
+    return this.read({ type: "look", store }, store, progress, signal);
+  }
+
+  private async read(message: object, store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {
     const started = performance.now();
-    const r = await this.request<{ level: number; size: [number, number, number]; sizes: [number, number, number][]; voxelToRas: number[]; labels: Float64Array; counts: Float64Array; sums: Float64Array; bounds: Int32Array }>(
-      { type: "count", store, level },
+    const r = await this.request<{ type: string; part?: [number, number, number]; level: number; size: [number, number, number]; sizes: [number, number, number][]; voxelToRas: number[]; labels: Float64Array; counts: Float64Array; sums: Float64Array; bounds: Int32Array; unread: number }>(
+      message,
       { progress, signal },
     );
+    if (r.type === "large") throw new LargeImage(r.level, r.size);
     const seconds = (performance.now() - started) / 1000;
     const labels = new Map<bigint, LabelStats>();
     r.labels.forEach((label, i) => {
@@ -65,7 +94,7 @@ export class LabelClient {
     });
     const m = Float64Array.from(r.voxelToRas);
     const det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
-    return { store, level: r.level, size: r.size, sizes: r.sizes, seconds, voxelToRas: m, voxelVolume: Math.abs(det), labels };
+    return { store, level: r.level, size: r.size, sizes: r.sizes, seconds, voxelToRas: m, voxelVolume: Math.abs(det), labels, unread: r.unread, ...(r.part ? { part: r.part } : {}) };
   }
 
   /**

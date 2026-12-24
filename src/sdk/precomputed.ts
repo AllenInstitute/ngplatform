@@ -14,6 +14,7 @@
 import { decodeChannels } from "neuroglancer/unstable/sliceview/compressed_segmentation/decode_uint64.js";
 import { JpegDecoder } from "neuroglancer/unstable/third_party/jpgjs/jpg.js";
 import { murmurHash3_x86_128Hash64Bits_Bigint } from "neuroglancer/unstable/util/hash.js";
+import { readFile, RefusedError } from "./pieces.js";
 import { gcsReadable } from "./sources.js";
 
 export interface Sharding {
@@ -95,17 +96,16 @@ export async function gunzip(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
-/** Reads part of a file over http(s); undefined when it is missing. */
+/** Reads part of a file over http(s); undefined when it is missing. A server may refuse a piece it never had: a {@link RefusedError}. */
 export type RangeRead = (url: string, range?: { offset: number; length: number }, signal?: AbortSignal) => Promise<Uint8Array | undefined>;
 
 export const httpRead: RangeRead = async (url, range, signal) => {
   const headers: Record<string, string> = {};
   if (range !== undefined) headers.Range = `bytes=${range.offset}-${range.offset + range.length - 1}`;
   // Ranges skip the browser's HTTP cache: Chromium answers cached range reads of one URL (a shard) one at a time.
-  const response = await fetch(gcsReadable(url), range === undefined ? { headers, signal } : { headers, signal, cache: "no-store" });
-  if (response.status === 404 || response.status === 403) return undefined;
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
+  const read = await readFile(gcsReadable(url), range === undefined ? { headers, signal } : { headers, signal, cache: "no-store" });
+  if (read === undefined) return undefined;
+  const { response, bytes } = read;
   // A server that ignores Range sends the whole file.
   if (range !== undefined && response.status === 200 && bytes.byteLength > range.length) return bytes.subarray(range.offset, range.offset + range.length);
   return bytes;
@@ -113,10 +113,8 @@ export const httpRead: RangeRead = async (url, range, signal) => {
 
 /** A JSON file over http(s); undefined when it is missing (404, or 403 as buckets answer). */
 export async function httpJson(url: string, signal?: AbortSignal): Promise<any | undefined> {
-  const response = await fetch(gcsReadable(url), { signal });
-  if (response.status === 404 || response.status === 403) return undefined;
-  if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
-  return response.json();
+  const read = await readFile(gcsReadable(url), { signal });
+  return read && JSON.parse(new TextDecoder().decode(read.bytes));
 }
 
 /** One scale of a precomputed volume, its chunks read as x-fastest blocks of the full chunk shape. */
@@ -245,7 +243,8 @@ export class ShardedReader {
     let index = this.minishards.get(key);
     if (index === undefined) {
       index = this.readMinishard(file, minishard, signal);
-      index.catch(() => this.minishards.delete(key));
+      // A refused shard stays refused: its other chunks are not asked for.
+      index.catch((error) => error instanceof RefusedError || this.minishards.delete(key));
       this.minishards.set(key, index);
     }
     const entries = await index;

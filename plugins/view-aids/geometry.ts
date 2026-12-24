@@ -419,3 +419,17 @@ export function quarterTurn(q: Quat, turn: QuarterTurn): Quat {
       return fromBasis(d, neg(r), f);
   }
 }
+
+/**
+ * The orientation after the object is pushed round by `dx`, `dy` radians of
+ * its front (right and down on the screen positive): its front follows the
+ * pointer, as a drag in Neuroglancer's 3-D view turns it.
+ */
+export function pushTurn(q: Quat, dx: number, dy: number): Quat {
+  const mix = (a: Vec3, b: Vec3, ca: number, cb: number): Vec3 => [a[0] * ca + b[0] * cb, a[1] * ca + b[1] * cb, a[2] * ca + b[2] * cb];
+  const r = toDisplay(q, [1, 0, 0]), d = toDisplay(q, [0, 1, 0]), f = toDisplay(q, [0, 0, 1]);
+  // About the screen's vertical, then its horizontal; quarterTurn "right" and "down" are the quarters of these.
+  const r1 = mix(r, f, Math.cos(dx), -Math.sin(dx));
+  const f1 = mix(f, r, Math.cos(dx), Math.sin(dx));
+  return fromBasis(r1, mix(d, f1, Math.cos(dy), -Math.sin(dy)), mix(f1, d, Math.cos(dy), Math.sin(dy)));
+}

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComputedPipeline, LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import { newStep, type Step } from "../pipeline.js";
-import { displayOf, plugin, uniqueName, unfilterable } from "../plugin.js";
+import { displayOf, plainFailure, plugin, shownRange, sizeText, uniqueName, unfilterable } from "../plugin.js";
 
 /** A source's axes as layerTransform gives them: names, units and extents (bounds from 0). */
 const axes = (...a: [string, string, number][]): Pick<LayerTransform, "input"> => ({
@@ -35,15 +35,23 @@ describe("the images offered", () => {
 });
 
 describe("a filtered layer is first shown", () => {
-  const image = { shader: "#uicontrol invlerp normalized\nvoid main() {}", shaderControls: { normalized: { range: [0, 900] } }, opacity: 0.8 };
+  const image = { shader: "#uicontrol invlerp normalized\nvoid main() {}", shaderControls: { normalized: { range: [0, 900] } }, opacity: 0.5 };
+  // Opaque, or half of what shows over the image would still be the image.
+  const over = { ...image, opacity: 1 };
   it("as the image, when the steps keep its values", () => {
-    expect(displayOf([newStep("gaussian"), newStep("median")], image)).toEqual(image);
-    expect(displayOf([newStep("dog"), newStep("python")], image)).toEqual(image);
+    expect(displayOf([newStep("gaussian"), newStep("median")], image)).toEqual(over);
+    expect(displayOf([newStep("sharpen")], image)).toEqual(over);
+    expect(displayOf([newStep("dog"), newStep("python")], image)).toEqual(over);
   });
 
   it("in a range of its own for vesselness and a difference of Gaussians, which are not the image's values", () => {
-    expect(displayOf([newStep("gaussian"), newStep("frangi")], image)).toEqual({ shaderControls: { normalized: { range: [0, 0.3] } } });
-    expect(displayOf([newStep("dog")], image)).toEqual({ shaderControls: { normalized: { range: [64, 192] } } });
+    expect(displayOf([newStep("gaussian"), newStep("frangi")], image)).toEqual({ opacity: 1, shaderControls: { normalized: { range: [0, 0.3] } } });
+    expect(displayOf([newStep("dog")], image)).toEqual({ opacity: 1, shaderControls: { normalized: { range: [64, 192] } } });
+    // Edge strength and what is left of the background: as in the preview.
+    expect(displayOf([newStep("edges")], image, [0, 70])).toEqual({ opacity: 1, shaderControls: { normalized: { range: [0, 70] } } });
+    // With no preview yet, a share of the image's range; with neither, Neuroglancer's own.
+    expect(displayOf([newStep("flatten")], image)).toEqual({ opacity: 1, shaderControls: { normalized: { range: [-450, 450] } } });
+    expect(displayOf([newStep("edges")], undefined)).toEqual({ opacity: 1 });
   });
 
   it("as Neuroglancer shows it otherwise: labels, masks", () => {
@@ -54,6 +62,29 @@ describe("a filtered layer is first shown", () => {
   it("named apart from the other layers", () => {
     expect(uniqueName("a", ["b"])).toBe("a");
     expect(uniqueName("a", ["a", "a 2"])).toBe("a 3");
+  });
+});
+
+describe("a failure", () => {
+  it("is the error and the line of the code it is at, not Python's whole traceback", () => {
+    const traceback = 'Traceback (most recent call last):\n  File "<exec>", line 103, in compute\n  File "<python op>", line 4, in apply\nNameError: name \'nothing\' is not defined\n';
+    expect(plainFailure(traceback)).toBe("NameError: name 'nothing' is not defined (line 4 of the code)");
+    expect(plainFailure("Unexpected response status 503 Service Unavailable")).toBe("Unexpected response status 503 Service Unavailable");
+  });
+});
+
+describe("the pictures", () => {
+  it("are shown in the image's own range: its control, else its shader's", () => {
+    const shader = "#uicontrol invlerp normalized(range=[0, 4000])\nvoid main() {}";
+    expect(shownRange({ shader })).toEqual([0, 4000]);
+    expect(shownRange({ shader, shaderControls: { normalized: { range: [10, 90] } } })).toEqual([10, 90]);
+    expect(shownRange({ shader: "void main() {}" })).toBeUndefined();
+    expect(shownRange(undefined)).toBeUndefined();
+  });
+
+  it("say how large their voxels are, x first", () => {
+    expect(sizeText([0.001, 0.001, 0.001])).toBe("1 mm");
+    expect(sizeText([4e-8, 4e-9, 4e-9])).toBe("4 nm × 4 nm × 40 nm");
   });
 });
 
@@ -73,24 +104,34 @@ function fakeContext() {
   const ng: { layers: FakeLayer[]; selectedLayer?: { layer?: string } } = { layers: [] };
   const transforms = new Map<string, Pick<LayerTransform, "input"> | undefined>();
   let state: unknown;
-  const listeners = { layers: new Set<() => void>(), workspace: new Set<() => void>(), state: new Set<() => void>(), computed: new Set<() => void>() };
+  const listeners = { layers: new Set<() => void>(), workspace: new Set<() => void>(), state: new Set<() => void>(), computed: new Set<() => void>(), rendered: new Set<() => void>() };
   const on = (set: Set<() => void>) => (f: () => void) => (set.add(f), () => set.delete(f));
   const fire = (set: Set<() => void>) => [...set].forEach((f) => f());
   const pipelines = new Map<string, ComputedPipeline>();
   /** The engine's URL for a pipeline, held until `release` (to ask meanwhile). */
   let hold: Promise<void> | undefined;
   const patches: { quiet: boolean }[] = [];
+  const settings = new Map<string, unknown>();
+  /** Layers drawn only right of the line, and where it is; and those not drawn. */
+  const wiped = new Map<string, number>();
+  const hidden = new Set<string>();
   const invoked: string[] = [];
   const panels = new Map<string, (host: HTMLElement) => (() => void) | void>();
   let datasets = 0;
+  let added = "";
   const places = { computers: [] as { name: string; ready: boolean }[], on: undefined as string | undefined, why: undefined as string | undefined, asked: [] as ComputedPipeline[] };
   const ctx = {
     subscriptions: [] as (() => void)[],
     viewer: {
-      layers: () => ng.layers.map((l) => ({ name: l.name, type: l.type, visible: true, ready: true, sources: [] })),
+      layers: () => ng.layers.map((l) => ({ name: l.name, type: l.type, visible: l.visible !== false, ready: true, sources: [] })),
       layerSpec: (name: string) => ng.layers.find((l) => l.name === name),
       layerTransform: (name: string) => transforms.get(name),
       onLayersChanged: on(listeners.layers),
+      onRendered: on(listeners.rendered),
+      panels: () => [],
+      getState: () => ng,
+      wipeLayer: (name: string, at: number | undefined) => void (at === undefined ? wiped.delete(name) : wiped.set(name, at)),
+      hideLayerDrawing: (name: string, on: boolean) => void (on ? hidden.add(name) : hidden.delete(name)),
       patchState: (edit: (ng: unknown) => void, options?: { quiet?: boolean }) => {
         edit(ng);
         patches.push({ quiet: options?.quiet === true });
@@ -100,14 +141,23 @@ function fakeContext() {
     workspace: {
       onChanged: on(listeners.workspace),
       selectedLayer: () => ng.selectedLayer?.layer,
+      selectLayer: (name: string | undefined) => ((ng.selectedLayer = { layer: name }), fire(listeners.workspace)),
+      removeLayer: (name: string) => {
+        ng.layers.splice(ng.layers.findIndex((l) => l.name === name), 1);
+        fire(listeners.layers);
+      },
       addDataset: vi.fn((spec: { source: string; name: string; kind: string }) => {
         const name = uniqueName(spec.name, ng.layers.map((l) => l.name));
         ng.layers.push({ name, type: spec.kind, source: spec.source });
         const id = `d${++datasets}`;
+        added = name;
+        // As the app does: the layer just added is selected.
+        ng.selectedLayer = { layer: name };
         fire(listeners.layers);
+        fire(listeners.workspace);
         return id;
       }),
-      sceneDatasets: () => [{ id: `d${datasets}`, layers: [{ name: ng.layers.at(-1)!.name }] }],
+      sceneDatasets: () => [{ id: `d${datasets}`, layers: [{ name: added }] }],
       computed: {
         url: async (p: ComputedPipeline) => {
           await hold;
@@ -130,12 +180,15 @@ function fakeContext() {
       set: (v: unknown) => ((state = v), fire(listeners.state)),
       onChanged: on(listeners.state),
     },
+    settings: { get: (key: string) => settings.get(key), set: (key: string, v: unknown) => void settings.set(key, v) },
     commands: { invoke: async (id: string) => void invoked.push(id) },
     ui: { panel: (id: string, render: (host: HTMLElement) => (() => void) | void) => (panels.set(id, render), () => panels.delete(id)) },
   };
   return {
     ctx: ctx as unknown as PlatformContext,
     ng,
+    wiped,
+    hidden,
     patches,
     invoked,
     pipelines,
@@ -176,8 +229,13 @@ describe("the Filters panel", () => {
   let dom: FakeDom;
   beforeEach(() => {
     dom = fakeDocument();
+    // No views here to put the line over.
+    vi.stubGlobal("requestAnimationFrame", () => 0);
   });
-  afterEach(() => dom.restore());
+  afterEach(() => {
+    dom.restore();
+    vi.unstubAllGlobals();
+  });
 
   it("offers to open data with no image it can filter, and says why the others are not offered", async () => {
     const f = fakeContext();
@@ -232,108 +290,259 @@ describe("the Filters panel", () => {
     expect(f.patches).toEqual([]);
   });
 
-  it("is built from cards and the shared controls, and updates in place", async () => {
+  /** The picture of this name, and the one shown as pressed. */
+  const tile = (host: HTMLElement, label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("button.filters-tile")).find((b) => dom.text(b).endsWith(label))!;
+  const pressed = (host: HTMLElement) =>
+    Array.from(host.querySelectorAll("button.filters-tile"))
+      .filter((b) => b.getAttribute("aria-pressed") === "true")
+      .map((b) => dom.text(b.querySelector(".filters-label")!));
+  const number = (host: HTMLElement) => host.querySelector(".slider")!.querySelector<HTMLInputElement>("input.num-input")!;
+  const saved = (f: ReturnType<typeof fakeContext>) => f.ctx.state.get() as { image: string; steps: Step[] };
+
+  it("applies what a picture shows when it is pressed, shown as the image and over it", async () => {
+    const f = fakeContext();
+    f.image("brain", VOLUME, { shaderControls: { normalized: { range: [0, 900] } } });
+    f.image("lesions");
+    f.select("brain");
+    const { host } = await f.open(dom);
+    expect(pressed(host)).toEqual(["As it is"]);
+    // Nothing to set before there is something to see.
+    expect(host.querySelector<HTMLElement>("details.card")!.hidden).toBe(true);
+    tile(host, "Smooth noise").click();
+    await settle();
+    expect(f.addDataset).toHaveBeenCalledWith({ source: expect.stringContaining("/virtual/ngp/"), name: "brain (gaussian σ 1)", kind: "image" });
+    // Right over its image, under what lies over that; opaque.
+    expect(f.ng.layers.map((l) => l.name)).toEqual(["brain", "brain (gaussian σ 1)", "lesions"]);
+    expect(f.ng.layers[1]).toMatchObject({ opacity: 1, shaderControls: { normalized: { range: [0, 900] } } });
+    // The look was set on the user's behalf, in the same undo step as the layer.
+    expect(f.patches).toEqual([{ quiet: true }]);
+    expect(saved(f)).toMatchObject({ image: "brain", steps: [{ kind: "gaussian", sigma: 1 }] });
+    expect(pressed(host)).toEqual(["Smooth noise"]);
+    expect(dom.text(host.querySelector(".card-title")!)).toBe("Smooth noise");
+    // Pressed again, nothing changes.
+    tile(host, "Smooth noise").click();
+    await settle();
+    expect(f.patches.length).toBe(1);
+  });
+
+  it("changes the view in place with another picture and with its settings, one undo step each", async () => {
+    const f = fakeContext();
+    f.image("brain", VOLUME, { shaderControls: { normalized: { range: [0, 900] } } });
+    const { host } = await f.open(dom);
+    tile(host, "Smooth noise").click();
+    await settle();
+    // Sigma: a slider, bounded.
+    expect(number(host).getAttribute("max")).toBe("10");
+    dom.type(number(host), "500");
+    await settle();
+    expect(f.ng.layers.map((l) => l.name)).toEqual(["brain", "brain (gaussian σ 10)"]);
+    expect(f.pipelines.get(f.ng.layers[1].source as string)!.ops).toEqual([{ op: "gaussian", sigma: 10 }]);
+    expect(f.ng.selectedLayer?.layer).toBe("brain (gaussian σ 10)");
+    expect(f.patches.at(-1)).toEqual({ quiet: false });
+    // A contrast the person set stays while the result is of the same kind.
+    f.ng.layers[1].shaderControls = { normalized: { range: [5, 50] } };
+    tile(host, "Sharpen").click();
+    await settle();
+    expect(f.ng.layers[1].shaderControls).toEqual({ normalized: { range: [5, 50] } });
+    // A mask is labels, and an image again after it.
+    tile(host, "Bright parts").click();
+    await settle();
+    expect(f.ng.layers[1]).toMatchObject({ type: "segmentation" });
+    expect(f.ng.layers[1].shaderControls).toBeUndefined();
+    // Back to the first, as it was last set.
+    tile(host, "Smooth noise").click();
+    await settle();
+    expect(f.ng.layers[1]).toMatchObject({ name: "brain (gaussian σ 10)", type: "image", opacity: 1, shaderControls: { normalized: { range: [0, 900] } } });
+    expect(f.addDataset).toHaveBeenCalledTimes(1);
+    expect(f.patches.filter((p) => p.quiet).length).toBe(1);
+  });
+
+  it("makes only the last of several changes asked for while the first is being made", async () => {
     const f = fakeContext();
     f.image("brain");
     const { host } = await f.open(dom);
-    expect(Array.from(host.querySelectorAll("details.card")).map((c) => c.getAttribute("data-card"))).toEqual(["filters.image", "filters.step.0"]);
-    for (const s of host.querySelectorAll("select")) expect(s.className).toBe("text-input");
-    const remove = host.querySelector<HTMLButtonElement>("button[aria-label=\"Remove this step\"]")!;
-    expect(remove.className).toBe("btn icon");
-    expect(remove.disabled).toBe(true);
-
-    // Sigma: a slider, bounded.
-    const sigma = host.querySelector(".slider")!.querySelector<HTMLInputElement>("input.num-input")!;
-    expect(sigma.getAttribute("max")).toBe("10");
-    dom.type(sigma, "500");
-    expect((f.ctx.state.get() as { steps: Step[] }).steps[0].sigma).toBe(10);
-    expect(host.querySelector(".card-badge")!.textContent).toBe("gaussian σ 10");
-
-    // A second step, its filter changed: the cards stay, only its settings are drawn again.
-    dom.find(host, "button", "Add step").click();
-    expect(remove.disabled).toBe(false);
-    const cards = host.querySelectorAll("details.card");
-    const kind = cards[2].querySelector<HTMLSelectElement>("select")!;
-    kind.value = "morphology";
-    dom.fire(kind, "change");
-    expect(host.querySelectorAll("details.card")).toEqual(cards);
-    expect(dom.text(cards[2])).toContain("Open (removes small objects)");
-    const radius = cards[2].querySelector<HTMLInputElement>("input.num-input")!;
-    expect(radius.getAttribute("max")).toBe("15");
-
-    // Undo brings the old steps back into the same controls.
-    f.ctx.state.set({ image: "brain", steps: [{ kind: "gaussian", sigma: 2 }] });
-    expect(host.querySelectorAll("details.card").length).toBe(2);
-    expect(host.querySelector(".slider")!.querySelector<HTMLInputElement>("input.num-input")!.value).toBe("2");
+    tile(host, "Smooth noise").click();
+    await settle();
+    const release = f.holdUrls();
+    for (const v of ["2", "3", "4"]) dom.type(number(host), v);
+    release();
+    await settle();
+    await settle();
+    expect(f.ng.layers.map((l) => l.name)).toEqual(["brain", "brain (gaussian σ 4)"]);
+    // The first, already under way, and the last.
+    expect(f.patches.length).toBeLessThanOrEqual(3);
   });
 
-  it("adds a filtered view named and shown from the image asked for, even if it changes meanwhile", async () => {
+  it("takes the filtered view away with As it is, and an update still waiting with it", async () => {
+    const f = fakeContext();
+    f.image("brain");
+    const { host } = await f.open(dom);
+    tile(host, "Smooth noise").click();
+    await settle();
+    dom.type(number(host), "3");
+    tile(host, "As it is").click();
+    await settle();
+    expect(f.ng.layers.map((l) => l.name)).toEqual(["brain"]);
+    expect(f.ng.selectedLayer?.layer).toBe("brain");
+    expect(pressed(host)).toEqual(["As it is"]);
+  });
+
+  it("keeps a view and changes a copy of it with Add as a new view", async () => {
+    const f = fakeContext();
+    f.image("brain");
+    const { host } = await f.open(dom);
+    tile(host, "Smooth noise").click();
+    await settle();
+    dom.find(host, "button", "Add as a new view").click();
+    await settle();
+    tile(host, "Sharpen").click();
+    await settle();
+    expect(f.ng.layers.map((l) => [l.name, l.visible !== false])).toEqual([
+      ["brain", true],
+      ["brain (gaussian σ 1)", false],
+      ["brain (sharpened σ 1.5 × 1.5)", true],
+    ]);
+    // The first selected: the panel shows it, says it is hidden, and shows it again.
+    f.select("brain (gaussian σ 1)");
+    await settle();
+    expect(pressed(host)).toEqual(["Smooth noise"]);
+    dom.find(host, "button", "Show it").click();
+    await settle();
+    expect(f.ng.layers.map((l) => l.visible !== false)).toEqual([true, true, false]);
+  });
+
+  it("names and shows a view from the image asked for, even if another is chosen meanwhile", async () => {
     const f = fakeContext();
     f.image("brain", VOLUME, { shaderControls: { normalized: { range: [0, 900] } } });
     f.image("other");
+    f.select("brain");
     const { host } = await f.open(dom);
     const release = f.holdUrls();
-    dom.find(host, "button", "Add filtered view").click();
+    tile(host, "Smooth noise").click();
     const image = host.querySelector<HTMLSelectElement>("select")!;
     image.value = "other";
     dom.fire(image, "change");
     release();
     await settle();
-    expect(f.addDataset).toHaveBeenCalledWith({ source: "https://app/virtual/ngp/p0/", name: "brain (gaussian σ 1)", kind: "image" });
-    expect([...f.pipelines.values()][0].source).toBe("zarr3://https://data/brain.zarr");
-    const added = f.ng.layers.at(-1)!;
-    expect(added.shaderControls).toEqual({ normalized: { range: [0, 900] } });
-    // The look was set on the user's behalf, in the same undo step as the layer.
-    expect(f.patches).toEqual([{ quiet: true }]);
-    expect(host.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
+    expect(f.addDataset).toHaveBeenCalledWith({ source: expect.stringContaining("/virtual/ngp/"), name: "brain (gaussian σ 1)", kind: "image" });
+    expect(f.pipelines.get(f.ng.layers[1].source as string)!.source).toBe("zarr3://https://data/brain.zarr");
+    expect(f.ng.layers[1].shaderControls).toEqual({ normalized: { range: [0, 900] } });
   });
 
-  it("tunes a selected filtered view in place, as one undo step, rather than adding another", async () => {
+  it("filters the image selected, or the one chosen in the panel until another is selected", async () => {
+    const f = fakeContext();
+    f.image("a");
+    f.image("b");
+    f.image("c");
+    const { host } = await f.open(dom);
+    const image = host.querySelector<HTMLSelectElement>("select")!;
+    f.select("c");
+    expect(image.value).toBe("c");
+    image.value = "b";
+    dom.fire(image, "change");
+    // Told again of the same selection: still the one chosen here.
+    f.select("c");
+    f.tellPlaces();
+    expect(image.value).toBe("b");
+    tile(host, "Smooth noise").click();
+    await settle();
+    expect(f.ng.layers.map((l) => l.name)).toEqual(["a", "b", "b (gaussian σ 1)", "c"]);
+    expect(image.value).toBe("b");
+    f.select("a");
+    await settle();
+    expect(image.value).toBe("a");
+    expect(pressed(host)).toEqual(["As it is"]);
+  });
+
+  it("compares before and after: the filtered view right of a line, or gone while held", async () => {
+    const f = fakeContext();
+    f.image("brain");
+    const { host, dispose } = await f.open(dom);
+    tile(host, "Smooth noise").click();
+    await settle();
+    const name = "brain (gaussian σ 1)";
+    expect([...f.wiped]).toEqual([[name, 0.5]]);
+    const line = Array.from(host.querySelectorAll<HTMLInputElement>("input")).find((i) => i.getAttribute("role") === "switch")!;
+    dom.check(line, false);
+    expect(f.wiped.size).toBe(0);
+    dom.check(line, true);
+    expect(f.wiped.size).toBe(1);
+    const hold = dom.find(host, "button", "Hold for before");
+    dom.fire(hold, "keydown", " ");
+    expect([...f.hidden]).toEqual([name]);
+    expect(hold.getAttribute("aria-pressed")).toBe("true");
+    dom.fire(hold, "keyup", " ");
+    expect(f.hidden.size).toBe(0);
+    // Closed while held: drawn whole again.
+    dom.fire(hold, "keydown", " ");
+    dispose?.();
+    expect([f.hidden.size, f.wiped.size]).toEqual([0, 0]);
+  });
+
+  it("has every filter, in steps of one's own, updated in place", async () => {
     const f = fakeContext();
     f.image("brain");
     const { host } = await f.open(dom);
+    const cards = () => Array.from(host.querySelectorAll("details.card")).filter((c) => c.getAttribute("data-card") !== "filters.settings");
+    expect(cards()).toEqual([]);
+    tile(host, "Own steps").click();
+    expect(cards().length).toBe(1);
+    // Nothing is added until it is asked for.
+    expect(f.ng.layers.length).toBe(1);
+    const remove = host.querySelector<HTMLButtonElement>("button[aria-label=\"Remove this step\"]")!;
+    expect(remove.disabled).toBe(true);
+    dom.type(cards()[0].querySelector<HTMLInputElement>("input.num-input")!, "2");
+    expect(saved(f).steps[0].sigma).toBe(2);
+
+    // A second step, its filter changed: the cards stay, only its settings are drawn again.
+    dom.find(host, "button", "Add step").click();
+    expect(remove.disabled).toBe(false);
+    const both = cards();
+    const kind = both[1].querySelector<HTMLSelectElement>("select")!;
+    expect(kind.children.length).toBe(11);
+    kind.value = "morphology";
+    dom.fire(kind, "change");
+    expect(cards()).toEqual(both);
+    expect(dom.text(both[1])).toContain("Open (removes small objects)");
+    expect(both[1].querySelector<HTMLInputElement>("input.num-input")!.getAttribute("max")).toBe("15");
     dom.find(host, "button", "Add filtered view").click();
     await settle();
-    expect(f.addDataset).toHaveBeenCalledTimes(1);
-
-    // Another image selected: its steps are elsewhere, so the panel adds.
-    f.select("brain");
+    expect(f.ng.layers.length).toBe(2);
+    expect(pressed(host)).toEqual(["Own steps"]);
+    // From now on a change is seen at once.
+    remove.click();
     await settle();
-    expect(dom.find(host, "button", "Add filtered view")).toBeTruthy();
-
-    f.select("brain (gaussian σ 1)");
-    await settle();
-    expect(dom.text(host)).toContain("Tuning “brain (gaussian σ 1)”.");
-    const sigma = host.querySelector(".slider")!.querySelector<HTMLInputElement>("input.num-input")!;
-    dom.type(sigma, "3");
-    dom.find(host, "button", "Update the view").click();
-    await settle();
-    expect(f.addDataset).toHaveBeenCalledTimes(1);
-    expect(f.ng.layers.map((l) => l.name)).toEqual(["brain", "brain (gaussian σ 3)"]);
-    const tuned = f.ng.layers[1];
-    expect(tuned.source).toBe("https://app/virtual/ngp/p1/");
-    expect(f.pipelines.get(tuned.source as string)!.ops).toEqual([{ op: "gaussian", sigma: 3 }]);
-    expect(f.ng.selectedLayer?.layer).toBe("brain (gaussian σ 3)");
-    // One edit the user made: an undo step of its own.
-    expect(f.patches.at(-1)).toEqual({ quiet: false });
-    // Still the layer tuned; Add as a new view adds one beside it.
-    expect(dom.text(host)).toContain("Tuning “brain (gaussian σ 3)”.");
-    dom.find(host, "button", "Add as a new view").click();
-    await settle();
-    expect(f.addDataset).toHaveBeenCalledTimes(2);
+    expect(f.pipelines.get(f.ng.layers[1].source as string)!.ops).toEqual([{ op: "morphology", operation: "open", radius: 1 }]);
+    expect(pressed(host)).toEqual(["Own steps"]);
   });
 
   it("does not write the workspace for looking: a selected view's steps are shown, not saved", async () => {
     const f = fakeContext();
     f.image("brain");
     const { host } = await f.open(dom);
-    dom.find(host, "button", "Add filtered view").click();
+    tile(host, "Smooth noise").click();
     await settle();
     f.ctx.state.set({ image: "brain", steps: [{ kind: "median", radius: 4 }] });
+    f.select("brain");
     f.select("brain (gaussian σ 1)");
     await settle();
-    expect(host.querySelector(".card-badge")!.textContent).toBe("gaussian σ 1");
+    expect(pressed(host)).toEqual(["Smooth noise"]);
     expect(f.ctx.state.get()).toEqual({ image: "brain", steps: [{ kind: "median", radius: 4 }] });
+  });
+
+  it("shows a link's image, steps and filtered view: before the layer it has selected", async () => {
+    const f = fakeContext();
+    f.image("other");
+    f.image("brain");
+    const url = await f.ctx.workspace.computed.url({ source: "zarr3://https://data/brain.zarr", ops: [{ op: "gaussian", sigma: 2 }, { op: "threshold", low: 5 }], chunk: [64, 64, 64] });
+    f.ng.layers.push({ name: "mask", type: "segmentation", source: url });
+    f.ng.selectedLayer = { layer: "other" };
+    f.ctx.state.set({ image: "brain", steps: [{ kind: "gaussian", sigma: 2 }, { kind: "threshold", low: 5 }] });
+    const { host } = await f.open(dom);
+    await settle();
+    expect(host.querySelector<HTMLSelectElement>("select")!.value).toBe("brain");
+    expect(pressed(host)).toEqual(["Own steps"]);
+    expect(Array.from(host.querySelectorAll(".card-badge")).map((b) => b.textContent)).toEqual(expect.arrayContaining(["gaussian σ 2", "≥ 5"]));
   });
 
   it("reports a step left empty, and a failure, as errors until the steps change", async () => {
@@ -342,18 +551,24 @@ describe("the Filters panel", () => {
     const { host } = await f.open(dom);
     const status = host.querySelector<HTMLElement>(".status-line")!;
     f.ctx.state.set({ image: "brain", steps: [{ kind: "threshold", low: null }] });
+    tile(host, "Own steps").click();
     dom.find(host, "button", "Add filtered view").click();
-    expect(dom.text(status)).toBe("Step 1 has an empty setting.");
+    expect(dom.text(status)).toBe("A setting is empty.");
     expect(f.addDataset).not.toHaveBeenCalled();
-    dom.type(host.querySelector<HTMLInputElement>("input.num-input")!, "40");
+    const from = Array.from(host.querySelectorAll<HTMLInputElement>("input.num-input")).find((i) => i.getAttribute("aria-label") === "From")!;
+    dom.type(from, "40");
     expect(status.hidden).toBe(true);
+    f.ctx.workspace.computed.url = async () => Promise.reject(new Error("no service worker"));
+    dom.find(host, "button", "Add filtered view").click();
+    await settle();
+    expect(dom.text(status)).toBe("Could not filter brain: no service worker");
   });
 
   it("lets go of its listeners when switched off", async () => {
     const f = fakeContext();
     f.image("brain");
     const { dispose } = await f.open(dom);
-    expect(f.listeners()).toBe(4);
+    expect(f.listeners()).toBeGreaterThan(4);
     dispose?.();
     f.ctx.subscriptions.forEach((off) => off());
     expect(f.listeners()).toBe(0);

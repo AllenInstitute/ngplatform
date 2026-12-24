@@ -2,8 +2,15 @@
 
 ![Three segments drawn on SRB 2026a, the tool bar over the views and the segment list](../../docs/images/plugins/segmentation.png)
 
-Label volumes drawn by hand, as WebKnossos's volume annotation: a panel of
-their own in the Tools section (**Segmentation**) and a tool bar over the views.
+Masks and labels made in the page: a panel in the Tools section
+(**Segmentation**) and a tool bar over the views.
+
+- **Three jobs** (`JOBS`, `tools.ts`): find the whole organ, pick out a
+  structure, paint by hand. With no label volume the panel asks which, and
+  the choice starts at once (`Editor.start`: a new layer on the level that
+  suits it, or a copy of a segmentation, and the job's tool); after that the
+  panel and the bar show that job's part only. The tools' keys work in any
+  job and go to their tool's (`jobOf`).
 
 - **A new segmentation layer**: an empty label volume on the grid of an
   image or a segmentation, at one of its levels (the same voxels and
@@ -13,23 +20,21 @@ their own in the Tools section (**Segmentation**) and a tool bar over the views.
   the changed ones kept); or a NIfTI label image opened from this
   computer; or edits saved earlier, opened over their original again.
 - **The tool bar** over the 2-D views while a volume is edited (centred
-  over the top row of 2-D views, so it never covers the 3-D view): Move (the
-  views as Neuroglancer moves them; the default), Brush, Erase, Lasso, Fill
-  (2-D or 3-D), Pick segment and Quick select (by threshold, or by
-  MobileSAM, a Segment Anything model run in the page); the brush's size; the active
-  segment and New segment; Undo, Redo, Interpolate, Save; and a button that
-  hides it.
+  over the top row of 2-D views, so it never covers the 3-D view): the job,
+  its tools and what it waits for (progress and Stop, a mask to accept); the
+  active segment and New segment; Undo, Redo, Save; and a button that hides
+  it. Narrower than 800 px it leaves out hints, so it stays on one line.
 - **The segment list**: each segment's colour, name, voxels (and volume, on
   hover) and visibility; the active one marked; Go to, Merge into the
   active segment, Delete. **Segment groups**: named groups (made, renamed,
   coloured, folded, deleted), segments put in one by dragging or by the
   active segment's **Group**, a whole group hidden or shown.
 - **Save** as NIfTI or OME-Zarr (only painted chunks written), the whole
-  grid or the painted box; the panel's Save card, the tool bar and the command.
+  grid or the painted box; the panel, the tool bar and the command. The panel
+  always says whether what is painted is saved, and where (`Session.savedTo`).
   A segmentation edited in place saves its edits alone (an OME-Zarr that
   names the original) or the whole volume (an OME-Zarr folder, as a job).
-  Progress and a failure show in the panel's status line (a failure opens
-  the Save card); a save done or failed is also a toast and a line in
+  Progress and a failure show in the panel's status line; a save done or failed is also a toast and a line in
   Activity.
 - **Kept in this browser**: the copies kept while drawing (OPFS), written
   a moment after strokes stop and at once when the page is hidden; the
@@ -70,6 +75,9 @@ with WebKnossos.
 | `medsam2_worker.ts` | MedSAM2's worker: its files (manifest.json), sessions, sections' features, the track |
 | `medsam2_model.ts` | The AI 3-D (MedSAM2) method: a section from a prompt, and `propagate` (Spread tracks) |
 | `hosted_model.ts` | A model whose files are served from an address and run in a worker of its own (MedSAM2's, SAM-Med3D's): its state, download, calls |
+| `organ_mask.ts`, `organ_worker.ts` | The whole organ's mask (pure; [plan and measurements](../../plans/organ-mask.md)): sections in three directions, their masks put together, Keep tissue, marks that correct it; the worker it runs in |
+| `organ_model.ts`, `organ_flow.ts` | MobileSAM run over those sections, by several workers without a GPU; its states for the editor (running, to check, boxes, failed), stopping and trying again |
+| `masks.ts`, `mask_grid.ts`, `mask_worker.ts` | Use as a mask: an image served from the page with what is outside hidden |
 | `morphology.ts` | Grow, Shrink and Smooth (pure): an exact anisotropic distance transform, a Gaussian blur, tiles with halos so a segment of any size is done in bounded memory |
 | `sammed3d.ts` | SAM-Med3D's cube, image, points and mask back on the label grid (pure) |
 | `sammed3d_worker.ts` | SAM-Med3D's worker: its files, the cubes' embeddings, the decoder with the last mask fed back |
@@ -98,8 +106,8 @@ even-odd rule, row by row), as one stroke: the active segment over what
 **Brush, eraser and lasso only within the range** on, only where the
 image's values (read for the outline's box in that section) are in range.
 
-Quick select shows its mask before painting it (the panel's **Result**, or
-**Preview** / **At once** on the bar, chooses): the mask waits in the
+Quick select shows its mask before painting it (**Result**, under **More
+settings** in the panel, chooses): the mask waits in the
 editor (`pending`), `preview.ts` draws its sections over the 2-D views on
 a canvas (each view the section along the voxel axis nearest its normal,
 at its position; a pixel a voxel, placed by the screen's affine map of the
@@ -114,7 +122,7 @@ A method that `refines` (the model) keeps the prompts given in a section
 the latter) and is handed them all with each click, so each click redraws
 the mask; the clicks are drawn over the views as dots (green +, red −) by
 `preview.ts`. Accepting, dropping, a box, or a click in another section
-starts again. **Spread** (`spread`) takes a mask proposed in one section
+starts again. **Follow** (`spread`) takes a mask proposed in one section
 and runs the method chosen in the next sections each way, each with the
 box round the mask before it (a tenth larger each side) as its prompt,
 stopping where the mask is empty or changes size more than four times; the
@@ -508,8 +516,8 @@ tracked section with clicks, WebGPU timings.
 
 ## AI 3-D segmentation (SAM-Med3D)
 
-**AI 3-D (SAM-Med3D)**, the AI segment tool's default model, segments in
-3-D at once. [SAM-Med3D](https://github.com/uni-medical/SAM-Med3D)-turbo
+**AI 3-D (SAM-Med3D)** (**In 3-D at once** under How) segments in 3-D at
+once. [SAM-Med3D](https://github.com/uni-medical/SAM-Med3D)-turbo
 (Wang et al., Apache-2.0) is a ViT-B Segment Anything on 128³ crops of CT
 and MRI at 1.5 mm, with point prompts and the last mask fed back.
 
@@ -562,6 +570,22 @@ and MRI at 1.5 mm, with point prompts and the last mask fed back.
   the cube.
 
 Not done: WebGPU and threaded timings.
+
+## Which way first
+
+**Section by section** (MedSAM2) is the first way offered to pick out a
+structure. On one T1 at 1 mm (256³) with FreeSurfer's labels, from one box on
+the structure's middle axial section, 15 sections followed each way, in
+headless Chrome on WebAssembly with one thread:
+
+| Way | Thalamus | Putamen | Hippocampus | Time |
+|---|---|---|---|---|
+| MedSAM2, followed | 0.86 | 0.80 | 0.58 | about 50 s for the first section, with the model's download from this computer, then 107 s |
+| SAM-Med3D | 0.40 | 0.54 | 0.06 | 28 s in all, with the same |
+| MobileSAM, followed | 0.22 | 0.11 | | about 20 s, then 138 s |
+
+SAM-Med3D was trained mostly on organs of the trunk in CT, where it does better
+(above). Not compared: MedSAM2 on the same CT, and any of them with WebGPU.
 
 ## Adding a quick select method
 

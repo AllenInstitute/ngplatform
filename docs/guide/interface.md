@@ -71,7 +71,7 @@ and cannot export MP4: see
 | **⋯** (beside redo) | The history of changes, as a tree: go to any earlier state, including ones on branches left by going back and changing something else. See [History of changes](#history-of-changes). |
 | **Scene tabs** | One tab per scene. **+** adds a scene; each tab has a close button (closing the last leaves a blank scene). Rename, duplicate and delete scenes from the command palette. Each scene works as a viewer of its own: the tools (Filtering's groups, Annotations, Luxar and the rest) show that scene's own; a new scene starts with none, a duplicated one with a copy. |
 | Camera icon | **Capture**: a picture of the views (magnified, borders trimmed), or a movie (a sweep through slices or time, or a turn of the 3-D view) as GIF, WebM, MP4 or PNG frames; and Neuroglancer's own screenshot dialog. Labels from the Annotations plugin are painted in. See [Capture](#capture). |
-| Gear icon | **Settings**, in five sections: *View* (the views' options, saved with the workspace, and their orientation), *Sign-in* (see [Signing in](signing-in.md)), *Compute* (the computers that run jobs and rendering; see [Jobs on this computer](local-jobs.md)), *Storage* (overviews and tractograms kept in this browser) and *Developer* (Neuroglancer's chunk statistics, reloading the layers or the whole page, the state as JSON). |
+| Gear icon | **Settings**, in five sections: *View* (the views' options, saved with the workspace, and their orientation), *Sign-in* (see [Signing in](signing-in.md)), *Compute* (the computers that run jobs and rendering; see [Jobs on this computer](local-jobs.md)), *Storage* (overviews and tractograms kept in this browser) and *Developer* (Neuroglancer's chunk statistics, reloading the layers or the whole page, the state as JSON, the log, and **Save problem report…**: the version, browser, graphics card, settings and log as a text file to attach to a bug report, shown before it is saved and sent nowhere). |
 | **?** icon | Help: the keyboard and mouse reference, the guide, the code on GitHub. |
 | **Commands** | The command palette (++ctrl+k++). |
 
@@ -167,19 +167,20 @@ whichever layout the scene uses. The position (in the scene's units) is at
 the top left; click it to type a position. After it, beyond a thin line,
 the pointer's position over the views, each value with its unit. Each panel has buttons to make
 it fill the view or to open it in a new window, and the 3-D panel has
-switches along its bottom: **Sections**, and those of tools that draw there.
+**Sections** in its bottom corner, beside a **View** menu of the switches of
+tools that draw there.
 
-The 3-D view also has the [View aids](../plugins/view-aids.md): an
-orientation cube in its top right (click a face, edge or corner to look
-from there; **Realign** to the nearest standard view), labels at its sides
-for point annotations with a description, **Graphics** (off hides the axis
-lines, the box, the scale bar and the aids) and bookmarks of the camera in
-a strip along its bottom edge.
+The 3-D view also has the [View aids](../plugins/view-aids.md): a cube in its
+top right (drag it to turn the view; press a side, an edge or a corner to look
+from there), **Keep this view** at its bottom left (each view kept is a picture
+to press to come back, and **Play** goes through them as a tour), labels at its
+sides for point annotations with a description, and **Graphics** in the
+**View** menu (off leaves the data alone).
 
 Where an image layer lies inside a coarser one, the [Scale
 navigator](../plugins/scale-navigator.md) draws a grey box in the 2-D and
 3-D views, labelled with its name and voxel size; click its line or label
-to frame that layer (**Zoom boxes** beside **Sections** hides them), and
+to frame that layer (**Zoom boxes** in the **View** menu hides them), and
 ++alt+arrow-up++ and ++alt+arrow-down++ step to the coarser or the finer
 layer.
 
@@ -210,21 +211,17 @@ the 3-D view shows them as wireframes.
 Everywhere else the mouse is Neuroglancer's as usual. The shapes are
 drawn over the views, not into them, so captures leave them out.
 
-## 4. Tools, below the layers
+## 4. Tools, beside the layers
 
-The panel of a tool that is on (a plugin), in the left column below the
-layers: one at a time, chosen by the tabs in the section's head (the arrow
+The panel of a tool that is on (a plugin), in a second column between the
+layers and the views: one at a time, chosen by the tabs in the section's head (the arrow
 keys move between them), kept together by what they work on:
 *Image* (Filters, Anatomical rendering, Orientations), *Labels*
 (Annotations, Segmentation, Atlas), *Space* (Registration, a collection's
 panel) and *Vectors* (Track filtering, Luxar). A tool made for one kind
 of data is listed while that data is selected. Turning a tool on opens it
-here (and the column, if it was collapsed); with no tool on, the section
-is not there and the layers have the whole column. The tabs name the
-tools; the section has no title of its own. Drag the divider above
-the section (or focus it and use the arrow keys) to share the column
-between the layers and the tools; the arrow at the right of its head folds
-it to its tabs. Long panels are in cards that fold away (Registration's
+here; with no tool on, the column is not there. The tabs name the tools;
+the arrow at the left of the head folds the column away. Long panels are in cards that fold away (Registration's
 Transform, Landmarks…; Settings' sign-ins), each kept open or closed as
 you left it. In the left column everything starts on one edge, 12 px in,
 and what belongs to something above it (a dataset's settings and views, a
@@ -255,7 +252,7 @@ layer opens on **Rendering**.
 | Tab | What it holds |
 |---|---|
 | **Rendering** | How it is drawn: resolution (its histogram says *not drawn* while the layer is hidden or not in a view), opacity, blending; for images the **Colour map**, then the shader's controls (contrast: the colour bar across the range, the range's ends, a histogram, and Min-Max, 1-99% and 5-95% as one control, the one that set the range marked until the range is changed another way) above its code; for segmentations the **Lookup table**; for surfaces the **Surface** controls. |
-| **Segments** | For segmentations: search segments by id, label or property, show and hide them, colours. |
+| **Segments** | For segmentations: search segments by id, label or property, show and hide them, colours. A layer of vectors names it for what it holds: **Streamlines**, **Neurons**, **Points**. |
 | **Annotations** | The tools that draw points, lines, boxes, ellipsoids and polylines (the one place to draw: the Annotations plugin's **Draw…** opens it), and the list of annotations. |
 | **Schema** | For annotation layers: the properties each annotation carries. |
 

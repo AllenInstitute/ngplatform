@@ -46,7 +46,7 @@ Cutting tissue is worse than keeping background, so the mask is loosened after t
 
 **Decided 2026-12-22**: the owner looked at both outlines and chose Keep tissue (the green line in
 `mobilesam_3d_conservative.png`). It is the default for renders and saved copies alike. One control changes it: **Tight /
-Keep tissue / Extra margin** (steps none / 1-4 / 1-4 with 3 mm). Tight is there if a rim of medium shows in a render.
+Keep tissue / Extra margin** (shown as Tighter, Keep tissue and Wider; steps none / 1-4 / 1-4 with 3 mm). Tight is there if a rim of medium shows in a render.
 
 Tested on the same nine scans (lung from five boxes). "Bright tissue cut" is the share of clearly tissue-bright voxels
 within 15 mm of the mask that it leaves out. Step 2 adds voxels by brightness too, so the "after" figure is low partly by
@@ -66,6 +66,18 @@ construction: the pictures are the real check. "Chunks left out" are the finest 
 
 "Background" there includes dim tissue, so it is an upper limit. Still cut: the thin dim wall of the sac beside the liver,
 and faint wisps at the placenta. A fixed margin alone (3 mm) added up to 66 % and still cut the placenta's end.
+
+**An image whose background was already taken away.** Where the image is exactly 0 all round the mask (99.5 % of the
+voxels more than 6 working voxels from it), there is no medium to measure, and every value but 0 near the mask is
+tissue. Before this the fixed threshold cut the dim outer cortex of a skull-stripped brain. MNI152 T1 at 1 mm (0 outside
+the brain), Keep tissue, against all voxels above 0:
+
+| | Brain left out | FreeSurfer's labels left out | Background added | Dice |
+|---|---|---|---|---|
+| Before | 6.30 % | 1.75 % | 0.9 % | 0.963 |
+| After | 0.04 % | 0.04 % | 4.6 % | 0.977 |
+
+The same brain moved and with another contrast (`t1_moved`) was not changed: 0.0014 % left out, 6.0 % added.
 
 ## When the automatic start is wrong
 

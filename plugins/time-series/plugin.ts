@@ -1,8 +1,10 @@
 /**
  * The time series plugin: the Time series panel, with the time course of the
- * voxel under the mouse in an image with a time axis, pinned voxels and
- * region means beside it, playing through time, and the series saved as
- * CSV.
+ * voxel at the crosshair in an image with a time axis (and the one under the
+ * mouse while it is over the views), pinned voxels and region means beside
+ * it, playing through time, and the series saved as CSV; and the map of how
+ * strongly every voxel's curve follows one of them (./map.ts), or stimulus
+ * blocks.
  *
  * Values are read by a worker (./worker.ts) from the image's OME-Zarr
  * store (a NIfTI opened from this computer is one, read in place).  A
@@ -16,25 +18,43 @@
  * shows.  Pins are kept in the plugin's state (in the link); their values
  * are read again when the link is opened.
  */
-import type { Disposer, PlatformContext, PluginModule } from "@ngplatform/sdk";
-import { button, checkbox, downloadBlob, el, emptyState, field, icon, iconButton, region, safeFileName, type Settable, type Slider, select, slider, statusLine } from "@ngplatform/sdk/dom";
+import type { Disposer, Json, PlatformContext, PluginModule } from "@ngplatform/sdk";
+import { button, checkbox, downloadBlob, el, emptyState, field, icon, iconButton, info, region, safeFileName, type Settable, type Slider, select, slider, statusLine, svgEl } from "@ngplatform/sdk/dom";
+import { bytesText, mmText } from "@ngplatform/sdk/format";
+import { incomplete } from "@ngplatform/sdk/pieces";
 import { omeZarrUrl } from "../volume-view/sources.js";
 import { type ReadPlan, SeriesClient, type SeriesInfo } from "./client.js";
+import { type Block, expected, MIN_POINTS, parseBlocks } from "./correlate.js";
 import { TIME_SERIES_PANEL } from "./manifest.js";
+import { CurveMap, CUTOFF, isMapSource, mapColour, type MapWanted } from "./map.js";
 import { Plot, type PlotSeries, swatch } from "./plot.js";
-import { describePlan, movingPlan } from "./reader.js";
+import { describePlan, levelVoxel, MAP_BYTES, mapCost, mapLevels, movingPlan } from "./reader.js";
 import { type AnnotationJson, regionVoxels, shapeOf } from "./region.js";
-import { COLOURS, coordinateOf, formatTime, freeColour, indexAt, nextIndex, percentChange, percentChangeSpread, RATES, seriesCsv, stepIndex, type TimeAxis, timeAxis, timeOf, timesOf, voxelAt, voxelLabel } from "./series.js";
+import { COLOURS, coordinateOf, formatTime, freeColour, indexAt, inputsOf, nextIndex, percentChange, percentChangeSpread, RATES, seriesCsv, stepIndex, type TimeAxis, timeAxis, timeOf, timesOf, voxelAt, voxelLabel } from "./series.js";
 import { LayerMap, type Place, placeOf } from "./space.js";
 import { nearestOf, type Parcellation, parcelAt, parcelCourseOf, parcelLabel, parcellationsOf, storePoint, type SurfaceSeries, surfaceAxis, surfaceSeriesOf, vertexLabel, vertexReach, zarrVectorsStore } from "./surface.js";
+import type { PageServer } from "@ngplatform/sdk/page_store";
+import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { gcsReadable } from "@ngplatform/sdk/sources";
+import type { VirtualStore } from "@ngplatform/sdk/virtual";
 
 const STYLE = `
-.dock-pane.ts-host { padding: 0; height: 100%; }
-.ts { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100%; min-height: 0; font-size: var(--fs-body); }
+.dock-pane.ts-host { padding: 0; height: 100%; container-type: inline-size; }
+.ts { display: grid; grid-template-columns: 264px minmax(0, 1fr) 264px; height: 100%; min-height: 0; font-size: var(--fs-body); }
+.ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: 264px minmax(0, 1fr); }
 .ts[hidden] { display: none; }
 .ts-empty { padding: var(--sp-5); }
 .ts-side { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
+.ts-side > * { flex-shrink: 0; }
+.ts-side.ts-map { border-right: 0; border-left: 1px solid var(--line); }
+.ts-map h3 { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--fs-body); font-weight: 600; }
+.ts-map p { margin: 0; }
+.ts-cut { flex-wrap: nowrap; }
+.ts-cut > span { flex: none; color: var(--muted); }
+.ts-cut > .slider { flex: 1; min-width: 0; }
+.ts-bar { display: flex; align-items: center; gap: var(--sp-3); color: var(--muted); font: var(--fs-caption) var(--mono); }
+.ts-bar svg { flex: 1; min-width: 0; height: 8px; display: block; shape-rendering: crispEdges; }
+.ts-blocks textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); }
 .ts-side select { min-width: 0; width: 100%; }
 .ts-side .row select { width: auto; flex: none; }
 .ts-side .row.ts-fill select { flex: 1; width: auto; }
@@ -45,19 +65,34 @@ const STYLE = `
 .ts-key { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--muted); white-space: nowrap; }
 .ts-swatch { display: inline-block; width: 12px; height: 2px; vertical-align: middle; color: var(--text); flex: none; }
 .ts-plot-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.ts-plot { flex: 1; min-height: 0; width: 100%; display: block; color: var(--text); }
+.ts-plot { flex: 1; min-height: 0; width: 100%; display: block; color: var(--text); cursor: crosshair; touch-action: none; user-select: none; }
 .ts-plot .ts-grid { stroke: var(--line); stroke-width: 1; }
 .ts-plot .ts-axis { stroke: var(--line-strong); stroke-width: 1; }
 .ts-plot .ts-tick { fill: var(--faint); font: var(--fs-caption) var(--mono); }
 .ts-plot .ts-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.ts-plot .ts-passing { stroke-width: 1; opacity: 0.55; }
+.ts-plot .ts-block { fill: var(--text); opacity: 0.1; }
+.ts-plot .ts-note { fill: var(--muted); font: var(--fs-body) var(--ui); }
 .ts-plot .ts-band { stroke: none; opacity: 0.18; }
 .ts-plot .ts-coarse { stroke-dasharray: 5 3; }
 .ts-plot .ts-coarse-note { fill: var(--warn); }
 .ts-plot .ts-now { stroke: var(--warn); stroke-width: 1.5; }
 .ts-plot .ts-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
 .ts-plot .ts-dot { stroke: var(--ink-2); stroke-width: 2; }
-.ts-plot .ts-hit { cursor: crosshair; }
 .ts-readout { flex: none; color: var(--muted); font: var(--fs-caption)/1.5 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 1000px) {
+  .ts { height: auto; }
+  .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: 264px minmax(0, 1fr); }
+  .ts-side.ts-map { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+  .ts-main { min-height: 200px; }
+}
+@container (max-width: 600px) {
+  .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: minmax(0, 1fr); }
+  .ts-main { order: -1; min-height: 240px; }
+  .ts-head { flex-wrap: wrap; }
+  .ts-legend { flex-basis: 100%; }
+  .ts-side { border-right: 0; }
+}
 `;
 
 /** A pinned series: a voxel, the mean over a region drawn in an annotation layer, a surface's vertex, or the mean over a surface's parcel. */
@@ -92,6 +127,28 @@ interface Saved {
   pins: Pin[];
   /** The time point each surface series shows, by `store|series`: kept in the link, so it opens there again. */
   surfaceTimes?: Record<string, number>;
+  /** When something was on (a stimulus): the blocks as typed, and whether the curve expected from them is the blood flow's. */
+  blocks?: { text: string; blood: boolean };
+  /** The map shown, and how it is made. */
+  map?: MapChoice;
+}
+
+/** How a map is made. */
+interface MapChoice {
+  /** The image it is of (its layer). */
+  layer?: string;
+  /** What every voxel is compared with: the curve at the crosshair, the blocks, or a pin (its id). */
+  compare: "here" | "blocks" | number;
+  /** The level it is made at; the finest that fits when left out. */
+  level?: number;
+  /** A straight-line drift is taken off every curve first. */
+  line: boolean;
+}
+
+function readMap(value: unknown): MapChoice | undefined {
+  const m = value as Partial<MapChoice> | undefined;
+  if (m === undefined || m === null || !(m.compare === "here" || m.compare === "blocks" || Number.isInteger(m.compare))) return undefined;
+  return { layer: typeof m.layer === "string" ? m.layer : undefined, compare: m.compare!, level: Number.isInteger(m.level) ? m.level : undefined, line: m.line !== false };
 }
 
 /** A surface series' key in the saved state. */
@@ -101,7 +158,14 @@ function readSaved(value: unknown): Saved {
   const v = (value ?? {}) as Partial<Saved>;
   const pins = Array.isArray(v.pins) ? v.pins.filter((p) => typeof p?.id === "number" && typeof p.layer === "string" && (Array.isArray(p.voxel) || p.region !== undefined || isVertexPin(p.vertex) || isParcelPin(p.parcel))) : [];
   const times = Object.entries(v.surfaceTimes ?? {}).filter((e): e is [string, number] => Number.isInteger(e[1]) && e[1] >= 0);
-  return { layer: typeof v.layer === "string" ? v.layer : undefined, pins, ...(times.length ? { surfaceTimes: Object.fromEntries(times) } : {}) };
+  const map = readMap(v.map);
+  return {
+    layer: typeof v.layer === "string" ? v.layer : undefined,
+    pins,
+    ...(times.length ? { surfaceTimes: Object.fromEntries(times) } : {}),
+    ...(typeof v.blocks?.text === "string" ? { blocks: { text: v.blocks.text, blood: v.blocks.blood === true } } : {}),
+    ...(map ? { map } : {}),
+  };
 }
 
 /** A series being read or read. */
@@ -112,14 +176,21 @@ interface Read {
   sd?: Float32Array;
   /** The values are a coarse read (what, in words) until the finest replace them. */
   coarse?: string;
+  /** Pieces the server refused among those read, taken as empty. */
+  unread?: number;
   error?: string;
   controller?: AbortController;
 }
 
-/** The voxel under the mouse and its series. */
+/** After a series' name, on the plot, in its legend and in the table saved: that pieces of it were refused. */
+const partly = (read: Read | undefined) => (read?.unread ? ` (incomplete: ${read.unread} ${read.unread === 1 ? "piece" : "pieces"} refused, counted as empty)` : "");
+
+/** The voxel at the crosshair, or under the mouse, and its series. */
 interface Cursor {
   voxel: number[];
   read: Read;
+  /** Which it is, in words, for progress and errors. */
+  what: string;
   /** The finest values are read, or being read. */
   fine: boolean;
   /** The quick read (cached finest values, else a coarse read) while it runs. */
@@ -135,7 +206,7 @@ interface VertexCursor {
   read: Read;
 }
 
-/** How long the mouse rests on a voxel before its finest values are read, when they are slow to read. */
+/** How long the crosshair or the mouse rests on a voxel before its finest values are read, when they are slow to read. */
 const REST_MS = 400;
 
 /** What can be chosen in the Image menu: an image layer with time, or a time series on a surface layer. */
@@ -154,11 +225,14 @@ interface SurfaceStep {
   series: SurfaceSeries;
 }
 
-/** The colour of the series under the mouse: the text colour (--text, set on the plot and the swatches), apart from the pins'. */
+/** Bytes a map opened from a link reads without asking. */
+const UNASKED_BYTES = 100 * 2 ** 20;
+
+/** The colour of the series at the crosshair and under the mouse: the text colour (--text, set on the plot and the swatches), apart from the pins'. */
 const CURSOR_COLOUR = "currentColor";
 
 /** What the panel asks of the time series worker (a stand-in in the tests). */
-export type SeriesSource = Pick<SeriesClient, "open" | "mean" | "meanIfCached" | "dispose">;
+export type SeriesSource = Pick<SeriesClient, "open" | "mean" | "meanIfCached" | "curves" | "correlate" | "forget" | "dispose">;
 
 /** An image layer as the Image menu sees it: whether it shows a time axis (undefined while it loads) and whether its source can be read. */
 export interface ImageLayer {
@@ -198,6 +272,8 @@ export class TimeSeries {
   private axis: TimeAxis | undefined;
   private axisNote: string | undefined;
   private current = 0;
+  /** The voxel at the crosshair (the views' position), and the one under the mouse while it is over the image. */
+  private here: Cursor | undefined;
   private cursor: Cursor | undefined;
   /** The vertex under the mouse, when a surface's series is chosen. */
   private vertexCursor: VertexCursor | undefined;
@@ -212,6 +288,15 @@ export class TimeSeries {
   private parcel: number | undefined;
   private cursorTimer: ReturnType<typeof setTimeout> | undefined;
   private restTimer: ReturnType<typeof setTimeout> | undefined;
+  private hereTimer: ReturnType<typeof setTimeout> | undefined;
+  private hereRestTimer: ReturnType<typeof setTimeout> | undefined;
+  private readonly curveMap: CurveMap;
+  /** Show the map was pressed: until its layer is there, it fails or it is stopped. */
+  private mapAsked = false;
+  /** How the next map is made, while none is shown. */
+  private mapDraft: MapChoice = { compare: "here", line: true };
+  /** The curve expected from the blocks, and what it was made from. */
+  private blocksCurve: { key: string; values: Float32Array } | undefined;
   private readonly pinned = new Map<number, Read>();
   private status = "";
   private statusError = false;
@@ -231,11 +316,25 @@ export class TimeSeries {
   constructor(
     private readonly ctx: PlatformContext,
     private readonly client: SeriesSource = new SeriesClient(),
+    serve?: (store: VirtualStore) => PageServer,
   ) {
     this.saved = readSaved(ctx.state.get());
     this.rate = ctx.settings.get<number>("rate") ?? 2;
     this.loop = ctx.settings.get<boolean>("loop") ?? true;
     this.change = ctx.settings.get<boolean>("change") ?? false;
+    this.curveMap = new CurveMap(
+      ctx,
+      client,
+      () => {
+        if (this.curveMap.error !== undefined) this.mapAsked = false;
+        this.update?.();
+      },
+      () => {
+        this.mapAsked = false;
+        this.save({ map: { ...this.mapChoice(), layer: this.layer() } });
+      },
+      serve,
+    );
     this.offs.push(
       ctx.state.onChanged(() => {
         const next = readSaved(ctx.state.get());
@@ -255,15 +354,19 @@ export class TimeSeries {
         }
         this.placeChanged();
         this.readPins();
+        this.syncMap();
       }),
       ctx.viewer.onCursorChanged(() => {
         clearTimeout(this.cursorTimer);
         clearTimeout(this.restTimer);
         this.cursorTimer = setTimeout(() => this.readCursor(), 80);
-        this.restTimer = setTimeout(() => this.readCursorFine(), REST_MS);
+        this.restTimer = setTimeout(() => this.readFine(this.cursor, this.cursorVoxel()), REST_MS);
       }),
       () => clearTimeout(this.cursorTimer),
       () => clearTimeout(this.restTimer),
+      () => clearTimeout(this.hereTimer),
+      () => clearTimeout(this.hereRestTimer),
+      () => this.curveMap.dispose(),
       () => this.pause(),
       () => this.client.dispose(),
     );
@@ -274,6 +377,7 @@ export class TimeSeries {
     for (const off of this.offs.splice(0)) off();
     for (const r of this.pinned.values()) r.controller?.abort();
     this.cursor?.read.controller?.abort();
+    this.here?.read.controller?.abort();
   }
 
   private save(patch: Partial<Saved>): void {
@@ -327,7 +431,7 @@ export class TimeSeries {
   private imageLayers(): ImageLayer[] {
     return this.ctx.viewer
       .layers()
-      .filter((l) => l.type === "image")
+      .filter((l) => l.type === "image" && !l.sources?.some(isMapSource))
       .map(({ name }) => {
         const t = this.ctx.viewer.layerTransform(name);
         const time = t === undefined ? undefined : t.input.names.some((n, i) => t.input.units[i] === "s" || n.replace(/['^]$/, "") === "t");
@@ -369,6 +473,8 @@ export class TimeSeries {
       this.openError = undefined;
       this.cursor?.read.controller?.abort();
       this.cursor = undefined;
+      this.here?.read.controller?.abort();
+      this.here = undefined;
       if (url !== undefined) {
         try {
           const info = await this.client.open(url);
@@ -382,6 +488,7 @@ export class TimeSeries {
     }
     this.placeChanged();
     this.readPins();
+    this.syncMap();
     this.update?.();
   }
 
@@ -401,9 +508,11 @@ export class TimeSeries {
   private retryReads(): void {
     for (const [id, read] of this.pinned) if (read.error !== undefined) this.pinned.delete(id);
     if (this.cursor?.read.error !== undefined) this.cursor = undefined;
+    if (this.here?.read.error !== undefined) this.here = undefined;
     if (this.vertexCursor?.read.error !== undefined) this.vertexCursor = undefined;
     this.setStatus("");
     this.readPins();
+    this.readHere();
     this.readCursor();
   }
 
@@ -445,6 +554,12 @@ export class TimeSeries {
     // The plot's times change only with the axis.
     if (JSON.stringify(before) !== JSON.stringify(this.axis)) this.drawPlot();
     this.updateTime?.();
+    // The voxel at the crosshair: read as the crosshair moves, a few times a second.
+    if (this.hereVoxel()?.join() !== this.here?.voxel.join()) {
+      this.hereTimer ??= setTimeout(() => this.readHere(), 60);
+      clearTimeout(this.hereRestTimer);
+      this.hereRestTimer = setTimeout(() => this.readFine(this.here, this.hereVoxel()), REST_MS);
+    }
   }
 
   /** The global dimensions and the layer's local ones (a local time axis, `t'`), and the position along them. */
@@ -464,8 +579,10 @@ export class TimeSeries {
     if (url === undefined) return;
     const controller = (read.controller = new AbortController());
     let shown = 0;
+    const unread = { count: 0 };
     this.client
       .mean(url, voxels, {
+        unread,
         signal: controller.signal,
         progress: (done, total) => {
           // A few updates, not one per chunk.
@@ -479,6 +596,7 @@ export class TimeSeries {
       .then(
         (values) => {
           read.values = values;
+          read.unread = unread.count;
           read.coarse = undefined;
           read.error = undefined;
           read.controller = undefined;
@@ -566,30 +684,54 @@ export class TimeSeries {
     }
   }
 
-  /**
-   * The voxel under the mouse: its time course, unless it is the one
-   * shown.  When the finest level's series is slow to read (a long series
-   * in large chunks), the mouse moving reads it only if it is in the cache
-   * already, else a coarse read (`movingPlan`: a coarser level, or one time
-   * chunk in several); the finest is read once the mouse rests.
-   */
+  /** The image voxel at the crosshair, if it is in the image. */
+  private hereVoxel(): number[] | undefined {
+    const { map, info, axis } = this;
+    return map === undefined || info === undefined || axis === undefined ? undefined : voxelAt(map, info, this.position());
+  }
+
+  /** The voxel at the crosshair: its time course, while the panel is shown. */
+  private readHere(): void {
+    clearTimeout(this.hereTimer);
+    this.hereTimer = undefined;
+    if (this.plot === undefined || this.surface !== undefined) return;
+    const next = this.follow(this.here, this.hereVoxel(), "the voxel at the crosshair");
+    if (next === this.here) return;
+    this.here = next;
+    this.drawPlot();
+  }
+
+  /** The voxel (or a surface's vertex) under the mouse: its time course. */
   private readCursor(): void {
     if (this.surface !== undefined) {
       void this.readVertexCursor();
       return;
     }
+    const next = this.follow(this.cursor, this.cursorVoxel(), "the voxel under the mouse");
+    if (next === this.cursor) return;
+    this.cursor = next;
+    this.drawPlot();
+  }
+
+  /**
+   * Reads the time course of a voxel followed, unless it is the one
+   * followed already (`now`).  When the finest level's series is slow to
+   * read (a long series in large chunks), one passed over is read only if it
+   * is in the cache already, else a coarse read (`movingPlan`: a coarser
+   * level, or one time chunk in several); the finest is read once it rests
+   * (`readFine`).
+   */
+  private follow(now: Cursor | undefined, voxel: number[] | undefined, what: string): Cursor | undefined {
     const info = this.info;
-    const voxel = this.cursorVoxel();
-    if (voxel === undefined || info === undefined) return;
-    if (this.cursor !== undefined && this.cursor.voxel.join() === voxel.join()) return;
-    this.cursor?.read.controller?.abort();
+    if (voxel !== undefined && now?.voxel.join() === voxel.join()) return now;
+    now?.read.controller?.abort();
+    if (voxel === undefined || info === undefined) return undefined;
     const read: Read = { key: voxel.join() };
     const plan = movingPlan(info);
-    const cursor: Cursor = { voxel, read, fine: plan === undefined };
-    this.cursor = cursor;
-    if (plan === undefined) this.readInto(read, Int32Array.from(voxel), "the voxel under the mouse");
-    else cursor.quick = this.readQuick(cursor, plan);
-    this.update?.();
+    const next: Cursor = { voxel, read, what, fine: plan === undefined };
+    if (plan === undefined) this.readInto(read, Int32Array.from(voxel), what);
+    else next.quick = this.readQuick(next, plan);
+    return next;
   }
 
   /** The finest values if the worker has them, else a coarse read. */
@@ -600,19 +742,21 @@ export class TimeSeries {
     const { read, voxel } = cursor;
     const controller = (read.controller = new AbortController());
     const { signal } = controller;
+    const unread = { count: 0 };
     try {
-      const cached = await this.client.meanIfCached(url, Int32Array.from(voxel), signal);
+      const cached = await this.client.meanIfCached(url, Int32Array.from(voxel), signal, unread);
       if (signal.aborted) return;
       if (cached !== undefined) {
         cursor.fine = true;
         read.values = cached;
         read.coarse = undefined;
       } else {
-        const values = await this.client.mean(url, Int32Array.from(voxel), { signal, plan });
+        const values = await this.client.mean(url, Int32Array.from(voxel), { signal, plan, unread });
         if (signal.aborted) return;
         read.values = values;
         read.coarse = describePlan(info, plan);
       }
+      read.unread = unread.count;
       read.error = undefined;
       read.controller = undefined;
       this.drawPlot();
@@ -620,20 +764,17 @@ export class TimeSeries {
       if (signal.aborted) return;
       read.controller = undefined;
       read.error = (e as Error).message;
-      this.setStatus(`Could not read the voxel under the mouse: ${read.error}`, true, () => this.retryReads());
+      this.setStatus(`Could not read ${cursor.what}: ${read.error}`, true, () => this.retryReads());
     }
   }
 
-  /** The mouse at rest: the finest values of the voxel under it, after any coarse read running. */
-  private readCursorFine(): void {
-    const cursor = this.cursor;
-    if (cursor === undefined || cursor.fine) return;
-    // Only for the voxel still under the mouse (not the last one before it left the image).
-    if (this.cursorVoxel()?.join() !== cursor.voxel.join()) return;
+  /** At rest: the finest values of a voxel followed (if `voxel` still is it), after any coarse read running. */
+  private readFine(cursor: Cursor | undefined, voxel: number[] | undefined): void {
+    if (cursor === undefined || cursor.fine || voxel?.join() !== cursor.voxel.join()) return;
     cursor.fine = true;
     void (cursor.quick ?? Promise.resolve()).finally(() => {
       const done = cursor.read.values !== undefined && cursor.read.coarse === undefined;
-      if (this.cursor === cursor && !done) this.readInto(cursor.read, Int32Array.from(cursor.voxel), "the voxel under the mouse");
+      if ((this.cursor === cursor || this.here === cursor) && !done) this.readInto(cursor.read, Int32Array.from(cursor.voxel), cursor.what);
     });
   }
 
@@ -675,10 +816,10 @@ export class TimeSeries {
       if (pin.layer !== layer || (onSurface ? this.surface === undefined : this.map === undefined)) continue;
       live.add(pin.id);
       const key = this.pinKey(pin);
-      const known = this.pinned.get(pin.id);
-      if (known?.key === key) continue;
+      const before = this.pinned.get(pin.id);
+      if (before?.key === key) continue;
       changed = true;
-      known?.controller?.abort();
+      before?.controller?.abort();
       const read: Read = { key };
       this.pinned.set(pin.id, read);
       if (pin.parcel !== undefined) {
@@ -692,9 +833,11 @@ export class TimeSeries {
         else void this.readVertexInto(read, pin.vertex.store, pin.vertex.series, pin.vertex.index, pin.label);
         continue;
       }
-      // A pinned voxel already read under the mouse needs no reading again.
-      if (pin.voxel !== undefined && this.cursor?.voxel.join() === pin.voxel.join() && this.cursor.read.values !== undefined && this.cursor.read.coarse === undefined) {
-        read.values = this.cursor.read.values;
+      // A pinned voxel already read at the crosshair or under the mouse needs no reading again.
+      const known = [this.here, this.cursor].find((c) => pin.voxel !== undefined && c?.voxel.join() === pin.voxel.join() && c.read.values !== undefined && c.read.coarse === undefined);
+      if (known !== undefined) {
+        read.values = known.read.values;
+        read.unread = known.read.unread;
         continue;
       }
       const voxels = this.voxelsOf(pin);
@@ -728,7 +871,7 @@ export class TimeSeries {
     this.update?.();
   }
 
-  /** Pins the voxel under the mouse (else the one at the views' centre). */
+  /** Pins the voxel under the mouse, else the one at the crosshair (on a surface, the vertex under the mouse or the last it was on). */
   pinCursor(): void {
     const surface = this.surface;
     if (surface !== undefined) {
@@ -748,9 +891,9 @@ export class TimeSeries {
       return;
     }
     // The voxel under the mouse now (the plotted one is read a moment after the mouse moves).
-    const voxel = this.cursorVoxel() ?? this.cursor?.voxel ?? voxelAt(map, info, this.position());
+    const voxel = this.cursorVoxel() ?? this.hereVoxel();
     if (voxel === undefined) {
-      this.ctx.ui.toast("The mouse is not over the image.");
+      this.ctx.ui.toast("The crosshair is outside the image.");
       return;
     }
     if (this.saved.pins.some((p) => p.layer === this.layer() && p.voxel?.join() === voxel.join())) return;
@@ -989,21 +1132,29 @@ export class TimeSeries {
 
   // ------------------------------------------------------------- plot and CSV
 
-  /** The series plotted: the voxel (or a surface's vertex) under the mouse, then the pins. */
+  /** The voxels followed: the crosshair's, and the mouse's where it is another. */
+  private followed(): ["Crosshair" | "Mouse", Cursor][] {
+    const { here, cursor } = this;
+    return [...(here ? [["Crosshair", here] as ["Crosshair", Cursor]] : []), ...(cursor && cursor.voxel.join() !== here?.voxel.join() ? [["Mouse", cursor] as ["Mouse", Cursor]] : [])];
+  }
+
+  /** The series plotted: the voxels at the crosshair and under the mouse (or a surface's vertex under it), then the pins. */
   private plotted(): (PlotSeries & { id?: number })[] {
     const out: (PlotSeries & { id?: number })[] = [];
     const info = this.info;
-    const read = this.cursor?.read;
     const under = this.surface === undefined ? undefined : this.vertexCursor;
     if (under?.read.values !== undefined && under.read.error === undefined) {
       out.push({ label: `Mouse (${vertexLabel(under.vertex)})`, values: under.read.values, colour: CURSOR_COLOUR });
-    } else if (read?.values !== undefined && info !== undefined) {
-      out.push({ label: `Mouse (${voxelLabel(info, this.cursor!.voxel)})${read.coarse !== undefined ? " coarse" : ""}`, values: read.values, colour: CURSOR_COLOUR, coarse: read.coarse });
+    } else if (info !== undefined) {
+      for (const [name, c] of this.followed()) {
+        const { values, coarse } = c.read;
+        if (values !== undefined) out.push({ label: `${name} (${voxelLabel(info, c.voxel)})${coarse !== undefined ? " coarse" : ""}${partly(c.read)}`, values, colour: CURSOR_COLOUR, coarse, passing: name === "Mouse" });
+      }
     }
     for (const pin of this.saved.pins) {
       const read = this.pinned.get(pin.id);
       const values = read?.error === undefined ? read?.values : undefined;
-      if (pin.layer === this.layer() && values !== undefined) out.push({ id: pin.id, label: pin.label, values, colour: COLOURS[pin.colour], ...(read?.sd !== undefined ? { sd: read.sd } : {}) });
+      if (pin.layer === this.layer() && values !== undefined) out.push({ id: pin.id, label: `${pin.label}${partly(read)}`, values, colour: COLOURS[pin.colour], ...(read?.sd !== undefined ? { sd: read.sd } : {}) });
     }
     return out;
   }
@@ -1016,9 +1167,253 @@ export class TimeSeries {
       unit: axis?.unit.label ?? "",
       series: this.change ? series.map((s) => ({ ...s, values: percentChange(s.values), ...(s.sd !== undefined ? { sd: percentChangeSpread(s.values, s.sd) } : {}) })) : series,
       valueUnit: this.change ? "%" : "",
+      blocks: axis ? this.blocks().map(({ start, length }) => [start, start + (length || Math.abs(axis.step))]) : [],
+      empty: this.emptyText(),
     });
     this.plot?.setCurrent(this.current);
+    // A region's mean, read, is what the map may wait for.
+    this.syncMap();
     this.update?.();
+  }
+
+  /** Why nothing is plotted, when nothing is. */
+  private emptyText(): string {
+    if (this.surface !== undefined) return "Move the mouse onto the surface to see the curve there.";
+    if (this.map === undefined || this.here?.read.error !== undefined) return "";
+    return this.here !== undefined || this.hereVoxel() !== undefined ? "Reading the curve at the crosshair…" : "The crosshair is outside the image.";
+  }
+
+  // ------------------------------------------------------------- blocks
+
+  /** The blocks kept, in the time axis's unit; none when their text cannot be read. */
+  private blocks(): Block[] {
+    const { axis } = this;
+    const text = this.saved.blocks?.text;
+    if (axis === undefined || !text) return [];
+    try {
+      return parseBlocks(text, timeOf(axis, axis.count - 1));
+    } catch {
+      return [];
+    }
+  }
+
+  /** The curve expected from the blocks (the same array until they change). */
+  private expectedCurve(): Float32Array | undefined {
+    const { axis } = this;
+    const saved = this.saved.blocks;
+    if (axis === undefined || saved === undefined) return undefined;
+    const key = JSON.stringify([saved, axis]);
+    if (this.blocksCurve?.key !== key) this.blocksCurve = { key, values: expected(this.blocks(), timesOf(axis), axis.step, saved.blood && axis.unit.label !== "", axis.unit.seconds) };
+    return this.blocksCurve.values;
+  }
+
+  /** The sheet where blocks are typed or pasted. */
+  editBlocks(): void {
+    const axis = this.axis;
+    if (axis === undefined || this.surface !== undefined) {
+      this.ctx.ui.toast("Choose an image with a time axis in the Time series panel first.");
+      return;
+    }
+    const unit = axis.unit.label || "the image's time unit";
+    const end = timeOf(axis, axis.count - 1);
+    // Volumes every half to five seconds: fMRI, most likely.
+    const seconds = axis.unit.label === "" ? 0 : axis.step * axis.unit.seconds;
+    let blood = this.saved.blocks?.blood ?? (seconds >= 0.5 && seconds <= 5);
+    this.ctx.ui.sheet("Stimulus blocks", (body, close) => {
+      const text = el("textarea", { class: "text-input", rows: 7, spellcheck: false, placeholder: "0 20 every 40", value: this.saved.blocks?.text ?? "" });
+      const note = el("p", { class: "hint", role: "status" });
+      const read = () => {
+        try {
+          const blocks = parseBlocks(text.value, end);
+          const on = expected(blocks, timesOf(axis), axis.step, false).reduce((n, v) => n + v, 0);
+          note.textContent = blocks.length === 0 ? "" : `${blocks.length} ${blocks.length === 1 ? "block" : "blocks"}: on at ${on} of ${axis.count} time points.`;
+          use.disabled = false;
+          return true;
+        } catch (e) {
+          note.textContent = `Cannot read ${(e as Error).message}`;
+          use.disabled = true;
+          return false;
+        }
+      };
+      const use = button("Use these blocks", () => {
+        if (!read()) return;
+        const none = text.value.trim() === "";
+        // Blocks given are what the map is compared with next; taken away, the crosshair.
+        const map = this.saved.map;
+        const compare = none ? "here" : "blocks";
+        this.mapDraft = { ...this.mapDraft, compare };
+        this.save({ blocks: none ? undefined : { text: text.value, blood }, ...(map ? { map: { ...map, compare } } : {}) });
+        close();
+        this.drawPlot();
+      }, undefined, "btn primary");
+      text.addEventListener("input", read);
+      read();
+      body.append(
+        el(
+          "div",
+          { class: "stack ts-blocks" },
+          field(`When it was on, in ${unit}: a start and a length, one block a line`, text, "“0 20 every 40” repeats to the end. Or paste a table: FSL's three columns, or BIDS events with onset and duration (every row is used, whatever its type)."),
+          axis.unit.label === "" ? null : field("The curve expected", select([["", "On during the blocks, off between them"], ["blood", "Blood flow's response to the blocks (fMRI)"]], blood ? "blood" : "", (v) => (blood = v === "blood"), "The curve expected"), "Blood flow peaks about 5 s after a brief event and dips below its start around 15 s: the usual double-gamma shape."),
+          note,
+          el("div", { class: "row" }, use),
+        ),
+      );
+      setTimeout(() => text.focus(), 0);
+    });
+  }
+
+  // ------------------------------------------------------------- the map
+
+  /** How the map shown is made, or the next one. */
+  private mapChoice(): MapChoice {
+    const c = this.saved.map ?? this.mapDraft;
+    const gone = (c.compare === "blocks" && !this.saved.blocks) || (typeof c.compare === "number" && !this.saved.pins.some((p) => p.id === c.compare && p.layer === this.layer()));
+    return gone ? { ...c, compare: "here" } : c;
+  }
+
+  private chooseMap(patch: Partial<MapChoice>): void {
+    if (this.saved.map !== undefined) this.save({ map: { ...this.mapChoice(), ...patch } });
+    else this.mapDraft = { ...this.mapChoice(), ...patch };
+    this.syncMap();
+    this.update?.();
+  }
+
+  /** Whether the chosen image's map is shown. */
+  private mapShown(): boolean {
+    return this.surface === undefined && this.saved.map?.layer === this.layer() && this.curveMap.layers().length > 0;
+  }
+
+  /** What the map is asked to be now; a reason when it cannot be made, undefined while something it needs is read. */
+  private mapWanted(): MapWanted | string | undefined {
+    const { info, axis } = this;
+    const layer = this.layer();
+    const url = this.infoUrl;
+    const t = layer === undefined ? undefined : this.ctx.viewer.layerTransform(layer);
+    if (info === undefined || axis === undefined || layer === undefined || url === undefined || t === undefined) return undefined;
+    if (axis.count < MIN_POINTS) return `A map needs at least ${MIN_POINTS} time points; this image has ${axis.count}.`;
+    const levels = mapLevels(info);
+    if (levels.length === 0) return `Too large to map here: every voxel's curve, even at its coarsest level, takes ${bytesText(mapCost(info, info.levels.length - 1).memory)} of memory.`;
+    const { compare, level, line } = this.mapChoice();
+    const at = level !== undefined && levels.includes(level) ? level : levels[0];
+    const pin = typeof compare === "number" ? this.saved.pins.find((p) => p.id === compare) : undefined;
+    const here = this.hereVoxel();
+    const voxel = compare === "here" ? here : pin?.voxel;
+    // A voxel's curve is the level's own there; a region's mean and the blocks are curves of their own.
+    const reference = voxel !== undefined ? indexIn(info, at, voxel) : compare === "blocks" ? this.expectedCurve() : pin === undefined ? undefined : this.pinned.get(pin.id)?.values;
+    if (reference === undefined) return compare === "here" ? "The crosshair is outside the image." : undefined;
+    const size = at > 0 ? `${this.voxelText(at)} voxel` : "";
+    return {
+      layer,
+      url,
+      info,
+      level: at,
+      at: info.axes.map((_, a) => (a === info.timeAxis || info.spatial.includes(a) ? 0 : ((voxel ?? here)?.[a] ?? 0))),
+      line,
+      place: JSON.stringify(Array.from(t.matrix)),
+      reference,
+      label:
+        compare === "blocks"
+          ? `the stimulus blocks${this.saved.blocks?.blood ? " (blood flow's response)" : ""}`
+          : pin !== undefined
+            ? `${size && voxel ? `the ${size} at ` : ""}${pin.label}`
+            : `the ${size ? `${size} at the ` : ""}crosshair (${voxelLabel(info, here!)})`,
+    };
+  }
+
+  /** The map shown is one of a visit before, and large to read again: asked first. */
+  private mapWaits(): boolean {
+    const w = this.mapWanted();
+    return this.mapShown() && !this.mapAsked && !this.curveMap.live() && typeof w === "object" && mapCost(w.info, w.level).read > UNASKED_BYTES;
+  }
+
+  /** Makes the map again when it is shown (or asked for) and what it is made from changed. */
+  private syncMap(): void {
+    if (!this.mapAsked && !this.mapShown()) {
+      // Its layer was removed, or undone.
+      if (this.curveMap.made !== undefined && this.curveMap.layers().length === 0) this.curveMap.stop();
+      return;
+    }
+    const wanted = this.mapWanted();
+    if (typeof wanted === "object" && !this.mapWaits()) void this.curveMap.make(wanted);
+  }
+
+  /** Show the map: made, then added as a layer; or a map of a visit before made again. */
+  private showMap(): void {
+    // A map of another image makes way.
+    if (this.curveMap.layers().length > 0 && !this.mapShown()) this.removeMap();
+    this.curveMap.again();
+    this.mapAsked = true;
+    this.syncMap();
+    this.update?.();
+  }
+
+  private stopMap(): void {
+    this.mapAsked = false;
+    this.curveMap.stop();
+    this.update?.();
+  }
+
+  /** Takes the map's layer away, as one undo step. */
+  private removeMap(): void {
+    const names = this.curveMap.layers();
+    this.stopMap();
+    this.mapDraft = { ...this.mapChoice(), layer: undefined };
+    this.save({ map: undefined });
+    this.ctx.viewer.patchState((ng) => (ng.layers = ((ng.layers as unknown as { name: string }[] | undefined) ?? []).filter((l) => !names.includes(l.name)) as unknown as Json), { quiet: true });
+    this.update?.();
+  }
+
+  /** The cut-off the map's layer is shown from. */
+  private cutoff(): number {
+    const name = this.curveMap.layers()[0];
+    const spec = name === undefined ? undefined : (this.ctx.viewer.layerSpec(name) as { shaderControls?: { cutoff?: number } } | undefined);
+    return spec?.shaderControls?.cutoff ?? CUTOFF;
+  }
+
+  /** Followed as the slider is dragged: one undo step once it rests. */
+  private setCutoff(value: number): void {
+    const names = this.curveMap.layers();
+    this.ctx.viewer.patchState((ng) => {
+      for (const l of (ng.layers as unknown as { name: string; shaderControls?: Record<string, unknown> }[] | undefined) ?? []) if (names.includes(l.name)) l.shaderControls = { ...l.shaderControls, cutoff: value };
+    });
+  }
+
+  /** Moves the views to the voxel whose curve follows the reference most. */
+  private goToStrongest(): void {
+    const to = this.curveMap.made?.strongest?.voxel;
+    const { map, info } = this;
+    if (to === undefined || map === undefined || info === undefined) return;
+    const position = this.position();
+    const source = map.toInput(position);
+    if (source === undefined) return;
+    inputsOf(map, info).forEach((c, a) => {
+      if (c !== -1 && info.spatial.includes(a)) source[c] = map.centreOf(c, to[a]);
+    });
+    this.ctx.viewer.setPosition(map.toGlobal(source, position).slice(0, this.place().globalRank));
+  }
+
+  /** A level's voxels in words: "3 mm", "3 × 3 × 4 mm". */
+  private voxelText(level: number): string {
+    const { info, map } = this;
+    if (info === undefined || map === undefined) return "";
+    const { scales, units } = map.transform.input;
+    const inputs = inputsOf(map, info);
+    const mm = info.spatial.map((a) => (units[inputs[a]] === "m" ? scales[inputs[a]] * info.levels[level].factor[a] * 1000 : NaN));
+    if (mm.some((x) => !Number.isFinite(x))) return `level ${level}`;
+    const texts = mm.map(mmText);
+    return new Set(texts).size === 1 ? texts[0] : texts.join(" × ");
+  }
+
+  /** What the map shown is: of what, at which level, from how many time points. */
+  private mapText(): string {
+    const made = this.curveMap.made;
+    if (made === undefined) return "";
+    const { wanted: w, counts } = made;
+    const { label, level, line } = w;
+    const without = [counts.flat > 0 ? `${counts.flat.toLocaleString("en")} that never change` : "", counts.missing > 0 ? `${counts.missing.toLocaleString("en")} with no value at some time point` : ""].filter(Boolean);
+    const resolution = level === 0 ? "full resolution" : `level ${level}, coarser than the image`;
+    const left = without.length > 0 ? `; ${without.join(" and ")} left out of ${counts.voxels.toLocaleString("en")}` : "";
+    return `r with ${label}, over ${counts.points} time points${line ? ", drift taken off" : ""}. ${this.voxelText(level)} voxels (${resolution})${left}.${counts.unread ? ` ${incomplete(counts.unread)}` : ""}`;
   }
 
   saveCsv(): void {
@@ -1028,8 +1423,17 @@ export class TimeSeries {
       this.ctx.ui.toast("Nothing is plotted to save.");
       return;
     }
-    const name = safeFileName(this.layer() ?? "image", "image");
-    downloadBlob(new Blob([seriesCsv(axis, series)], { type: "text/csv" }), `${name}_time_series.csv`);
+    const name = `${safeFileName(this.layer() ?? "image", "image")}_time_series.csv`;
+    const layer = this.chosen()?.layer;
+    const pins = this.saved.pins.filter((p) => p.layer === this.layer()).map(({ label, voxel, vertex, parcel, region }) => ({ label, voxel, vertex, parcel, region }));
+    const record = makeRecord(this.ctx, {
+      tool: "Time series: curves",
+      settings: { curves: series.map((s) => s.label), time_points: axis.count, pins, ...(this.surface === undefined ? {} : { series: this.surface.series.name }) },
+      // A curve read at a coarser level meanwhile says so in its name.
+      images: [this.surface === undefined ? { layer, level: 0 } : { name: layer, source: this.surface.store }],
+    });
+    downloadBlob(new Blob([seriesCsv(axis, series)], { type: "text/csv" }), name);
+    void saveRecord(this.ctx, record, name);
   }
 
   // ------------------------------------------------------------- panel
@@ -1076,11 +1480,10 @@ export class TimeSeries {
       },
       "Rate",
     );
-    // The slider shows a time point as it is dragged (no undo step) and makes the one let go on a step;
-    // drawn again only when the number of time points changes.
+    // The slider shows a time point as it is dragged (a drag is one undo step once it rests); drawn again only when the number of time points changes.
     let time: Slider | undefined;
     const timeBox = region((count: number) => {
-      time = slider(this.current, { min: 0, max: Math.max(0, count - 1), label: "Time point", disabled: count === 0, oninput: (i) => this.show(i, true), onchange: (i) => this.show(i) });
+      time = slider(this.current, { min: 0, max: Math.max(0, count - 1), label: "Time point", disabled: count === 0, oninput: (i) => this.show(i) });
       return time;
     });
     const readout = el("span", { class: "readout", "aria-live": "off" });
@@ -1109,7 +1512,7 @@ export class TimeSeries {
     const side = el(
       "div",
       { class: "ts-side" },
-      field("Image", image, { info: "Move the mouse over the image, or onto a surface, to plot the time course under it. Images with time: a 4-D NIfTI, an OME-Zarr image with a t axis; surfaces: a GIFTI surface opened from this computer with a CIFTI time series (.dtseries.nii) beside it." }),
+      field("Image", image, { info: "The plot follows the crosshair, and shows the voxel under the mouse beside it as a thin line (on a surface, the vertex under the mouse). Images with time: a 4-D NIfTI, an OME-Zarr image with a t axis; surfaces: a GIFTI surface opened from this computer with a CIFTI time series (.dtseries.nii) beside it." }),
       skipped,
       overlay,
       el("div", { class: "row" }, first, previous, play, next, last, rate),
@@ -1143,10 +1546,46 @@ export class TimeSeries {
       },
       { info: "Each series as its change from its own mean, in percent. Save CSV keeps the values as read." },
     );
-    const pin = button("Pin", () => this.pinCursor(), "Alt+P");
+    const pin = button("Pin", () => this.pinCursor(), "Keep the crosshair's curve (Alt+P over the views: the mouse's)");
+    const blocks = button("Blocks…", () => this.editBlocks(), "When a stimulus was on: shaded in the plot, and something to map against");
     const csv = button("Save CSV", () => this.saveCsv());
-    const main = el("div", { class: "ts-main" }, el("div", { class: "ts-head" }, legend, el("div", { class: "row" }, change, pin, csv)), plot.element);
-    const body = el("div", { class: "ts" }, side, main);
+    const main = el("div", { class: "ts-main" }, el("div", { class: "ts-head" }, legend, el("div", { class: "row" }, change, pin, blocks, csv)), plot.element);
+
+    // ---- the map of voxels that change alike
+    const compare = select([], "", (v) => {
+      if (v !== "new") return this.chooseMap({ compare: v === "here" || v === "blocks" ? v : Number(v) });
+      compare.set(String(this.mapChoice().compare));
+      this.editBlocks();
+    }, "Compare every voxel with");
+    const detail = select([], "", (v) => this.chooseMap({ level: Number(v) }), "Voxels");
+    const drift = checkbox("Take off drift", true, (on) => this.chooseMap({ line: on }), { info: "A straight line fitted to each curve is taken off first, so that curves are not alike only because the scanner drifted. Slower waves of other shapes stay." });
+    const show = button("Show the map", () => this.showMap(), undefined, "btn primary");
+    const stop = button("Stop", () => this.stopMap());
+    const remove = button("Remove the map", () => this.removeMap());
+    const go = button("Go to the strongest", () => this.goToStrongest());
+    const cutoff = slider(CUTOFF, { min: 0.05, max: 0.95, step: 0.05, label: "Hide r within plus or minus", oninput: (v) => this.setCutoff(v) });
+    const bar = region((cut: number) => ["−1", colourBar(cut), "1"], { class: "ts-bar", role: "img", "aria-label": "Colours of r from −1 to 1; those hidden are blank" });
+    const cutoffRow = el("div", { class: "row ts-cut" }, el("span", {}, "Hide within ±"), cutoff);
+    const mapNote = region((text: string) => (text ? el("p", { class: "hint" }, text) : null));
+    const mapStatus = statusLine();
+    const mapSide = el(
+      "div",
+      { class: "ts-side ts-map" },
+      el(
+        "h3",
+        {},
+        "Voxels that change alike",
+        info("A map of r, how closely each voxel's curve follows the chosen one: 1, they rise and fall together; 0, unrelated; −1, one rises as the other falls. It measures likeness and is not a statistical test: among many voxels some pass any cut-off by chance, neighbouring time points resemble one another, and nothing here corrects for either. Nothing is smoothed.", "About the map"),
+      ),
+      compare,
+      el("div", { class: "row" }, show, stop, remove, go),
+      mapStatus,
+      bar,
+      cutoffRow,
+      mapNote,
+      el("div", { class: "row ts-fill" }, drift, detail),
+    );
+    const body = el("div", { class: "ts" }, side, main, mapSide);
     host.replaceChildren(body, empty);
 
     let playing: boolean | undefined;
@@ -1171,6 +1610,59 @@ export class TimeSeries {
       readout.replaceChildren(formatTime(timeOf(axis, this.current), axis.unit.label), " ", el("span", { class: "ts-of" }, `time point ${this.current} of 0–${axis.count - 1}`));
       time?.set(this.current);
       plot.setCurrent(this.current);
+    };
+
+    let shownMapStatus = "";
+    /** The map's side: what it is compared with, and the map shown or the button that makes it. */
+    const syncMapSide = () => {
+      const info = this.info;
+      mapSide.hidden = this.surface !== undefined || info === undefined || this.axis === undefined;
+      if (mapSide.hidden || info === undefined) return;
+      const made = this.curveMap;
+      const wanted = this.mapWanted();
+      const levels = mapLevels(info);
+      const waits = this.mapWaits();
+      const shown = this.mapShown() && !waits;
+      const reading = made.reading !== undefined || (this.mapAsked && made.error === undefined);
+      const impossible = levels.length === 0 || (this.axis?.count ?? 0) < MIN_POINTS;
+      const choice = this.mapChoice();
+      const level = choice.level !== undefined && levels.includes(choice.level) ? choice.level : levels[0];
+      compare.hidden = impossible;
+      setOptions(
+        compare,
+        [
+          ["here", "with the crosshair (follows it)"],
+          ...this.saved.pins.filter((p) => p.layer === this.layer()).map((p): [string, string] => [String(p.id), `with ${p.label}`]),
+          this.saved.blocks ? ["blocks", "with the stimulus blocks"] : ["new", "with stimulus blocks…"],
+        ],
+        String(choice.compare),
+      );
+      show.hidden = shown || reading || impossible;
+      show.textContent = waits ? "Make the map again" : "Show the map";
+      show.disabled = typeof wanted !== "object";
+      stop.hidden = !reading;
+      remove.hidden = !this.mapShown() || reading;
+      go.hidden = !shown || reading || choice.compare === "here" || made.made?.strongest === undefined;
+      const strongest = made.made?.strongest;
+      if (strongest !== undefined) go.title = `r ${strongest.r.toFixed(2)} at ${voxelLabel(info, strongest.voxel)}`;
+      bar.hidden = cutoffRow.hidden = !shown;
+      const cut = this.cutoff();
+      bar.update(cut);
+      cutoff.set(cut);
+      detail.hidden = levels.length < 2 || impossible;
+      setOptions(detail, levels.map((l): [string, string] => [String(l), `${this.voxelText(l)} voxels${l === 0 ? " (full)" : ""}`]), String(level ?? ""));
+      drift.hidden = impossible;
+      drift.set(choice.line);
+      const cost = level === undefined ? undefined : mapCost(info, level);
+      mapNote.update(
+        typeof wanted === "string" ? (shown && made.made !== undefined ? `${wanted} The map is as it was: ${this.mapText()}` : wanted) : shown && made.made !== undefined ? this.mapText() : cost === undefined || reading ? "" : `Reads every voxel at every time point: ${bytesText(cost.read)} before compression, at ${this.voxelText(level)}${level > 0 ? `, the finest level whose curves fit in ${bytesText(MAP_BYTES)} of memory` : ""}.`,
+      );
+      const text = made.error !== undefined ? (shown ? `${made.error[0].toUpperCase()}${made.error.slice(1)}. The map is as it was.` : `No map: ${made.error}.`) : made.reading !== undefined ? `Reading every curve: ${Math.floor(100 * made.reading)}%` : reading ? "Reading…" : "";
+      if (text === shownMapStatus) return;
+      shownMapStatus = text;
+      if (!text) mapStatus.clear();
+      else if (made.error !== undefined) mapStatus.error(text, shown && made.unread ? { label: "Retry", run: () => this.showMap() } : undefined);
+      else mapStatus.progress(text);
     };
 
     let shownStatus = "";
@@ -1236,12 +1728,16 @@ export class TimeSeries {
       legend.update(this.legendKeys());
       change.set(this.change);
       pin.disabled = csv.disabled = !plots;
+      blocks.hidden = surface !== undefined;
+      blocks.disabled = !plots;
+      syncMapSide();
       showPlaying();
       this.updateTime?.();
     };
     this.update = sync;
     sync();
     this.drawPlot();
+    this.readHere();
     return () => {
       if (this.update === sync) this.update = undefined;
       this.updateTime = undefined;
@@ -1251,7 +1747,7 @@ export class TimeSeries {
     };
   }
 
-  /** The legend's keys: the series under the mouse, then the pins (removable). */
+  /** The legend's keys: the series at the crosshair and under the mouse, then the pins (removable). */
   private legendKeys(): { colour: string; text: string; pin?: number }[] {
     const keys: { colour: string; text: string; pin?: number }[] = [];
     const under = this.surface === undefined ? undefined : this.vertexCursor;
@@ -1260,18 +1756,35 @@ export class TimeSeries {
       const label = parcellation === undefined ? undefined : parcelAt(parcellation, under.vertex);
       const inParcel = label === undefined ? "" : `, in ${label.name}`;
       keys.push({ colour: CURSOR_COLOUR, text: `Mouse: ${vertexLabel(under.vertex)}${inParcel}${under.read.error ? ` (${under.read.error})` : under.read.values === undefined ? " …" : ""}` });
-    } else if (this.surface === undefined && this.cursor !== undefined && this.info !== undefined) {
-      const coarse = this.cursor.read.coarse;
-      keys.push({ colour: CURSOR_COLOUR, text: `Mouse: ${voxelLabel(this.info, this.cursor.voxel)}${coarse !== undefined ? ` (coarse: ${coarse})` : ""}` });
+    } else if (this.surface === undefined && this.info !== undefined) {
+      for (const [name, c] of this.followed()) keys.push({ colour: CURSOR_COLOUR, text: `${name}: ${voxelLabel(this.info, c.voxel)}${c.read.coarse !== undefined ? ` (coarse: ${c.read.coarse})` : ""}${partly(c.read)}` });
     }
     const layer = this.layer();
     for (const pin of this.saved.pins) {
       if (pin.layer !== layer) continue;
       const read = this.pinned.get(pin.id);
-      keys.push({ colour: COLOURS[pin.colour], text: `${pin.label}${read?.error ? ` (${read.error})` : read?.values === undefined ? " …" : ""}`, pin: pin.id });
+      keys.push({ colour: COLOURS[pin.colour], text: `${pin.label}${read?.error ? ` (${read.error})` : read?.values === undefined ? " …" : partly(read)}`, pin: pin.id });
     }
     return keys;
   }
+}
+
+/** The place in a level's volume (the last axis of space fastest) of the voxel holding one of the finest level's. */
+function indexIn(info: SeriesInfo, level: number, voxel: number[]): number {
+  const at = levelVoxel(info.levels[level], voxel);
+  return info.spatial.reduce((n, a) => n * info.levels[level].shape[a] + at[a], 0);
+}
+
+/** The map's colours from −1 to 1, blank where the cut-off hides them. */
+function colourBar(cut: number): SVGSVGElement {
+  const n = 80;
+  const bar = svgEl("svg", { viewBox: `0 0 ${n} 1`, preserveAspectRatio: "none", "aria-hidden": "true" });
+  for (let i = 0; i < n; ++i) {
+    const r = (2 * (i + 0.5)) / n - 1;
+    if (Math.abs(r) >= cut) bar.append(svgEl("rect", { x: i, y: 0, width: 1.05, height: 1, fill: mapColour(r) }));
+  }
+  bar.append(svgEl("line", { x1: 0, x2: n, y1: 0.95, y2: 0.95, stroke: "currentColor", "stroke-width": 0.1 }));
+  return bar;
 }
 
 /** A select's options, replaced only when they change (so an open select stays open), and its value. */
@@ -1291,12 +1804,16 @@ export const plugin: PluginModule = {
     style.textContent = STYLE;
     document.head.append(style);
     ctx.subscriptions.push(() => style.remove());
-    const series = new TimeSeries(ctx);
-    ctx.subscriptions.push(() => series.dispose());
-    ctx.commands.register("timeSeries.pin", () => series.pinCursor());
-    ctx.commands.register("timeSeries.pinParcel", () => series.pinItsParcel());
-    ctx.commands.register("timeSeries.play", () => series.toggle());
-    ctx.commands.register("timeSeries.saveCsv", () => series.saveCsv());
-    ctx.ui.panel(TIME_SERIES_PANEL, (host) => series.render(host));
+    // Made when the panel or a command is first used, or for a map the workspace shows.
+    let made: TimeSeries | undefined;
+    const series = () => (made ??= new TimeSeries(ctx));
+    const mapped = () => void (ctx.state.get<{ map?: unknown }>()?.map !== undefined && series());
+    ctx.subscriptions.push(() => made?.dispose(), ctx.state.onChanged(mapped));
+    mapped();
+    ctx.commands.register("timeSeries.pin", () => series().pinCursor());
+    ctx.commands.register("timeSeries.pinParcel", () => series().pinItsParcel());
+    ctx.commands.register("timeSeries.play", () => series().toggle());
+    ctx.commands.register("timeSeries.saveCsv", () => series().saveCsv());
+    ctx.ui.panel(TIME_SERIES_PANEL, (host) => series().render(host));
   },
 };

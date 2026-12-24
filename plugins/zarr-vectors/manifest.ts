@@ -33,10 +33,10 @@ An SWC file opens as skeletons, one object per tree, in micrometres, with each n
 
 ## What you see
 - **Overview**: every object, drawn from the spatial chunks at the level of detail the view needs. With no segments selected, all objects show.
-- **Selected objects**: click an object (or tick it in the Segments tab) to load it whole, at full resolution.
-- **Attributes**: object attributes are segment properties: filter and sort them in the Segments tab, or colour by them in the Display tab's shader with \`prop_<name>()\` and \`obj_<name>\`.
-- **Colour by**: the Display tab's Vertex colour section colours the vertices by a group (a store's taxonomy: its tiers, names and colours) or by any attribute through a colour map, low and high controls hiding what lies outside if asked; an attribute not loaded yet is loaded when chosen.
-- **Levels**: "Resolution (slice)" and "Resolution (mesh)" in the Display tab trade detail for speed.
+- **Selected objects**: click an object to load it whole, at full resolution, or tick it in the list that **Find streamlines…** (neurons, points…) opens, where objects are also searched and sorted by their properties.
+- **What it is**: the layer's card begins with how many objects and points it holds, their values, and the level of detail drawn now.
+- **Colour by**: direction (x red, y green, z blue), each object its own colour, one colour, a group (a store's taxonomy: its tiers, names and colours), or any value through a colour map, with a low and a high that can hide what lies outside; a value not loaded yet is loaded when chosen. A shader written by hand, with \`prop_<name>()\`, is kept until another colouring is chosen.
+- **Level of detail**: under **More settings**, trades detail for speed.
 
 ## Writing stores
 [zarr-vectors-py](https://github.com/AllenInstitute/zarr-vectors-py) writes stores from Python; [zarr-vectors-tools](https://github.com/AllenInstitute/zarr-vectors-tools) converts TRK, TRX, TCK, precomputed skeletons, meshes and point clouds (\`zvtools convert\`) and builds the levels (\`zvtools pyramid\`).`,

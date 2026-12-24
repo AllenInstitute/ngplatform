@@ -8,9 +8,10 @@ inside it as stand-ins for zooms (the atlas's own zooms carry no
 registration to the overview), the pointer on the 6.5 µm box; in a
 headless browser (software WebGL), 2026-11-14.*
 
-**Kind:** tool · on by default · in the status line (the breadcrumb and
+**Kind:** tool · on by default · in the corner of the first section (the
+map, while zoomed in), in the status line (the breadcrumb and
 the level, right of the activity message) and in the views (zoom boxes);
-the switch **Zoom boxes** beside **Sections**; ++alt+arrow-up++ and
+the switch **Zoom boxes** in the 3-D view's **View** menu; ++alt+arrow-up++ and
 ++alt+arrow-down++; every action is also in the command palette ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/scale-navigator)
 
@@ -20,6 +21,29 @@ of its own and each a pyramid of levels. The scale navigator shows where
 you are in that hierarchy and moves between its layers. It works for any
 image layers that nest in space: it reads only where each layer lies in
 the scene and how fine its voxels are.
+
+## Map
+
+Once the views show only a part of the whole image, a map stands in the
+corner of the first section: the same slice of the whole, with a rectangle
+where the view is and one for each finer image inside it (dashed where this
+slice passes over or under it). It turns with the section.
+
+- **Press or drag** on it to go there. The whole drag is one undo step.
+- A view too small to see on the map has lines leading to it from the
+  map's edges.
+- **Hide the map**, on the map, leaves a button in its place; the choice is
+  kept in the scene. Graphics off (View aids) hides it too.
+
+Under the map is the **zoom**, from the whole image to four screen pixels a
+voxel. Drag it, or use the arrow keys. A mark stands where each image at the
+position fills the view, and the last where one voxel of the finest image is
+one pixel. Below it are the width of this view and the size of a pixel.
+
+The picture is read once, from a level of at most 2.5 million voxels (or the
+smallest level, up to 40 million), with its own brightness and in grey
+whatever the layer's colours. When no level is that small, or the layer is
+not OME-Zarr, precomputed or N5, the map shows the rectangles alone.
 
 ## Breadcrumb
 
@@ -66,7 +90,7 @@ across.
 - **Point** at a box's line or label to highlight it; **click** it to
   frame that layer, as the breadcrumb does. A click inside a box is the
   view's, as usual.
-- **Zoom boxes** beside **Sections** in the 3-D view (or *Show or hide
+- **Zoom boxes** in the 3-D view's **View** menu (or *Show or hide
   zoom boxes* in the palette) turns them off and on; the choice is kept in
   the scene.
 
@@ -74,10 +98,12 @@ across.
 
 | Key | Command | What it does |
 |---|---|---|
-| ++alt+arrow-up++ | *Go to the coarser layer of the hierarchy* | Frames the layer the views' layer lies in. |
-| ++alt+arrow-down++ | *Go to a finer layer of the hierarchy* | Frames the next finer layer at the position; outside every zoom, the zoom nearest the position inside the views' layer. |
+| ++alt+arrow-up++ | *Go to the coarser layer of the hierarchy* | Frames the layer the views' layer lies in; from the coarsest, its whole. |
+| ++alt+arrow-down++ | *Go to a finer layer of the hierarchy* | Frames the next finer layer at the position; outside every zoom, the zoom nearest the position inside the views' layer. From the finest, zooms until one voxel is one pixel. |
 | | *Frame the selected layer* | Centres and zooms the views on the selected image layer. |
+| | *Zoom to full resolution* | One voxel of the finest image here is one pixel; the position stays. |
 | | *Show or hide zoom boxes* | As the switch. |
+| | *Show or hide the map of the whole image* | As the map's button. |
 
 ## When layers nest
 
