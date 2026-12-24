@@ -11,6 +11,12 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### Security
+
+- Luxar's segment meshes send a CAVE (middleauth) token only to the data
+  servers its sign-in server lists, as Neuroglancer does. Before, a server
+  that named that sign-in server as its own could be sent the token.
+
 ### Close views and long movies on the render computer
 
 - A close view of a streamed image comes to rest. It started again whenever
