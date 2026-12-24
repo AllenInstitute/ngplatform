@@ -1,4 +1,4 @@
-import { zstdCompressSync } from "node:zlib";
+import { constants, zstdCompressSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 import { decodeZstdBytes, resetZstdDecoder } from "./zstd_bytes.js";
 
@@ -24,6 +24,20 @@ describe("zstd decoding", () => {
     expect(Array.from(await decodeZstdBytes(frame, broken))).toEqual(Array.from(data));
     expect(Array.from(await decodeZstdBytes(frame, broken))).toEqual(Array.from(data));
     expect(calls).toBe(1);
+  });
+
+  it("reads a frame that ends in a checksum, and refuses one that does not match it", async () => {
+    const summed = new Uint8Array(
+      zstdCompressSync(data, { params: { [constants.ZSTD_c_checksumFlag]: 1 } }),
+    );
+    expect(summed[4] & 4).toBe(4);
+    expect(await decodeZstdBytes(summed)).toEqual(data);
+    const damaged = summed.slice();
+    damaged[40] ^= 1;
+    await expect(decodeZstdBytes(damaged)).rejects.toThrow(/does not match its checksum/);
+    // The decoder is not taken for broken: the next frame is read, and a damaged one still refused.
+    expect(await decodeZstdBytes(summed)).toEqual(data);
+    await expect(decodeZstdBytes(damaged)).rejects.toThrow(/does not match its checksum/);
   });
 
   it("says plainly when the data is not zstd", async () => {

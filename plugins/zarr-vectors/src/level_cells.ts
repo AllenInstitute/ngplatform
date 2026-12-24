@@ -22,7 +22,8 @@
  */
 
 import type { ZarrVectorsGeometryDescription } from "./base.js";
-import { asFormat09 } from "./format010.js";
+import { parseStoreJson } from "./format011.js";
+import { isPackedLinks, PackedLinkArray } from "./link_cells.js";
 import type { ElementType } from "./dtype.js";
 import {
   decodeFloat32,
@@ -41,6 +42,9 @@ function parseChunkKey(chunkKey: string): number[] {
   return chunkKey.split(".").map(Number);
 }
 
+/** The array and the offset of a path such as `links/0/0.0.+1`. */
+const LINK_SEGMENT = /^((?:links|link_attributes\/.+)\/[^/]+)\/([^/]+)$/;
+
 /** Rows this close together are read together. */
 export const ROW_GAP = 4096;
 /** Past this many reads, the whole cell is cheaper. */
@@ -48,6 +52,8 @@ export const MAX_ROW_READS = 16;
 
 export class LevelCells {
   private readers = new Map<string, Promise<ZarrArrayReader | undefined>>();
+  /** Packed links arrays by path; `undefined` where the level stores one array per offset. */
+  private packed = new Map<string, Promise<PackedLinkArray | undefined>>();
 
   constructor(
     private access: Pick<ZarrVectorsStoreAccess, "read" | "shardIndexes" | "url">,
@@ -55,6 +61,10 @@ export class LevelCells {
     known: ReadonlyMap<string, any> = new Map(),
   ) {
     for (const [path, json] of known) {
+      if (path === "links/0") {
+        this.packed.set(path, Promise.resolve(this.makePacked(path, json)));
+        continue;
+      }
       this.readers.set(
         path,
         Promise.resolve(
@@ -78,6 +88,7 @@ export class LevelCells {
     const known = new Map<string, any>([
       ["vertices", level.arrays.vertices],
       ["vertex_fragments", level.arrays.vertexFragments],
+      ["links/0", level.arrays.packedLinks],
     ]);
     if (description.hasObjects) {
       known.set(
@@ -99,21 +110,50 @@ export class LevelCells {
     );
   }
 
+  private makePacked(path: string, json: any) {
+    return isPackedLinks(json)
+      ? new PackedLinkArray(
+          parseZarrArrayMetadata(`${this.levelPath}/${path}`, json),
+          this.access.read,
+          this.access.shardIndexes,
+        )
+      : undefined;
+  }
+
+  /**
+   * The links array at `path` (`links/0`) when it holds every offset in one
+   * cell (format 0.11), or `undefined` when each has an array of its own.
+   */
+  packedLinks(path: string): Promise<PackedLinkArray | undefined> {
+    let promise = this.packed.get(path);
+    if (promise === undefined) {
+      const opened = this.readJson(`${path}/zarr.json`).then((json) => this.makePacked(path, json));
+      promise = opened;
+      this.packed.set(path, opened);
+      opened.catch(() => {
+        if (this.packed.get(path) === opened) this.packed.delete(path);
+      });
+    }
+    return promise;
+  }
+
   /** A level-relative JSON document, or `undefined` if absent. */
   async readJson(path: string): Promise<any | undefined> {
     const bytes = await this.access.read(`${this.levelPath}/${path}`, {});
     if (bytes === undefined) return undefined;
-    return asFormat09(JSON.parse(new TextDecoder().decode(bytes)));
+    return parseStoreJson(bytes);
   }
 
-  /** The reader of a level-relative array, or `undefined` if absent. */
+  /**
+   * The reader of a level-relative array, or `undefined` if absent. The
+   * links of one offset are an array at `links/0/<offsets>`, whichever way
+   * the store keeps them.
+   */
   reader(path: string): Promise<ZarrArrayReader | undefined> {
     let promise = this.readers.get(path);
     if (promise === undefined) {
       // Opened without any caller's signal: readers are shared.
-      const opened = this.readJson(`${path}/zarr.json`).then((json) =>
-        json?.node_type === "array" ? this.makeReader(path, json) : undefined,
-      );
+      const opened = this.openReader(path);
       promise = opened;
       this.readers.set(path, opened);
       opened.catch(() => {
@@ -121,6 +161,16 @@ export class LevelCells {
       });
     }
     return promise;
+  }
+
+  private async openReader(path: string): Promise<ZarrArrayReader | undefined> {
+    const link = LINK_SEGMENT.exec(path);
+    if (link !== null) {
+      const packed = await this.packedLinks(link[1]);
+      if (packed !== undefined) return packed.segment(link[2]);
+    }
+    const json = await this.readJson(`${path}/zarr.json`);
+    return json?.node_type === "array" ? this.makeReader(path, json) : undefined;
   }
 
   /** The payload of a cell, or `undefined` if it is empty. */

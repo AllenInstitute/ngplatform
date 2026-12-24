@@ -17,6 +17,9 @@
 /**
  * @file Links within one level (`links/0/<offsets>`, format 0.9).
  *
+ * Format 0.11 keeps every offset of a chunk in one cell of `links/0`;
+ * `LevelCells` hands each out under the path below (./link_cells.ts).
+ *
  * `links/0/0.0.0` (`0.0.0_0.0.0` for faces) holds each chunk's own records,
  * flat. A link whose endpoints lie in different chunks is stored once, in the
  * cell of its first endpoint's chunk, in the array named by the other
@@ -35,13 +38,15 @@ import {
   SHARED_SIGNAL,
 } from "./util.js";
 
+/** The chunk of a link's other endpoint, relative to the chunk the link is stored in. */
 type Offset = readonly number[];
 
 function formatComponent(c: number) {
   return c > 0 ? `+${c}` : `${c}`;
 }
 
-function formatOffsets(offsets: readonly Offset[]) {
+/** The name links with these offsets are filed under. */
+export function formatOffsets(offsets: readonly Offset[]) {
   return offsets.map((o) => o.map(formatComponent).join(".")).join("_");
 }
 
@@ -303,15 +308,17 @@ export class CrossChunkLinks {
 
   private async runDiscovery(): Promise<Discovery | null> {
     const { cells, listDirectories, warn } = this.options;
-    const family = await cells.readJson("links/0/zarr.json");
+    const packed = await cells.packedLinks("links/0");
+    const family = packed ?? (await cells.readJson("links/0/zarr.json"));
     if (family === undefined) return null;
     const attrs = family.attributes ?? {};
     const linkWidth = Number(attrs.link_width ?? 2);
     const directed = attrs.directed === true;
     const duplicated = attrs.store === "duplicate";
-    let segments: string[] | undefined;
+    // A packed array names its offsets; where each has an array, they are listed.
+    let segments = packed?.segmentNames;
     try {
-      segments = await listDirectories?.("links/0");
+      segments ??= await listDirectories?.("links/0");
     } catch (e) {
       if (retryable(e)) {
         warn?.(`links could not be listed (${messageOf(e)}); trying again on the next read`);

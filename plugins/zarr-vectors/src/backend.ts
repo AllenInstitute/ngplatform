@@ -20,6 +20,7 @@
  * layers, and the render-layer backend that decides which chunks to load.
  */
 
+import type { Chunk, ChunkSource } from "neuroglancer/unstable/chunk_manager/backend.js";
 import {
   WithParameters,
   withChunkManager,
@@ -32,6 +33,7 @@ import {
   ZarrVectorsGeometryChunkSourceParameters,
   ZarrVectorsMeshSourceParameters,
   ZarrVectorsObjectSkeletonSourceParameters,
+  ZARR_VECTORS_RELOAD_STORE_RPC_ID,
   ZARR_VECTORS_SEED_OBJECT_TABLE_RPC_ID,
   ZARR_VECTORS_SHADER_VALUES_RPC_ID,
   ZARR_VECTORS_WARNING_RPC_ID,
@@ -62,9 +64,9 @@ import {
   ObjectReader,
 } from "./object_reader.js";
 import type { ZarrVectorsObjectTable } from "./objects.js";
-import { seedObjectTable, setShaderValueSource } from "./objects.js";
-import type { ZarrVectorsStoreAccess } from "./store.js";
-import { kvStoreAccess } from "./store.js";
+import { setShaderValueSource } from "./objects.js";
+import { MadeFromStore, type OpenStore, OpenStores, type StoreMetadata } from "./open_stores.js";
+import { kvStoreAccess, type ZarrVectorsStoreAccess } from "./store.js";
 import type { SharedKvStoreContextCounterpart } from "neuroglancer/unstable/kvstore/backend.js";
 import { WithSharedKvStoreContextCounterpart } from "neuroglancer/unstable/kvstore/backend.js";
 import type {
@@ -102,14 +104,10 @@ import {
 import type { RPC } from "neuroglancer/unstable/worker_rpc.js";
 import { registerRPC, registerSharedObject } from "neuroglancer/unstable/worker_rpc.js";
 import { setWarningSink } from "./util.js";
+import { ChangedSurfaces, type SurfaceLevel } from "./changed_surfaces.js";
+import { fragmentStep } from "./draco_cells.js";
 
-const accesses = new Map<
-  string,
-  { access: ZarrVectorsStoreAccess; users: number }
->();
-
-/** Object tables the frontend sent, by store URL then level path. */
-const seededTables = new Map<string, Map<string, ZarrVectorsObjectTable>>();
+const openStores = new OpenStores();
 
 // Warnings found here go to the main thread, which shows them to the user
 // (once per store); Neuroglancer's chunk worker keeps its RPC on globalThis.
@@ -148,45 +146,25 @@ registerRPC(ZARR_VECTORS_SEED_OBJECT_TABLE_RPC_ID, function (x) {
     levelPath: string;
     table: ZarrVectorsObjectTable;
   };
-  let tables = seededTables.get(storeUrl);
-  if (tables === undefined) seededTables.set(storeUrl, (tables = new Map()));
-  tables.set(levelPath, table);
-  const entry = accesses.get(storeUrl);
-  if (entry !== undefined) seedObjectTable(entry.access, levelPath, table);
+  openStores.seed(storeUrl, levelPath, table);
 });
 
-/**
- * One access (and shard-index cache) per store, shared by its sources while
- * any is alive. Dropped with the last, so a store rewritten in place is read
- * afresh once its layers are removed and added again.
- */
-function storeAccess(
+// Sent before the store's sources are told to download their chunks again.
+registerRPC(ZARR_VECTORS_RELOAD_STORE_RPC_ID, function (x) {
+  openStores.reload((x as { storeUrl: string }).storeUrl);
+});
+
+/** The store of a source, shared by its sources while any is alive. */
+function storeOf(
   owner: RefCounted & { sharedKvStoreContext: SharedKvStoreContextCounterpart },
   storeUrl: string,
-): ZarrVectorsStoreAccess {
-  let entry = accesses.get(storeUrl);
-  if (entry === undefined) {
-    entry = {
-      access: kvStoreAccess(
-        owner.sharedKvStoreContext.kvStoreContext,
-        storeUrl,
-      ),
-      users: 0,
-    };
-    accesses.set(storeUrl, entry);
-    for (const [levelPath, table] of seededTables.get(storeUrl) ?? []) {
-      seedObjectTable(entry.access, levelPath, table);
-    }
-  }
-  const used = entry;
-  ++used.users;
-  owner.registerDisposer(() => {
-    if (--used.users === 0 && accesses.get(storeUrl) === used) {
-      accesses.delete(storeUrl);
-      seededTables.delete(storeUrl);
-    }
-  });
-  return used.access;
+): OpenStore {
+  const { kvStoreContext } = owner.sharedKvStoreContext;
+  const store = openStores.open(storeUrl, () =>
+    kvStoreAccess(kvStoreContext, storeUrl),
+  );
+  owner.registerDisposer(() => openStores.close(storeUrl, store));
+  return store;
 }
 
 // ------------------------------------------------------------ dense chunks
@@ -247,7 +225,7 @@ export class ZarrVectorsGeometryChunkSourceBackend extends WithParameters(
   ),
   ZarrVectorsGeometryChunkSourceParameters,
 ) {
-  private pipeline_: LevelPipeline | undefined;
+  private pipeline_: MadeFromStore<LevelPipeline> | undefined;
   private layout_: DrawAttribute[] | undefined;
   /** GPU bytes of each chunk read so far, by key, for the 3-d view's budget. */
   knownBytes = new Map<string, number>();
@@ -267,27 +245,34 @@ export class ZarrVectorsGeometryChunkSourceBackend extends WithParameters(
   private get pipeline() {
     if (this.pipeline_ === undefined) {
       const { storeUrl, description, level, objectValues } = this.parameters;
-      this.pipeline_ = new LevelPipeline(
-        storeAccess(this, storeUrl),
-        description,
-        level,
-        (position) => {
-          const chunk = this.chunks.get(position.join());
-          return (
-            chunk !== undefined &&
-            chunk.priorityTier !== ChunkPriorityTier.RECENT
-          );
-        },
-        objectValues === undefined ? undefined : new Set(objectValues),
+      const isRequested = (position: readonly number[]) => {
+        const chunk = this.chunks.get(position.join());
+        return (
+          chunk !== undefined && chunk.priorityTier !== ChunkPriorityTier.RECENT
+        );
+      };
+      this.pipeline_ = new MadeFromStore(
+        storeOf(this, storeUrl),
+        { description, levels: [level] },
+        (access, now) =>
+          new LevelPipeline(
+            access,
+            now.description,
+            now.levels[0],
+            isRequested,
+            objectValues === undefined ? undefined : new Set(objectValues),
+          ),
       );
     }
-    return this.pipeline_;
+    return this.pipeline_.get();
   }
 
   async download(chunk: ZarrVectorsDenseChunk, signal: AbortSignal) {
     const round = () => this.chunkManager.recomputeChunkPriorities.count;
     const sliceOnly = chunk.wanted3d !== round();
-    chunk.data = await this.pipeline.downloadForDrawing(
+    const pipeline = await this.pipeline;
+    signal.throwIfAborted();
+    chunk.data = await pipeline.downloadForDrawing(
       Array.from(chunk.chunkGridPosition, Math.round),
       signal,
       // Bridges only into neighbours at hand (read, or drawn by a view at
@@ -308,28 +293,37 @@ ZarrVectorsGeometryChunkSourceBackend.prototype.chunkConstructor =
 
 // ------------------------------------------------------------ objects
 
+function objectReaders(
+  access: ZarrVectorsStoreAccess,
+  { description, levels }: StoreMetadata,
+) {
+  return levels.map((level) => new ObjectReader(access, description, level));
+}
+
 @registerSharedObject()
 export class ZarrVectorsObjectSkeletonSourceBackend extends WithParameters(
   WithSharedKvStoreContextCounterpart(SkeletonSource),
   ZarrVectorsObjectSkeletonSourceParameters,
 ) {
-  private readers_: ObjectReader[] | undefined;
+  private readers_: MadeFromStore<ObjectReader[]> | undefined;
   /** One reader per level of level 0's chain. */
   private get readers() {
     if (this.readers_ === undefined) {
       const { storeUrl, description, level, levels } = this.parameters;
-      const access = storeAccess(this, storeUrl);
-      this.readers_ = (levels ?? [level]).map(
-        (l) => new ObjectReader(access, description, l),
+      this.readers_ = new MadeFromStore(
+        storeOf(this, storeUrl),
+        { description, levels: levels ?? [level] },
+        objectReaders,
       );
     }
-    return this.readers_;
+    return this.readers_.get();
   }
 
   async download(chunk: SkeletonChunk, signal: AbortSignal) {
+    const readers = await this.readers;
     const skeleton = mergeSkeletons(
       await Promise.all(
-        this.readers.map((r) => r.readSkeleton(chunk.objectId, signal)),
+        readers.map((r) => r.readSkeleton(chunk.objectId, signal)),
       ),
     );
     chunk.vertexPositions = skeleton.positions;
@@ -343,19 +337,37 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
   WithSharedKvStoreContextCounterpart(MultiscaleMeshSource),
   ZarrVectorsMeshSourceParameters,
 ) {
-  private readers_: ObjectReader[] | undefined;
+  private readers_: MadeFromStore<SurfaceLevel[]> | undefined;
   private scales: Promise<Float32Array> | undefined;
 
   /** One reader per level of detail. */
   private get readers() {
     if (this.readers_ === undefined) {
-      const { storeUrl, description, levels } = this.parameters;
-      const access = storeAccess(this, storeUrl);
-      this.readers_ = levels.map(
-        (level) => new ObjectReader(access, description, level),
+      const { storeUrl, description, levels, changes } = this.parameters;
+      this.readers_ = new MadeFromStore<SurfaceLevel[]>(
+        storeOf(this, storeUrl),
+        { description, levels },
+        (access, now) => {
+          const readers = objectReaders(access, now);
+          if (changes === undefined) return readers;
+          const service = kvStoreAccess(
+            this.sharedKvStoreContext.kvStoreContext,
+            changes,
+          );
+          return readers.map(
+            (reader, i) =>
+              new ChangedSurfaces(
+                reader,
+                service,
+                storeUrl,
+                now.levels[i].index,
+                fragmentStep(now.levels[i].arrays.vertices)!,
+              ),
+          );
+        },
       );
     }
-    return this.readers_;
+    return this.readers_.get();
   }
 
   /**
@@ -381,10 +393,12 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
         const { levels, union } = this.parameters;
         const top = levels.length - 1;
         if (top === 0 || union) return Float32Array.of(1);
-        const measured = await this.readers[top].meanEdgeLength().catch(() => {
-          failed = true;
-          return undefined;
-        });
+        const measured = await this.readers
+          .then((readers) => readers[top].meanEdgeLength())
+          .catch(() => {
+            failed = true;
+            return undefined;
+          });
         const topEdge =
           measured !== undefined && Number.isFinite(measured) && measured > 0
             ? measured
@@ -412,8 +426,9 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
 
   async download(chunk: MultiscaleManifestChunk, signal: AbortSignal) {
     const base = this.baseChunk;
+    const readers = await this.readers;
     const all = await Promise.all(
-      this.readers.map((r) => r.chunksOf(chunk.objectId)),
+      readers.map((r) => r.chunksOf(chunk.objectId)),
     );
     const scales = await this.lodScales();
     signal.throwIfAborted();
@@ -433,8 +448,14 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
       this.parameters.gridOffset,
       scales,
     );
-    gridOffsets.set(chunk, layout.gridOffset);
     const { octree, lodScales } = layout;
+    // Pieces are named by their row in the octree: where an edit changed
+    // it, those read by the one before are read again.
+    const before = chunk.manifest?.octree;
+    const moved =
+      before !== undefined &&
+      !(sameNumbers(before, octree) && sameNumbers(gridOffsets.get(chunk) ?? [], layout.gridOffset));
+    gridOffsets.set(chunk, layout.gridOffset);
     const [origin, lower, upper] = [
       layout.chunkGridSpatialOrigin,
       layout.clipLowerBound,
@@ -449,9 +470,22 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
       lodScales,
       vertexOffsets: new Float32Array(lodScales.length * 3),
     };
+    if (moved) {
+      for (const piece of [...this.fragmentSource.chunks.values()]) {
+        const { manifestChunk, state } = piece as MultiscaleFragmentChunk;
+        if (manifestChunk === chunk && state <= ChunkState.SYSTEM_MEMORY_WORKER) {
+          queueAgain(piece);
+        }
+      }
+    }
   }
 
-  async downloadFragment(chunk: MultiscaleFragmentChunk, signal: AbortSignal) {
+  async downloadFragment(
+    chunk: MultiscaleFragmentChunk,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const readers = await this.readers;
+    signal.throwIfAborted();
     const manifestChunk = chunk.manifestChunk!;
     const { octree } = manifestChunk.manifest!;
     const { lod, chunkIndex: row } = chunk;
@@ -463,7 +497,7 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
     const union = unionMembers.get(manifestChunk);
     const { positions, indices } =
       union === undefined
-        ? await this.readers[lod].readMeshNode(
+        ? await readers[lod].readMeshNode(
             manifestChunk.objectId,
             node,
             signal,
@@ -471,7 +505,7 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
         : concatenateMeshes(
             await Promise.all(
               (union.get(node.join()) ?? []).map(([level, coords]) =>
-                this.readers[level].readMeshNode(
+                readers[level].readMeshNode(
                   manifestChunk.objectId,
                   coords,
                   signal,
@@ -479,6 +513,10 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
               ),
             ),
           );
+    // The object's octree was read again meanwhile (the store was edited).
+    if (manifestChunk.manifest!.octree !== octree) {
+      return this.downloadFragment(chunk, signal);
+    }
     assignMultiscaleMeshFragmentData(
       chunk,
       partitionMeshFragment(
@@ -491,6 +529,18 @@ export class ZarrVectorsMeshSourceBackend extends WithParameters(
       VertexPositionFormat.float32,
     );
   }
+}
+
+function sameNumbers(a: ArrayLike<number>, b: ArrayLike<number>) {
+  return a.length === b.length && Array.from(a).every((x, i) => x === b[i]);
+}
+
+/** Lets a loaded chunk go so that it is read again, as the chunk queue does when it evicts one for room. */
+function queueAgain(chunk: Chunk) {
+  const queue = (chunk.source as ChunkSource).chunkManager.queueManager;
+  if (chunk.state === ChunkState.GPU_MEMORY) queue.freeChunkGPUMemory(chunk);
+  queue.freeChunkSystemMemory(chunk);
+  queue.updateChunkState(chunk, ChunkState.QUEUED);
 }
 
 /** The grid offset each object's manifest was built with. */
@@ -601,10 +651,7 @@ export class ZarrVectorsDenseRenderLayerBackend extends withChunkManager(
     };
   }
 
-  /**
-   * Lets a loaded chunk go so that it is read again, as the chunk queue
-   * does when it evicts one for room.
-   */
+  /** Has a loaded chunk read again. */
   private reloadChunk(chunk: ZarrVectorsDenseChunk) {
     // A chunk no view held last round would be dropped from its source by
     // this; it is let go in the next round instead, once it is held.
@@ -612,11 +659,8 @@ export class ZarrVectorsDenseRenderLayerBackend extends withChunkManager(
       this.chunkManager.scheduleUpdateChunkPriorities();
       return;
     }
-    const queue = this.chunkManager.queueManager;
-    if (chunk.state === ChunkState.GPU_MEMORY) queue.freeChunkGPUMemory(chunk);
-    queue.freeChunkSystemMemory(chunk);
     chunk.partialBridges = false;
-    queue.updateChunkState(chunk, ChunkState.QUEUED);
+    queueAgain(chunk);
   }
 
   private recomputeChunkPriorities() {

@@ -39,6 +39,7 @@ import {
   ZarrVectorsMultiscaleGeometrySource,
 } from "./dense_frontend.js";
 import { ZarrVectorsLazyPropertyMap } from "./frontend.js";
+import { storeReloaded } from "./reload.js";
 import { SortedSegmentPropertyMap } from "./sorted_property_map.js";
 import {
   curvatureShader,
@@ -100,9 +101,16 @@ export class ZarrVectorsSegmentationUserLayer extends SegmentationUserLayer {
   private objectsDrawnElsewhere = new WatchableValue(false);
   /** Identifies the latest activation, so an earlier one's properties are dropped. */
   private propertiesToken = {};
+  private propertySubsources: LoadedDataSubsource[] = [];
 
   constructor(...args: ConstructorParameters<typeof SegmentationUserLayer>) {
     super(...args);
+    // An edited store's properties are read again with its chunks.
+    this.registerDisposer(
+      storeReloaded.add(() =>
+        this.refreshPropertiesWhenReady(this.propertySubsources),
+      ),
+    );
     // The Display tab offers its resolution sliders only where the base
     // class sees one of its own 2-d / 3-d render layers; the dense layers
     // count too. Wrapped rather than rewritten, so whatever the base class
@@ -270,12 +278,12 @@ export class ZarrVectorsSegmentationUserLayer extends SegmentationUserLayer {
    */
   private refreshPropertiesWhenReady(subsources: LoadedDataSubsource[]) {
     const token = (this.propertiesToken = {});
+    this.propertySubsources = subsources;
     const pending = subsources.flatMap((s) => {
       const map = s.subsourceEntry.subsource.segmentPropertyMap;
-      return map instanceof ZarrVectorsLazyPropertyMap &&
-        map.inlineProperties === undefined
-        ? [map.ready]
-        : [];
+      const ready =
+        map instanceof ZarrVectorsLazyPropertyMap ? map.ready() : undefined;
+      return ready === undefined ? [] : [ready];
     });
     if (pending.length === 0) return;
     Promise.all(pending).then(
