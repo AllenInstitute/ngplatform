@@ -188,6 +188,8 @@ describe("signing for the service worker", () => {
     expect(object.host).toBe("b.s3.eu-north-1.amazonaws.com");
     expect(object.pathname).toBe("/private/A/x%20y.zarr/zarr.json");
     expect(object.searchParams.get("X-Amz-Credential")).toMatch(/^ASIA1\//);
+    const asked = new URL(await aws.signedUrl("b", "private/A/x y.zarr/zarr.json", "", false, "HEAD"));
+    expect(asked.searchParams.get("X-Amz-Signature")).not.toBe(object.searchParams.get("X-Amz-Signature"));
     const listing = new URL(await aws.signedUrl("b", "", "list-type=2&prefix=private%2FA%2Fx%2F&delimiter=%2F"));
     expect(listing.searchParams.get("prefix")).toBe("private/A/x/");
     expect(listing.searchParams.get("X-Amz-Signature")).toMatch(/^[0-9a-f]{64}$/);

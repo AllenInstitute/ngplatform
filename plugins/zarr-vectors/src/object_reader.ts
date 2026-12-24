@@ -90,6 +90,12 @@ import {
   warnOnce,
 } from "./util.js";
 import { decodeVlenElements } from "./zarr_array.js";
+import {
+  blockSpans,
+  decodeBlock,
+  directoryBytes,
+  fragmentStep,
+} from "./draco_cells.js";
 
 export interface ObjectSkeleton {
   positions: Float32Array;
@@ -1069,10 +1075,10 @@ export class ObjectReader {
   }
 
   /**
-   * The level's intra-chunk face array, when the level is stamped
-   * `fragment_link_groups`: one face group per vertex fragment, in fragment
-   * order, as zarr-vectors-py's mesh writers and `zvtools index-faces` leave
-   * it.
+   * The level's intra-chunk face array, when the level says it has one face
+   * group per vertex fragment, in fragment order (`link_fragments_aligned`,
+   * or `fragment_link_groups` before format 0.11), as zarr-vectors-py's mesh
+   * writers and `zvtools index-faces` leave it.
    */
   private get groupedFaces() {
     const { level, description } = this;
@@ -1235,8 +1241,8 @@ export class ObjectReader {
 
   private inconsistent(why: string) {
     warnOnce(
-      `${this.cells.levelPath}: is stamped fragment_link_groups, ` +
-        `but ${why}; those chunks are read whole`,
+      `${this.cells.levelPath}: is stamped as having one face group per ` +
+        `fragment, but ${why}; those chunks are read whole`,
       this.cells.storeUrl,
     );
   }
@@ -1244,7 +1250,7 @@ export class ObjectReader {
   /**
    * The object's part of a chunk read from its own rows only: its vertex
    * rows and its face group, by byte range. `undefined` unless the level
-   * is stamped `fragment_link_groups` and the chunk bears that out
+   * says its face groups match its fragments and the chunk bears that out
    * (uncompressed, one group per fragment, each a row range whose faces
    * index only its fragment) -- the caller then reads the whole cell.
    */
@@ -1264,6 +1270,74 @@ export class ObjectReader {
       console.debug(e);
       return undefined;
     }
+  }
+
+  /**
+   * The object's part of a chunk whose fragments are Draco blocks: only its
+   * own are fetched and decoded. `undefined` where the vertices are rows, or
+   * the store cannot serve part of a cell.
+   */
+  private async partFromBlocks(
+    chunkKey: string,
+    fragmentIds: readonly number[],
+    signal: AbortSignal,
+  ): Promise<LocalPart | undefined> {
+    const { cells } = this;
+    const step = fragmentStep(this.level.arrays.vertices);
+    if (step === undefined || !(await cells.rangeAddressable("vertices"))) {
+      return undefined;
+    }
+    const fragments = await this.fragmentIndex("vertex_fragments", chunkKey);
+    if (fragments === undefined) return undefined;
+    const head = await cells.readCellRange(
+      "vertices",
+      chunkKey,
+      0,
+      directoryBytes(fragments.numFragments),
+      signal,
+    );
+    if (head == null) return undefined;
+    const spans = blockSpans(head);
+    const parts = await Promise.all(
+      fragmentIds
+        .filter((f) => f < spans.length)
+        .map(async (f) => {
+          const [begin, end] = spans[f];
+          const { start, count } = fragments.range(f);
+          const block =
+            end === begin
+              ? new Uint8Array(0)
+              : await cells.readCellRange(
+                  "vertices",
+                  chunkKey,
+                  begin,
+                  end - begin,
+                  signal,
+                );
+          if (block == null) {
+            throw new Error(`vertices/${chunkKey} has no block ${f}`);
+          }
+          const { positions, faces } = await decodeBlock(block, step);
+          if (positions.length !== 3 * count) {
+            throw new Error(
+              `block ${f} of vertices/${chunkKey} has ` +
+                `${positions.length / 3} vertices, not ${count}`,
+            );
+          }
+          for (let i = 0; i < faces.length; ++i) faces[i] += start;
+          return { span: { start, count, positions }, faces };
+        }),
+    );
+    const faces = new Uint32Array(parts.reduce((n, p) => n + p.faces.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      faces.set(p.faces, at);
+      at += p.faces.length;
+    }
+    return {
+      faces,
+      spans: parts.map((p) => p.span).sort((a, b) => a.start - b.start),
+    };
   }
 
   private async readRowsPart(
@@ -1422,6 +1496,40 @@ export class ObjectReader {
     );
   }
 
+  /** The surfaces of a chunk's fragments that are Draco blocks, as one mesh. */
+  async readFragments(
+    chunkKey: string,
+    fragmentIds: readonly number[],
+    signal: AbortSignal,
+  ): Promise<{ positions: Float32Array; indices: Uint32Array }> {
+    const part =
+      (await this.partFromBlocks(chunkKey, fragmentIds, signal)) ??
+      (await this.partFromCell(chunkKey, fragmentIds));
+    signal.throwIfAborted();
+    const spans = part?.spans ?? [];
+    const positions = new Float32Array(3 * spans.reduce((n, s) => n + s.count, 0));
+    const first = new Map<number, number>();
+    let at = 0;
+    for (const span of spans) {
+      first.set(span.start, at);
+      positions.set(span.positions, 3 * at);
+      at += span.count;
+    }
+    const starts = [...first.keys()];
+    const indices = (part?.faces ?? new Uint32Array(0)).map((v) => {
+      // The span a row is in: the last to start at or before it.
+      let lo = 0;
+      let hi = starts.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= v) lo = mid;
+        else hi = mid - 1;
+      }
+      return v - starts[lo] + first.get(starts[lo])!;
+    });
+    return { positions, indices };
+  }
+
   /**
    * An object's triangles stored in one chunk: its faces inside the chunk,
    * and the faces the chunk stores across its faces (their other corners are
@@ -1447,6 +1555,9 @@ export class ObjectReader {
       ),
     ];
     if (fragmentIds.length === 0) return empty;
+    if (fragmentStep(this.level.arrays.vertices) !== undefined) {
+      return this.readFragments(chunkKey, fragmentIds, signal);
+    }
     const part =
       (await this.partFromRows(chunkKey, fragmentIds, signal)) ??
       (await this.partFromCell(chunkKey, fragmentIds));
@@ -1594,12 +1705,25 @@ export class ObjectReader {
       }
     | undefined
   > {
+    if (fragmentStep(this.level.arrays.vertices) !== undefined) {
+      const part = await this.partFromBlocks(chunkKey, [0], SHARED_SIGNAL);
+      if (part !== undefined && part.faces.length > 0) {
+        const { start, positions } = part.spans[0];
+        return {
+          faces: part.faces.subarray(0, 3 * SAMPLE_FACES),
+          position: (v) =>
+            positions.subarray(3 * (v - start), 3 * (v - start) + 3),
+        };
+      }
+    }
     const path = intraLinksPath(this.description.linkWidth);
     const type =
       (await this.cells.reader(path))?.array.attributes?.dtype ?? "int64";
-    const length = isElementType(type)
-      ? await this.cells.cellPayloadLength(path, chunkKey, SHARED_SIGNAL)
-      : null;
+    const length =
+      isElementType(type) &&
+      fragmentStep(this.level.arrays.vertices) === undefined
+        ? await this.cells.cellPayloadLength(path, chunkKey, SHARED_SIGNAL)
+        : null;
     if (length === null || !isElementType(type)) {
       const decoded = await this.decode(chunkKey);
       if (decoded === undefined || decoded.faces.length < 3) return undefined;

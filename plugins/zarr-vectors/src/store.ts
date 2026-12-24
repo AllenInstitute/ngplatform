@@ -37,7 +37,8 @@ import {
   resolveGeometryKind,
 } from "./geometry_kind.js";
 import { volumeElement } from "./elements.js";
-import { asFormat09 } from "./format010.js";
+import { parseStoreJson, unfinishedWork } from "./format011.js";
+import { isPackedLinks } from "./link_cells.js";
 import { intraLinksPath } from "./links.js";
 import { mapConcurrent, warnOnce } from "./util.js";
 import type { ZarrArrayRead } from "./zarr_array.js";
@@ -51,10 +52,15 @@ import { NotFoundError } from "neuroglancer/unstable/kvstore/index.js";
 import { joinBaseUrlAndPath } from "neuroglancer/unstable/kvstore/url.js";
 import { allSiPrefixes, supportedUnits } from "neuroglancer/unstable/util/si_units.js";
 
-/** Format versions this reader understands: 0.9.0 to 0.9.4. */
-/** The format versions this reader knows: 0.9.0 to 0.9.4, and 0.10.0 (0.9.4's data, its metadata moved: ./format010.ts). */
+/**
+ * The format versions this reader knows: 0.9.0 to 0.9.4, 0.10.0 (0.9.4's
+ * data, its metadata moved: ./format010.ts) and 0.11.0 (the links of a chunk
+ * in one cell: ./link_cells.ts, ./format011.ts).
+ */
 const SUPPORTED = { major: 0, minor: 9, maxPatch: 4 };
-const NEWEST = { minor: 10, patch: 0 };
+const NEWEST = { minor: 11, patch: 0 };
+/** zarr-vectors-py edits stores in place from format 0.11 on, and converts older ones first. */
+const EDITED_FROM_MINOR = 11;
 
 /** Vertex attributes exposed without an `#attributes=` selection. */
 const DEFAULT_ATTRIBUTE_LIMIT = 8;
@@ -97,7 +103,10 @@ export interface ZarrVectorsLevelArrays {
   vertices: any;
   vertexFragments: any | undefined;
   fragmentSegmentIds: any | undefined;
+  /** The links inside each chunk (their part of `packedLinks`, where the store has that). */
   intraLinks: any | undefined;
+  /** `links/0`, where it is one array holding every link (format 0.11). */
+  packedLinks?: any;
   /** Parallel to the store's attributes; `undefined` where absent. */
   attributes: (any | undefined)[];
 }
@@ -110,8 +119,9 @@ export interface ZarrVectorsLevel {
   chunkShape: number[];
   vertexCount: number | undefined;
   /**
-   * The level is stamped `fragment_link_groups`: each chunk has one intra
-   * link group per vertex fragment, in fragment order.
+   * The level says each chunk has one intra link group per vertex fragment,
+   * in fragment order (`link_fragments_aligned`; `fragment_link_groups`
+   * before format 0.11).
    */
   fragmentLinkGroups: boolean;
   /**
@@ -141,6 +151,8 @@ export interface ZarrVectorsStore {
   /** Size of one stored coordinate unit, in `axisUnits`. */
   axisScales: number[];
   levels: ZarrVectorsLevel[];
+  /** Its format is one whose stores are edited in place (see reload.ts). */
+  editable: boolean;
   /** Diagnostics worth showing once. */
   warnings: string[];
 }
@@ -312,7 +324,7 @@ export async function readJson(
 ): Promise<any | undefined> {
   const bytes = await read(path, { signal });
   if (bytes === undefined) return undefined;
-  return asFormat09(JSON.parse(new TextDecoder().decode(bytes)));
+  return parseStoreJson(bytes);
 }
 
 /** An array's `zarr.json`, checked to be readable, or `undefined` if absent. */
@@ -374,7 +386,9 @@ export function normalizeUnitScale(scale: number, unit: unknown) {
 
 // -------------------------------------------------------------- versions
 
-function checkFormat(zv: any, warnings: string[]) {
+/** Refuses a store this viewer would read wrongly. Returns whether stores of its format are edited in place. */
+function checkFormat(zv: any, warnings: string[]): boolean {
+  let editable = false;
   const raw = zv?.zv_version;
   const match = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(String(raw ?? ""));
   if (match === null) {
@@ -383,6 +397,7 @@ function checkFormat(zv: any, warnings: string[]) {
     );
   } else {
     const [major, minor, patch] = [1, 2, 3].map((i) => Number(match[i] ?? 0));
+    editable = major > SUPPORTED.major || minor >= EDITED_FROM_MINOR;
     if (
       major < SUPPORTED.major ||
       (major === SUPPORTED.major && minor < SUPPORTED.minor)
@@ -419,10 +434,11 @@ function checkFormat(zv: any, warnings: string[]) {
       );
     }
   }
+  return editable;
 }
 
 /** `required_capabilities` this viewer implements. */
-const SUPPORTED_REQUIRED_CAPABILITIES = new Set(["additive_levels"]);
+const SUPPORTED_REQUIRED_CAPABILITIES = new Set(["additive_levels", "draco_fragments"]);
 
 /**
  * The levels whose union is level `index`'s complete content: itself, and,
@@ -870,6 +886,58 @@ function levelPaths(multiscales: any): string[] {
   return paths.length > 0 ? paths : ["0"];
 }
 
+/** What opening a level's links needs to know. */
+interface LinksToRead {
+  /** Level 0's `links/0`: a group there means one array per offset at every level. */
+  family: any | undefined;
+  /** Path of the links inside a chunk; undefined where the row order says them. */
+  intra: string | undefined;
+}
+
+/**
+ * A level's links: the `zarr.json` of those inside a chunk, and of `links/0`
+ * where that is one array holding all of them (format 0.11).
+ */
+async function readLinks(
+  access: ZarrVectorsStoreAccess,
+  levelPath: string,
+  index: number,
+  links: LinksToRead | undefined,
+  signal?: AbortSignal,
+): Promise<{ intraLinks?: any; packedLinks?: any }> {
+  if (links === undefined) return {};
+  const { family, intra } = links;
+  if (family === undefined || isPackedLinks(family)) {
+    const packed =
+      index === 0 ? family : await readJson(access.read, `${levelPath}/links/0/zarr.json`, signal);
+    if (isPackedLinks(packed)) {
+      parseZarrArrayMetadata(`${levelPath}/links/0`, packed);
+      const { segments, ...attributes } = packed.attributes;
+      const own = intra === undefined ? undefined : segments?.[intra.slice("links/0/".length)];
+      return {
+        packedLinks: packed,
+        intraLinks:
+          own === undefined ? undefined : { ...packed, attributes: { ...attributes, ...own } },
+      };
+    }
+  }
+  return {
+    intraLinks:
+      intra === undefined
+        ? undefined
+        : await readArrayJson(access.read, `${levelPath}/${intra}`, signal),
+  };
+}
+
+/** What a writer was doing to a level when it was cut short, or `undefined`. */
+function unfinishedLevel(meta: any): { doing: string; replacing: boolean } | undefined {
+  if (meta.swapping) {
+    return { doing: `replacing ${[meta.swapping].flat().join(", ")}`, replacing: true };
+  }
+  if (meta.incomplete) return { doing: String(meta.incomplete), replacing: false };
+  return undefined;
+}
+
 async function readLevel(
   access: ZarrVectorsStoreAccess,
   index: number,
@@ -877,10 +945,12 @@ async function readLevel(
   rootChunkShape: number[],
   attributes: ZarrVectorsAttribute[],
   attributeJson: any[] | undefined,
-  intraLinks: string | undefined,
+  /** Undefined where links are not drawn. */
+  links: LinksToRead | undefined,
   hasObjects: boolean,
+  warnings: string[],
   signal?: AbortSignal,
-): Promise<ZarrVectorsLevel> {
+): Promise<ZarrVectorsLevel | undefined> {
   const optional = (p: string) =>
     readArrayJson(access.read, `${path}/${p}`, signal);
   const [
@@ -888,18 +958,33 @@ async function readLevel(
     vertices,
     vertexFragments,
     fragmentSegmentIds,
-    links,
+    { intraLinks, packedLinks },
     ...attrs
   ] = await Promise.all([
     readJson(access.read, `${path}/zarr.json`, signal),
     readJson(access.read, `${path}/vertices/zarr.json`, signal),
     optional("vertex_fragments"),
     hasObjects ? optional("fragment_attributes/segment_id") : undefined,
-    intraLinks !== undefined ? optional(intraLinks) : undefined,
+    readLinks(access, path, index, links, signal),
     ...attributes.map(
       (a, i) => attributeJson?.[i] ?? optional(`vertex_attributes/${a.name}`),
     ),
   ]);
+  const meta = levelJson?.attributes?.zarr_vectors_level ?? {};
+  const unfinished = unfinishedLevel(meta);
+  if (unfinished !== undefined) {
+    // The finest level is worth showing in part, unless its arrays are being replaced.
+    if (index === 0 && unfinished.replacing) {
+      throw new Error(
+        `${path} was interrupted while ${unfinished.doing}; run that zarr-vectors command again to finish it`,
+      );
+    }
+    warnings.push(
+      `${path} was not finished (${unfinished.doing}); ` +
+        (index === 0 ? "some of it may be missing" : "the level is left out"),
+    );
+    if (index > 0) return undefined;
+  }
   if (vertices?.node_type !== "array") {
     throw new Error(
       `${path}/vertices is not a zarr array; stores written before ` +
@@ -911,7 +996,6 @@ async function readLevel(
   if (!isElementType(dtype)) {
     throw new Error(`${path}/vertices has unsupported dtype ${dtype}`);
   }
-  const meta = levelJson?.attributes?.zarr_vectors_level ?? {};
   const vertexCount = Number(meta.vertex_count);
   return {
     index,
@@ -921,7 +1005,8 @@ async function readLevel(
         ? meta.chunk_shape.map(Number)
         : rootChunkShape,
     vertexCount: Number.isFinite(vertexCount) ? vertexCount : undefined,
-    fragmentLinkGroups: meta.fragment_link_groups === true,
+    fragmentLinkGroups:
+      meta.link_fragments_aligned === true || meta.fragment_link_groups === true,
     refinement: meta.refinement === "add" ? "add" : "replace",
     attributeChunked:
       (Array.isArray(meta.chunk_dims) && meta.chunk_dims.length > 3) ||
@@ -930,7 +1015,8 @@ async function readLevel(
       vertices,
       vertexFragments,
       fragmentSegmentIds,
-      intraLinks: links,
+      intraLinks,
+      ...(packedLinks === undefined ? {} : { packedLinks }),
       attributes: attrs,
     },
   };
@@ -964,7 +1050,8 @@ export async function openZarrVectorsStore(
     );
   }
   const warnings: string[] = [];
-  checkFormat(zv, warnings);
+  const editable = checkFormat(zv, warnings);
+  warnings.push(...unfinishedWork(root.attributes));
   const [lower, upper] = Array.isArray(zv.bounds) ? zv.bounds : [];
   if (lower?.length !== 3 || upper?.length !== 3) {
     throw new Error(
@@ -1036,10 +1123,13 @@ export async function openZarrVectorsStore(
       Array.isArray(required) && required.includes("additive_levels"),
     );
   }
-  const intraLinks =
-    primitive !== "points" && convention !== "implicit_sequential"
-      ? intraLinksPath(linkWidth)
-      : undefined;
+  const links =
+    primitive === "points"
+      ? undefined
+      : {
+          family,
+          intra: convention === "implicit_sequential" ? undefined : intraLinksPath(linkWidth),
+        };
 
   const surface =
     primitive === "triangles"
@@ -1073,13 +1163,15 @@ export async function openZarrVectorsStore(
         zv.chunk_shape.map(Number),
         attributes,
         index === 0 ? json : undefined,
-        intraLinks,
+        links,
         hasObjects,
+        warnings,
         signal,
       ),
     ),
   );
-  const levels = allLevels.filter((level) => {
+  const levels = allLevels.filter((level): level is ZarrVectorsLevel => {
+    if (level === undefined) return false;
     if (level.attributeChunked) {
       warnings.push(
         `${level.path} is chunked by attribute value as well as space ` +
@@ -1150,6 +1242,7 @@ export async function openZarrVectorsStore(
     axisUnits: units.map((u) => u.unit),
     axisScales: units.map((u) => u.scale),
     levels,
+    editable,
     warnings,
   };
 }
@@ -1158,13 +1251,36 @@ export async function openZarrVectorsStore(
 
 const ATTRIBUTES_PREFIX = "attributes=";
 
+const CHANGES_PREFIX = "changes=";
+
+/**
+ * A source URL's fragment without `changes=<address>`, and that address: the
+ * proofreading project whose edits change the surfaces of the store.
+ */
+export function splitChanges(fragment: string | undefined): {
+  changes: string | undefined;
+  rest: string | undefined;
+} {
+  const parts = (fragment ?? "").split("&");
+  const found = parts.find((p) => p.startsWith(CHANGES_PREFIX));
+  const changes =
+    found && decodeURIComponent(found.slice(CHANGES_PREFIX.length));
+  if (changes !== undefined && !/^(middleauth\+)?https?:\/\//.test(changes)) {
+    throw new Error("#changes= takes the http address of a project");
+  }
+  return {
+    changes: changes?.endsWith("/") === false ? `${changes}/` : changes,
+    rest: parts.filter((p) => p !== found).join("&") || undefined,
+  };
+}
+
 /** The `#attributes=a,b` selection of a source URL, or `undefined`. */
 export function parseAttributesFragment(
   fragment: string | undefined,
 ): string[] | undefined {
   if (!fragment) return undefined;
   if (!fragment.startsWith(ATTRIBUTES_PREFIX)) {
-    throw new Error("the only supported fragment is #attributes=<names>");
+    throw new Error("the supported fragments are #attributes=<names> and #changes=<address>");
   }
   // Split before decoding: an encoded comma is part of a name.
   return fragment

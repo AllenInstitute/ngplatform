@@ -178,6 +178,7 @@ and `/stores/` needs the token.
 | `GET /resolve?url=` | The path behind a URL this runner serves |
 | `GET /stores/<id>/…` | The served files, with byte ranges and folder listings (no token) |
 | `GET, POST, PUT, DELETE /svc/<name>/<rest>` | Passed to the service (below) as `/<rest>?<query>`; its answer streamed back |
+| `GET, POST, PUT, DELETE /links/<key>/<name>/<rest>` | The same without the token, for a service that asks for it (below) |
 
 Preflights (`OPTIONS`) answer CORS for the allowed origins and
 `Access-Control-Allow-Private-Network: true` when Chrome asks (Private
@@ -222,6 +223,16 @@ headers (`Content-Type`, `Accept`, `Range`, …), but not the runner's own
 service gives no length), with its status, `Content-Type` and the like, and
 its `X-*` headers, which pages may read. A service may take up to 300 s
 between parts of an answer, so long polls work.
+
+Neuroglancer reads a layer's data without the token. A service that has such
+data ends its ready line with ` links` (`ready http://127.0.0.1:<port>
+links`), and can then also be reached at `/links/<key>/<name>/<rest>`, where
+the key stands in for the token, as a served store's id does. With every
+request the runner tells it that address (`X-Forwarded-Proto`,
+`X-Forwarded-Host`, `X-Forwarded-Prefix`), to hand to the app. The key is
+made from the token and the service's name, so layers saved in a link work
+again after a restart; whoever has it can do what the service allows, from a
+page the runner lets in.
 
 `python -m ngplatform_runner.echo_service` is a small one for trying it:
 

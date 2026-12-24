@@ -3,8 +3,8 @@
 ![Neurons from SWC files as a virtual Zarr Vectors store, in 2-D and 3-D](../../docs/images/plugins/zarr-vectors.png)
 
 A Neuroglancer plugin that reads [Zarr Vectors](https://github.com/AllenInstitute/zarr_vectors)
-stores (format 0.9.0 to 0.9.4 and 0.10.0, as written by zarr-vectors-py and
-zarr-vectors-tools) into a segmentation layer: point clouds, lines,
+stores (format 0.9.0 to 0.9.4, 0.10.0 and 0.11.0, as written by zarr-vectors-py
+and zarr-vectors-tools) into a segmentation layer: point clouds, lines,
 streamlines, polylines, skeletons, graphs and meshes, volume meshes
 (tetrahedra and other solid cells) drawn as their surface.
 
@@ -116,7 +116,12 @@ UI code out of the worker.
 | `store.ts`, `objects.ts`                      | both    | root/level metadata; object table and segment properties          |
 | `chunk_decode.ts`                             | worker  | a chunk's vertices, edges, faces and tangents                     |
 | `links.ts`                                    | both    | cross-chunk links                                                 |
+| `link_cells.ts`                               | worker  | format 0.11's cells, which hold every link of a chunk             |
+| `format010.ts`, `format011.ts`                | both    | what later formats changed in the metadata                        |
+| `open_stores.ts`, `reload.ts`                 | worker, main | the open stores, and reading one again after an edit         |
 | `zarr_array.ts`                               | both    | zarr v3 arrays: codecs, sharding, byte-range rows                 |
+| `draco_cells.ts`                              | worker  | mesh cells with one Draco bitstream for each fragment             |
+| `changed_surfaces.ts`                         | worker  | surfaces of segments that are being edited                        |
 | `level_cells.ts`                              | worker  | a level's arrays, opened lazily                                   |
 | `fragment_index.ts`, `object_manifest.ts`     | worker  | binary fragment and manifest encodings                            |
 | `dtype.ts`, `util.ts`                         | both    | element decoding; LRU, concurrency, warn-once                     |
@@ -210,7 +215,7 @@ detail.
 
 ## What a store needs
 
-To open, a store needs only what zarr-vectors-py 0.9.x writes for any
+To open, a store needs only what zarr-vectors-py writes for any
 geometry: a 3-D root with `zarr_vectors` metadata, and level 0's `vertices`
 and `vertex_fragments`. Everything else is optional. The viewer detects each
 feature per store (and, where it can vary, per chunk), uses it when present,
@@ -222,13 +227,13 @@ cost; an object index and directory listing also change what can be shown.
 | `object_index` (`vlen_manifests_v1`/`v2`)                 | `objects` / `meshes` / `properties` subsources                                                                | dense overview only                                                                                                   |
 | more pyramid levels                                       | dense overview level choice (`dense_lod.ts`)                                                                  | level 0 everywhere                                                                                                    |
 | mesh levels whose chunks double and that store faces      | multi-resolution meshes (`mesh_lod.ts`)                                                                       | meshes at level 0                                                                                                     |
-| level stamped `fragment_link_groups`                      | one object's faces read alone, by byte range                                                                  | whole face cells (`zvtools index-faces` stamps it)                                                                    |
+| level stamped `fragment_link_groups` (0.11: `link_fragments_aligned`) | one object's faces read alone, by byte range                                                                  | whole face cells (`zvtools index-faces` stamps it)                                                                    |
 | uncompressed cells, one per stored chunk (sharded or not) | byte-range reads of rows (an object's own curve and its fragments' range entries, bridges, faces, neighbours) | whole cells                                                                                                           |
 | `sharding_indexed`                                        | ranges of one shard read together are merged                                                                  | one request per cell                                                                                                  |
-| server directory listing                                  | cross-chunk links found by listing `links/0/`                                                                 | edges: the 26 neighbours are probed; faces: missing, warned. A listing or link read that fails on the network is warned and tried again on the next read, not taken as "no links" |
+| server directory listing                                  | cross-chunk links found by listing `links/0/` (before format 0.11, whose `links/0` names them)                | edges: the 26 neighbours are probed; faces: missing, warned. A listing or link read that fails on the network is warned and tried again on the next read, not taken as "no links" |
 | `nonempty_chunks`                                         | empty cells skipped without a request                                                                         | a request that finds nothing                                                                                          |
 | zarr-vectors-tools `skeleton_layout`                      | skeleton layout known                                                                                         | inferred                                                                                                              |
-| `fragment_attributes/object_id`, or ids that are rows     | each fragment's object read directly                                                                          | taken from the level's manifests (a `segment_id` column may hold ids or rows, so it is used only where the two agree) |
+| `fragment_attributes/object_id`, or ids that are rows     | each fragment's object read directly                                                                          | taken from the level's manifests (a `segment_id` column may hold ids or rows, so it is used only where the two agree; an edit leaves it as it was, so `object_id` is preferred) |
 
 A read that fails on the network (Neuroglancer reports it as status 0,
 like a missing key) is not taken as an empty cell: it is tried four times
@@ -250,6 +255,19 @@ by `kind`, and the root's `multiscales` is the multiscales convention's
 `zarr.json` of a 0.10 store back in 0.9's shape as it is parsed, so the rest
 of the reader knows one layout.
 
+**Format 0.11.0** stores all the links of a chunk in one cell of one array,
+`links/0`, where 0.9 and 0.10 have an array per neighbour offset.
+`link_cells.ts` opens those cells and gives each offset's part as a reader of
+its own, so the rest of the reader does not see the difference. A long cell
+is read from its end first, then only the parts wanted. `format011.ts` puts a
+long `nonempty_chunks`, stored compressed, back as the list it was, and says
+what a store has left unfinished: an interrupted edit or vacuum is warned
+about once and the store still read; a coarser level that was not finished is
+left out; level 0 is refused only while its arrays are being replaced. The
+zstd chunks of 0.11 carry a checksum. A chunk that does not match it fails as
+damaged, except where the WASM decoder cannot run and `fzstd`, which does not
+check, stands in.
+
 **Volume meshes** (0.10, zarr-vectors-py's `element` on `links/0`): each
 record is one solid cell (`tetra`, `pyramid`, `wedge` or `hexahedron`, in
 VTK vertex order), drawn as the cells' boundary, the faces only one cell
@@ -262,6 +280,22 @@ mesh's faces spanning chunks: on a server that cannot list, each chunk
 shows only its own cells' surface. Only the surface is drawn: values on
 the cells (link attributes) are not shown yet. An unknown `element` is
 refused, as it would otherwise be drawn as polygons.
+
+**Meshes in pieces** (0.11, `"encoding": "draco_fragments"` on `vertices`): a cell
+holds one Draco bitstream for each object in the chunk, after a directory of their
+lengths (`draco_cells.ts`). One object's piece takes two byte ranges. Positions are
+rounded to the array's `quantization_step`, so pieces of neighbouring chunks meet.
+Neuroglancer's own Draco decoder reads the bitstreams.
+
+### Segments that are being edited
+
+`https://…/meshes.zv|zarr-vectors:#changes=<address>` draws the segments of a
+proofreading project over a store of surfaces that edits do not change. `<address>` is the
+project at its service, URL-encoded (`changed_surfaces.ts`). For each segment
+the service answers `object/<id>/surface/<level>` with its pieces: a fragment number for
+one that the store holds, and a name for one that an edit changed. The first are
+read from the store and the rest from the service, so an edit costs a few pieces however
+large the segment is. The list itself names every piece of the segment.
 
 Read through each array's own `zarr.json` (`zarr_array.ts`):
 
@@ -343,13 +377,37 @@ the least recently used of any store first, so three stores open together
 hold no more than one. Precomputed mesh stores share a 192 MB budget of
 decoded cells the same way (`MESH_CELL_BUDGET`). The
 worker drops a store's caches, including its shard indexes, when the last
-layer using it is removed, so a store rewritten in place is read afresh once
-its layer is removed and added again; within one layer there is no live
-reload.
+layer using it is removed.
 
-Editing: the viewer does not edit zarr-vectors stores. Edits made elsewhere
-(zarr-vectors-py's `EditSession`) show after the layer is reloaded, at level
-0; coarser levels show what they held until the pyramid is rebuilt.
+Editing: the viewer does not edit zarr-vectors stores. An edit made elsewhere
+(zarr-vectors-py's `EditSession`) shows once the store is read again, which
+`viewer.reloadData(<store url>)` does for the layers that are open (it calls
+`invalidateCache()` on their sources: `reload.ts`, `open_stores.ts`). Both
+threads then forget all they keep of the store and open it again. That is
+for stores of format 0.11, the ones zarr-vectors-py edits in place; of older
+ones a reload reads the chunks again but may use vertices and links kept
+from before.
+
+- Read again: every array's `zarr.json` (new chunks, `links_convention`), the
+  chunks in view, selected objects and meshes, the object table, so an object
+  the edit made can be selected, and the segment properties, whose columns
+  are all downloaded again.
+- Not read again: the bounds, which only say how far the layer reaches (an
+  edit cannot leave the store's chunk grid, and every chunk of that grid is
+  asked for); which levels there are and their vertex counts; the lists of
+  attributes; and the categories a shader's `obj_<name>` codes stand for. A
+  layer removed and added again has these too.
+- Coarser levels show what they held until the pyramid is rebuilt.
+- The server must let the browser ask again: `Cache-Control: no-cache` on
+  the store's files. Whole files otherwise come from the browser's own cache.
+- Objects are named by `object_attributes/segment_id` where a store has it.
+  zarr-vectors-py copies that value to the object a split makes, and of two
+  objects with one id only the first can be selected: whoever edits such a
+  store has to give the new object an id of its own.
+- An edited curve can have two fragments that follow one another in one
+  chunk. The dense view joins them where it reads the manifests; where a
+  `fragment_attributes/segment_id` or `object_id` column spares it that, it
+  leaves a gap there. Selected objects are always whole.
 
 Warnings (a store written by a newer version, columns that cannot be read,
 groups past what Neuroglancer can tag, levels skipped) are given once per
@@ -360,11 +418,11 @@ RPC (`zarr-vectors/warning`).
 
 Not read yet (a warning):
 
-- Draco-encoded vertices (the level is skipped). zarr-vectors-py also reorders
-  vertices when it writes Draco, so its cross-chunk faces would be wrong.
-- 0.9.4 dense manifests (`dense_manifests` capability): the store opens, but
-  without `objects` / `meshes` / `properties`.
+- A whole chunk in one Draco bitstream (`"encoding": "draco"`; the level is
+  skipped). Before 0.11 zarr-vectors-py also reordered the vertices, so the faces
+  across chunks of such a store are wrong. `"draco_fragments"` is read; see above.
 - Attribute-chunked levels (`chunk_attribute_values`): the level is skipped.
+- Levels chunked by an octree: the store is refused.
 - Link attributes (per-edge or per-face values).
 - Rank other than 3.
 
@@ -454,7 +512,10 @@ in when they arrive.
   application it sits in): unit tests and end-to-end reads of stores written
   by zarr-vectors-py v0.9.2 (`testdata/generate.py`), including exact
   reconstruction of every polyline under each codec and layout, and of a
-  branching skeleton that leaves a chunk and returns. Decoders run in
+  branching skeleton that leaves a chunk and returns. Stores of format 0.11,
+  each also edited with `EditSession` (`testdata/generate_011.py`), are read
+  by both the dense and the per-object path, before and after a reload, and
+  compared with zarr-vectors-py's own readers. Decoders run in
   Neuroglancer's async-computation worker under `@vitest/web-worker`.
 - `browser_tests/zarr_array.browser_test.ts`: blosc in a real browser (its
   WASM decoder rejects the node worker polyfill). It needs Neuroglancer's

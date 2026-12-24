@@ -280,6 +280,8 @@ export default defineConfig({
       // N5: the Human Organ Atlas's whole-organ HiP-CT (e.g. S-21-46) is published as N5.
       "neuroglancer/datasource/n5:enabled",
       "neuroglancer/datasource/precomputed:enabled",
+      // Graphene: segments that are merged and split (a PyChunkedGraph server's, or the Proofreading plugin's service).
+      "neuroglancer/datasource/graphene:enabled",
     ],
   },
   esbuild: {

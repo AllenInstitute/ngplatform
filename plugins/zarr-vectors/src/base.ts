@@ -138,6 +138,8 @@ export class ZarrVectorsMeshSourceParameters {
    * on the coarsest level's chunk grid.
    */
   union!: boolean;
+  /** Address of the project whose edits change these surfaces (`changed_surfaces.ts`). */
+  changes?: string;
 }
 
 /** A level's chunk grid, as Neuroglancer's slice-view machinery sees it. */
@@ -157,6 +159,11 @@ export const ZARR_VECTORS_DENSE_RENDER_LAYER_UPDATE_SOURCES_RPC_ID =
  */
 export const ZARR_VECTORS_SEED_OBJECT_TABLE_RPC_ID =
   "zarr-vectors/seedObjectTable";
+/**
+ * Frontend -> worker: a store was edited; nothing kept of it is used again
+ * (`{ storeUrl }`).
+ */
+export const ZARR_VECTORS_RELOAD_STORE_RPC_ID = "zarr-vectors/reloadStore";
 /**
  * Worker -> frontend: a warning about a store, for the user
  * (`{ store?, message }`, as util.ts's `StoreWarning`).

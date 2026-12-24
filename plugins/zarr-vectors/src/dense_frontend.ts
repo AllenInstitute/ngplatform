@@ -77,6 +77,7 @@ import {
 } from "./dense_pack.js";
 import { KIND_CAPABILITIES, positionAttribute } from "./geometry_kind.js";
 import { shaderObjectValues } from "./objects.js";
+import { reloadStore } from "./reload.js";
 import type { HashMapUint64 } from "neuroglancer/unstable/gpu_hash/hash_table.js";
 import { GPUHashTable, HashSetShaderManager } from "neuroglancer/unstable/gpu_hash/shader.js";
 import { WithSharedKvStoreContext } from "neuroglancer/unstable/kvstore/chunk_source_frontend.js";
@@ -438,6 +439,11 @@ export class ZarrVectorsGeometryChunkSource extends WithParameters(
   private layout_: DrawAttribute[] | undefined;
   /** GPU bytes of each chunk received so far, by key, for the 3-d view's budget. */
   knownBytes = new Map<string, number>();
+
+  invalidateCache() {
+    reloadStore(this.rpc!, this.parameters.storeUrl);
+    super.invalidateCache();
+  }
 
   /** The values the shader reads per vertex, as chunks carry them. */
   get layout(): DrawAttribute[] {

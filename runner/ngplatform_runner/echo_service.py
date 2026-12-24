@@ -12,6 +12,8 @@ Through the runner, at ``/svc/echo/``:
 - ``GET /info``: whether it is busy, as ``POST /busy?for=SECONDS`` last said (for ``--idle-stop``),
 - ``POST /exit``: ends the process (code 3), so the runner starts it again.
 
+``--links`` asks for an address without the token (``/links/<key>/echo/``).
+
 ``--fail`` ends at once with code 2, before the ready line (for the runner's give-up).
 """
 
@@ -110,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     server.daemon_threads = True
-    print(f"echo service ready http://127.0.0.1:{server.server_port}", flush=True)
+    print(f"echo service ready http://127.0.0.1:{server.server_port}{' links' if '--links' in argv else ''}", flush=True)
     try:
         server.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:

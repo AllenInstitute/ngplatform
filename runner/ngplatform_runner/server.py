@@ -20,6 +20,10 @@ each request reached, so they work through the tunnel.
 Services (``--service NAME=COMMAND``, services.py) are programs of their
 own beside the runner; ``/svc/<name>/<rest>`` passes requests to them
 (behind the token like the rest of the API), streaming their answers back.
+A service whose data layers read can ask to be reached at
+``/links/<key>/<name>/<rest>`` too, as stores are: the key, made from the
+token, stands in for it.  The service is told that address
+(``X-Forwarded-Host``, ``-Proto`` and ``-Prefix``) and hands it to the app.
 
 ``/proof?nonce=...`` needs no token: it answers with a digest only this
 runner can make, so whoever holds the token can tell, before sending it,
@@ -87,6 +91,11 @@ def proof_of(token: str, port: int | str, nonce: str) -> str:
     on to the real runner and its answer back.
     """
     return hmac.new(token.encode(), f"ngplatform-runner\n{port}\n{nonce}".encode(), hashlib.sha256).hexdigest()
+
+
+def link_key(token: str, name: str) -> str:
+    """What stands in for the token in the address of a service's data; the same for as long as the token is."""
+    return hmac.new(token.encode(), f"ngplatform-service-link\n{name}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 def public_netlocs(public_url: str | None) -> set[str]:
@@ -562,6 +571,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequest("nonce must be 16 to 128 letters, digits, - or _")
                 self._json(200, {"name": "ngplatform-runner", "at": str(self.server.listens_on), "run": self.server.run, "proof": proof_of(self.server.token, self.server.listens_on, nonce)})
                 return
+            if path.startswith("/links/"):
+                key, _, rest = path[len("/links/"):].partition("/")
+                name = urllib.parse.unquote(rest.partition("/")[0])
+                service = self.server.services.get(name) if self.server.services is not None else None
+                if service is None or not service.links or not hmac.compare_digest(key.encode(), link_key(self.server.token, name).encode()):
+                    self._error(404, "nothing is at this address")
+                    return
+                with self._in_use(True) if method not in ("GET", "HEAD") else contextlib.nullcontext():
+                    self._service(method, rest, split.query)
+                return
             if not self._authorised():
                 self._error(401, "the pairing token is missing or wrong")
                 return
@@ -718,10 +737,14 @@ class Handler(BaseHTTPRequestHandler):
         headers = {"X-NGP-Service-Token": token}
         for key, value in self.headers.items():
             lower = key.lower()
-            if lower == "x-ngp-service-token":
+            if lower == "x-ngp-service-token" or lower.startswith("x-forwarded-"):
                 continue
             if lower in SERVICE_REQUEST_HEADERS or lower.startswith("x-"):
                 headers[key] = value
+        if service.links:
+            reached = urllib.parse.urlsplit(self._reached())
+            headers.update({"X-Forwarded-Proto": reached.scheme, "X-Forwarded-Host": reached.netloc,
+                            "X-Forwarded-Prefix": f"/links/{link_key(self.server.token, service.name)}/{urllib.parse.quote(service.name)}"})
         if body is not None:
             headers["Content-Length"] = str(len(body))
         target_path = "/" + rest + (f"?{query}" if query else "")

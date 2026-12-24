@@ -1171,7 +1171,7 @@ export class ViewTools {
       return;
     }
     if (this.picker !== undefined) {
-      const at = this.host.mouse();
+      const at = this.clickedAt(press.panel, e);
       if (at !== undefined) {
         const { onPick } = this.picker;
         try {
@@ -1183,6 +1183,21 @@ export class ViewTools {
       return;
     }
     this.select(undefined);
+  }
+
+  /**
+   * The global place of a click.  In a section, from where it was made:
+   * Neuroglancer's own place under the mouse comes a frame or more after a
+   * move, so a quick click would get the last one.  In the 3-D view, on
+   * what is drawn there, which only Neuroglancer knows.
+   */
+  private clickedAt(state: PanelState, e: PointerEvent): number[] | undefined {
+    if (state.info.kind === "3d") return this.host.mouse();
+    const rect = state.info.element.getBoundingClientRect();
+    const lens = this.lens(state.info, rect.width, rect.height);
+    if (lens?.section === undefined) return this.host.mouse();
+    const [x, y] = this.local(state, e);
+    return this.toGlobal(lens, sectionPoint(lens.section, x, y), lens.base);
   }
 
   private onDrag(e: PointerEvent): void {

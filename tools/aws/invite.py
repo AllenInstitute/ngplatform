@@ -5,13 +5,15 @@
     invite.py list [alice@lab.org | s3://bucket/private/datasetA/]
     invite.py remove alice@lab.org s3://bucket/private/datasetA/
     invite.py remove-person alice@lab.org
+    invite.py account alice@lab.org
 
 Run with the AWS account's own sign-in (`aws login`).  `add` creates the
 person's account if there is none (Cognito emails a temporary password) and
 writes the invitation.  An invitation is to a folder and everything under it;
 a folder ends in `/`, so `datasetA/` never covers `datasetA2/`.  Removing an
 invitation stops new keys at once; keys already given last until they expire
-(at most an hour).
+(at most an hour).  `account` makes the account alone, for servers that people
+sign in to with it (SERVER_RETURN_URLS in setup.sh).
 
 Uses the AWS CLI, so it needs nothing beyond Python and `aws`.
 """
@@ -65,12 +67,9 @@ def find_user(pool, email):
     return users[0] if users else None
 
 
-def add(args):
-    path = args.folder.split("/", 3)[3]
-    if not path.startswith(PRIVATE_PREFIX):
-        print(f"Warning: {args.folder} is not under {PRIVATE_PREFIX}: the reader role cannot read it, so its keys will read nothing.", file=sys.stderr)
-    out = stack()
-    pool = out["UserPoolId"]
+def account(args, out=None):
+    """Makes the person's account if there is none, or enables it again."""
+    pool = (out or stack())["UserPoolId"]
     user = find_user(pool, args.email)
     if user is None:
         create = ["cognito-idp", "admin-create-user", "--user-pool-id", pool, "--username", args.email,
@@ -97,6 +96,16 @@ def add(args):
     elif not user.get("Enabled", True):
         aws("cognito-idp", "admin-enable-user", "--user-pool-id", pool, "--username", args.email)
         print(f"Enabled the account of {args.email} again.")
+    elif out is None:
+        print(f"{args.email} has an account.")
+
+
+def add(args):
+    path = args.folder.split("/", 3)[3]
+    if not path.startswith(PRIVATE_PREFIX):
+        print(f"Warning: {args.folder} is not under {PRIVATE_PREFIX}: the reader role cannot read it, so its keys will read nothing.", file=sys.stderr)
+    out = stack()
+    account(args, out)
     who = aws("sts", "get-caller-identity")["Arn"]
     item = {
         "email": {"S": args.email},
@@ -163,6 +172,9 @@ def main():
     p.add_argument("--test-user", action="store_true", help="send no email; set a password and save it in --password-file")
     p.add_argument("--password-file", default="~/.config/ngplatform/aws-test-users.json")
     p.set_defaults(run=add)
+    p = sub.add_parser("account", help="make a person's account, with no folder")
+    p.add_argument("email", type=email_arg)
+    p.set_defaults(run=account, test_user=False)
     p = sub.add_parser("list", help="who reads what")
     p.add_argument("who", nargs="?", help="an email or an s3:// folder")
     p.set_defaults(run=list_)

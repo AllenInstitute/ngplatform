@@ -36,6 +36,7 @@ import type { ZarrVectorsGeometryDescription } from "./base.js";
 import type { DecodedChunk } from "./chunk_decode.js";
 import { decodeChunk, joinedTangentInto } from "./chunk_decode.js";
 import type { ElementType } from "./dtype.js";
+import type { FragmentIndex } from "./fragment_index.js";
 import {
   attributeDtype,
   decodeFloat32,
@@ -58,6 +59,7 @@ import { decodeObjectManifest } from "./object_manifest.js";
 import {
   readObjectTable,
   readShaderObjectValues,
+  SegmentIdIndex,
 } from "./objects.js";
 import type {
   ZarrVectorsLevel,
@@ -107,7 +109,7 @@ export interface DenseChunkData {
   /**
    * For drawing (`forDrawing`), where the chunk's curves are runs of rows:
    * per own vertex, 1 where an edge joins it to the vertex before. `edges`
-   * then holds only the bridges, and `attributes` no tangent; the ghosts'
+   * then holds only the bridges (and the joints between a curve's fragments), and `attributes` no tangent; the ghosts'
    * tangents are in `ghostTangents`.
    */
   joinsPrevious?: Uint8Array;
@@ -148,6 +150,17 @@ export function setVertexCellCacheBytes(bytes: number): void {
   vertexCells.setMaxSize(bytes);
 }
 
+/** What a level's manifests say about one chunk. */
+interface ChunkOwners {
+  /** Segment id per fragment. */
+  ids: BigUint64Array;
+  /**
+   * Fragments of one curve that follow one another within the chunk, as an
+   * edit leaves them: nothing else in the store says they are joined.
+   */
+  runs: number[][];
+}
+
 /**
  * Segment id per fragment of each chunk, by inverting a level's manifests.
  * Needed for stores without `fragment_attributes/segment_id`, which
@@ -157,7 +170,8 @@ async function fragmentOwners(
   access: ZarrVectorsStoreAccess,
   cells: LevelCells,
   level: ZarrVectorsLevel,
-): Promise<Map<string, BigUint64Array> | undefined> {
+  curves: boolean,
+): Promise<Map<string, ChunkOwners> | undefined> {
   const table = await readObjectTable(access, level.path);
   if (table === undefined) return undefined;
   let manifestsByRow: ManifestBlock[][];
@@ -176,27 +190,63 @@ async function fragmentOwners(
       blob === undefined ? [] : decodeObjectManifest(blob, 3),
     );
   }
-  const owners = new Map<string, bigint[]>();
+  const owners = new Map<string, { ids: bigint[]; runs: number[][] }>();
   manifestsByRow.forEach((manifest, row) => {
+    // The curve's fragments since it last came into the chunk it is in.
+    let run: number[] = [];
+    let runKey: string | undefined;
     for (const { chunkCoords, fragmentRef: ref } of manifest) {
       const key = chunkCoords.join(".");
-      let list = owners.get(key);
-      if (list === undefined) owners.set(key, (list = []));
+      let chunk = owners.get(key);
+      if (chunk === undefined) owners.set(key, (chunk = { ids: [], runs: [] }));
       const fragments =
         ref.mode === "single"
           ? [ref.fragmentIndex]
           : ref.mode === "range"
             ? Array.from({ length: ref.count }, (_, i) => ref.start + i)
             : Array.from(ref.indices);
-      for (const f of fragments) list[f] = table.segmentIds[row];
+      for (const f of fragments) chunk.ids[f] = table.segmentIds[row];
+      if (!curves) continue;
+      if (key !== runKey) {
+        run = [];
+        runKey = key;
+      }
+      const before = run.length;
+      for (const f of fragments) run.push(f);
+      if (before < 2 && run.length >= 2) chunk.runs.push(run);
     }
   });
   return new Map(
-    [...owners].map(([key, list]) => [
+    [...owners].map(([key, { ids, runs }]) => [
       key,
-      BigUint64Array.from(list, (id) => id ?? 0xffffffffffffffffn),
+      { ids: BigUint64Array.from(ids, (id) => id ?? 0xffffffffffffffffn), runs },
     ]),
   );
+}
+
+/** `edges`, then one from each fragment of a run to the next that has rows. */
+function withRunEdges(
+  edges: Uint32Array,
+  fragments: FragmentIndex,
+  runs: readonly number[][],
+): Uint32Array {
+  const joints: number[] = [];
+  for (const run of runs) {
+    let last: number | undefined;
+    for (const f of run) {
+      const count = f < fragments.numFragments ? fragments.rowCount(f) : 0;
+      if (count === 0) continue;
+      const rows = fragments.isRange(f) ? undefined : fragments.indices(f);
+      const start = rows === undefined ? fragments.range(f).start : rows[0];
+      if (last !== undefined) joints.push(last, start);
+      last = rows === undefined ? start + count - 1 : rows[count - 1];
+    }
+  }
+  if (joints.length === 0) return edges;
+  const out = new Uint32Array(edges.length + joints.length);
+  out.set(edges);
+  out.set(joints, edges.length);
+  return out;
 }
 
 /**
@@ -286,16 +336,18 @@ export interface Ghost {
   corner?: boolean;
 }
 
+/** Where a level's fragments say which object they belong to (`LevelPipeline.idMode`). */
+interface IdMode {
+  mode: "direct" | "object_id" | "manifests";
+  /** `object_id`: the segment id a value of that column stands for. */
+  idOf?: (value: bigint) => bigint;
+}
+
 export class LevelPipeline {
   private cells: LevelCells;
   private links: CrossChunkLinks | undefined;
-  private owners: Promise<Map<string, BigUint64Array> | undefined> | undefined;
-  private mode:
-    | Promise<{
-        mode: "direct" | "object_id" | "manifests";
-        segmentIds?: BigUint64Array;
-      }>
-    | undefined;
+  private owners: Promise<Map<string, ChunkOwners> | undefined> | undefined;
+  private mode: Promise<IdMode> | undefined;
   private id = nextPipelineId++;
 
   /**
@@ -342,33 +394,51 @@ export class LevelPipeline {
    * level rather than guessed per value:
    * - `direct`: the store's ids are its rows (no id column, or one that is
    *   the identity), so a stored `segment_id` is both and is used as is;
-   * - `object_id`: the level has `fragment_attributes/object_id`, always a
-   *   dense row, which maps through the object table;
+   * - `object_id`: the level has `fragment_attributes/object_id`, which maps
+   *   through the object table. Preferred to `segment_id` even where both
+   *   would do: an edit that gives a fragment to another object rewrites
+   *   this column and leaves that one;
    * - `manifests`: neither; a `segment_id` column could hold ids or rows
    *   (zarr-vectors-tools writes rows where a coarsener needs them), so the
    *   manifests, which are never ambiguous, say.
    */
-  private idMode() {
+  private idMode(): Promise<IdMode> {
     if (this.mode !== undefined) return this.mode;
-    const promise = (async () => {
+    const promise = (async (): Promise<IdMode> => {
       const table = await readObjectTable(this.access, this.level.path).catch(
         unlessRetryable(undefined),
       );
-      if (table === undefined || table.idSource === "row") {
-        return { mode: "direct" as const };
-      }
+      if (table === undefined) return { mode: "direct" };
+      const byObjectId = async (segmentIds?: BigUint64Array): Promise<IdMode | undefined> => {
+        const column = await this.cells.reader("fragment_attributes/object_id");
+        if (column === undefined) return undefined;
+        // zarr-vectors-py writes the object's id (int64), zarr-vectors-tools its row (uint64).
+        const index =
+          column.array.attributes.dtype === "int64" && table.objectIds !== undefined
+            ? new SegmentIdIndex(table.objectIds)
+            : undefined;
+        const rows = BigInt(table.numObjects);
+        const idOf = (value: bigint) => {
+          const row = index === undefined ? (value < rows ? Number(value) : undefined) : index.rowOf(value);
+          // Not a row: the fragment has no object (-1), or several (-2).
+          if (row === undefined) return NO_OBJECT;
+          return segmentIds === undefined ? BigInt(row) : segmentIds[row];
+        };
+        return { mode: "object_id", idOf };
+      };
+      // Without a `segment_id` column the manifests answer.
+      const direct = async (): Promise<IdMode> =>
+        (this.level.arrays.fragmentSegmentIds === undefined ? undefined : await byObjectId()) ?? {
+          mode: "direct",
+        };
+      if (table.idSource === "row") return direct();
       const ids = table.segmentIds;
       let identity = true;
       for (let i = 0; i < ids.length && identity; ++i) {
         identity = ids[i] === BigInt(i);
       }
-      if (identity) return { mode: "direct" as const };
-      if (
-        (await this.cells.reader("fragment_attributes/object_id")) !== undefined
-      ) {
-        return { mode: "object_id" as const, segmentIds: ids };
-      }
-      return { mode: "manifests" as const };
+      if (identity) return direct();
+      return (await byObjectId(ids)) ?? { mode: "manifests" };
     })();
     // Decided again by the next chunk when the network failed it.
     this.mode = promise;
@@ -380,7 +450,14 @@ export class LevelPipeline {
 
   private fragmentOwners() {
     if (this.owners === undefined) {
-      const promise = fragmentOwners(this.access, this.cells, this.level);
+      const { geometryKind, linksConvention } = this.description;
+      const promise = fragmentOwners(
+        this.access,
+        this.cells,
+        this.level,
+        KIND_CAPABILITIES[geometryKind].primitive === "lines" &&
+          linksConvention === "implicit_sequential",
+      );
       this.owners = promise;
       promise.catch((e) => {
         if (this.owners === promise) this.owners = undefined;
@@ -474,9 +551,9 @@ export class LevelPipeline {
           return out;
         })
       : undefined;
-    const { mode, segmentIds: table } = description.hasObjects
+    const { mode, idOf: idOfValue }: IdMode = description.hasObjects
       ? await this.idMode()
-      : { mode: "direct" as const, segmentIds: undefined };
+      : { mode: "direct" };
     const [decodedHere, links] = await Promise.all([
       decodeChunk(this.cells, description, chunkKey, signal, {
         relinkedChildren,
@@ -495,16 +572,14 @@ export class LevelPipeline {
 
     let { segmentIds } = decoded;
     if (segmentIds === undefined) {
-      const ids = new Uint32Array(decoded.numVertices * 2);
+      // A row in no fragment belongs to no object.
+      const ids = new Uint32Array(decoded.numVertices * 2).fill(0xffffffff);
       const stored = decoded.fragmentIds;
       let idOf: (f: number) => bigint;
       if (stored !== undefined && mode === "direct") {
         idOf = (f) => stored[f];
-      } else if (stored !== undefined && table !== undefined) {
-        idOf = (f) =>
-          stored[f] < BigInt(table.length)
-            ? table[Number(stored[f])]
-            : NO_OBJECT;
+      } else if (stored !== undefined && idOfValue !== undefined) {
+        idOf = (f) => idOfValue(stored[f]);
       } else {
         const owners = await this.fragmentOwners().catch(
           unlessRetryable(undefined),
@@ -515,7 +590,11 @@ export class LevelPipeline {
         idOf =
           owners === undefined
             ? (f) => BigInt(f)
-            : (f) => chunkOwners?.[f] ?? NO_OBJECT;
+            : (f) => chunkOwners?.ids[f] ?? NO_OBJECT;
+        if (chunkOwners !== undefined && chunkOwners.runs.length > 0) {
+          const edges = withRunEdges(decoded.edges, decoded.fragments, chunkOwners.runs);
+          decoded = { ...decoded, edges };
+        }
       }
       const { fragments } = decoded;
       for (let f = 0; f < fragments.numFragments; ++f) {

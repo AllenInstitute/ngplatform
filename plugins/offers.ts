@@ -144,6 +144,21 @@ export const OFFERS: Record<string, Offer> = {
     // What it reads: OME-Zarr, N5 and precomputed images.
     applies: (scene) => images(scene).some((l) => renderSource(l.sources[0]) !== undefined),
   },
+  "org.ngplatform.proofreading": {
+    pitch: "correct this reconstruction, with every edit kept",
+    toast: true,
+    async applies(scene) {
+      if (scene.layers.some((l) => l.sources.some((s) => s.startsWith("graphene://")))) return true;
+      // A store under a proofreading service says so in its own metadata.
+      for (const l of vectorLayers(scene)) {
+        const store = l.sources.map(vectorsStore).find((s) => s !== undefined);
+        if (store === undefined || scene.isLocal(store)) continue;
+        const root = (await scene.json(`${store}zarr.json`)) as { attributes?: { proofreading?: unknown } } | undefined;
+        if (root?.attributes?.proofreading !== undefined) return true;
+      }
+      return false;
+    },
+  },
   "org.ngplatform.registration": {
     pitch: "move one image onto another",
     toast: false,

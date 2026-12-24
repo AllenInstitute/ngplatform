@@ -15,7 +15,7 @@ from forwarder import Forwarder
 from helpers import TOKEN, Runner
 
 from ngplatform_runner import hostinfo
-from ngplatform_runner.server import public_netlocs
+from ngplatform_runner.server import link_key, public_netlocs
 from ngplatform_runner.services import Service, Services, free_port, parse_spec
 
 ECHO = [sys.executable, "-m", "ngplatform_runner.echo_service"]
@@ -308,6 +308,46 @@ class ServicesTest(unittest.TestCase):
         status, headers, body = self.svc("GET", "broken/x")
         self.assertEqual(status, 503)
         self.assertIn("exit code 2", body["error"])
+
+
+class ServiceLinksTest(unittest.TestCase):
+    """``/links/<key>/<name>/``: a service's data for layers, which cannot send the token."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(prefix="ngp-services-")
+        state = Path(cls.tmp.name) / "state"
+        cls.services = Services([("open", [*ECHO, "--links"]), ("closed", ECHO)], roots=[], state_dir=state)
+        cls.runner = Runner(state=state, services=cls.services)
+        cls.services.start()
+        assert cls.services.wait_ready(20)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.services.stop()
+        cls.runner.close()
+        cls.tmp.cleanup()
+
+    def test_the_address_the_service_is_told_works_without_the_token(self):
+        host = f"localhost:{self.runner.port}"
+        _, _, told = self.runner.request("GET", "/svc/open/echo", headers={"Host": host, "X-Forwarded-Host": "evil.example"})
+        headers = {k.lower(): v for k, v in told["headers"].items()}
+        self.assertEqual(headers["x-forwarded-host"], host)
+        prefix = headers["x-forwarded-prefix"]
+        self.assertRegex(prefix, r"^/links/[0-9a-f]{32}/open$")
+        status, _, got = self.runner.request("POST", f"{prefix}/echo?a=1", {"b": 2}, token=None)
+        self.assertEqual((status, got["method"], got["query"]), (200, "POST", {"a": ["1"]}))
+        # Pages the runner does not let in stay out.
+        status, _, _ = self.runner.request("GET", f"{prefix}/echo", token=None, headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+
+    def test_other_keys_and_services_are_not_found(self):
+        self.assertEqual(self.runner.request("GET", f"/links/{'0' * 32}/open/echo", token=None)[0], 404)
+        key = link_key(TOKEN, "closed")
+        self.assertEqual(self.runner.request("GET", f"/links/{key}/closed/echo", token=None)[0], 404)
+        self.assertEqual(self.runner.request("GET", f"/links/{key}/open/echo", token=None)[0], 404)
+        _, _, told = self.runner.request("GET", "/svc/closed/echo", headers={"X-Forwarded-Prefix": "/x"})
+        self.assertFalse([k for k in told["headers"] if k.lower().startswith("x-forwarded")])
 
 
 class RestartTest(unittest.TestCase):

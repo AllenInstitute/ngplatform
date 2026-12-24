@@ -22,6 +22,9 @@
  * say), its module aborts: that decode and every one after it fail, and its exception glue hides why ("getArg is
  * not a function"). Here a failed decode is done again by fzstd (plain JavaScript, its memory the worker's heap),
  * and fzstd decodes every frame after it: the WebAssembly module, once aborted, cannot be used again.
+ *
+ * A frame may end in a checksum of its data (format 0.11 stores write one). The WebAssembly decoder checks it; a frame
+ * that fails is damaged, and is not given to fzstd, which does not look at the checksum and would return wrong numbers.
  */
 import { decompress } from "fzstd";
 
@@ -32,7 +35,11 @@ export async function decodeZstdBytes(data: Uint8Array, wasm: (data: Uint8Array)
   if (!wasmBroken) {
     try {
       return await wasm(data);
-    } catch {
+    } catch (e) {
+      const message = String((e as Error)?.message ?? e);
+      if (/match checksum/.test(message)) {
+        throw new Error("zstd: the data is damaged (it does not match its checksum)");
+      }
       wasmBroken = true;
     }
   }

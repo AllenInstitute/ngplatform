@@ -52,6 +52,7 @@ import {
 } from "./dense_frontend.js";
 import { levelDensities } from "./dense_lod.js";
 import { KIND_CAPABILITIES } from "./geometry_kind.js";
+import { fragmentStep } from "./draco_cells.js";
 import {
   meshGridOffset,
   meshLevels,
@@ -60,6 +61,13 @@ import type {
   ShaderObjectValue,
   ZarrVectorsObjectTable,
 } from "./objects.js";
+import {
+  noteEditable,
+  openedStoreAccess,
+  openStoreAccess,
+  reloadCount,
+  reloadStore,
+} from "./reload.js";
 import {
   chooseShaderObjectValues,
   readObjectTable,
@@ -77,8 +85,8 @@ import {
   MAX_ATTRIBUTES,
   OBJECT_ATTRIBUTE_PREFIX,
   safeAttributeId,
-  kvStoreAccess,
   openZarrVectorsStore,
+  splitChanges,
   parseAttributesFragment,
   readJson,
 } from "./store.js";
@@ -106,13 +114,6 @@ registerRPC(ZARR_VECTORS_WARNING_RPC_ID, function (x) {
   warnOnce(message, store);
 });
 
-/**
- * Each open store's access on this thread, by URL: the worker asks for the
- * object values its shaders read here, where the Segments tab reads the same
- * columns, so that each column is downloaded once.
- */
-const openStores = new Map<string, ZarrVectorsStoreAccess>();
-
 interface ShaderValuesAnswer {
   values?: Float32Array[];
   missing?: boolean;
@@ -126,7 +127,7 @@ registerPromiseRPC<ShaderValuesAnswer>(ZARR_VECTORS_SHADER_VALUES_RPC_ID, async 
     levelPath: string;
     wanted: ShaderObjectValue[];
   };
-  const access = openStores.get(storeUrl);
+  const access = openedStoreAccess(storeUrl);
   if (access === undefined) return { value: { missing: true } };
   try {
     const values = await readShaderObjectValueColumns(access, levelPath, wanted);
@@ -157,12 +158,24 @@ export class ZarrVectorsObjectSkeletonSource extends WithParameters(
     );
     return this.vertexAttributes_;
   }
+
+  invalidateCache() {
+    reloadStore(this.rpc!, this.parameters.storeUrl);
+    super.invalidateCache();
+  }
 }
 
 export class ZarrVectorsMeshSource extends WithParameters(
   WithSharedKvStoreContext(MultiscaleMeshSource),
   ZarrVectorsMeshSourceParameters,
-) {}
+) {
+  invalidateCache() {
+    reloadStore(this.rpc!, this.parameters.storeUrl);
+    super.invalidateCache();
+    // The meshes' pieces: a source of their own, which nothing else reaches.
+    this.fragmentSource.invalidateCache();
+  }
+}
 
 /** The `meshes` subsource: every usable level as a level of detail. */
 async function meshSubsource(
@@ -173,6 +186,7 @@ async function meshSubsource(
   store: ZarrVectorsStore,
   warnings: string[],
   signal: AbortSignal | undefined,
+  changes: string | undefined,
 ): Promise<DataSubsourceEntry> {
   if (store.levels[0].refinement === "add") {
     // Additive: an object is the union of its parts at level 0's chain,
@@ -221,6 +235,7 @@ async function meshSubsource(
       levels.length,
     ),
     union: false,
+    ...(changes === undefined ? {} : { changes }),
   });
 }
 
@@ -263,14 +278,50 @@ function meshSubsourceEntry(
  * (`layer.ts`), and the Segments tab fills in then.
  */
 export class ZarrVectorsLazyPropertyMap extends SegmentPropertyMap {
-  constructor(readonly ready: Promise<InlineSegmentPropertyMap | undefined>) {
+  /** The properties being read, or `undefined` once they are in. */
+  private pending: Promise<void> | undefined;
+  private reading: AbortController | undefined;
+
+  constructor(
+    private storeUrl: string,
+    first: Promise<InlineSegmentPropertyMap | undefined>,
+    /** The store's {@link reloadCount} when `first` was asked for. */
+    private readAt: number,
+    /** Reads the properties once more, the store having been edited. */
+    private read: (
+      signal: AbortSignal,
+    ) => Promise<InlineSegmentPropertyMap | undefined>,
+  ) {
     super({ inlineProperties: undefined });
-    ready.then(
-      (properties) => {
-        this.inlineProperties = properties;
-      },
-      () => {},
-    );
+    this.wait(first);
+  }
+
+  private wait(properties: Promise<InlineSegmentPropertyMap | undefined>) {
+    const pending: Promise<void> = properties
+      .catch(() => undefined)
+      .then((p) => {
+        // A later reading replaces this one; one that failed leaves the last.
+        if (this.pending !== pending) return;
+        this.pending = undefined;
+        if (p !== undefined) this.inlineProperties = p;
+      });
+    this.pending = pending;
+  }
+
+  /**
+   * Resolves once the properties are in, which are read again if the store
+   * was reloaded since (those there are stay until then); `undefined` when
+   * there is nothing to wait for.
+   */
+  ready(): Promise<void> | undefined {
+    const now = reloadCount(this.storeUrl);
+    if (now !== this.readAt) {
+      this.readAt = now;
+      this.reading?.abort();
+      this.reading = new AbortController();
+      this.wait(this.read(this.reading.signal));
+    }
+    return this.pending;
   }
 }
 
@@ -280,9 +331,11 @@ async function buildDataSource(
   storeUrl: string,
   selectedAttributes: string[] | undefined,
   signal: AbortSignal | undefined,
+  /** Address of the project whose edits change the store's surfaces. */
+  changes: string | undefined,
 ): Promise<DataSource> {
-  const access = kvStoreAccess(context.kvStoreContext, storeUrl);
-  openStores.set(storeUrl, access);
+  const access = openStoreAccess(context, storeUrl);
+  const reloadsBefore = reloadCount(storeUrl);
   const warnings: string[] = [];
   const reportWarnings = () => {
     for (const w of warnings.splice(0)) warnOnce(w, storeUrl);
@@ -339,6 +392,7 @@ async function buildDataSource(
       cause: e,
     });
   });
+  noteEditable(storeUrl, store.editable);
   const { lowerBounds, upperBounds } = store;
   warnings.push(...store.warnings);
   // Object attributes and group membership reach shaders as per-vertex
@@ -401,6 +455,14 @@ async function buildDataSource(
   // zoomed-out view and the loading stand-in, showing nothing.
   // An empty level that completes an additive one below it is kept: the
   // level below adds to it, not past it.
+  if (
+    changes !== undefined &&
+    fragmentStep(store.levels[0].arrays.vertices) === undefined
+  ) {
+    throw new Error(
+      "#changes= is for surfaces stored a Draco block for each piece",
+    );
+  }
   const levels = store.levels.filter(
     (level, i, all) =>
       i === 0 ||
@@ -469,12 +531,15 @@ async function buildDataSource(
       })
     : undefined;
   if (table !== undefined) {
-    // The worker's readers get the table from here, not from the store again.
-    chunkManager.rpc!.invoke(ZARR_VECTORS_SEED_OBJECT_TABLE_RPC_ID, {
-      storeUrl,
-      levelPath: levels[0].path,
-      table,
-    });
+    // The worker's readers get the table from here, not from the store again
+    // (unless the store was edited meanwhile).
+    if (reloadCount(storeUrl) === reloadsBefore) {
+      chunkManager.rpc!.invoke(ZARR_VECTORS_SEED_OBJECT_TABLE_RPC_ID, {
+        storeUrl,
+        levelPath: levels[0].path,
+        table,
+      });
+    }
     const params = {
       storeUrl,
       description,
@@ -492,6 +557,7 @@ async function buildDataSource(
             store,
             warnings,
             signal,
+            changes,
           )
         : Promise.resolve({
             id: "objects",
@@ -509,21 +575,40 @@ async function buildDataSource(
               ),
             },
           });
+    const chainPaths = params.levels.map((level) => level.path);
     const properties =
       early !== undefined && early.levelPath === levels[0].path
         ? early.properties
-        : propertiesOf(
-            levels[0].path,
-            table,
-            params.levels.map((level) => level.path),
-          );
+        : propertiesOf(levels[0].path, table, chainPaths);
     subsources.push(await objectEntry);
+    if (changes !== undefined) {
+      // The store's own objects and their properties are as they were before
+      // any edit; what is there now is asked of the project, by id.
+      subsources[0].default = false;
+      reportWarnings();
+      return {
+        modelTransform,
+        subsources,
+        canonicalUrl: `${storeUrl}|zarr-vectors:#changes=${encodeURIComponent(changes)}`,
+      };
+    }
     // The properties follow the layer rather than holding it up.
     subsources.push({
       id: "properties",
       default: true,
       subsource: {
-        segmentPropertyMap: new ZarrVectorsLazyPropertyMap(properties),
+        segmentPropertyMap: new ZarrVectorsLazyPropertyMap(
+          storeUrl,
+          properties,
+          reloadsBefore,
+          async (signal) => {
+            const now = openedStoreAccess(storeUrl) ?? access;
+            const path = levels[0].path;
+            const table = await readObjectTable(now, path, signal);
+            if (table === undefined) return undefined;
+            return readSegmentProperties(now, path, table, [], signal, chainPaths);
+          },
+        ),
       },
     });
     properties.then(reportWarnings, () => {});
@@ -559,8 +644,11 @@ export class ZarrVectorsDataSource implements KvStoreBasedDataSourceProvider {
       );
     }
     let selectedAttributes: string[] | undefined;
+    let changes: string | undefined;
     try {
-      selectedAttributes = parseAttributesFragment(fragment);
+      const parts = splitChanges(fragment);
+      changes = parts.changes;
+      selectedAttributes = parseAttributesFragment(parts.rest);
     } catch (e) {
       throw new Error(
         `Invalid URL ${JSON.stringify(options.url.url)}: ${(e as Error).message}`,
@@ -577,6 +665,9 @@ export class ZarrVectorsDataSource implements KvStoreBasedDataSourceProvider {
         type: "zarr-vectors:get",
         url: storeUrl,
         attributes: selectedAttributes?.join(","),
+        changes,
+        // A layer added after an edit opens the store as it is then.
+        reloads: reloadCount(storeUrl) || undefined,
       },
       options,
       (progressOptions) =>
@@ -586,6 +677,7 @@ export class ZarrVectorsDataSource implements KvStoreBasedDataSourceProvider {
           storeUrl,
           selectedAttributes,
           progressOptions.signal,
+          changes,
         ),
     );
   }

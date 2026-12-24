@@ -22,6 +22,12 @@ Parameters:
   AppOrigins:
     Type: CommaDelimitedList
     Default: https://alleninstitute.github.io,http://localhost:5173,http://localhost:4173
+  ServerReturnUrls:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      Your own servers that people sign in to with this user pool, by the address Cognito returns
+      to, such as https://proofread.lab.org/login/return. Empty for none.
   KeySeconds:
     Type: Number
     Default: 3600
@@ -32,6 +38,9 @@ Parameters:
     Default: 30
     MinValue: 1
     MaxValue: 3650
+
+Conditions:
+  HasServers: !Not [!Equals [!Join ["", !Ref ServerReturnUrls], ""]]
 
 Resources:
   UserPool:
@@ -86,6 +95,33 @@ Resources:
         IdToken: minutes
         AccessToken: minutes
         RefreshToken: days
+
+  # For servers such as `zvtools proofread`, which sign people in themselves.
+  # A client apart: the key service takes the app's client only (Authoriser),
+  # so what a server is given cannot be used to read private folders.
+  ServerClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: HasServers
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: servers
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: !Ref ServerReturnUrls
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH, ALLOW_USER_SRP_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      # A server asks who it is and forgets the rest: nothing here needs to last.
+      IdTokenValidity: 5
+      AccessTokenValidity: 5
+      RefreshTokenValidity: 60
+      TokenValidityUnits:
+        IdToken: minutes
+        AccessToken: minutes
+        RefreshToken: minutes
 
   Invitations:
     Type: AWS::DynamoDB::Table
@@ -260,3 +296,8 @@ Outputs:
     Value: !Ref Invitations
   ReaderRole:
     Value: !GetAtt ReaderRole.Arn
+  Issuer:
+    Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+  ServerClientId:
+    Condition: HasServers
+    Value: !Ref ServerClient

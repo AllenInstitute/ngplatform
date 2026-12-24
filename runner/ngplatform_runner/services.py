@@ -17,7 +17,9 @@ It runs in the runner's working folder, with this package importable
 (``python -m ngplatform_runner.echo_service`` is a small one for trying it).
 
 It prints a line containing ``ready http://127.0.0.1:<port>`` once it
-answers there.  Its output goes to ``<state-dir>/services/<name>.log``.  If
+answers there.  With `` links`` after the address it may also be reached
+without the token, at an address only the app is told (server.py): for data
+that layers read, which cannot send one.  Its output goes to ``<state-dir>/services/<name>.log``.  If
 it ends, it is started again (after 1 s, 2 s, 4 s ...); after 5 ends in a
 row each within 30 s of starting, the runner gives up and reports the error
 with the log's last lines.  It is stopped (SIGTERM, then SIGKILL after 5 s)
@@ -46,7 +48,7 @@ from .jobs import _package_path
 from .own_account import private_folder
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-READY = re.compile(r"ready (http://127\.0\.0\.1:(\d+))")
+READY = re.compile(r"ready (http://127\.0\.0\.1:(\d+))( links\b)?")
 QUICK_SECONDS = 30.0
 GIVE_UP_AFTER = 5
 LAST_LINES = 20
@@ -101,6 +103,8 @@ class Service:
         self.port: int | None = None
         self.token = ""
         self.ready = False
+        #: Whether layers may reach it at an address with a key in place of the token.
+        self.links = False
         self.error: str | None = None
         self.starts = 0
         self.gave_up = False
@@ -215,6 +219,7 @@ class Service:
                     with self.lock:
                         if not self.ready:
                             self.port = int(m.group(2))
+                            self.links = m.group(3) is not None
                             self.ready = True
                             self.error = None
         process.stdout.close()

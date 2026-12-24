@@ -16,6 +16,7 @@ import { DOWNLOAD_REGION_MANIFEST } from "./download-region/manifest.js";
 import { FILTERS_MANIFEST } from "./filters/manifest.js";
 import { LUXAR_MANIFEST } from "./luxar/manifest.js";
 import { ORIENTATIONS_MANIFEST } from "./orientations/manifest.js";
+import { PROOFREADING_MANIFEST } from "./proofreading/manifest.js";
 import { REGISTRATION_MANIFEST } from "./registration/manifest.js";
 import { SEGMENTATION_MANIFEST } from "./segmentation/manifest.js";
 import { LABEL_STORE_FORMAT } from "./segmentation/store_format.js";
@@ -82,6 +83,13 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "Picks a bundle out of a tractogram by clicking it, and refines it with regions.",
     group: "vectors",
     offer: offer(TRACK_FILTERING_MANIFEST.id),
+  },
+  {
+    manifest: PROOFREADING_MANIFEST,
+    load: async () => (await import("./proofreading/plugin.js")).plugin,
+    summary: "Corrects skeletons and segmentations with other people: trace, join, cut, merge, split.",
+    group: "vectors",
+    offer: offer(PROOFREADING_MANIFEST.id),
   },
   {
     manifest: LUXAR_MANIFEST,

@@ -26,6 +26,7 @@
  * (`read_graph`); `explicit` uses the stored records only.
  */
 
+import { decodeCell, fragmentStep } from "./draco_cells.js";
 import type { ZarrVectorsGeometryDescription } from "./base.js";
 import type { ElementType } from "./dtype.js";
 import {
@@ -391,9 +392,13 @@ export async function decodeChunk(
   const { primitive, tangent } = KIND_CAPABILITIES[description.geometryKind];
   const { linksConvention, linkWidth, attributes } = description;
   const read = (path: string) => cells.readCell(path, chunkKey, signal);
+  const vertexJson = (await cells.reader("vertices"))?.array.attributes;
+  const step = fragmentStep({ attributes: vertexJson });
   const linksPath =
     primitive !== "points" &&
     linksConvention !== "implicit_sequential" &&
+    // Its faces are with its vertices.
+    step === undefined &&
     !(primitive === "triangles" && options.skipFaces)
       ? intraLinksPath(linkWidth)
       : undefined;
@@ -423,16 +428,21 @@ export async function decodeChunk(
   const vertexBytes = await reads.vertices;
   if (vertexBytes === undefined || vertexBytes.byteLength === 0)
     return undefined;
-  const vertexType =
-    (await cells.reader("vertices"))!.array.attributes.dtype ?? "float32";
+  const surface =
+    step === undefined ? undefined : await decodeCell(vertexBytes, step);
+  const vertexType = vertexJson!.dtype ?? "float32";
   const numVertices =
-    vertexBytes.byteLength / (3 * ELEMENT_BYTES[vertexType as ElementType]);
+    surface !== undefined
+      ? surface.positions.length / 3
+      : vertexBytes.byteLength / (3 * ELEMENT_BYTES[vertexType as ElementType]);
   if (!Number.isInteger(numVertices)) {
     throw new Error(
       `vertices/${chunkKey} is not a whole number of ${vertexType} xyz rows`,
     );
   }
-  const positions = decodeFloat32(vertexBytes, vertexType, numVertices * 3);
+  const positions =
+    surface?.positions ??
+    decodeFloat32(vertexBytes, vertexType, numVertices * 3);
   const fragmentBytes = await reads.fragments;
   if (fragmentBytes === undefined) {
     throw new Error(`chunk ${chunkKey} has vertices but no vertex_fragments`);
@@ -471,6 +481,8 @@ export async function decodeChunk(
   } else if (primitive === "triangles" && description.element !== undefined) {
     volumeCells = records;
     faces = Uint32Array.from(boundaryTriangles(records, description.element));
+  } else if (surface !== undefined) {
+    if (!options.skipFaces) faces = surface.faces;
   } else if (primitive === "triangles") {
     faces = triangulate(records, linkWidth);
   } else if (primitive === "lines") {

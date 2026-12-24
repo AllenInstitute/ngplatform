@@ -29,6 +29,7 @@ it on in the Plugins panel.
 | [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels with leader lines for point annotations, and one switch for a clean view. |
 | [Scale navigator](scale-navigator.md) | tool | (on by default) | For image layers nested in space (a HiP-CT overview and its zooms): a breadcrumb and the pyramid level drawn in the status line, zoom boxes in the views, Alt+↑ and Alt+↓ to step coarser and finer. |
 | [Track filtering](track-filtering.md) | tool | a tractogram or Zarr Vectors store | TrackVis-style groups of the objects that pass through regions. |
+| [Proofreading](proofreading.md) | tool | a store set up for proofreading, or a graphene segmentation | Skeletons corrected a node at a time, as in CATMAID; segments merged and split, as in CAVE; with other people, a history and undo. |
 | [Annotations](annotations.md) | tool | an annotation layer | Labels on the views for figures, measurements, and statistics in a region. |
 | [Segmentation](segmentation.md) | tool | a segmentation (label volume) | Label volumes drawn by hand, as in WebKnossos: a new segmentation layer on an image's grid or a copy of a segmentation, a tool bar over the views, a segment list, saving as NIfTI or OME-Zarr. |
 | [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image. |

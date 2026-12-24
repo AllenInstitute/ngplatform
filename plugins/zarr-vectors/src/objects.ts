@@ -55,7 +55,7 @@ import type {
   InlineSegmentProperty,
   InlineSegmentPropertyMap,
 } from "neuroglancer/unstable/segmentation_display_state/property_map.js";
-import { asFormat09 } from "./format010.js";
+import { parseStoreJson } from "./format011.js";
 import type { TypedNumberArray } from "neuroglancer/unstable/util/array.js";
 import { DataType } from "neuroglancer/unstable/util/data_type.js";
 
@@ -129,7 +129,7 @@ function openReader(
     async () => {
       const bytes = await access.read(`${path}/zarr.json`, {});
       if (bytes === undefined) return undefined;
-      const json = asFormat09(parseZarrJsonText(new TextDecoder().decode(bytes)));
+      const json = await parseStoreJson(bytes, parseZarrJsonText);
       if (json?.node_type !== "array") return undefined;
       return new ZarrArrayReader(
         parseZarrArrayMetadata(path, json),
@@ -1171,11 +1171,14 @@ export async function readSegmentProperties(
       await access.listDirectories(`${levelPath}/object_attributes`, signal)
     ).sort();
   } catch (e) {
-    warnings.push(
-      "could not list object_attributes/ " +
-        `(${e instanceof Error ? e.message : e}); segment properties are ` +
-        "unavailable",
-    );
+    // Over plain HTTP a store without object attributes has no folder to list: nothing is missing then.
+    if ((await readJson(access.read, `${levelPath}/object_attributes/zarr.json`, signal).catch(() => null)) !== undefined) {
+      warnings.push(
+        "could not list object_attributes/ " +
+          `(${e instanceof Error ? e.message : e}); segment properties are ` +
+          "unavailable",
+      );
+    }
   }
   names = names.filter((n) => n !== "segment_id");
   const { numObjects } = table;
