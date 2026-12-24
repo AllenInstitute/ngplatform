@@ -52,6 +52,7 @@ from .idle import Idle, automatic, service_busy
 from .jobs import JobManager
 from .kinds import BadRequest, check_servable, plan_serve
 from .paths import PathRefused, Roots, find, listing, store_source
+from .private_socket import listen_at
 from .services import Services, gone
 
 DEFAULT_ORIGINS = ("https://alleninstitute.github.io",)
@@ -72,8 +73,8 @@ class TooLarge(Exception):
     pass
 
 
-def proof_of(token: str, port: int, nonce: str) -> str:
-    """What the runner holding ``token`` and listening on ``port`` answers to ``nonce``.
+def proof_of(token: str, port: int | str, nonce: str) -> str:
+    """What the runner holding ``token`` and listening on ``port`` (or on a socket, its path) answers to ``nonce``.
 
     The port is in it, so a program on another port cannot pass the question
     on to the real runner and its answer back.
@@ -132,11 +133,18 @@ class RunnerServer(ThreadingHTTPServer):
         services: Services | None = None,
         app_dir: Path | None = None,
         idle_stop: float | None = None,
+        socket_path: str | None = None,
+        stop_at: float | None = None,
     ):
         public_hosts = public_netlocs(public_url)
+        #: The socket file it listens on in place of a port (private_socket.py), if any.
+        self.socket_path = socket_path
+        self.socket_is_ours = False
         super().__init__(("127.0.0.1", port), Handler)
         self.public_url = normalise_public_url(public_url)
-        self.hosts = {f"{n}:{self.server_port}" for n in LOOPBACK_NAMES} | public_hosts
+        self.hosts = public_hosts | {"localhost"} if socket_path else {f"{n}:{self.server_port}" for n in LOOPBACK_NAMES} | public_hosts
+        #: When it is to stop, in seconds since 1970 (--stop-at), if it has to.
+        self.stop_at = stop_at
         self.services = services
         self.token = token
         self.roots = roots
@@ -153,6 +161,33 @@ class RunnerServer(ThreadingHTTPServer):
         self.serves: dict[str, dict[str, Any]] = {s["id"]: s for s in manager.extra.get("serves", [])}
         self._restore_serves()
         self.idle = Idle(idle_stop, manager.working, self._services_busy, self.shutdown) if idle_stop else None
+
+    def server_bind(self) -> None:
+        if self.socket_path is None:
+            super().server_bind()
+            return
+        self.socket.close()  # the one made for a port
+        self.socket = listen_at(self.socket_path)
+        self.socket_is_ours = True
+        self.server_address = self.socket_path
+        self.server_name, self.server_port = "localhost", 0
+
+    def server_close(self) -> None:
+        super().server_close()
+        if self.socket_is_ours:  # not one another runner listens on
+            self.socket_is_ours = False
+            with contextlib.suppress(OSError):
+                os.unlink(self.socket_path)
+
+    @property
+    def listens_on(self) -> int | str:
+        """Its port, or its socket's path."""
+        return self.socket_path or self.server_port
+
+    @property
+    def for_services(self) -> str:
+        """Where its services ask it questions (NGP_RUNNER_URL)."""
+        return f"unix:{self.socket_path}" if self.socket_path else self.local_base
 
     def _services_busy(self) -> bool:
         targets = [s.target() for s in self.services.services.values()] if self.services is not None else []
@@ -286,6 +321,8 @@ class RunnerServer(ThreadingHTTPServer):
             return None
         if serve["mode"] != "virtual":
             return serve["path"]
+        if self.socket_path:  # no address of its own here: that of the process serving the file
+            return f"http://127.0.0.1:{serve['port']}/{urllib.parse.quote(serve['name'])}"
         return f"{self.local_base}/stores/{serve['id']}/{urllib.parse.quote(serve['name'])}"
 
     def status(self, base: str | None = None) -> dict[str, Any]:
@@ -305,6 +342,7 @@ class RunnerServer(ThreadingHTTPServer):
             "tools": self.tools,
             "maxRunning": self.manager.max_running,
             "idleStop": {"after": round(self.idle.after), "left": self.idle.left()} if self.idle is not None else None,
+            "stopAt": self.stop_at,
             "kinds": [{"kind": k.name, "title": k.title, "description": k.description} for k in self.manager.kinds.values()],
         }
 
@@ -478,7 +516,7 @@ class Handler(BaseHTTPRequestHandler):
                 nonce = (query.get("nonce") or [""])[0]
                 if not re.match(r"^[A-Za-z0-9_-]{16,128}$", nonce):
                     raise BadRequest("nonce must be 16 to 128 letters, digits, - or _")
-                self._json(200, {"name": "ngplatform-runner", "proof": proof_of(self.server.token, self.server.server_port, nonce)})
+                self._json(200, {"name": "ngplatform-runner", "proof": proof_of(self.server.token, self.server.listens_on, nonce)})
                 return
             if not self._authorised():
                 self._error(401, "the pairing token is missing or wrong")

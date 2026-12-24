@@ -14,6 +14,8 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -22,6 +24,7 @@ from .idle import clock, seconds
 from .jobs import JobManager
 from .kinds import kinds_for
 from .paths import Roots
+from .private_socket import check_path
 from .server import RunnerServer, public_netlocs
 from .services import Services, parse_spec
 from .sources import parse_same_as
@@ -71,6 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--root", action="append", default=[], metavar="FOLDER", help="a folder jobs may read and write, and the app may list (repeat for more); required")
     p.add_argument("--port", type=int, default=8765, help="port on 127.0.0.1 (default 8765; 0 picks a free one)")
+    p.add_argument("--socket", metavar="PATH", help="listen on this file, which only your account can open, in place of a port: for a computer others use too. Reached with tunnel --remote-socket PATH; needs --public-url")
     p.add_argument("--state-dir", default=os.path.join("~", ".ngplatform-runner"), help="where the job list, logs and token are kept (default ~/.ngplatform-runner)")
     p.add_argument("--python", default=sys.executable, help="the Python jobs run with; it needs zarr-vectors-tools (default: this one)")
     p.add_argument("--max-jobs", type=int, default=2, help="jobs run at once; more wait in a queue (default 2)")
@@ -80,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--service", action="append", default=[], metavar="NAME=COMMAND", help="a program to run beside the runner, reached by the app at /svc/NAME/ (repeat for more)")
     p.add_argument("--same-as", action="append", default=[], metavar="ADDRESS=FOLDER", help="this computer has its own copy of the store (or stores) at a web, gs:// or s3:// address: services read the folder instead. It must be under a --root (repeat for more)")
     p.add_argument("--idle-stop", metavar="H:MM:SS", help="stop by itself after this long without use: no job, nothing read or sent (default: never). An open page alone is not use")
+    p.add_argument("--stop-at", type=float, metavar="TIME", help="stop at this time, in seconds since 1970 (date +%%s), such as shortly before a cluster job ends. The app shows it")
     p.add_argument("--new-token", action="store_true", help="make a new pairing token (apps paired before must pair again)")
     p.add_argument("--test-kinds", action="store_true", help="also offer the 'sleep' job kind, for tests")
     p.add_argument("--version", action="version", version=f"ngplatform-runner {__version__}")
@@ -91,6 +96,12 @@ def main(argv: list[str] | None = None) -> int:
         public_netlocs(args.public_url)
         specs = [parse_spec(text) for text in args.service]
         idle_stop = seconds(args.idle_stop, "--idle-stop") if args.idle_stop else None
+        if args.socket:
+            check_path(args.socket)
+            if not args.public_url:
+                raise ValueError("--socket needs --public-url: a browser reaches a socket only through a tunnel (such as http://localhost:7000)")
+        if args.stop_at is not None and args.stop_at <= time.time():
+            raise ValueError("--stop-at is a time to come, in seconds since 1970")
         if idle_stop == 0:
             raise ValueError("--idle-stop is more than 0:00:00; leave it out for never")
         same_as = [parse_same_as(text) for text in args.same_as]
@@ -109,13 +120,14 @@ def main(argv: list[str] | None = None) -> int:
         manager.stop()
         p.error(str(e))
     try:
-        server = RunnerServer(args.port, token, roots, manager, origins=args.allow_origin, python=args.python, tools=tools, public_url=args.public_url, services=services, idle_stop=idle_stop)
+        server = RunnerServer(args.port, token, roots, manager, origins=args.allow_origin, python=args.python, tools=tools, public_url=args.public_url, services=services, idle_stop=idle_stop, socket_path=args.socket, stop_at=args.stop_at)
     except OSError as e:
         manager.stop()
-        print(f"error: cannot listen on 127.0.0.1:{args.port}: {e}", file=sys.stderr)
+        where = args.socket or f"127.0.0.1:{args.port}"
+        print(f"error: cannot listen on {where}: {e}", file=sys.stderr)
         return 1
     services.start({
-        "NGP_RUNNER_URL": server.local_base,
+        "NGP_RUNNER_URL": server.for_services,
         "NGP_PUBLIC_URL": server.public_url or "",
         "NGP_SAME_AS": json.dumps(same_as),
     })
@@ -124,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     if server.public_url:
         # Reached through a tunnel: another computer, which the app keeps beside This computer.
         link += f"&name={urllib.parse.quote(socket.gethostname(), safe='')}"
-    print(f"ngplatform runner {__version__} listening on {server.local_base} (PID {os.getpid()})")
+    print(f"ngplatform runner {__version__} listening on {server.socket_path or server.local_base} (PID {os.getpid()})")
     if server.public_url:
         print(f"  reached at {server.public_url} (through a tunnel)")
     print(f"  roots:  {', '.join(str(r) for r in roots)}")
@@ -134,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  service {name}: {' '.join(service.argv)}  (log: {service.log_path})")
     if idle_stop:
         print(f"  stops by itself after {clock(idle_stop)} without use")
+    if args.stop_at:
+        print(f"  stops at {time.strftime('%Y-%m-%d %H:%M', time.gmtime(args.stop_at))} GMT")
     print()
     print("Pair the app with it: open this link (it pairs this browser once)")
     print(f"  {link}")
@@ -150,6 +164,18 @@ def main(argv: list[str] | None = None) -> int:
     # A dropped ssh session (SIGHUP) stops it too, so its services do not outlive it.
     if hasattr(signal, "SIGHUP"):
         signal.signal(signal.SIGHUP, stop)
+    ended = threading.Event()
+
+    def end_in_time() -> None:
+        # Looked at again and again: the clock may be set, and the computer may sleep.
+        while (left := args.stop_at - time.time()) > 0:
+            if ended.wait(min(5.0, left)):
+                return
+        print("its time is over: stopping", flush=True)
+        server.shutdown()
+
+    if args.stop_at:
+        threading.Thread(target=end_in_time, name="stop-at", daemon=True).start()
     try:
         if server.idle is not None:
             server.idle.start()
@@ -159,6 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        ended.set()
         # Files served by a process stop with the runner; they start again with it.
         for serve in list(server.serves.values()):
             if serve.get("job"):

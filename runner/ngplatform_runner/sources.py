@@ -31,6 +31,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
+from .private_socket import SocketConnection
+
 FORMAT = re.compile(r"^(?:zarr3|zarr2|zarr|ome-zarr|n5|precomputed|nifti)://", re.I)
 WEB = ("http://", "https://")
 SERVED = re.compile(r"^(https?://([^/]+)/stores/[0-9a-f]{32}/[^/]+)(?:/(.*))?$")
@@ -164,9 +166,12 @@ class Sources:
 
 
 def ask_runner(runner: str, token: str, url: str) -> str | None:
-    """What a store the runner serves is on this computer: its folder, or an address of the runner's own."""
-    at = urllib.parse.urlsplit(runner)
-    connection = http.client.HTTPConnection(at.hostname or "127.0.0.1", at.port, timeout=10)
+    """What a store the runner serves is on this computer: its folder, or an address on this computer."""
+    if runner.startswith("unix:"):
+        connection: http.client.HTTPConnection = SocketConnection(runner.removeprefix("unix:"))
+    else:
+        at = urllib.parse.urlsplit(runner)
+        connection = http.client.HTTPConnection(at.hostname or "127.0.0.1", at.port, timeout=10)
     try:
         connection.request("GET", "/service/source?" + urllib.parse.urlencode({"url": url}), headers={"X-NGP-Service-Token": token})
         answer = connection.getresponse()

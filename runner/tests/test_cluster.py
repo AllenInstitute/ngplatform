@@ -19,9 +19,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from forwarder import Forwarder
 from helpers import RUNNER
 
 from ngplatform_runner import cluster, tunnel
+from ngplatform_runner.services import free_port
 
 BASH = Path("/bin/bash")
 
@@ -159,16 +161,19 @@ class ScriptTest(unittest.TestCase):
         return said
 
     def test_runs_until_the_scheduler_warns(self):
-        before = time.time()
-        job = self.start(services="filters")
+        before, local = time.time(), free_port()
+        job = self.start(services="filters", local_port=local)
         at = self.connection(job)
         self.assertEqual((at["job"], at["stateDir"]), ("41", str(self.folder)))
-        self.assertAlmostEqual(at["ends"], before + 4 * 3600, delta=30)
+        self.assertAlmostEqual(at["ends"], before + 4 * 3600 - cluster.WARNING, delta=30)
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         # What the tunnel command would do with it.
         token = (self.folder / "token").read_text().strip()
-        self.assertTrue(tunnel.proves_itself(at["port"], at["port"], token))
-        status, info = tunnel.request_info(at["port"], token)
+        forward = Forwarder(local, at["socket"]).start()
+        self.addCleanup(forward.close)
+        self.assertTrue(tunnel.proves_itself(local, at["socket"], token))
+        status, info = tunnel.request_info(local, token)
+        self.assertEqual(info["stopAt"], at["ends"])
         self.assertEqual((status, info["roots"], list(info["services"])), (200, [str(self.at / "data")], ["filters"]))
         self.assertEqual(len(list((self.at / "disk").iterdir())), 1)
         os.killpg(job.pid, signal.SIGUSR1)
@@ -189,6 +194,15 @@ class ScriptTest(unittest.TestCase):
         said = self.ended(job)
         self.assertEqual(job.returncode, 0, said)
         self.assertIn("not used for 0:00:03", (self.folder / "runner.log").read_text())
+
+    def test_ends_in_time_without_a_warning(self):
+        # A scheduler that sends no signal: the runner knows its time. (Here its warning time is most of the job's.)
+        with mock.patch.object(cluster, "WARNING", cluster.SHORTEST - 6):
+            job = self.start(services="filters", wall_time="0:10:00")
+        self.connection(job)
+        said = self.ended(job)
+        self.assertEqual(job.returncode, 0, said)
+        self.assertIn("its time is over", (self.folder / "runner.log").read_text())
 
     def test_in_a_container(self):
         # A stand-in that notes what it was asked, then runs the command as the container would.

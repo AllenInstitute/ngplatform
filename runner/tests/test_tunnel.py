@@ -13,6 +13,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -41,6 +42,8 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual(command[0], "/usr/bin/ssh")
         self.assertEqual(command[-5:], ["-J", "me@login.cluster", "-o", "User=x", "node12"])
         self.assertIn("7001:127.0.0.1:9000", command)
+        self.assertIn("7000:/run/me/runner", tunnel.forward_command("ws", remote_port="/run/me/runner"))
+        self.assertIn(" --socket /run/me/runner --state-dir", tunnel.start_command("python -m ngplatform_runner --root /d", remote_port="/run/me/runner"))
 
     def test_remote(self):
         self.assertEqual(tunnel.remote_command("ws", "cat x", jump="login"), ["ssh", "-J", "login", "ws", "cat x"])
@@ -195,6 +198,18 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(info2["pid"], self.runner_pid)
         self.assertEqual(token2, token)
         self.assertEqual(len(again.ran), 1)  # only the token
+
+    def test_through_a_private_socket(self):
+        path = Path(self.tmp.name) / "run" / "runner"
+        path.parent.mkdir(mode=0o700)
+        self.tunnel, token, info, _ = tunnel.connect(self.args(remote_socket=str(path)), Recorder(), say=lambda _: None)
+        self.runner_pid = info["pid"]
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self._get("/info", token)[1]["publicUrl"], f"http://localhost:{self.local}")
+        self.assertEqual(self._get("/info", "x" * 43)[0], 401)
+        # The runner has no port of its own: only its service has one.
+        held = subprocess.run(["ss", "-ltnp"], capture_output=True, text=True).stdout if shutil.which("ss") else ""
+        self.assertNotIn(f"pid={self.runner_pid},", held)
 
     def test_a_port_in_use_and_a_runner_without_public_url(self):
         import socket
