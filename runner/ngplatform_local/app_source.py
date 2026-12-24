@@ -181,6 +181,9 @@ def update(home: Path, site: str, progress: Callable[[int, int], None] | None = 
             done += len(data)
             if progress:
                 progress(done, total)
+        # A site deployed before files.json listed build.json: it is the one read above, of the same commit.
+        if not (part / "build.json").exists():
+            (part / "build.json").write_text(json.dumps(info, indent=2) + "\n")
         if read_build(part) is None:
             raise ValueError("the deployed app has no index.html or build.json")
         (part / COMPLETE).write_text(json.dumps({"site": site}) + "\n")
