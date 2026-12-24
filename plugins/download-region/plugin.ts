@@ -764,6 +764,7 @@ const STYLE = `
 .dr [hidden], .dr-body > div:empty { display: none; }
 .dr .section-title { margin: 0; }
 .dr p { margin: 0; }
+.dr .btn.outline[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .dr-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .dr-sizes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
 .dr-sizes .num-input { width: 100%; }

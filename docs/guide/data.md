@@ -151,6 +151,7 @@ What can be saved today, and where:
 | What | How | Format |
 |---|---|---|
 | A local image | Layers → the dataset's **⋯** → **Export as…** | NIfTI (`.nii.gz`, `.nii`), FreeSurfer (`.mgz`, `.mgh`) or an OME-Zarr folder: the whole image at full resolution or a coarser level (up to 2 GB), or a box of 256 voxels a side around the position at any level; or, at any size, every level written into a folder chunk by chunk as OME-Zarr in one pass over the file (gzip-compressed; in browsers that can write folders, such as Chrome and Edge) |
+| A piece of an image on a server, turned or straight | [Download region](../plugins/download-region.md) | NIfTI (`.nii`) or a TIFF stack, at one of the image's own voxel sizes; the file and the download are sized first (up to 2 GB downloaded) |
 | A filtered view (Filters) | the same | As a local image. Each chunk is computed as it is written, so a large view takes a while; the Activity dock shows progress and Cancel |
 | A local tractogram | the same | TrackVis `.trk` or MRtrix `.tck` |
 | A local mesh or surface | the same | OBJ, PLY, STL, or its vertices as CSV |

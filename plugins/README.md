@@ -13,6 +13,7 @@ plugins/
   view-aids/           a tool, on by default: orientation cube, labels, Hide graphics and bookmarks in the 3-D view
   scale-navigator/     a tool, on by default: breadcrumb, pyramid level and zoom boxes for image layers nested in space (HiP-CT zooms)
   track-filtering/     a tool: TrackVis-style track groups, saved as .trk
+  download-region/     a tool: a turned piece of a large image, saved at one of its voxel sizes as NIfTI or a TIFF stack
   volume-view/         not a plugin: volume readers (OME-Zarr, precomputed, NIfTI) the tools share
   luxar/               a tool: chosen Zarr Vectors layers drawn as Luxar draws lines, in the 2-D and 3-D views
   atlas/               a tool: a segmentation's regions as a tree (Allen CCF, FreeSurfer), shown, gone to, under the cursor
@@ -257,6 +258,9 @@ export const MANIFEST: Manifest = {
   is selected); `bottom` keeps it in the Activity dock at the bottom; `minSize` (pixels) grows the dock to at least that
   while the panel is shown (the annotation table asks for 300), without
   changing the size the person set.
+- **Dataset actions** (`contributes.datasetActions: [{command, title, when}]`):
+  an entry in a dataset's **⋯** menu in Layers while the plugin is on and
+  `when` holds for that dataset. The command is given `{dataset, layer}`.
 - **Scene kinds** (`contributes.sceneKinds: [{kind, title, panel}]`): a
   kind of scene the plugin adds, shown in the scene bar while the plugin is
   on. Before one exists its scene tab (dashed) makes it; switching to it shows

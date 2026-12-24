@@ -17,6 +17,16 @@ The production polish: the work of an audit of every panel and plugin
   servers its sign-in server lists, as Neuroglancer does. Before, a server
   that named that sign-in server as its own could be sent the token.
 
+### A piece of a large image
+
+- **Download region**, a new plugin, saves a piece of an image too large to
+  download whole. Turn a section, line the box up with it, and choose a voxel
+  size: the file and the download are both sized before anything starts. The
+  values are recalculated along the box, or the stored voxels copied. NIfTI or
+  a TIFF stack, up to 2 GB downloaded a save.
+- A dataset's menu in Layers lists what plugins add to it (`datasetActions` in
+  a manifest, until now shown nowhere).
+
 ### Close views and long movies on the render computer
 
 - A close view of a streamed image comes to rest. It started again whenever
