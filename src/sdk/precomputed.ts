@@ -206,22 +206,31 @@ export class PrecomputedScale {
     return [0, 1, 2].map((k) => Math.min(this.chunk[k], this.scale.size[k] - position[k] * this.chunk[k])) as [number, number, number];
   }
 
+  /** What reading chunk (x, y, z) downloads: its bytes in a shard (0 when it has none), or the address of the file it is. */
+  async stored(position: [number, number, number], signal?: AbortSignal): Promise<number | string> {
+    return this.scale.sharding !== undefined ? this.shards().size(chunkId(position, this.grid), signal) : this.fileOf(position);
+  }
+
   /** A chunk's stored bytes, gzip and sharding undone; undefined when it has none. */
   private async readBytes(position: [number, number, number], signal?: AbortSignal): Promise<Uint8Array | undefined> {
+    if (this.scale.sharding !== undefined) return this.shards().read(chunkId(position, this.grid), signal);
+    return this.read(this.fileOf(position), undefined, signal);
+  }
+
+  /** The address of a chunk that is a file of its own. */
+  private fileOf(position: [number, number, number]): string {
     const { chunk, scale } = this;
-    if (scale.sharding !== undefined) return this.readSharded(chunkId(position, this.grid), signal);
     const offset = scale.voxel_offset ?? [0, 0, 0];
     const lo = [0, 1, 2].map((k) => position[k] * chunk[k]);
     const extent = this.extent(position);
     const name = [0, 1, 2].map((k) => `${offset[k] + lo[k]}-${offset[k] + lo[k] + extent[k]}`).join("_");
-    return this.read(`${this.url}${scale.key}/${name}`, undefined, signal);
+    return `${this.url}${scale.key}/${name}`;
   }
 
   private sharded: ShardedReader | undefined;
 
-  private readSharded(id: bigint, signal?: AbortSignal): Promise<Uint8Array | undefined> {
-    this.sharded ??= new ShardedReader(`${this.url}${this.scale.key}/`, this.scale.sharding!, this.read);
-    return this.sharded.read(id, signal);
+  private shards(): ShardedReader {
+    return (this.sharded ??= new ShardedReader(`${this.url}${this.scale.key}/`, this.scale.sharding!, this.read));
   }
 }
 
@@ -237,6 +246,19 @@ export class ShardedReader {
   ) {}
 
   async read(id: bigint, signal?: AbortSignal): Promise<Uint8Array | undefined> {
+    const at = await this.locate(id, signal);
+    const bytes = at && (await this.fetchRange(at.file, { offset: at.offset, length: at.length }, signal));
+    if (bytes === undefined) return undefined;
+    return this.sharding.data_encoding === "gzip" ? gunzip(bytes) : bytes;
+  }
+
+  /** The bytes a chunk takes in its shard; 0 when it has none. */
+  async size(id: bigint, signal?: AbortSignal): Promise<number> {
+    return (await this.locate(id, signal))?.length ?? 0;
+  }
+
+  /** Where a chunk is: its shard's file, and the bytes there. */
+  private async locate(id: bigint, signal?: AbortSignal): Promise<{ file: string; offset: number; length: number } | undefined> {
     const { shard, minishard } = shardOf(this.sharding, id);
     const file = `${this.folder}${shard}`;
     const key = `${shard}#${minishard}`;
@@ -250,10 +272,7 @@ export class ShardedReader {
     const entries = await index;
     if (entries === undefined) return undefined;
     const i = entries.ids.indexOf(id);
-    if (i === -1) return undefined;
-    const bytes = await this.fetchRange(file, { offset: entries.starts[i], length: entries.ends[i] - entries.starts[i] }, signal);
-    if (bytes === undefined) return undefined;
-    return this.sharding.data_encoding === "gzip" ? gunzip(bytes) : bytes;
+    return i === -1 ? undefined : { file, offset: entries.starts[i], length: entries.ends[i] - entries.starts[i] };
   }
 
   private async readMinishard(file: string, minishard: number, signal?: AbortSignal) {

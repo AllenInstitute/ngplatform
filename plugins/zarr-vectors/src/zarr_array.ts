@@ -916,6 +916,16 @@ export class ZarrArrayReader {
     return { key, range: { offset: Number(offset), length: Number(length) } };
   }
 
+  /**
+   * Where a read chunk is stored: its key and, inside a shard, how many
+   * bytes it takes there (for a chunk that is a key of its own, only the
+   * server can say). `undefined` when the shard has no such chunk.
+   */
+  async stored(chunkIndex: number[], signal?: AbortSignal): Promise<{ key: string; length?: number } | undefined> {
+    const location = await this.locate(chunkIndex, signal);
+    return location && { key: location.key, length: location.range?.length };
+  }
+
   private async readShardIndex(
     key: string,
     signal: AbortSignal | undefined,

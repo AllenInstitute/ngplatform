@@ -12,7 +12,7 @@
 import { isCollection, parentGroups } from "./collections/collection.js";
 import { renderSource } from "./anatomical-rendering/view.js";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
-import { omeZarrUrl } from "./volume-view/sources.js";
+import { omeZarrUrl, storeOf } from "./volume-view/sources.js";
 
 /** What an offer may look at in the active scene. */
 export interface OfferScene {
@@ -98,6 +98,12 @@ export const OFFERS: Record<string, Offer> = {
     pitch: "move between image layers that lie inside one another (an overview and its zooms)",
     toast: false,
     applies: (scene) => images(scene).length > 1 && "list",
+  },
+  "org.ngplatform.download-region": {
+    pitch: "save a piece of this image, turned as a section is, at the voxel size you choose",
+    toast: false,
+    // An image on this computer is in the user's hands already.
+    applies: (scene) => images(scene).some((l) => storeOf(l.sources[0]) !== undefined && !scene.isLocal(l.sources[0])) && "list",
   },
   "org.ngplatform.track-filtering": {
     pitch: "select streamlines through regions",

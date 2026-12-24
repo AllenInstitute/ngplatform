@@ -16,6 +16,7 @@
  * control that had the keyboard keeps it.
  */
 import { shortFailure } from "../../core/load_failure.js";
+import { evaluateWhen } from "../../core/when.js";
 import type { LayerInfo } from "../../engine/engine.js";
 import { checkbox, emptyState, type OnOff } from "../../sdk/dom.js";
 import { clear, h, iconButton } from "../dom.js";
@@ -188,6 +189,26 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
     if (name !== undefined) store.renameDataset(id, name);
   };
 
+  /**
+   * What the plugins that are on add to a dataset's menu (their manifests'
+   * `datasetActions`), each `when` judged as if the dataset were selected.
+   * The command is given the dataset's id and its first layer's name.
+   */
+  const pluginActions = ({ dataset, layers }: { dataset: { id: string; kind: string }; layers: string[] }) => {
+    const layer = engine.layers().find((l) => l.name === layers[0]);
+    const context = { ...wb.context.all(), datasetKind: dataset.kind, selectedLayer: layer?.name, selectedLayerType: layer?.type };
+    return wb.pluginSwitches.manifests
+      .filter((m) => wb.pluginSwitches.enabled.has(m.id))
+      .flatMap((m) =>
+        (m.contributes?.datasetActions ?? [])
+          .filter((a) => evaluateWhen(a.when, context))
+          .map((a) => ({
+            label: a.title ?? m.contributes?.commands?.find((c) => c.id === a.command)?.title ?? m.name,
+            run: () => void wb.run(a.command, { dataset: dataset.id, layer: layer?.name }),
+          })),
+      );
+  };
+
   /** A dataset's menu, from the state when it is opened. */
   const menu = (id: string, anchor: HTMLElement | { x: number; y: number }) => {
     const entries = store.sceneDatasets();
@@ -211,6 +232,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
       canExport(wb, dataset)
         ? { label: "Export as…", run: () => void exportDataset(wb, dataset) }
         : { label: "Export as…", disabled: true, detail: "only data on this computer", run: () => {} },
+      ...pluginActions(entries[index]),
       ...(url === undefined
         ? []
         : [

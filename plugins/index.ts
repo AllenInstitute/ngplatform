@@ -12,6 +12,7 @@ import { ANATOMICAL_RENDERING_MANIFEST } from "./anatomical-rendering/manifest.j
 import { ANNOTATIONS_MANIFEST } from "./annotations/manifest.js";
 import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
+import { DOWNLOAD_REGION_MANIFEST } from "./download-region/manifest.js";
 import { FILTERS_MANIFEST } from "./filters/manifest.js";
 import { LUXAR_MANIFEST } from "./luxar/manifest.js";
 import { ORIENTATIONS_MANIFEST } from "./orientations/manifest.js";
@@ -130,6 +131,13 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "Keeps images together with where each lies, in one file.",
     group: "images",
     offer: offer(COLLECTIONS_MANIFEST.id),
+  },
+  {
+    manifest: DOWNLOAD_REGION_MANIFEST,
+    load: async () => (await import("./download-region/plugin.js")).plugin,
+    summary: "Saves a piece of a large image, turned as a section is turned, at the voxel size you choose.",
+    group: "images",
+    offer: offer(DOWNLOAD_REGION_MANIFEST.id),
   },
   {
     manifest: SEGMENTATION_MANIFEST,

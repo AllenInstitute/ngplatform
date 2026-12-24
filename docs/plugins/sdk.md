@@ -80,7 +80,7 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `mat4` | `Mat4`, `Vec3`, `identity4`, `multiply4`, `apply4`, `invert4` | 4 × 4 matrices. |
 | `ome` | `summariseOme`, `describeTransform` | OME-Zarr metadata and transforms in words. |
 | `sources` | `precomputedUrl`, `layerSourceUrl` | A layer's source as a URL. |
-| `precomputed` | `readInfo`, `PrecomputedScale`, `ShardedReader`, `httpRead`, `httpJson` | Neuroglancer precomputed volumes read in a plugin's worker: scales, chunks, sharding. |
+| `precomputed` | `readInfo`, `PrecomputedScale`, `ShardedReader`, `httpRead`, `httpJson` | Neuroglancer precomputed volumes read in a plugin's worker: scales, chunks, sharding, and what a chunk takes as stored (`PrecomputedScale.stored`). |
 | `pieces` | `readFile`, `RefusedError`, `UnreadError`, `incomplete` | Reading an image's files so that one that could not be read is never taken for an empty piece; what to say beside a number made with some refused. |
 | `precomputed_annotations` | `PrecomputedAnnotations`, `readAnnotationInfo`, `decodeSpatialChunk` | Precomputed annotations that meet a box, by their spatial index. |
 | `lookup` | `parseLookupTable`, `hexColour`, `LookupTable` | Label lookup tables (FreeSurfer, ITK-SNAP, FSL, Allen and plain lists). |

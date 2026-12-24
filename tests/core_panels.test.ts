@@ -12,6 +12,10 @@ import { failedPanel, renderPanel } from "../src/ui/docks.js";
 import { renderRunnerSection } from "../src/ui/runner.js";
 import type { Workbench } from "../src/ui/workbench.js";
 
+/** The menu last shown (the stand-in document has no places on screen to show one at). */
+const menu = vi.hoisted(() => ({ items: [] as { label: string; run(): void }[] }));
+vi.mock("../src/ui/overlays.js", async (original) => ({ ...(await original<object>()), showMenu: (_at: unknown, items: (typeof menu.items)[number][]) => void (menu.items = items) }));
+
 let dom: FakeDom;
 beforeEach(() => {
   dom = fakeDocument();
@@ -87,6 +91,22 @@ describe("Layers panel: the list", () => {
     expect(store.setDatasetVisible).toHaveBeenCalledWith("a", false);
     box.click();
     expect(store.selectDataset).not.toHaveBeenCalled();
+  });
+
+  it("lists a plugin's actions in a dataset's menu while the plugin is on and they apply, and runs them on its layer", () => {
+    const { wb } = fakeWorkbench([{ id: "a", name: "brain", layers: ["brain"] }]);
+    const plugin = (id: string, title: string, when?: string) => ({ id, name: id, contributes: { datasetActions: [{ command: `${id}.go`, title, when }] } });
+    const manifests = [plugin("save", "Save a piece…", "selectedLayerType == image"), plugin("labels", "Count labels", "selectedLayerType == segmentation"), plugin("off", "Not on")];
+    Object.assign(wb, { context: { all: () => ({ selectedLayerType: "segmentation" }) }, pluginSwitches: { manifests, enabled: new Set(["save", "labels"]) } });
+    const host = dom.host();
+    renderDatasetsPanel(host, wb);
+    [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === "More actions")!.click();
+    const labels = menu.items.map((i) => i.label);
+    expect(labels).toContain("Save a piece…");
+    expect(labels).not.toContain("Count labels");
+    expect(labels).not.toContain("Not on");
+    menu.items.find((i) => i.label === "Save a piece…")!.run();
+    expect(wb.run).toHaveBeenCalledWith("save.go", { dataset: "a", layer: "brain" });
   });
 
   it("is drawn again only when what it shows changes, and keeps the keyboard on the control that had it", () => {
