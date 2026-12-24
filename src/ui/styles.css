@@ -503,7 +503,11 @@ a.btn { text-decoration: none; }
 .settings-statistics { display: flex; flex-direction: column; min-height: 240px; }
 /* Source details folded */
 /* The minor heading in a panel: a folded part's summary and a section's sub-heading, one style. */
-.ins-details > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); margin: var(--sp-3) 0; }
+.ins-details > summary, .tools-licence > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); margin: var(--sp-3) 0; }
+/* Outside tools: a run under way */
+.tools-job { display: grid; gap: var(--sp-2); padding: var(--sp-3) 0; justify-items: start; }
+.tools-job progress { width: 100%; }
+.tools-offered code { user-select: all; overflow-wrap: anywhere; }
 /* Over an empty scene */
 .plugin-sheet { display: grid; gap: var(--sp-5); }
 

@@ -135,8 +135,16 @@ export function renderJobsPanel(host: HTMLElement, wb: Workbench): () => void {
 const KIND_LABEL = { datatype: "Data type", tool: "Tool" } as const;
 const GUIDE = "https://github.com/AllenInstitute/ngplatform/blob/main/plugins/README.md";
 
-/** The "About" sheet: a plugin's guide, links and facts. */
-export function showPluginInfo(manifest: Manifest): void {
+/** The "About" sheet: a plugin's guide (one the app ships reads its own when this opens), links and facts. */
+export function showPluginInfo(manifest: Manifest, shipped?: CatalogueEntry["guide"]): void {
+  const none = () => h("p", { class: "empty" }, "This plugin has no guide.");
+  const guide = h("div", { class: "plugin-guide" }, manifest.guide ? renderMarkdown(manifest.guide) : shipped ? h("p", { class: "note" }, "Reading the guide…") : none());
+  if (!manifest.guide && shipped) {
+    shipped().then(
+      (text) => clear(guide, renderMarkdown(text)),
+      () => clear(guide, h("p", { class: "error" }, "The guide could not be read. Reload the page and try again.")),
+    );
+  }
   const facts: [string, string][] = [
     ["Kind", KIND_LABEL[manifest.kind]],
     ["Version", manifest.version],
@@ -148,7 +156,7 @@ export function showPluginInfo(manifest: Manifest): void {
       manifest.name,
       [
         manifest.description ? h("p", { class: "lead" }, manifest.description) : h("span"),
-        manifest.guide ? renderMarkdown(manifest.guide) : h("p", { class: "empty" }, "This plugin has no guide."),
+        guide,
         manifest.links?.length
           ? h("ul", { class: "links" }, ...manifest.links.map((l) => h("li", {}, externalLink(l.url, l.title))))
           : h("span"),
@@ -284,7 +292,7 @@ export function renderPluginsPanel(host: HTMLElement, wb: Workbench, local: Loca
           "div",
           { class: "plugin-head" },
           h("span", { class: "plugin-name" }, manifest.name),
-          h("button", { class: "link", type: "button", title: `About ${manifest.name}`, onclick: () => showPluginInfo(manifest) }, "About"),
+          h("button", { class: "link", type: "button", title: `About ${manifest.name}`, onclick: () => showPluginInfo(manifest, entry.guide) }, "About"),
           h("span", { class: "switch-label" }, onOff),
         ),
         h("p", { class: "plugin-desc" }, entry.summary),

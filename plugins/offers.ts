@@ -138,6 +138,11 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: (scene) => images(scene).length > 0,
   },
+  "org.ngplatform.tools": {
+    pitch: "run a tool installed on your computer on an image, such as SynthSeg",
+    toast: false,
+    applies: (scene) => images(scene).length > 0 && "list",
+  },
   "org.ngplatform.anatomical-rendering": {
     pitch: "photorealistic, path-traced views on a GPU",
     toast: false,

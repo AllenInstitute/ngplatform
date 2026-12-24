@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .paths import PathRefused, Roots, is_store
+from .toolbox import MODULE as TOOLS_MODULE
+from .toolbox import NAME as TOOL_NAME
 from .tasks.serve_file import SECRET
 
 TRACTOGRAMS = (".trk", ".tck", ".trx")
@@ -230,6 +232,60 @@ def plan_filter(roots: Roots, args: dict, *, density_only: bool = False) -> Plan
     )
 
 
+#: What a tool's settings may take, written out (the card's own limits are checked by the job).
+MOST_SETTINGS = 10_000
+CARD = re.compile(r"^(\d{1,2}|GPU-[0-9a-f-]{36})$")
+DIRECTION = re.compile(r"^[RLAPSI]{3}$")
+
+
+def plan_tool(roots: Roots, args: dict) -> Plan:
+    """An installed outside tool (toolbox.py) on an image: its name and settings, never a command."""
+    known = {"tool", "input", "output", "settings", "orientation", "cards"}
+    if extra := sorted(set(args) - known - {"_title", "_result"}):
+        raise BadRequest(f"a tool takes {', '.join(sorted(known))}, not {', '.join(extra)[:200]}")
+    name = _text(args, "tool")
+    if name is None or not TOOL_NAME.match(name):
+        raise BadRequest("tool is the name of an installed tool")
+    path = _text(args, "input")
+    if path is None:
+        raise BadRequest("input is missing")
+    source = roots.existing(path)
+    image = source.name.lower().endswith(NIFTI) if source.is_file() else is_store(source)
+    if not image:
+        raise BadRequest(f"{path}: the input must be a NIfTI image or an OME-Zarr image")
+    # A NIfTI scan gives a NIfTI, which keeps its position and direction; a store gives a store.
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if source.is_file() else (".ome.zarr",))
+    settings = args.get("settings") or {}
+    if not isinstance(settings, dict) or not all(isinstance(v, (bool, int, float, str)) for v in settings.values()):
+        raise BadRequest("settings are names with a number, a text, or true or false")
+    text = json.dumps(settings)
+    if len(text) > MOST_SETTINGS:
+        raise BadRequest("the settings are too long")
+    argv = ["tools", "run", name, str(source), str(output), "--settings", "{job}/settings.json", "--work", "{job}/work", "--progress"]
+    orientation = _text(args, "orientation")
+    if orientation is not None:
+        if not DIRECTION.match(orientation):
+            raise BadRequest("orientation is three letters, one of each pair: R or L, A or P, S or I")
+        argv += ["--orientation", orientation]
+    cards = args.get("cards")
+    if cards is not None:
+        if not isinstance(cards, list) or not cards or not all(isinstance(c, str) and CARD.match(c) for c in cards):
+            raise BadRequest("cards is a list of graphics card numbers or identifiers")
+        argv += ["--cards", ",".join(cards)]
+    # Both from the installed card (server.py puts them here, over whatever a request says).
+    title = str(args.get("_title") or name)[:120]
+    result = args.get("_result") if isinstance(args.get("_result"), dict) else {}
+    look = {k: str(result[k]) for k in ("show", "names") if result.get(k)}
+    return Plan(
+        module=TOOLS_MODULE,
+        argv=argv,
+        title=f"{title}: {source.name}",
+        outputs=[{"path": str(output), "type": "nifti" if source.is_file() else "ome-zarr", **look}],
+        files={"settings.json": text},
+        shown={"tool": name, "input": str(source), "output": str(output), "settings": settings, **({"orientation": orientation} if orientation else {}), **({"cards": cards} if cards else {})},
+    )
+
+
 def plan_sleep(roots: Roots, args: dict) -> Plan:
     seconds = _float(args, "seconds", 1.0, 0.0, 3600.0)
     steps = _int(args, "steps", 4, 1, 1000)
@@ -290,6 +346,14 @@ KINDS: dict[str, Kind] = {
         "How many of the streamlines that pass a filter go through each voxel, as a NIfTI image "
         "(output, voxel in mm; default 1).",
         lambda roots, args: plan_filter(roots, args, density_only=True),
+    ),
+    "tool": Kind(
+        "tool", "Run an installed tool",
+        "An outside tool the owner of this computer installed at a terminal (python -m ngplatform_runner tools add NAME) "
+        "on an image. Arguments: tool (its name), input (a NIfTI or OME-Zarr image), output (.nii.gz for a NIfTI, "
+        ".ome.zarr for a store), settings (checked against the tool's card), orientation (what z, y and x point to, when "
+        "the image does not say and the tool must know), cards (graphics cards it may use).",
+        plan_tool,
     ),
     "sleep": Kind("sleep", "Sleep (test)", "Waits, reporting progress; for tests.", plan_sleep, test_only=True),
 }

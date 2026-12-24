@@ -21,6 +21,7 @@ import { REGISTRATION_MANIFEST } from "./registration/manifest.js";
 import { SEGMENTATION_MANIFEST } from "./segmentation/manifest.js";
 import { LABEL_STORE_FORMAT } from "./segmentation/store_format.js";
 import { TIME_SERIES_MANIFEST } from "./time-series/manifest.js";
+import { TOOLS_MANIFEST } from "./tools/manifest.js";
 import { TRACK_FILTERING_MANIFEST } from "./track-filtering/manifest.js";
 import { VIEW_AIDS_MANIFEST } from "./view-aids/manifest.js";
 import { SCALE_NAVIGATOR_MANIFEST } from "./scale-navigator/manifest.js";
@@ -47,6 +48,8 @@ export interface CatalogueEntry {
   neuroglancer?: () => Promise<unknown>;
   /** Files a data type plugin reads in place as virtual stores, when it is on. */
   virtualFormats?: () => VirtualFormat[];
+  /** Its user guide in Markdown, read when "About" is opened (not in the manifest, which loads with the page). */
+  guide?: () => Promise<string>;
   /** One line in the Plugins panel. */
   summary: string;
   group: PluginGroup;
@@ -59,12 +62,14 @@ const offer = (id: string) => OFFERS[id];
 export const CATALOGUE: CatalogueEntry[] = [
   {
     manifest: ZARR_VECTORS_MANIFEST,
+    guide: async () => (await import("./zarr-vectors/guide.js")).GUIDE,
     neuroglancer: () => import("neuroglancer-zarr-vectors"),
     summary: "Opens Zarr Vectors stores, and tractograms, meshes, neurons and point tables as if they were one.",
     group: "data",
   },
   {
     manifest: VIEW_AIDS_MANIFEST,
+    guide: async () => (await import("./view-aids/guide.js")).GUIDE,
     load: async () => (await import("./view-aids/plugin.js")).plugin,
     summary: "In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels for points, and one switch for a clean view.",
     group: "views",
@@ -72,6 +77,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: SCALE_NAVIGATOR_MANIFEST,
+    guide: async () => (await import("./scale-navigator/guide.js")).GUIDE,
     load: async () => (await import("./scale-navigator/plugin.js")).plugin,
     summary: "Where you are in a large image: a map of the whole and the zoom, in a view's corner; boxes and steps between images that lie inside one another.",
     group: "views",
@@ -79,6 +85,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: TRACK_FILTERING_MANIFEST,
+    guide: async () => (await import("./track-filtering/guide.js")).GUIDE,
     load: async () => (await import("./track-filtering/plugin.js")).plugin,
     summary: "Picks a bundle out of a tractogram by clicking it, and refines it with regions.",
     group: "vectors",
@@ -86,6 +93,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: PROOFREADING_MANIFEST,
+    guide: async () => (await import("./proofreading/guide.js")).GUIDE,
     load: async () => (await import("./proofreading/plugin.js")).plugin,
     summary: "Corrects skeletons and segmentations with other people: trace, join, cut, merge, split.",
     group: "vectors",
@@ -93,6 +101,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: LUXAR_MANIFEST,
+    guide: async () => (await import("./luxar/guide.js")).GUIDE,
     load: async () => (await import("./luxar/plugin.js")).plugin,
     summary: "Draws tractograms, points and meshes as smooth light: glowing, solid, or see-through.",
     group: "vectors",
@@ -100,13 +109,23 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: FILTERS_MANIFEST,
+    guide: async () => (await import("./filters/guide.js")).GUIDE,
     load: async () => (await import("./filters/plugin.js")).plugin,
     summary: "Smooths, sharpens, finds edges or vessels in an image as it is viewed, with a picture of each and a before and after.",
     group: "images",
     offer: offer(FILTERS_MANIFEST.id),
   },
   {
+    manifest: TOOLS_MANIFEST,
+    guide: async () => (await import("./tools/guide.js")).GUIDE,
+    load: async () => (await import("./tools/plugin.js")).plugin,
+    summary: "Runs tools installed on your own computer (brain regions, skull stripping, trained networks) on an image and shows the result.",
+    group: "images",
+    offer: offer(TOOLS_MANIFEST.id),
+  },
+  {
     manifest: ANATOMICAL_RENDERING_MANIFEST,
+    guide: async () => (await import("./anatomical-rendering/guide.js")).GUIDE,
     load: async () => (await import("./anatomical-rendering/plugin.js")).plugin,
     summary: "Path-traced pictures of an image: choose its look by its colours, cut and light it, then take the picture.",
     group: "images",
@@ -114,6 +133,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: REGISTRATION_MANIFEST,
+    guide: async () => (await import("./registration/guide.js")).GUIDE,
     load: async () => (await import("./registration/plugin.js")).plugin,
     summary: "Aligns an image to another by their brightness, by hand or from landmarks, and compares them in the views.",
     group: "images",
@@ -121,6 +141,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: TIME_SERIES_MANIFEST,
+    guide: async () => (await import("./time-series/guide.js")).GUIDE,
     load: async () => (await import("./time-series/plugin.js")).plugin,
     summary: "Plots a voxel's values over time, plays through time, and maps the voxels that change alike.",
     group: "images",
@@ -128,6 +149,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: ORIENTATIONS_MANIFEST,
+    guide: async () => (await import("./orientations/guide.js")).GUIDE,
     load: async () => (await import("./orientations/plugin.js")).plugin,
     summary: "Draws diffusion tensors, ODFs and peaks as glyphs over an image.",
     group: "images",
@@ -135,6 +157,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: COLLECTIONS_MANIFEST,
+    guide: async () => (await import("./collections/guide.js")).GUIDE,
     load: async () => (await import("./collections/plugin.js")).plugin,
     summary: "Keeps images together with where each lies, in one file.",
     group: "images",
@@ -142,6 +165,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: DOWNLOAD_REGION_MANIFEST,
+    guide: async () => (await import("./download-region/guide.js")).GUIDE,
     load: async () => (await import("./download-region/plugin.js")).plugin,
     summary: "Saves a piece of a large image, turned as a section is turned, at the voxel size you choose.",
     group: "images",
@@ -149,6 +173,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: SEGMENTATION_MANIFEST,
+    guide: async () => (await import("./segmentation/guide.js")).GUIDE,
     load: async () => (await import("./segmentation/plugin.js")).plugin,
     // Label volumes drawn in the page are served the way local files are (see ./segmentation/store_format.ts).
     virtualFormats: () => [LABEL_STORE_FORMAT],
@@ -158,6 +183,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: ATLAS_MANIFEST,
+    guide: async () => (await import("./atlas/guide.js")).GUIDE,
     load: async () => (await import("./atlas/plugin.js")).plugin,
     summary: "Names a label image's regions: finds the table that fits, lists them with left and right volumes, goes to them.",
     group: "labels",
@@ -165,6 +191,7 @@ export const CATALOGUE: CatalogueEntry[] = [
   },
   {
     manifest: ANNOTATIONS_MANIFEST,
+    guide: async () => (await import("./annotations/guide.js")).GUIDE,
     load: async () => (await import("./annotations/plugin.js")).plugin,
     summary: "Draw points, lines, boxes and labels in the views; read their size and the image at them; name, group and list them.",
     group: "annotation",

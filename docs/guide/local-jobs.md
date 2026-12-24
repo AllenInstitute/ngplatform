@@ -67,6 +67,11 @@ once (`--max-jobs`); more wait in a queue.
 Jobs carry on if you close the page or stop the runner. When the runner
 starts again it lists them, still running or finished, with their logs.
 
+### Tools other people made
+
+The [Outside tools](../plugins/tools.md) panel runs programs such as SynthSeg on an image and adds the result as a layer. Only
+tools you installed at a terminal of this computer are offered.
+
 ### Where results are
 
 Results are written where you choose, under the runner's folders. A filter

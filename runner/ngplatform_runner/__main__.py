@@ -2,6 +2,9 @@
 
 ``python -m ngplatform_runner tunnel [user@]host``: from the computer the
 browser is on, reach a runner on another computer over SSH (tunnel.py).
+
+``python -m ngplatform_runner tools add NAME``: install an outside tool the
+app may then offer (toolbox.py).
 """
 
 from __future__ import annotations
@@ -69,6 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         from .cluster import main as cluster_main
 
         return cluster_main(argv[1:])
+    if argv[:1] == ["tools"]:
+        from .toolbox import main as tools_main
+
+        return tools_main(argv[1:], sys.executable)
     p = argparse.ArgumentParser(
         prog="python -m ngplatform_runner",
         description="Runs zarr-vectors-tools jobs on this computer for ngplatform, and serves files under the roots to its viewer.",

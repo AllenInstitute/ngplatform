@@ -17,6 +17,7 @@ import { diskBudget, type SpillPlan, spillPlan, storageEstimate } from "../virtu
 import { tractogramDiskGigabytes } from "../virtual/vectors/formats.js";
 import { closeSheet, confirmDialog, offer, sheet, showSheet, toast } from "./overlays.js";
 import type { Workbench } from "./workbench.js";
+import { lookupSourceUrl } from "../core/lookup_table.js";
 
 export const LOCAL_JOBS_GUIDE = "https://ngplatform.readthedocs.io/en/latest/guide/local-jobs/";
 const START_COMMAND = "python -m ngplatform_runner --root ~/data";
@@ -38,21 +39,34 @@ function elapsed(job: RunnerJob): string {
 
 /** Whether an output can be added as a layer. */
 export function openable(output: RunnerOutput): boolean {
-  return output.type === "zarr-vectors" || output.type === "trk" || output.type === "nifti";
+  return output.type === "zarr-vectors" || output.type === "ome-zarr" || output.type === "trk" || output.type === "nifti";
+}
+
+/** The app's lookup table a tool's card names its labels by (data/lookup-tables/): "freesurfer", or a table's id. */
+export function labelTable(names: string | undefined): string | undefined {
+  if (names === undefined || !/^[\w.-]+$/.test(names)) return undefined;
+  return lookupSourceUrl({ kind: "bundled", id: names === "freesurfer" ? "FreeSurferColorLUT" : names });
 }
 
 /** Adds a path under the runner's folders to the active scene, served by the runner. */
-export async function openRunnerPath(wb: Workbench, runner: RunnerService, path: string, name?: string): Promise<string> {
+export async function openRunnerPath(wb: Workbench, runner: RunnerService, path: string, name?: string, look: Pick<RunnerOutput, "show" | "names"> = {}): Promise<string> {
   const served = await runner.serve(path);
-  const id = wb.store.addDataset({ source: served.source, name: name ?? baseName(path).replace(/\.(zarr|zarrvectors|zv|trk|tck|trx|nii|nii\.gz)$/i, ""), kind: "auto" });
+  const labels = look.show === "labels" || look.show === "mask";
+  const id = wb.store.addDataset({ source: served.source, name: name ?? baseName(path).replace(/\.(ome\.zarr|zarr|zarrvectors|zv|trk|tck|trx|nii|nii\.gz)$/i, ""), kind: labels ? "segmentation" : "auto" });
   wb.docks.show("layer");
+  const table = labels ? labelTable(look.names) : undefined;
+  const layer = wb.store.sceneDatasets().find((d) => d.dataset.id === id)?.layers.at(-1);
+  if (table !== undefined && layer !== undefined) {
+    // Names are a help: the result is shown without them if the table cannot be read.
+    await wb.engine.setLookupTable(layer, table).then(() => wb.store.scheduleSettle(), (e) => toast(`The labels' names could not be read: ${(e as Error).message}`, "error"));
+  }
   return id;
 }
 
 async function openOutput(wb: Workbench, runner: RunnerService, output: RunnerOutput): Promise<void> {
   toast(`Opening ${baseName(output.path)}…`);
   try {
-    await openRunnerPath(wb, runner, output.path);
+    await openRunnerPath(wb, runner, output.path, undefined, output);
     toast(`Added ${baseName(output.path)}, served by the runner`);
   } catch (e) {
     toast(`Could not open ${baseName(output.path)}: ${(e as Error).message}`, "error");
@@ -714,6 +728,7 @@ export function runnerApi(wb: () => Workbench, runner: RunnerService): RunnerApi
     cancel: (id) => runner.cancel(id),
     pathOf: (source) => runner.pathOf(source),
     choose: (options) => choosePath(runner, options),
-    open: (path, options) => openRunnerPath(wb(), runner, path, options?.name),
+    open: (path, options) => openRunnerPath(wb(), runner, path, options?.name, options),
+    tools: (fresh) => runner.tools(fresh),
   };
 }

@@ -1,0 +1,191 @@
+"""Outside tools through the runner: only what was installed at a terminal, only with settings the card allows.
+
+Needs the block runner, nibabel and zarr in this Python (skipped without them), as jobs do:
+
+    PYTHONPATH=~/scripts/blockrunner/src python -m pytest runner/tests/test_tools.py
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+from helpers import RUNNER, Runner, alive
+
+from ngplatform_runner.toolbox import Toolbox
+
+READY = all(importlib.util.find_spec(m) for m in ("blockrunner", "nibabel", "zarr", "numpy"))
+
+ADDER = """
+import sys, time, os, nibabel as nib, numpy as np
+a = sys.argv[1:]; i = nib.load(a[a.index("--i") + 1]); x = np.asarray(i.dataobj).astype("float32")
+if "--slow" in a:
+    open(os.environ["ADDER_PID"], "w").write(str(os.getpid())); time.sleep(60)
+nib.save(nib.Nifti1Image(x + float(a[a.index("--add") + 1]), i.affine), a[a.index("--o") + 1])
+"""
+CARD = {
+    "card": 1, "name": "adder", "title": "Adder", "about": "Adds a number.", "made_for": "Tests", "how": "whole",
+    "licence": {"name": "Own", "terms": "For tests only.", "accept": True},
+    "run": {"kind": "program", "command": ["adder", "--i", "{image}", "--o", "{result}", "{options}"], "results": {"result": {"kind": "image"}}},
+    "settings": {
+        "add": {"title": "Add", "type": "number", "default": 1, "low": 0, "high": 10, "words": ["--add", "{add}"]},
+        "slow": {"title": "Slow", "type": "bool", "default": False, "words": ["--slow"]},
+    },
+    "results": {"result": {"title": "Sum", "show": "image"}}, "needs": {"programs": ["adder"]},
+}
+
+
+class WithoutTheBlockRunner(unittest.TestCase):
+    def test_the_page_is_told_why_there_are_no_tools(self):
+        box = Toolbox(sys.executable)
+        hidden = {**os.environ, "PYTHONPATH": ""}
+        if subprocess.run([sys.executable, "-c", "import blockrunner"], env=hidden, capture_output=True).returncode == 0:
+            self.skipTest("the block runner is installed in this Python")
+        kept = os.environ.get("PYTHONPATH")
+        os.environ["PYTHONPATH"] = ""
+        try:
+            answer = box.list()
+        finally:
+            os.environ.pop("PYTHONPATH")
+            if kept is not None:
+                os.environ["PYTHONPATH"] = kept
+        self.assertEqual(answer["tools"], [])
+        self.assertIn("pip install blockrunner", answer["why"])
+        self.assertIsNone(Toolbox("/no/such/python").get("adder"))
+
+
+@unittest.skipUnless(READY, "needs the block runner, nibabel and zarr")
+class ToolsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import nibabel as nib
+        import numpy as np
+
+        cls.runner = Runner()
+        base = Path(cls.runner.tmp.name)
+        cls.kept = {k: os.environ.get(k) for k in ("BLOCKS_TOOLS", "PATH", "ADDER_PID")}
+        cls.installed = base / "installed"
+        (base / "bin").mkdir()
+        cls.program = base / "bin" / "adder"
+        cls.program.write_text(f"#!{sys.executable}\n{ADDER}")
+        cls.program.chmod(0o755)
+        cls.pid = base / "pid"
+        os.environ.update(BLOCKS_TOOLS=str(cls.installed), PATH=f"{base / 'bin'}{os.pathsep}{os.environ['PATH']}", ADDER_PID=str(cls.pid))
+        card = base / "adder.json"
+        card.write_text(json.dumps(CARD))
+        from blockrunner import tools
+
+        tools.add_tool(str(card), ask=lambda q: "yes", say=lambda t: None)
+        cls.values = np.arange(12 * 10 * 8, dtype="int16").reshape(12, 10, 8)
+        cls.affine = np.array([[0, 0, 1.5, -20], [-2, 0, 0, 30], [0, 2.5, 0, 7], [0, 0, 0, 1.0]])
+        cls.scan = cls.runner.root / "scan.nii.gz"
+        nib.save(nib.Nifti1Image(cls.values, cls.affine), str(cls.scan))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.runner.close()
+        for k, v in cls.kept.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+    def start(self, **args):
+        return self.runner.request("POST", "/jobs", {"kind": "tool", "args": {"tool": "adder", "input": str(self.scan), "output": str(self.runner.root / "out.nii.gz"), **args}})
+
+    def test_the_list_says_what_a_page_needs_and_no_paths(self):
+        status, _, answer = self.runner.request("GET", "/tools?fresh=1")
+        self.assertEqual(status, 200)
+        self.assertIsNone(answer["why"])
+        self.assertIn("synthstrip", [t["name"] for t in answer["offered"]])
+        (tool,) = answer["tools"]
+        self.assertEqual((tool["name"], tool["problem"], tool["settings"]["add"]["high"]), ("adder", None, 10))
+        self.assertNotIn(str(self.program.parent), json.dumps(answer))
+        self.assertNotIn("command", json.dumps(answer))
+        self.assertEqual(self.runner.request("GET", "/tools", token=None)[0], 401)
+
+    def test_a_scan_gives_a_result_in_the_same_place(self):
+        import nibabel as nib
+        import numpy as np
+
+        out = self.runner.root / "sum.nii.gz"
+        status, _, job = self.start(output=str(out), settings={"add": 2})
+        self.assertEqual(status, 201, job)
+        self.assertEqual(job["title"], "Adder: scan.nii.gz")
+        job = self.runner.wait(job["id"])
+        self.assertEqual((job["state"], job["progress"]), ("done", 1.0), self.runner.request("GET", f"/jobs/{job['id']}/log")[2])
+        self.assertEqual(job["outputs"], [{"path": str(out.resolve()), "type": "nifti", "show": "image"}])
+        got = nib.as_closest_canonical(nib.load(str(out)))
+        want = nib.as_closest_canonical(nib.Nifti1Image((self.values + 2).astype("float32"), self.affine))
+        self.assertTrue(np.array_equal(np.asarray(got.dataobj), np.asarray(want.dataobj)))
+        self.assertTrue(np.allclose(got.affine, want.affine, atol=1e-4))
+
+    def test_only_installed_tools_by_name(self):
+        for name in ("synthseg", "../adder", "adder; ls", "/bin/sh", "", None, 3, ["adder"], {"command": "ls"}):
+            status, _, body = self.start(tool=name)
+            self.assertEqual(status, 400, (name, body))
+        status, _, body = self.start(tool="synthseg")
+        self.assertIn("tools add", body["error"])
+
+    def test_a_command_cannot_be_sent(self):
+        for extra in ({"command": ["ls"]}, {"run": {"kind": "python"}}, {"env": {"PATH": "/tmp"}}, {"card": CARD}, {"title": "x"}):
+            status, _, body = self.start(**extra)
+            self.assertEqual(status, 400, body)
+        for settings in ([1], "add=1", {"add": ["1"]}, {"add": {"a": 1}}, {"add": "x" * 20_000}):
+            self.assertEqual(self.start(settings=settings)[0], 400, str(settings)[:40])
+        for more in ({"orientation": "SPR; ls"}, {"orientation": "--help"}, {"cards": "0"}, {"cards": ["0; ls"]}, {"cards": []}, {"cards": [0]}):
+            self.assertEqual(self.start(**more)[0], 400, more)
+
+    def test_a_setting_the_card_does_not_allow_fails_before_the_program(self):
+        out = self.runner.root / "never.nii.gz"
+        for settings in ({"add": 11}, {"add": "--slow"}, {"--o": "/tmp/x"}):
+            status, _, job = self.start(output=str(out), settings=settings)
+            self.assertEqual(status, 201)
+            job = self.runner.wait(job["id"])
+            self.assertEqual(job["state"], "failed", settings)
+            self.assertFalse(out.exists())
+
+    def test_places_outside_the_folders_are_refused(self):
+        self.assertEqual(self.start(input="/etc/passwd")[0], 403)
+        self.assertEqual(self.start(output="/tmp/elsewhere.nii.gz")[0], 403)
+        self.assertEqual(self.start(output=str(self.scan))[0], 403)
+        self.assertEqual(self.start(output=str(self.runner.root / "a.ome.zarr"))[0], 403)
+        note = self.runner.root / "note.txt"
+        note.write_text("x")
+        self.assertEqual(self.start(input=str(note))[0], 400)
+
+    def test_cancel_ends_the_program(self):
+        status, _, job = self.start(output=str(self.runner.root / "slow.nii.gz"), settings={"slow": True})
+        self.assertEqual(status, 201)
+        deadline = time.time() + 30
+        while time.time() < deadline and not (self.pid.exists() and self.pid.read_text()):
+            time.sleep(0.05)
+        program = int(self.pid.read_text())
+        self.assertTrue(alive(program))
+        self.runner.request("POST", f"/jobs/{job['id']}/cancel")
+        self.assertEqual(self.runner.wait(job["id"])["state"], "cancelled")
+        deadline = time.time() + 10
+        while alive(program) and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(alive(program))
+        self.assertFalse((self.runner.root / "slow.nii.gz").exists())
+
+
+@unittest.skipUnless(READY, "needs the block runner, nibabel and zarr")
+class TerminalTest(unittest.TestCase):
+    def test_the_command_hands_over_to_the_block_runner(self):
+        out = subprocess.run([sys.executable, "-m", "ngplatform_runner", "tools", "--python", sys.executable, "show", "synthstrip"], cwd=RUNNER, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("SynthStrip", out.stdout)
+        out = subprocess.run([sys.executable, "-m", "ngplatform_runner", "tools", "add", "synthstrip"], cwd=RUNNER, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("terminal", out.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

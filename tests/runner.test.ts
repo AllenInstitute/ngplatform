@@ -1,7 +1,7 @@
 /** The runner client: addresses, pairing, requests with the token, and the job list it keeps. */
 import { describe, expect, it, vi } from "vitest";
 import { normaliseAddress, pairingFromHash, proofOf, runKey, RunnerClient, RunnerError, RunnerService } from "../src/platform/runner.js";
-import { servedBy } from "../src/ui/runner.js";
+import { labelTable, openable, servedBy } from "../src/ui/runner.js";
 import type { RunnerJob } from "../src/sdk/types.js";
 
 function memory() {
@@ -262,5 +262,26 @@ describe("RunnerService", () => {
     expect(await service.pathOf("http://127.0.0.1:8765/stores/abc/a.trk/|zarr-vectors:")).toBe("/data/a.trk");
     expect(await service.pathOf("gs://bucket/a.zarr/|zarr-vectors:")).toBeUndefined();
     expect(await service.pathOf("http://127.0.0.1:9999/stores/abc/a.trk/|zarr-vectors:")).toBeUndefined();
+  });
+});
+
+describe("a tool's result", () => {
+  it("is opened with the lookup table its card names", () => {
+    expect(labelTable("freesurfer")).toBe("lut://FreeSurferColorLUT");
+    expect(labelTable("Yeo2011_7Networks")).toBe("lut://Yeo2011_7Networks");
+    for (const no of [undefined, "", "https://example.org/a.txt", "inline/x/y", "../x"]) expect(labelTable(no)).toBeUndefined();
+  });
+
+  it("can be opened when it is an image store", () => {
+    expect(openable({ path: "/d/a.ome.zarr", type: "ome-zarr", show: "labels" })).toBe(true);
+    expect(openable({ path: "/d/a.txt", type: "file" })).toBe(false);
+  });
+
+  it("comes from a runner that knows tools; an older one is said to be old", async () => {
+    const f = fakeRunner();
+    const client = new RunnerClient("http://127.0.0.1:8765", f.token, f.fetchImpl);
+    const answer = await client.tools();
+    expect(answer.tools).toEqual([]);
+    expect(answer.why).toMatch(/older than the app/);
   });
 });

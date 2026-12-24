@@ -92,7 +92,7 @@ export interface Manifest {
   kind: PluginKind;
   /** One sentence, shown under the plugin's name. */
   description?: string;
-  /** A short user guide in Markdown (## headings, lists, `code`, [links](…)), behind "About" in the Plugins panel. */
+  /** A short user guide in Markdown (## headings, lists, `code`, [links](…)), behind "About" in the Plugins panel. A plugin the app ships has it in guide.ts instead, read when it is asked for. */
   guide?: string;
   /** Where to find out more: repositories, specifications, papers. */
   links?: { title: string; url: string }[];
@@ -837,8 +837,61 @@ export interface JobControl {
 /** A file a runner job writes. */
 export interface RunnerOutput {
   path: string;
-  /** "zarr-vectors" (a store folder), "trk", "nifti" or "file". */
+  /** "zarr-vectors" (a store folder), "ome-zarr" (an image store), "trk", "nifti" or "file". */
   type: string;
+  /** How a tool's result is shown: an image, a label image (each value a segment) or a mask. */
+  show?: "image" | "labels" | "mask";
+  /** The lookup table with its labels' names and colours ("freesurfer", or a table's id in the app's catalogue). */
+  names?: string;
+}
+
+/** One setting of an outside tool, as its card describes it. */
+export interface ToolSetting {
+  title: string;
+  /** A size is a length with its unit ("1.5 mm"). */
+  type: "bool" | "int" | "number" | "size" | "choice";
+  default: boolean | number | string;
+  low?: number | string;
+  high?: number | string;
+  choices?: string[];
+  help?: string;
+}
+
+/**
+ * An outside tool the owner of the runner's computer installed there at a
+ * terminal (`python -m ngplatform_runner tools add NAME`).  The page never
+ * learns or sends a command: it names the tool and its settings.
+ */
+export interface InstalledTool {
+  name: string;
+  title: string;
+  /** Why it cannot run now (its program moved, say), or null. */
+  problem: string | null;
+  about?: string;
+  made_for?: string;
+  not_for?: string;
+  group?: string;
+  /** How it is asked to be cited. */
+  cite?: string[];
+  licence?: { name: string; url?: string; terms?: string };
+  settings?: Record<string, ToolSetting>;
+  results?: Record<string, { title?: string; show?: "image" | "labels" | "mask"; names?: string }>;
+  /** The voxel size it works at ("1 mm"), when it has one. */
+  at?: string | null;
+  /** Whether it needs a graphics card, and to know which way the image points. */
+  needs_card?: boolean;
+  needs_orientation?: boolean;
+  memory_gb?: number | null;
+  minutes?: number | null;
+}
+
+/** What a computer has in the way of outside tools (`RunnerApi.tools`). */
+export interface InstalledTools {
+  tools: InstalledTool[];
+  /** Tools it has a card for that its owner could add. */
+  offered: Pick<InstalledTool, "name" | "title" | "about" | "made_for" | "group">[];
+  /** Why there can be none (no block runner there), or null. */
+  why: string | null;
 }
 
 /** A job on the runner (a Python process on this computer; see docs/guide/local-jobs.md). */
@@ -878,7 +931,7 @@ export interface RunnerApi {
   jobs(): RunnerJob[];
   /**
    * Starts a job of a kind the runner knows ("convert", "filter",
-   * "density"); resolves with it as started (queued or running).  Fails
+   * "density", "tool"); resolves with it as started (queued or running).  Fails
    * when the runner refuses the arguments (a path outside its folders, an
    * output that exists).
    */
@@ -895,8 +948,18 @@ export interface RunnerApi {
    * under the folders first.
    */
   choose(options: { title: string; mode: "open" | "save"; suggested?: string; find?: { name: string; size?: number }; note?: string }): Promise<string | undefined>;
-  /** Adds a file or store under the runner's folders to the active scene, served by the runner; resolves with the dataset's id. */
-  open(path: string, options?: { name?: string }): Promise<string>;
+  /**
+   * Adds a file or store under the runner's folders to the active scene,
+   * served by the runner; resolves with the dataset's id.  `show` says a
+   * volume's values are labels (or a mask), `names` which lookup table
+   * names them, as in a tool's output.
+   */
+  open(path: string, options?: { name?: string } & Pick<RunnerOutput, "show" | "names">): Promise<string>;
+  /**
+   * The outside tools installed on that computer, for `start("tool", …)`.
+   * `fresh` asks again rather than taking a list some seconds old.
+   */
+  tools(fresh?: boolean): Promise<InstalledTools>;
 }
 
 // ------------------------------------------------------------------ hosts

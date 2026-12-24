@@ -75,8 +75,9 @@ scene's state):
    its own `package.json` (as `zarr-vectors/`) can also run its own tests, as
    the root `npm test` does for zarr-vectors.
 5. **Describe it**: the catalogue entry's `summary` is the one line the
-   Plugins panel shows; `description` is one sentence, and `guide` a short
-   user guide in Markdown (`##` headings, lists, `` `code` ``, links) with
+   Plugins panel shows; `description` is one sentence, and `guide.ts` a short
+   user guide in Markdown (`##` headings, lists, `` `code` ``, links) as `GUIDE`
+   (a plugin loaded from outside has it in its manifest, as `guide`), with
    `links` its repositories and papers, all shown behind **About**.
 
 ### Trying a plugin without building the app

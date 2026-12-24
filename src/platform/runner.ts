@@ -11,7 +11,7 @@
  * the job list is fetched every 1.5 s.
  */
 import { RUNNER_TIMEOUT, seconds, timedOut, withDeadline } from "./deadline.js";
-import type { HostGpu, HostServiceState, RunnerJob } from "../sdk/types.js";
+import type { HostGpu, HostServiceState, InstalledTools, RunnerJob } from "../sdk/types.js";
 
 /**
  * The oldest runner this app works with: 0.1.0 brought what it asks of
@@ -310,6 +310,15 @@ export class RunnerClient {
   log(id: string, tail = 32768): Promise<{ text: string; size: number; truncated: boolean }> {
     return this.request("GET", `/jobs/${encodeURIComponent(id)}/log?tail=${tail}`);
   }
+  /** The outside tools installed there; a runner from before tools has none, and says so. */
+  async tools(fresh = false): Promise<InstalledTools> {
+    try {
+      return await this.request("GET", `/tools${fresh ? "?fresh=1" : ""}`);
+    } catch (e) {
+      if (e instanceof RunnerError && e.status === 404) return { tools: [], offered: [], why: "This runner is older than the app and has no tools: update it and start it again." };
+      throw e;
+    }
+  }
   files(path = ""): Promise<RunnerListing> {
     return this.request("GET", `/files?path=${encodeURIComponent(path)}`);
   }
@@ -510,6 +519,11 @@ export class RunnerService {
   async cancel(id: string): Promise<void> {
     await this.need().cancel(id);
     await this.refresh();
+  }
+
+  /** The outside tools installed on its computer. */
+  async tools(fresh = false): Promise<InstalledTools> {
+    return this.need().tools(fresh);
   }
 
   /** The files and folders the runner serves to the viewer. */

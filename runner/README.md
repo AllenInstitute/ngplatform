@@ -130,6 +130,7 @@ list is `<state-dir>/state.json`.
 | `convert` | `input` (.trk, .tck, .trx), `output` (a `.zarr` folder to make), `levels` (coarser levels, each half the streamlines of the one below; default 3), `chunk_shape` (mm; default chosen from a .trk, 32 mm otherwise), `ras` (default true: a .trk's points stored in RAS+ mm, `--apply-affine`, so the store lines up with the file as the viewer shows it), `overwrite` | A Zarr Vectors store (`zvtools convert`) |
 | `filter` | `input` (a tractogram or a Zarr Vectors store), `filter` (a zvf-predicate document), and one or more of `trk`, `store` (with `levels`), `density` (with `voxel`, mm); `name`, `overwrite` | The streamlines that pass, as a `.trk`, a store, a density map (NIfTI) |
 | `density` | `input`, `filter`, `output` (.nii or .nii.gz), `voxel` | A density map |
+| `tool` | `tool` (an installed tool's name), `input` (a NIfTI or OME-Zarr image), `output` (`.nii.gz` for a NIfTI, `.ome.zarr` for a store), `settings`, `orientation` (what z, y and x point to, such as `SPR`, when the image does not say), `cards` | What the tool makes: an image, labels or a mask (see [Outside tools](#outside-tools)) |
 
 A `filter` document is zarr-vectors-tools' filter tree
 (`zarr_vectors_tools.filtering.predicates`): regions (sphere, box, slab,
@@ -155,6 +156,24 @@ reader compute them), the stored positions for a store.
 
 Progress comes from lines `[progress] <0..1> <message>` that the runner's
 own tasks print, and from `zvtools convert`'s phases.
+
+
+## Outside tools
+
+The `tool` job kind runs a program somebody else made, such as SynthSeg. A tool is described by a **card**, one JSON file
+(its command, its settings with their limits, its licence and terms), read by the block runner, which must be in the Python that jobs
+run with. The computer's owner installs tools at a terminal. The app can only name one that is installed:
+
+```
+python -m ngplatform_runner tools list
+python -m ngplatform_runner tools add synthseg      # shows the terms and asks
+python -m ngplatform_runner tools remove synthseg   # off the list; the program stays
+```
+
+With jobs run by another Python (`--python`), name it here too: `tools --python PATH list`. `GET /tools` answers
+`{tools, offered, why}`: the installed tools without their commands or paths, the cards that could be added, and why there can be none.
+A request that names a tool that is not installed, a path outside the roots, or anything but the arguments above is refused. The
+job checks each setting against the card before anything starts, and cancelling it ends the program.
 
 ## API
 

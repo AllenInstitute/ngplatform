@@ -27,6 +27,15 @@ describe("the plugin catalogue", () => {
     }
   });
 
+  it("has a guide for each, read when it is asked for and not with the page", async () => {
+    for (const { manifest, guide } of CATALOGUE) {
+      expect(manifest.guide, `${manifest.id}: its guide goes in guide.ts`).toBeUndefined();
+      const text = await guide!();
+      expect(text.length, manifest.id).toBeGreaterThan(400);
+      expect(text, manifest.id).toMatch(/^## /m);
+    }
+  });
+
   it("requires only plugins it ships", () => {
     const ids = new Set(CATALOGUE.map((e) => e.manifest.id));
     for (const { manifest } of CATALOGUE) for (const r of manifest.requires?.plugins ?? []) expect(ids.has(r), `${manifest.id} → ${r}`).toBe(true);

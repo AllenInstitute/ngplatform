@@ -59,6 +59,7 @@ from .own_account import can_tell, is_ours
 from .paths import PathRefused, Roots, find, listing, store_source
 from .private_socket import listen_at
 from .services import Services, gone
+from .toolbox import Toolbox
 
 DEFAULT_ORIGINS = ("https://alleninstitute.github.io",)
 LOCAL_ORIGIN = re.compile(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$")
@@ -178,6 +179,7 @@ class RunnerServer(ThreadingHTTPServer):
         manager.roots = roots
         self.origins = set(DEFAULT_ORIGINS) | set(o.rstrip("/") for o in (origins or []))
         self.python = python
+        self.toolbox = Toolbox(python)
         self.tools = tools
         self.started = time.time()
         # The app's built files (a local app's: ngplatform_local), served at /app/ to anyone who may reach the
@@ -666,6 +668,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = [p for p in path.split("/") if p]
         if parts in (["status"], ["info"]) and method == "GET":
             self._json(200, s.status(self._reached()))
+        elif parts == ["tools"] and method == "GET":
+            self._json(200, s.toolbox.list(fresh=(query.get("fresh") or ["0"])[0] == "1"))
         elif parts == ["jobs"] and method == "GET":
             self._json(200, {"jobs": m.list()})
         elif parts == ["jobs"] and method == "POST":
@@ -680,6 +684,14 @@ class Handler(BaseHTTPRequestHandler):
                 served = s.resolve_url(args["input"])
                 if served is not None:
                     args["input"] = served
+            if kind == "tool":
+                # Known by name only: what it runs is in the card installed at a terminal.
+                tool = s.toolbox.get(args.get("tool"))
+                if tool is None:
+                    raise BadRequest(f"{str(args.get('tool'))[:60]!r} is not installed on this computer. At a terminal: python -m ngplatform_runner tools add NAME")
+                if tool.get("problem"):
+                    raise BadRequest(str(tool["problem"]))
+                args = {**args, "_title": tool.get("title"), "_result": (tool.get("results") or {}).get("result")}
             self._json(201, m.start(kind, args))
         elif len(parts) == 2 and parts[0] == "jobs" and method == "GET":
             job = m.get(parts[1])

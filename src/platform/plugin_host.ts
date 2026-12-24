@@ -80,6 +80,7 @@ const NO_RUNNER: RunnerApi = {
   pathOf: async () => undefined,
   choose: unpaired,
   open: unpaired,
+  tools: async () => ({ tools: [], offered: [], why: null }),
 };
 
 /** The hosts API where the host has none: no computers. */
