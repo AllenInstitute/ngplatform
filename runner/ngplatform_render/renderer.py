@@ -1061,7 +1061,7 @@ class Renderer:
             g["smaj"] = cp.zeros(self._maj.size, cp.float32)
         g["smaj"][...] = self._maj
         below = pool.empty_below
-        if SEEK_MARGIN > 0 and below is not None:
+        if SEEK_MARGIN > 0 and below is not None and self._state.preset.density > 0:  # an image not shown has nothing to look for
             # Bricks the coarse level shows as empty, but only just: rays look into them (kernels: seek), for what is too
             # thin for that level.
             g["smaj"][(self._maj <= 0) & (self._bmax * 65535.0 >= below - SEEK_MARGIN)] = 1e-20

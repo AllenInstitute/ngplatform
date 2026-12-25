@@ -108,6 +108,8 @@ The production polish: the work of an audit of every panel and plugin
 - The first pieces of a streamed image stay in the GPU's memory. On a busy GPU
   the emptying of that memory could run after they were loaded, and the image was
   drawn dark, or from its coarse level, until the session was opened again.
+- A streamed movie that has faded its image out draws its objects alone. It went
+  on looking for the image's finest pieces, and such frames took many times longer.
 - A movie asked to stream an image that cannot be streamed stops and says why.
   It drew every frame from the coarse level alone.
 - The runner installed with pip has the parts for streaming and splats.

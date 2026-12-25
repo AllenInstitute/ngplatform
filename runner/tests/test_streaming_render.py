@@ -4,6 +4,7 @@ written with zarr-python (level 0: 64³ at 0.5 mm; level 1: its 2x means, held w
 
 from __future__ import annotations
 
+import dataclasses
 import numpy as np
 import pytest
 
@@ -260,6 +261,27 @@ def test_the_level_switch_is_spread_over_a_band(floor, gpu):
     print("hard", hard.round(0), "\nband", soft.round(0))
     assert dh.max() > 3 * np.median(dh) + 4, dh  # the hard switch shows
     assert ds.max() < 0.5 * dh.max(), (ds.max(), dh.max())
+
+
+
+def test_an_image_not_shown_asks_for_no_pages(image, gpu):
+    """A movie that has faded its image out (density 0) goes on with its objects alone: no ray looks for pages. The bricks
+    the coarse level shows as only just empty were looked into all the same, a million pages a frame."""
+    root, _, l1 = image
+    pool = pool_of(root, 64)
+    R = renderer.Renderer(0)
+    try:
+        R.set_volume(volume_of(l1))
+        R.set_streamed(renderer.Streamed(pool, [affine(0)], coarse=1, ratio=0.0))
+        st = state()
+        for density, some in ((8.0, True), (0.0, False), (8.0, True)):
+            R.set_view(dataclasses.replace(st, preset=st.preset.with_overrides(density=density)))
+            R.reset()
+            R.step(2)
+            assert (len(R.take_requests()) > 0) == some, density
+    finally:
+        R.close()
+        pool.close()
 
 
 # ------------------------------------------------------------------ shadow rays and bounces near surfaces
