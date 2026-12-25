@@ -652,7 +652,7 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
     frames only: to go on with a movie stopped part way, its frames keeping their numbers). With `part` (k of n; (1, 1)
     is all) `out` is a folder that keeps each PNG frame as it is drawn, and only frames not there yet are drawn. A
     RuntimeError says why it failed."""
-    from . import server
+    from . import server, volumes
     from .gpu import Gpu, free_memory, parse_budget
 
     movie_spec = {k: v for k, v in plan_request(plan).items() if k != "output"}
