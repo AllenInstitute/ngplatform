@@ -290,9 +290,9 @@ class PrecomputedArray:
 
 def open_precomputed(url: str):
     """The image's scales as a Multiscale (finest first), each level's affine from its resolution (nm) and voxel offset."""
-    from .volumes import Level, Multiscale
+    from .volumes import Level, Multiscale, examined
 
-    meta = info(url)
+    meta = examined(url).group or info(url)
     if meta.get("type") not in ("image", "segmentation"):
         raise ValueError(f"{url}: a precomputed {meta.get('type')}, not an image or segmentation")
     levels = []

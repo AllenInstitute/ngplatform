@@ -361,7 +361,7 @@ describe("NIfTI as Zarr", () => {
     v.setInt16(70, 128, true);
     v.setInt16(72, 24, true);
     const s = await store(bytes);
-    expect((await json(s, "zarr.json")).attributes.ngplatform).toEqual({ rendering: "rgb" });
+    expect((await json(s, "zarr.json")).attributes.ngplatform.rendering).toBe("rgb");
     expect((await json(s, "0/zarr.json")).data_type).toBe("uint32");
     const chunk = new Uint32Array((await s.get("0/c/0/0/0"))!.slice().buffer);
     const pack = (r: number, g: number, b: number) => (r | (g << 8) | (b << 16) | (255 << 24)) >>> 0;

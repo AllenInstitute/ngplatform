@@ -298,7 +298,7 @@ describe("Drawing", () => {
     voxels.stats.mockResolvedValueOnce({ ...summary, unread: 1 });
     model.change(model.selected!, (b) => ({ ...b, pointB: [4, 6, 14] }));
     await wait();
-    expect(dom.text(host)).toContain("Incomplete: the server refused 1 piece (403), counted as empty.");
+    expect(dom.text(host)).toContain("Incomplete: 1 piece of the image could not be read (refused by the server, or damaged), and is counted as empty.");
     voxels.stats.mockClear();
     model.change(model.selected!, (b) => ({ ...b, pointB: [4, 6, 10] }));
     await wait();

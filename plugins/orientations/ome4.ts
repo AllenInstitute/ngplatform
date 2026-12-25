@@ -12,7 +12,11 @@ function componentIndex(axes: { name: string; type?: string }[]): number {
   if (channel !== -1) return channel;
   const named = axes.findIndex((a) => a.name === "c");
   if (named !== -1) return named;
-  return axes.findIndex((a) => a.name === "t" || a.type === "time");
+  const time = axes.findIndex((a) => a.name === "t" || a.type === "time");
+  if (time !== -1) return time;
+  // The one axis that is no place in space, whatever its name.
+  const others = axes.flatMap((a, i) => (/^[xyz]$/.test(a.name) ? [] : [i]));
+  return others.length === 1 ? others[0] : -1;
 }
 
 interface Transform {

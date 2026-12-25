@@ -1,5 +1,5 @@
 /** The smaller panels: Statistics, Jobs and Plugins (the computers are in remote.ts). */
-import type { LocalPlugins, UrlPluginOffer } from "../../platform/local_plugins.js";
+import type { LocalPlugins, RememberedPlugin, UrlPluginOffer } from "../../platform/local_plugins.js";
 import type { Manifest } from "../../sdk/types.js";
 import { bytesText } from "../../sdk/format.js";
 import type { ChunkSourceStatistics } from "../../engine/engine.js";
@@ -208,6 +208,38 @@ function addFromUrl(local: LocalPlugins): void {
   input.focus();
 }
 
+const REACH = "Its code runs in this page with everything the app can reach: your workspace, the data you open, your sign-ins to data servers, and the runners paired in Settings › Compute, which run jobs and read files on their computers. The app cannot limit what it does.";
+
+/** Asks, on each visit, whether plugins added from a web address on an earlier one are to run; answers the keys of those that are. */
+export function askToRunPlugins(plugins: RememberedPlugin[]): Promise<string[]> {
+  return new Promise((resolve) => {
+    let run: string[] = [];
+    let close = () => {};
+    const one = plugins.length === 1;
+    const boxes = plugins.map(() => h("input", { type: "checkbox", checked: true }) as HTMLInputElement);
+    const rows = plugins.map(({ name, url }, i) => {
+      const text = h("span", { class: "plugin-from" }, h("strong", {}, name), h("code", {}, url));
+      return one ? h("div", { class: "plugin-ask" }, text) : h("label", { class: "plugin-ask" }, boxes[i], text);
+    });
+    const yes = () => {
+      run = plugins.filter((_, i) => boxes[i].checked).map((p) => p.key);
+      close();
+    };
+    close = showSheet(
+      sheet(
+        one ? "Run this added plugin?" : "Run these added plugins?",
+        [
+          h("p", { class: "lead" }, one ? "It was added on an earlier visit, from this web address:" : "They were added on earlier visits, from these web addresses:"),
+          ...rows,
+          h("p", { class: "note" }, `${one ? REACH : REACH.replace("Its code runs", "Their code runs").replace("what it does", "what they do")} What is at an address can change, so you are asked once on each visit.`),
+        ],
+        [h("button", { class: "btn", type: "button", onclick: () => close() }, "Not now"), h("button", { class: "btn primary", type: "button", onclick: yes }, one ? "Run it" : "Run those ticked")],
+      ),
+      () => resolve(run),
+    );
+  });
+}
+
 /** The consent asked for before a plugin from a URL first runs. */
 function confirmPlugin(offer: UrlPluginOffer): Promise<boolean> {
   return new Promise((resolve) => {
@@ -230,7 +262,7 @@ function confirmPlugin(offer: UrlPluginOffer): Promise<boolean> {
           h(
             "p",
             { class: "note" },
-            "Its code runs in this page with everything the app can reach: your workspace, the data you open, your sign-ins to data servers, and the runners paired in Settings › Compute, which run jobs and read files on their computers. The app cannot limit what it does. Add plugins only from people you trust. It loads on later visits until you remove it.",
+            `${REACH} Add plugins only from people you trust. You are asked again on each visit, until you remove it.`,
           ),
         ],
         [h("button", { class: "btn", type: "button", onclick: () => answer(false) }, "Cancel"), h("button", { class: "btn primary", type: "button", onclick: () => answer(true) }, "Run it")],
@@ -326,7 +358,9 @@ export function renderPluginsPanel(host: HTMLElement, wb: Workbench, local: Loca
           p.status === "loaded"
             ? `Loaded ${p.loadedAt?.toLocaleTimeString(undefined, { hour12: false }) ?? ""}`
             : p.status === "needs-permission"
-              ? "Reload to allow reading it again"
+              ? p.url
+                ? "Not run on this visit"
+                : "Reload to allow reading it again"
               : p.status === "loading"
                 ? "Loading…"
                 : `Failed: ${p.error}`;
@@ -345,7 +379,7 @@ export function renderPluginsPanel(host: HTMLElement, wb: Workbench, local: Loca
               h(
                 "button",
                 { class: "btn small", type: "button", title: p.url ? "Fetch it again and run the new code" : "Read the file again and run the new code", onclick: () => void local.reload(p.key) },
-                "Reload",
+                p.url && p.status === "needs-permission" ? "Run" : "Reload",
               ),
               iconButton("close", "Remove", () => void local.remove(p.key)),
             ),

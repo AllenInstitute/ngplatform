@@ -51,7 +51,8 @@ Coord = tuple[int, ...]
 
 def _http_url(url: str) -> str:
     """gs:// and s3:// as public HTTPS; anything else as given (without a trailing slash), and without a format's
-    prefix (zarr2://, n5://, ... as Neuroglancer writes them)."""
+    prefix (zarr2://, n5://, ... as Neuroglancer writes them) and what follows a # (how it is to be read)."""
+    url = url.split("#")[0]
     for p in ("zarr3://", "zarr2://", "zarr://", "n5://"):
         if url.startswith(p):
             url = url[len(p):]
@@ -225,12 +226,27 @@ class ShardedLevel:
         return lo, hi
 
 
+class _Described:
+    """A level's description files, as its files show them to be (volumes.examined); its other files as they are."""
+
+    def __init__(self, src, url: str, path: str):
+        from ..volumes import examined
+
+        self.src, self.files, self.path = src, examined(url).files, path
+
+    def whole(self, key: str) -> bytes | None:
+        at = f"{self.path}/{key}"
+        if at not in self.files:
+            return self.src.whole(key)
+        return None if self.files[at] is None else json.dumps(self.files[at]).encode()
+
+
 def open_level(url: str, path: str) -> ShardedLevel:
     """The layout of a level (`path` within the store at `url`), from its zarr.json (or a zarr v2 .zarray, or an
     N5 attributes.json). A ValueError when it is a zarr v3 array without shards, or its codecs are not ones
     decoded here."""
     base = f"{_http_url(url)}/{path}".rstrip("/")
-    src = _source(base)
+    src = _Described(_source(base), url, path)
     raw = src.whole("zarr.json")
     if raw is None:
         v2 = src.whole(".zarray")
@@ -506,6 +522,7 @@ class ChunkReader:
 
     def __init__(self, url: str, path: str, workers: int = 128, disk: DiskCache | None = None,
                  merge_gap: int = 256 << 10, merge_max: int = 2 << 20, level: ShardedLevel | None = None):
+        self.url = url
         self.level = level or open_level(url, path)
         self.src = _source(self.level.base)
         self.disk = disk
@@ -598,7 +615,14 @@ class ChunkReader:
         def finish(c: Coord, b: bytes, from_disk: bool) -> None:
             v: object = b
             if decode:
-                v = decode_chunk(lv, b) if b else None
+                try:
+                    v = decode_chunk(lv, b) if b else None
+                except Exception as e:  # noqa: BLE001 - each codec has errors of its own
+                    # A damaged piece: told of, and read as one never written.
+                    from ..volumes import note_file
+
+                    note_file(self.url, lv.path, lv.shard_of(c)[0], e)
+                    v = None
             with lock:
                 out[c] = v
                 st.stored_bytes += len(b)

@@ -4,31 +4,8 @@
  * many, changed in place as more come or are read after all, with Try again.
  */
 import { type PieceNotes, READ_AGAIN } from "../sdk/pieces.js";
-import { readAt } from "../engine/kept.js";
+import { addressOf } from "../core/image_address.js";
 import type { LogAction, LogLevel } from "./panels/activity.js";
-
-/**
- * Where an image, or a piece of one, is, however it is written: a layer's
- * source (`zarr3://gs://bucket/…`, `s3+aws://…|zarr2:`) and the address its
- * files are read at (Cloud Storage's JSON API, a bucket's own host).
- */
-export function addressOf(source: string): string {
-  let url = readAt(source)
-    .replace(/[?#].*$/s, "")
-    .replace(/^gs\+ngauth\+https?:\/\/[^/]+\//, "gs://")
-    .replace(/^(gs|s3)\+[a-z]+:\/\//, "$1://")
-    .replace(/^middleauth\+/, "")
-    .replace(/^https:\/\/storage\.googleapis\.com\/storage\/v1\/b\/([^/]+)\/o\//, "gs://$1/")
-    .replace(/^https:\/\/storage\.googleapis\.com\//, "gs://")
-    .replace(/^https:\/\/([^/]+)\.s3(\.[a-z0-9-]+)?\.amazonaws\.com\//, "s3://$1/")
-    .replace(/^https:\/\/s3(\.[a-z0-9-]+)?\.amazonaws\.com\//, "s3://");
-  try {
-    url = decodeURIComponent(url);
-  } catch {
-    // Not encoded: as it is.
-  }
-  return url.replace(/\/+$/, "");
-}
 
 interface Image {
   name: string;

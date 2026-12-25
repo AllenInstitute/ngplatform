@@ -7,6 +7,7 @@
  * once, and range reads inside a shard kept out of the browser's cache.
  */
 import zlib from "node:zlib";
+import { forgetExamined } from "@ngplatform/sdk/examined";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRIES } from "@ngplatform/sdk/pieces";
 import { apply, parseOmeLevels } from "../ome.js";
@@ -20,6 +21,8 @@ const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
 
 /** Serves a store's keys at BASE; `fail` answers a key with a server error. */
 function serve(files: Map<string, Uint8Array>, fail: (key: string) => boolean = () => false) {
+  // (Another image at the same address.)
+  forgetExamined(BASE);
   const asked: string[] = [];
   vi.stubGlobal("fetch", async (url: string | URL) => {
     const key = String(url).slice(BASE.length);
@@ -479,6 +482,6 @@ describe("errors", () => {
     serve(files);
     await expect(new VolumeReader().open([BASE], undefined, undefined, true)).rejects.toThrow(`${BASE}: a colour (RGB) image, which has no densities to render`);
     serve(new Map());
-    await expect(new VolumeReader().open([BASE], undefined)).rejects.toThrow("no zarr.json or .zattrs");
+    await expect(new VolumeReader().open([BASE], undefined)).rejects.toThrow("There is no description of an image at this address");
   });
 });

@@ -9,6 +9,10 @@
  * permission, stays failed until it is forgotten here.
  */
 
+import { readAt } from "../core/image_address.js";
+
+export { readAt };
+
 /** An entry: the source of an image's pieces (with `invalidateCache`), or something read once (with `value`, a function). */
 export interface Kept {
   value?: unknown;
@@ -25,14 +29,6 @@ export interface OpenedSource<Spec extends { url: string } = { url: string }> {
 
 export function keptBy(chunkManager: { memoize: unknown }): Map<string, Kept> {
   return (chunkManager.memoize as { map: Map<string, Kept> }).map;
-}
-
-/** The address a source's files are kept under: zarr3://http://host/a.zarr/ and http://host/a.zarr/|zarr3: are both http://host/a.zarr. */
-export function readAt(source: string): string {
-  return source
-    .replace(/^[a-z][a-z0-9+.-]*:\/\/(?=[a-z][a-z0-9+.-]*:\/\/)/i, "")
-    .replace(/\|.*$/s, "")
-    .replace(/\/+$/, "");
 }
 
 /**
@@ -62,4 +58,14 @@ export function readAgain(kept: Map<string, Kept>, url: string): void {
     source.invalidateCache();
     setTimeout(() => source.dispose(), 2000);
   }
+}
+
+/** Opens the sources at `url` again in their layers, descriptions and all: how the image is read has changed. */
+export function reopen<Spec extends { url: string }>(sources: readonly OpenedSource<Spec>[], kept: Map<string, Kept>, url: string): number {
+  const at = readAt(url);
+  const theirs = sources.filter((s) => readAt(s.spec.url) === at);
+  for (const [key, entry] of [...kept]) if (typeof entry.value === "function" && key.includes(at)) kept.delete(key);
+  readAgain(kept, at);
+  for (const s of theirs) s.spec = { ...s.spec };
+  return theirs.length;
 }

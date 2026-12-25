@@ -10,7 +10,7 @@ import { saveProfile, saveStatistics } from "../readings.js";
 import { Statistics } from "../statistics_panel.js";
 import { type ImageLevel, Voxels } from "../voxels.js";
 
-const NOTE = "Incomplete: the server refused 3 pieces (403), counted as empty.";
+const NOTE = "Incomplete: 3 pieces of the image could not be read (refused by the server, or damaged), and are counted as empty.";
 const AXES = ["x", "y", "z"];
 const EYE = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 

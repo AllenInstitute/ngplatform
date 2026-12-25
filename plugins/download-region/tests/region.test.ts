@@ -4,6 +4,8 @@
  * what a download is said to take, against the bytes read from stores of
  * each kind.
  */
+import { gzipSync } from "node:zlib";
+import { forgetExamined } from "@ngplatform/sdk/examined";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apply4, identity4, type Mat4, type Vec3 } from "@ngplatform/sdk/mat4";
 import { typed } from "@ngplatform/sdk/volume_out";
@@ -152,14 +154,23 @@ const BASE = "http://region.test/";
 const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
 afterEach(() => vi.unstubAllGlobals());
 
-/** 64³ voxels of uint8 in 8³ chunks of uneven sizes, as each kind of store keeps them (a chunk's bytes past its values are padding). */
+/** 64³ voxels of uint8 in 8³ chunks of uneven sizes, as each kind of store keeps them. */
 type Made = { store: string; files: Map<string, Uint8Array> };
 const N = 8;
 const sizes = (() => {
   const next = random(41);
   return Array.from({ length: N ** 3 }, () => 512 + Math.floor(next() ** 3 * 4000));
 })();
-const chunkAt = (x: number, y: number, z: number) => new Uint8Array(sizes[x + N * (y + N * z)]).fill(1 + x);
+const values = (x: number) => new Uint8Array(512).fill(1 + x);
+/** A chunk's values with gzip, as long as its size says: the file name gzip may give in its head makes up the length. */
+const chunkAt = (x: number, y: number, z: number) => {
+  const zipped = gzipSync(values(x));
+  const name = new Uint8Array(sizes[x + N * (y + N * z)] - zipped.length).fill(97);
+  name[name.length - 1] = 0;
+  const out = new Uint8Array([...zipped.subarray(0, 10), ...name, ...zipped.subarray(10)]);
+  out[3] = 8;
+  return out;
+};
 const each = (visit: (x: number, y: number, z: number) => void) => {
   for (let z = 0; z < N; ++z) for (let y = 0; y < N; ++y) for (let x = 0; x < N; ++x) visit(x, y, z);
 };
@@ -169,7 +180,7 @@ const multiscales = [{ version: "0.4", axes: AXES, datasets: [{ path: "0", coord
 function zarr2(): Made {
   const files = new Map([
     [".zattrs", json({ multiscales })],
-    ["0/.zarray", json({ zarr_format: 2, shape: [64, 64, 64], chunks: [8, 8, 8], dtype: "|u1", compressor: null, fill_value: 0, order: "C", filters: null })],
+    ["0/.zarray", json({ zarr_format: 2, shape: [64, 64, 64], chunks: [8, 8, 8], dtype: "|u1", compressor: { id: "gzip", level: 5 }, fill_value: 0, order: "C", filters: null })],
   ]);
   each((x, y, z) => files.set(`0/${z}.${y}.${x}`, chunkAt(x, y, z)));
   return { store: BASE, files };
@@ -177,7 +188,7 @@ function zarr2(): Made {
 
 /** Shards of 4 x 4 x 4 chunks. */
 function sharded(): Made {
-  const inner = { chunk_shape: [8, 8, 8], codecs: [{ name: "bytes" }], index_codecs: [{ name: "bytes", configuration: { endian: "little" } }], index_location: "end" };
+  const inner = { chunk_shape: [8, 8, 8], codecs: [{ name: "bytes" }, { name: "gzip", configuration: { level: 5 } }], index_codecs: [{ name: "bytes", configuration: { endian: "little" } }], index_location: "end" };
   const array = {
     zarr_format: 3,
     node_type: "array",
@@ -210,7 +221,7 @@ function sharded(): Made {
 }
 
 function n5(): Made {
-  const files = new Map([["attributes.json", json({ n5: "2.0.0", units: ["mm", "mm", "mm"], resolution: [1, 1, 1] })], ["s0/attributes.json", json({ dimensions: [64, 64, 64], blockSize: [8, 8, 8], dataType: "uint8", compression: { type: "raw" } })]]);
+  const files = new Map([["attributes.json", json({ n5: "2.0.0", units: ["mm", "mm", "mm"], resolution: [1, 1, 1] })], ["s0/attributes.json", json({ dimensions: [64, 64, 64], blockSize: [8, 8, 8], dataType: "uint8", compression: { type: "gzip", level: 5 } })]]);
   each((x, y, z) => {
     const block = new Uint8Array([...new Uint8Array(16), ...chunkAt(x, y, z)]);
     const head = new DataView(block.buffer);
@@ -223,12 +234,13 @@ function n5(): Made {
 
 function precomputed(): Made {
   const files = new Map([["info", json({ type: "image", data_type: "uint8", num_channels: 1, scales: [{ key: "s0", size: [64, 64, 64], resolution: [1e6, 1e6, 1e6], chunk_sizes: [[8, 8, 8]], encoding: "raw" }] })]]);
-  each((x, y, z) => files.set(`s0/${[x, y, z].map((c) => `${8 * c}-${8 * c + 8}`).join("_")}`, chunkAt(x, y, z)));
+  each((x, y, z) => files.set(`s0/${[x, y, z].map((c) => `${8 * c}-${8 * c + 8}`).join("_")}`, values(x)));
   return { store: PRECOMPUTED + BASE, files };
 }
 
 /** Serves a store; what it sent (bodies, not the answers to HEAD) is counted. */
 function serve(files: Map<string, Uint8Array>, headless = false) {
+  forgetExamined(BASE);
   const sent = { bytes: 0, heads: 0 };
   vi.stubGlobal("fetch", async (input: string | URL, init?: RequestInit) => {
     const bytes = files.get(String(input).slice(BASE.length));

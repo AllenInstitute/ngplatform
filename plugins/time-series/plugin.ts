@@ -22,6 +22,7 @@ import type { Disposer, Json, PlatformContext, PluginModule } from "@ngplatform/
 import { button, checkbox, downloadBlob, el, emptyState, field, icon, iconButton, info, region, safeFileName, type Settable, type Slider, select, slider, statusLine, svgEl } from "@ngplatform/sdk/dom";
 import { bytesText, mmText } from "@ngplatform/sdk/format";
 import { incomplete } from "@ngplatform/sdk/pieces";
+import { choicesOf, withChoices } from "@ngplatform/sdk/choices";
 import { omeZarrUrl } from "../volume-view/sources.js";
 import { type ReadPlan, SeriesClient, type SeriesInfo } from "./client.js";
 import { type Block, expected, MIN_POINTS, parseBlocks } from "./correlate.js";
@@ -400,7 +401,8 @@ export class TimeSeries {
     // A source is a string, {url}, or a list of either (the first is the image's).
     const s = Array.isArray(spec) ? spec[0] : spec;
     const url = typeof s === "string" ? s : typeof (s as { url?: unknown })?.url === "string" ? (s as { url: string }).url : undefined;
-    return omeZarrUrl(url);
+    const store = omeZarrUrl(url);
+    return store && withChoices(store, choicesOf(url));
   }
 
   /**

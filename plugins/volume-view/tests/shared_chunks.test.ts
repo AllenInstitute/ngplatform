@@ -4,6 +4,7 @@
  * readers in one worker sharing it; and the image chunk worker serving the
  * tools' workers over ports, each tool keeping no chunks of its own.
  */
+import { forgetExamined } from "@ngplatform/sdk/examined";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cache as workerCache, serve as serveChunks } from "../image_chunk_worker.js";
 import { ChunkCache, chunkPart, chunkSource, LocalChunks, useChunkPort } from "../shared_chunks.js";
@@ -43,6 +44,8 @@ function store(n: number, c: number): Map<string, Uint8Array> {
 
 /** Serves `files` at BASE, counting chunk reads. */
 function serve(files: Map<string, Uint8Array>) {
+  // (Another image at the same address.)
+  forgetExamined(BASE);
   const seen = { chunks: 0 };
   vi.stubGlobal("fetch", async (url: string | URL) => {
     const key = String(url).slice(BASE.length);
@@ -115,6 +118,9 @@ describe("tools reading one image", () => {
     const shared = chunkSource() as LocalChunks;
     const readers = [new VolumeReader(), new VolumeReader(), new VolumeReader()];
     for (const r of readers) await r.open([BASE], undefined);
+    // (One is looked at as the image is opened, once for all of them.)
+    expect(seen.chunks).toBe(1);
+    seen.chunks = 0;
     const out = [];
     for (const r of readers) out.push((await r.volume(0, signal())).data);
     // Before: each reader its own cache (256 MB each), so 192 chunk reads and 48 MB held.
@@ -133,6 +139,8 @@ describe("tools reading one image", () => {
     const local = new LocalChunks();
     const readers = [new VolumeReader(), new VolumeReader()];
     for (const r of readers) await r.open([BASE], undefined);
+    // (Without the one looked at as the image is opened.)
+    seen.chunks = 0;
     const box = { lo: [10, 20, 30] as [number, number, number], hi: [140, 150, 160] as [number, number, number] };
     const a = await readers[0].rawRegion(0, box, signal());
     const b = await readers[1].rawRegion(0, box, signal());
@@ -186,6 +194,7 @@ describe("tools reading one image", () => {
     const box = { lo: [0, 0, 0] as [number, number, number], hi: [128, 128, 64] as [number, number, number] };
     const first = new VolumeReader();
     await first.open([BASE], undefined);
+    seen.chunks = 0;
     await first.volume(0, signal(), undefined, box);
     expect(seen.chunks).toBe(4);
     const later = new VolumeReader();
@@ -212,9 +221,10 @@ describe("tools reading one image", () => {
     for (let i = 0; i < 2; ++i) {
       const reader = new VolumeReader();
       await reader.open([BASE], undefined);
+      seen.chunks = 0;
       await reader.volume(0, signal(), undefined, box);
+      expect(seen.chunks).toBe(1);
     }
-    expect(seen.chunks).toBe(2);
   });
 
   it("when the chunk worker stops, reads waiting on it fail and later ones are read here", async () => {

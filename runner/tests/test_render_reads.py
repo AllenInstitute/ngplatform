@@ -117,9 +117,38 @@ def test_a_sharded_level_on_a_server_is_read_a_whole_shard_at_a_time(tmp_path, f
     ms = volumes.open_multiscale(url)
     out = volumes._read(url, ms.levels[0], ms, None)
     assert (out == data).all()
-    gets = files.gets("/s.ome.zarr/0/c/")
+    # (Without the first bytes of one, looked at as the image is opened.)
+    gets = [g for g in files.gets("/s.ome.zarr/0/c/") if g[1] != "bytes=0-63"]
     # Eight shards, seven written: one request each, the missing one read as its fill value.
     assert len(gets) == 8 and len({p for p, _ in gets}) == 8
+
+
+def test_a_damaged_piece_of_a_shard_is_told_of_and_the_rest_is_read(tmp_path, files, monkeypatch):
+    """On a server and on this computer, by the whole read and by the pages' reader: one piece empty, not the image."""
+    from ngplatform_render.streaming import reader
+
+    monkeypatch.setenv("NGP_RENDER_CACHE", str(tmp_path / "cache"))
+    data = np.random.default_rng(3).integers(1, 255, (64, 64, 64), dtype=np.uint8)
+    sharded_store(tmp_path / "s.ome.zarr", data, chunks=16, shards=32)
+    # The index at the end of the shard: 8 pieces of offset and length, and a checksum.
+    shard = tmp_path / "s.ome.zarr/0/c/1/0/1"
+    b = bytearray(shard.read_bytes())
+    offset, length = np.frombuffer(bytes(b[-132:-4]), "<u8").reshape(-1, 2)[5].tolist()
+    b[offset:offset + length] = bytes(length)
+    shard.write_bytes(bytes(b))
+    want = data.copy()
+    want[32 + 16:64, 0:16, 32 + 16:64] = 0
+    for url in (f"{files.url}/s.ome.zarr", str(tmp_path / "s.ome.zarr")):
+        got = volumes.load(url)
+        assert (got.data == want).all() and not got.from_cache
+        assert [(p.code, p.where) for p in volumes.problems_of(url)] == [("piece-broken", "0/1/0/1")]
+        # Not kept as if it were the image: read again, and told of again.
+        assert not volumes.load(url).from_cache
+        volumes._met.clear()
+        r = reader.ChunkReader(url, "0")
+        pieces = r.read([(3, 0, 3), (3, 0, 2)])
+        assert pieces[(3, 0, 3)] is None and (pieces[(3, 0, 2)] == data[48:64, 0:16, 32:48]).all()
+        assert [p.code for p in volumes.problems_of(url)] == ["piece-broken"]
 
 
 def test_a_large_shard_is_read_as_ranges_at_once(tmp_path, files, monkeypatch):
@@ -129,7 +158,7 @@ def test_a_large_shard_is_read_as_ranges_at_once(tmp_path, files, monkeypatch):
     url = f"{files.url}/s.ome.zarr"
     ms = volumes.open_multiscale(url)
     assert (volumes._read(url, ms.levels[0], ms, None) == data).all()
-    gets = files.gets("/s.ome.zarr/0/c/0/0/0")
+    gets = [g for g in files.gets("/s.ome.zarr/0/c/0/0/0") if g[1] != "bytes=0-63"]
     size = (tmp_path / "s.ome.zarr/0/c/0/0/0").stat().st_size
     assert len(gets) == -(-size // 4096) and gets[0][1] == "bytes=0-4095"
     assert sorted(int(r.removeprefix("bytes=").split("-")[0]) for _, r in gets) == list(range(0, size, 4096))

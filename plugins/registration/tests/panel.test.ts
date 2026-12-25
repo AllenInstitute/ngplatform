@@ -582,7 +582,7 @@ describe("the Registration panel", () => {
     unread = true;
     button(host, "Save image…").click();
     await settle();
-    const said = "Saved brain_registered.nii.gz: 50 × 50 × 50, level 1 (2 mm): the finest that fits in memory. Incomplete: the server refused some of the pieces read (403), counted as empty.";
+    const said = "Saved brain_registered.nii.gz: 50 × 50 × 50, level 1 (2 mm): the finest that fits in memory. Incomplete: some pieces of the image could not be read (refused by the server, or damaged), and are counted as empty.";
     expect(f.raw.ui.toast).toHaveBeenLastCalledWith(said, "error");
     expect(f.raw.log.error).toHaveBeenLastCalledWith(said);
     createObjectURL.mockRestore();

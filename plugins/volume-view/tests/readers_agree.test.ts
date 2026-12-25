@@ -5,6 +5,7 @@
  * units.  The file itself is checked against Neuroglancer, whose placement is the reference.
  */
 import { readFileSync } from "node:fs";
+import { forgetExamined } from "@ngplatform/sdk/examined";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseOmeMetadata } from "neuroglancer/unstable/datasource/zarr/ome.js";
 import { OME_LENGTHS, UNIT_MM, unitMm } from "@ngplatform/sdk/units";
@@ -35,6 +36,8 @@ const bytesOf = (c: Case, key: string): Uint8Array | undefined => (key in c.file
 const jsonOf = (c: Case, key: string) => JSON.parse(new TextDecoder().decode(bytesOf(c, key)));
 
 function serve(c: Case): void {
+  // (Another image at the same address.)
+  forgetExamined(BASE);
   vi.stubGlobal("fetch", async (url: string | URL) => {
     const bytes = bytesOf(c, String(url).slice(BASE.length));
     return bytes === undefined ? new Response(null, { status: 404 }) : new Response(bytes as BlobPart);
@@ -68,7 +71,13 @@ describe("the page's readers on the shared images", () => {
     expect(levels.map((l) => l.unitAssumed)).toEqual(levels.map(() => c.assumed));
   });
 
-  it.each(named((c) => c.refused !== undefined))("%s: refused in words", async (_, c) => {
+  it.each(named((c) => c.refused === "furlong"))("%s: read as one that gives no unit, which the page says and asks for", async (_, c) => {
+    serve(c);
+    const { levels } = await new VolumeReader().open([storeOf(`${c.scheme}://${BASE}`)!], undefined);
+    expect(levels.map((l) => l.unitAssumed)).toEqual(levels.map(() => (c.scheme === "n5" ? "micrometer" : "millimeter")));
+  });
+
+  it.each(named((c) => c.refused !== undefined && c.refused !== "furlong"))("%s: refused in words", async (_, c) => {
     serve(c);
     await expect(new VolumeReader().open([storeOf(`${c.scheme}://${BASE}`)!], undefined)).rejects.toThrow(c.refused);
   });

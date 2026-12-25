@@ -14,7 +14,9 @@
 import { decodeChannels } from "neuroglancer/unstable/sliceview/compressed_segmentation/decode_uint64.js";
 import { JpegDecoder } from "neuroglancer/unstable/third_party/jpgjs/jpg.js";
 import { murmurHash3_x86_128Hash64Bits_Bigint } from "neuroglancer/unstable/util/hash.js";
-import { readFile, RefusedError } from "./pieces.js";
+import { BadData, type Problem } from "./data_problems.js";
+import { isWebPage } from "./piece_bytes.js";
+import { noteDamaged, readFile, RefusedError } from "./pieces.js";
 import { gcsReadable } from "./sources.js";
 
 export interface Sharding {
@@ -154,10 +156,16 @@ export class PrecomputedScale {
     const bytes = await this.readBytes(position, signal);
     if (bytes === undefined) return undefined;
     const voxels = extent[0] * extent[1] * extent[2];
+    if (bytes.byteLength === 0) this.damaged(position, "piece-empty");
+    if (isWebPage(bytes)) this.damaged(position, "piece-web-page");
     let data: Uint8Array;
     if (encoding === "jpeg") {
       const decoder = new JpegDecoder();
-      decoder.parse(bytes);
+      try {
+        decoder.parse(bytes);
+      } catch (error) {
+        this.damaged(position, "piece-broken", {}, error);
+      }
       if (decoder.width * decoder.height !== voxels) throw new Error(`a JPEG chunk of ${decoder.width} × ${decoder.height}, for ${extent.join(" × ")} voxels`);
       data = decoder.getData(decoder.width, decoder.height, false) as Uint8Array;
       if (decoder.numComponents !== 1) data = data.filter((_, i) => i % decoder.numComponents === 0);
@@ -168,7 +176,8 @@ export class PrecomputedScale {
       data = new Uint8Array(out.buffer);
     } else {
       data = bytes;
-      if (data.byteLength < voxels * width) throw new Error(`a raw chunk of ${data.byteLength} bytes, for ${voxels} ${dataType} voxels`);
+      const [said, found] = [voxels * width, data.byteLength].map((n) => n.toLocaleString("en-GB"));
+      if (data.byteLength < voxels * width) this.damaged(position, "piece-short", { said, found });
     }
     return padBytes(data.subarray(0, voxels * width), extent, chunk, width);
   }
@@ -215,6 +224,14 @@ export class PrecomputedScale {
   private async readBytes(position: [number, number, number], signal?: AbortSignal): Promise<Uint8Array | undefined> {
     if (this.scale.sharding !== undefined) return this.shards().read(chunkId(position, this.grid), signal);
     return this.read(this.fileOf(position), undefined, signal);
+  }
+
+  /** Tells of a damaged chunk, and stops its read. */
+  private damaged(position: [number, number, number], code: string, more: Partial<Problem> = {}, cause?: unknown): never {
+    const url = this.fileOf(position);
+    const problem = { code, where: url.slice(this.url.length), ...more };
+    noteDamaged(url, problem);
+    throw new BadData(problem, cause);
   }
 
   /** The address of a chunk that is a file of its own. */

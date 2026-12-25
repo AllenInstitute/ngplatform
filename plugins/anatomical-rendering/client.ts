@@ -3,6 +3,7 @@
  * service proxy (`<runner>/svc/render/...`, on this computer or at the
  * end of an SSH tunnel) or straight at a render service's own address.
  */
+import type { Problem } from "@ngplatform/sdk/data_problems";
 
 /** Where the render service is: a base URL (ending before `/sessions`) and the token it wants. */
 export interface Link {
@@ -185,6 +186,8 @@ export interface SessionInfo {
   objects?: { url: string; ids: string[]; triangles: number; level: string; page: number[]; bricks: number; inside_voxels: number } | null;
   samples: number;
   ms_per_pass: number;
+  /** What is wrong with the images it reads, each with its image's address; hosts before 0.3 say nothing. */
+  problems?: (Problem & { url: string })[];
 }
 
 /** What a frame is drawn from: the camera (column-major), size, the look. */

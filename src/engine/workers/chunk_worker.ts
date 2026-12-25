@@ -25,4 +25,7 @@ for (const id of workerPlugins(self.name)) await CHUNK_WORKER_MODULES[id]?.();
 const name = self.name;
 setAsyncComputationWorkerFactory(() => new Worker(new URL("./async_worker.ts", import.meta.url), { type: "module", name }));
 
+// What was read and cannot be drawn is told of too.
+(await import("./damaged.js")).tellOfDamaged(self.fetch);
+
 await import("neuroglancer/worker/chunk");

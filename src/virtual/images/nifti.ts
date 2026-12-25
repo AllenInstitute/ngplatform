@@ -38,6 +38,8 @@
  */
 import { cacheBudget, levelsKept, memoryBudgets, OverviewCache, readSettings } from "./overview_cache.js";
 import { type Box, chunkFromSlab, chunksOf, finerSlabs, type Grid, levelSlabs, Reducer, type Slab, slabFromChunks, slabOf, slabWidth, type Voxels } from "./slabs.js";
+import { BadData, type Problem } from "../../sdk/data_problems.js";
+import { isWebPage } from "../../sdk/piece_bytes.js";
 import { type ByteSource, blobSource, gunzipHead, gunzipSource, isGzip, jsonBytes, Lru, readInto, type VirtualStore } from "./store.js";
 import { LogEuclideanSum, NIFTI_INTENT_SYMMATRIX, TENSOR_ORDER_NAMES, type TensorOrder } from "./tensors.js";
 
@@ -150,25 +152,105 @@ export interface NiftiAffine {
   from: "sform" | "qform" | "pixdim";
 }
 
-/** The header's voxel-to-world matrix, in its spatial unit. */
-export function niftiAffine(h: NiftiHeader): NiftiAffine {
-  const d = [1, 2, 3].map((k) => (Number.isFinite(h.pixdim[k]) && h.pixdim[k] !== 0 ? Math.abs(h.pixdim[k]) : 1));
-  if (h.sformCode > 0 && h.srow.flat().every(Number.isFinite) && Math.abs(det3(h.srow)) > 1e-12) {
-    return { matrix: h.srow.map((row) => [...row]), space: SPACES[h.sformCode] ?? "world", from: "sform" };
+/** The voxel sizes, a bad one taken as 1 and a negative one without its sign. */
+const voxelSizes = (h: NiftiHeader): number[] => [1, 2, 3].map((k) => (Number.isFinite(h.pixdim[k]) && h.pixdim[k] !== 0 ? Math.abs(h.pixdim[k]) : 1));
+
+/** Why a placement cannot be used; undefined for one that can. */
+function flawOf(matrix: number[][]): string | undefined {
+  if (!matrix.flat().every(Number.isFinite)) return "some of its numbers are not numbers";
+  const lengths = [0, 1, 2].map((k) => Math.hypot(matrix[0][k], matrix[1][k], matrix[2][k]));
+  if (lengths.some((n) => n === 0) || Math.abs(det3(matrix)) < 1e-6 * lengths[0] * lengths[1] * lengths[2]) return "it puts every voxel in one plane";
+  return undefined;
+}
+
+/** The header's voxel-to-world matrix, in its spatial unit: its sform, else its qform, else its voxel sizes; `flaws`: why those before it cannot be used. */
+export function niftiAffine(h: NiftiHeader, flaws: { form: "sform" | "qform"; why: string }[] = []): NiftiAffine {
+  const d = voxelSizes(h);
+  if (h.sformCode > 0) {
+    const why = flawOf(h.srow);
+    if (why === undefined) return { matrix: h.srow.map((row) => [...row]), space: SPACES[h.sformCode] ?? "world", from: "sform" };
+    flaws.push({ form: "sform", why });
   }
-  if (h.qformCode > 0) {
-    const [b, c, q] = h.quatern;
-    const a = Math.sqrt(Math.max(0, 1 - b * b - c * c - q * q));
-    const r = [
-      [a * a + b * b - c * c - q * q, 2 * (b * c - a * q), 2 * (b * q + a * c)],
-      [2 * (b * c + a * q), a * a + c * c - b * b - q * q, 2 * (c * q - a * b)],
-      [2 * (b * q - a * c), 2 * (c * q + a * b), a * a + q * q - c * c - b * b],
-    ];
-    const s = [d[0], d[1], h.pixdim[0] === -1 ? -d[2] : d[2]];
-    return { matrix: r.map((row, w) => [...row.map((v, k) => v * s[k]), h.qoffset[w]]), space: SPACES[h.qformCode] ?? "world", from: "qform" };
-  }
+  const form = h.qformCode > 0 ? qformOf(h, d) : undefined;
+  if (typeof form === "string") flaws.push({ form: "qform", why: form });
+  else if (form !== undefined) return form;
   return { matrix: [[d[0], 0, 0, 0], [0, d[1], 0, 0], [0, 0, d[2], 0]], space: "voxel", from: "pixdim" };
 }
+
+/** The placement by the qform, or why it cannot be used. */
+function qformOf(h: NiftiHeader, d: number[]): NiftiAffine | string {
+  const [b, c, q] = h.quatern;
+  if (![...h.quatern, ...h.qoffset].every(Number.isFinite)) return "some of its numbers are not numbers";
+  if (b * b + c * c + q * q > 1.001) return "its rotation is not one";
+  const a = Math.sqrt(Math.max(0, 1 - b * b - c * c - q * q));
+  const r = [
+    [a * a + b * b - c * c - q * q, 2 * (b * c - a * q), 2 * (b * q + a * c)],
+    [2 * (b * c + a * q), a * a + c * c - b * b - q * q, 2 * (c * q - a * b)],
+    [2 * (b * q - a * c), 2 * (c * q + a * b), a * a + q * q - c * c - b * b],
+  ];
+  const s = [d[0], d[1], h.pixdim[0] === -1 ? -d[2] : d[2]];
+  return { matrix: r.map((row, w) => [...row.map((v, k) => v * s[k]), h.qoffset[w]]), space: SPACES[h.qformCode] ?? "world", from: "qform" };
+}
+
+const inWords = (list: string[]) => (list.length < 2 ? (list[0] ?? "") : `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`);
+
+/**
+ * What is wrong with a file's header, and what is done about it; puts a
+ * start of the numbers inside the header after it.  Throws {@link BadData}
+ * for a file that cannot be read, `size` being its bytes, unpacked, where
+ * they are known.
+ */
+export function niftiProblems(h: NiftiHeader, size?: number): Problem[] {
+  const problems: Problem[] = [];
+  const stop = (problem: Problem): never => {
+    throw new BadData(problem);
+  };
+  const rank = h.dim[0];
+  if (!(rank >= 1 && rank <= 7)) stop({ code: "nifti-size", said: `${rank} axes` });
+  const wrong = h.dim.findIndex((n, k) => k >= 1 && k <= rank && (n < 0 || !Number.isSafeInteger(n)));
+  if (wrong > 0) stop({ code: "nifti-size", said: `${h.dim[wrong]} along ${["x", "y", "z", "time"][wrong - 1] ?? `axis ${wrong}`}` });
+
+  const type = NIFTI_TYPES.get(h.datatype);
+  const colours = COLOUR[h.datatype];
+  if (type === undefined && colours === undefined) stop({ code: "type-unread", said: UNREAD[h.datatype] ?? `of type ${h.datatype}, which NIfTI does not have` });
+  const width = colours ?? Number(/\d+/.exec(type!)![0]) / 8;
+  if (h.bitpix !== 8 * width) problems.push({ code: "nifti-bits", said: type ?? UNREAD[h.datatype], found: String(h.bitpix) });
+
+  const first = h.version === 1 ? 352 : 544;
+  if ((h.magic === "n+1" || h.magic === "n+2") && !(h.voxOffset >= first - 4)) {
+    problems.push({ code: "nifti-start", said: String(h.voxOffset), found: String(first) });
+    h.voxOffset = first;
+  }
+  const needed = h.voxOffset + width * h.dim.slice(1, 1 + rank).reduce((a, n) => a * Math.max(1, n), 1);
+  if (size !== undefined && size < needed) stop(tooShort(size, needed));
+
+  const flaws: { form: "sform" | "qform"; why: string }[] = [];
+  const affine = niftiAffine(h, flaws);
+  const instead = affine.from === "qform" ? "its other placement (its qform)" : "its voxel size alone, so left and right are not known";
+  for (const { form, why } of flaws) problems.push({ code: "nifti-place", where: form, found: why, said: instead });
+  if (affine.from === "pixdim" && flaws.length === 0) problems.push({ code: "nifti-no-place" });
+  if (affine.from !== "sform") {
+    const bad = [1, 2, 3].filter((k) => k <= Math.max(3, rank) && !(h.pixdim[k] > 0 && Number.isFinite(h.pixdim[k])) && Math.max(1, h.dim[k] ?? 1) > 1);
+    if (bad.length > 0) problems.push({ code: "nifti-voxel", said: inWords(bad.map((k) => `${h.pixdim[k]} along ${"xyz"[k - 1]}`)), found: inWords([...new Set(bad.map((k) => String(voxelSizes(h)[k - 1])))]) });
+  } else if (h.qformCode === h.sformCode) {
+    // Two placements in one space, which ought to be the same.
+    const other = qformOf(h, voxelSizes(h));
+    if (typeof other !== "string") {
+      const far = corners(h).map((v) => Math.hypot(...[0, 1, 2].map((w) => at(affine.matrix[w], v) - at(other.matrix[w], v))));
+      const voxel = Math.max(...[0, 1, 2].map((k) => Math.hypot(affine.matrix[0][k], affine.matrix[1][k], affine.matrix[2][k])));
+      if (det3(affine.matrix) * det3(other.matrix) < 0) problems.push({ code: "nifti-two-places", found: "are mirror images of each other" });
+      else if (Math.max(...far) > 2 * voxel) problems.push({ code: "nifti-two-places", found: `are up to ${Number(Math.max(...far).toPrecision(3))} ${spatialUnit(h)}s apart` });
+    }
+  }
+  // (Not a number is what some programs write for no scaling.)
+  if (h.sclSlope !== 0 && !Number.isNaN(h.sclSlope) && !(Number.isFinite(h.sclSlope) && Number.isFinite(h.sclInter)))
+    problems.push({ code: "nifti-slope", said: Number.isFinite(h.sclSlope) ? `${h.sclSlope} and then ${h.sclInter}` : "infinity" });
+  return problems;
+}
+
+const at = (row: number[], v: number[]) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2] + row[3];
+const corners = (h: NiftiHeader) => Array.from({ length: 8 }, (_, n) => [0, 1, 2].map((k) => (n >> k) & 1 && k < h.dim[0] ? Math.max(1, h.dim[k + 1]) - 1 : 0));
+const tooShort = (size: number, needed: number): Problem => ({ code: "nifti-short", said: needed.toLocaleString("en-GB"), found: size.toLocaleString("en-GB") });
 
 /** For each voxel axis (i, j, k), the world axis (0 x, 1 y, 2 z) it lies closest to; each used once. */
 export function nearestAxes(m: number[][]): number[] {
@@ -463,6 +545,8 @@ export class NiftiStore implements VirtualStore {
       cacheKey?: CacheKey;
       /** A slab larger than this many bytes is cut along i (256 MB). */
       slabBytes?: number;
+      /** What was wrong with the file (niftiProblems), for the page to tell. */
+      problems?: Problem[];
     } = {},
   ) {
     const h = header;
@@ -699,7 +783,7 @@ export class NiftiStore implements VirtualStore {
                 },
               }),
         },
-        ...(this.options.rgb ? { ngplatform: { rendering: "rgb" } } : {}),
+        ...(this.options.rgb || this.options.problems?.length ? { ngplatform: { ...(this.options.rgb ? { rendering: "rgb" } : {}), ...(this.options.problems?.length ? { problems: this.options.problems } : {}) } } : {}),
         nifti: {
           version: h.version,
           data_type: this.inType,
@@ -1274,19 +1358,38 @@ export function cacheKeyOf(file: Blob): CacheKey | undefined {
   return file instanceof File ? { name: file.name, size: file.size, lastModified: file.lastModified } : undefined;
 }
 
-/** A NIfTI file as a store; reads only its header until a chunk is asked for. */
+/** A NIfTI file as a store; reads only its header until a chunk is asked for. Throws {@link BadData} for one that cannot be read. */
 export async function openNifti(file: Blob, name: string, options: { label?: boolean } = {}): Promise<NiftiStore> {
   const start = new Uint8Array(await file.slice(0, 540).arrayBuffer());
   const gz = isGzip(start);
-  const header = parseNiftiHeader(gz ? await gunzipHead(file, 540) : start);
+  const where = file instanceof File ? file.name : name;
+  if (!gz && isWebPage(start)) throw new BadData({ code: "web-page", where });
+  const broken = (error: unknown): never => {
+    throw error instanceof TypeError ? new BadData({ code: "file-packed", where }, error) : error;
+  };
+  const head = gz ? await gunzipHead(file, 540).catch(broken) : start;
+  if (head.byteLength < 348) throw new BadData(tooShort(head.byteLength, 348));
+  const sizes = [348, 540];
+  if (![true, false].some((le) => sizes.includes(new DataView(head.buffer, head.byteOffset).getInt32(0, le)))) throw new BadData({ code: "file-other", where, said: "NIfTI" });
+  const header = parseNiftiHeader(head);
+  const single = header.magic === "n+1" || header.magic === "n+2";
+  const problems = single ? niftiProblems(header, gz ? undefined : file.size) : [];
   const whole = blobSource(file);
   // A file from this computer is kept decompressed between visits, by its name, size and date.
   const key = file instanceof File ? `${file.name}|${file.size}|${file.lastModified}` : undefined;
-  const data = gz ? gunzipSource(file, key) : () => Promise.resolve(whole);
+  const unpacked = gunzipSource(file, key);
+  const data = gz
+    ? () =>
+        unpacked().then((source) => {
+          // Its size is known only now.
+          niftiProblems({ ...header }, source.size);
+          return source;
+        }, broken)
+    : () => Promise.resolve(whole);
   const samples = COLOUR[header.datatype];
   if (samples !== undefined) {
     const voxels = header.dim.slice(1, 1 + header.dim[0]).reduce((a, d) => a * Math.max(1, d), 1);
-    return new NiftiStore(packedHeader(header), () => data().then((s) => packedColours(s, header.voxOffset, voxels, samples)), name, { rgb: true, cacheKey: cacheKeyOf(file) });
+    return new NiftiStore(packedHeader(header), () => data().then((s) => packedColours(s, header.voxOffset, voxels, samples)), name, { rgb: true, cacheKey: cacheKeyOf(file), problems });
   }
-  return new NiftiStore(header, data, name, { ...options, cacheKey: cacheKeyOf(file) });
+  return new NiftiStore(header, data, name, { ...options, cacheKey: cacheKeyOf(file), problems });
 }

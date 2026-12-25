@@ -370,6 +370,18 @@ space-separated) to the service's command: a store must then be under one of
 them. Its API is in
 [plugins/anatomical-rendering/README.md](../plugins/anatomical-rendering/README.md).
 
+**Images with something wrong.** Each image is checked as it is opened, by
+the same rules as in the app: what its files show plainly is put right, a
+damaged file is read as empty and told of, and an image that cannot be read
+is refused in words. A session's `problems`, a movie's log and
+`movie check` say what was found. To check an image by itself, its
+description and up to 60 files of each level (exit status 1 when it cannot
+be read or a file is damaged):
+
+```bash
+python -m ngplatform_render.examine https://example.org/brain.ome.zarr [--files 200]
+```
+
 **GPU memory.** Every session and job draws on one budget: by default 0.8
 of the GPU memory free when the service starts, or `--gpu-budget` (`24G`,
 `12000M`, or a part of the free memory such as `0.6`; also
@@ -538,7 +550,7 @@ Movie card's **Save plan…** writes one.
 `POST …/movies` takes.
 
 ```bash
-python -m ngplatform_render.movie check heart.movie.json      # frames, stores, and what each step switches
+python -m ngplatform_render.movie check heart.movie.json      # frames, stores, what each step switches, and what is wrong with the images
 python -m ngplatform_render.movie render heart.movie.json --out heart.mp4 \
     [--voxels 2e9] [--samples 512] [--blend linear] [--format png] [--device 0] [--gpu-budget 40G]
 ```

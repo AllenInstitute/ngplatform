@@ -157,7 +157,7 @@ describe("what a worker tells its page", () => {
       await all([`${at}/0/c/0/1`]);
       expect(told).toEqual([]);
       await all([`${at}/0/c/1/2`, `${at}/0/c/1/3`, `${at}/zarr.json`]);
-      const sum = (k: keyof PieceNotes) => told.flatMap((n) => n[k]);
+      const sum = (k: "failed" | "refused" | "read" | "folders") => told.flatMap((n) => n[k]);
       expect(sum("failed")).toEqual([`${at}/0/c/1/2#bytes=0-9`]);
       expect(sum("refused")).toEqual([`${at}/0/c/1/3#bytes=0-9`]);
       expect(sum("folders")).toEqual([`${at}/0/`]);
@@ -176,7 +176,7 @@ describe("what a worker tells its page", () => {
     const seen: unknown[] = [];
     window.addEventListener(PIECES_MESSAGE, (e) => seen.push((e as CustomEvent).detail));
     passOnPieces(worker).addEventListener("message", (e) => seen.push((e as MessageEvent).data));
-    const notes: PieceNotes = { failed: ["x"], refused: [], read: [], folders: [] };
+    const notes: PieceNotes = { failed: ["x"], refused: [], read: [], damaged: [], problems: [], folders: [] };
     worker.dispatchEvent(new MessageEvent("message", { data: { type: PIECES_MESSAGE, notes } }));
     worker.dispatchEvent(new MessageEvent("message", { data: { functionName: "ready" } }));
     expect(seen).toEqual([notes, { functionName: "ready" }]);

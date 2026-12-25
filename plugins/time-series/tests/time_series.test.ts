@@ -125,6 +125,7 @@ describe("reading time courses", () => {
     const never = new AbortController().signal;
     const some = new SeriesReader(new ChunkCache(1 << 20));
     await some.open("http://some.test/");
+    asked.length = 0;
     const unread = { count: 0 };
     expect(Array.from(await some.mean(Int32Array.of(0, 0, 0, 0), never, undefined, undefined, unread))).toEqual([100, 101, 0, 0]);
     expect(unread.count).toBe(2);

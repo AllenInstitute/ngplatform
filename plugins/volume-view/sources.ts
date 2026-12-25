@@ -1,5 +1,6 @@
 /** Which image sources the volume view reads, kept apart from the readers so the main thread loads no decoders. */
 import { precomputedUrl, signedAddress } from "@ngplatform/sdk/sources";
+import { type Choices, choicesOf, withChoices, withoutChoices } from "@ngplatform/sdk/choices";
 import { stepOf } from "@ngplatform/sdk/units";
 import { needSignIn } from "./signed_reads.js";
 
@@ -15,8 +16,9 @@ const STEP = "#mm=";
 /** After a store's address (before the step), which of its image's channels is meant, for a layer that shows one of several. */
 const CHANNEL = "#c=";
 
-/** A store's address, and the channel and step given with it (`storeOf`), apart. */
-export function withoutStep(store: string): { store: string; step?: [number, number, number]; channel?: number } {
+/** A store's address, and what was said of it (`storeOf`), apart: the channel meant, the step of its file, and how it is to be read. */
+export function withoutStep(address: string): { store: string; step?: [number, number, number]; channel?: number; choices?: Choices } {
+  const { store, choices } = withoutChoices(address);
   const at = store.lastIndexOf(STEP);
   const rest = at === -1 ? store : store.slice(0, at);
   const c = rest.lastIndexOf(CHANNEL);
@@ -24,6 +26,7 @@ export function withoutStep(store: string): { store: string; step?: [number, num
     store: c === -1 ? rest : rest.slice(0, c),
     ...(at !== -1 && { step: store.slice(at + STEP.length).split(",").map(Number) as [number, number, number] }),
     ...(c !== -1 && { channel: Number(rest.slice(c + CHANNEL.length)) }),
+    ...(choices !== undefined && { choices }),
   };
 }
 
@@ -39,7 +42,7 @@ export function channelOf(spec: unknown): number | undefined {
 /** A store's address with the step its layer's image was given, if its file states no unit. */
 export function withStepOf(store: string, source: string | undefined): string {
   const step = stepOf(source);
-  return step === undefined ? store : `${store}${STEP}${step.mm.join(",")}`;
+  return withChoices(step === undefined ? store : `${store}${STEP}${step.mm.join(",")}`, choicesOf(source));
 }
 
 /** The OME-Zarr store an image layer's source names, as an http(s) URL; undefined for other formats. */

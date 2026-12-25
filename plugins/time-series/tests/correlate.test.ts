@@ -89,6 +89,9 @@ describe("a level's curves", () => {
       const reader = new SeriesReader(new ChunkCache(1 << 20));
       const info = await reader.open("http://movie.test/");
       expect(info.spatial).toEqual([2, 3]);
+      // (One is looked at as the image is opened.)
+      expect(read).toBe(1);
+      read = 0;
       const steps: number[] = [];
       const curves = await reader.curves(0, [0, 1, 0, 0], true, new AbortController().signal, (done, total) => steps.push(done / total));
       const { parts: _parts, ...counts } = curves;
