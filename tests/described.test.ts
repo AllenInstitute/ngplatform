@@ -45,6 +45,26 @@ describe("the page's fetch", () => {
     expect(found).toEqual([`${at("type said uint8, is uint16", "")} type-wrong`]);
   });
 
+  it("describes numbers the views cannot draw as a type they can, and how they are stored", async () => {
+    const { page, found, at } = server();
+    const read = async (name: string, path: string) => {
+      const answer = await page.fetch(at(name, path));
+      return answer.ok ? await answer.json() : answer.status;
+    };
+    await read("type float64", "zarr.json");
+    expect(await read("type float64", "0/zarr.json")).toMatchObject({ data_type: "float32", attributes: { ngplatform_stored_as: "float64" } });
+    // (One of the second version beside it would be a second image.)
+    expect(await read("type float64", "0/.zattrs")).toBe(404);
+    await read("type int64, labels", "zarr.json");
+    expect((await read("type int64, labels", "0/zarr.json")).data_type).toBe("uint64");
+    await read("v2 type int64, high byte first", ".zattrs");
+    expect((await read("v2 type int64, high byte first", "0/.zarray")).dtype).toBe(">i4");
+    expect(await read("v2 type int64, high byte first", "0/.zattrs")).toEqual({ ngplatform_stored_as: "int64" });
+    await read("n5 type float64", "attributes.json");
+    expect((await read("n5 type float64", "s0/attributes.json")).dataType).toBe("float32");
+    expect(found.map((f) => f.split(" ").pop())).toEqual(Array(4).fill("type-converted"));
+  });
+
   it("hides the older of two descriptions, and passes on what is not there", async () => {
     const { page, at } = server();
     expect((await page.fetch(at("good", ".zattrs"))).status).toBe(404);

@@ -63,6 +63,12 @@ story, and to copy a report for whoever keeps the data.
 | A red triangle | The image cannot be read, or some of its files are damaged. | A damaged part is left out and counted, not shown as empty tissue. |
 
 - The image's files are never changed.
+- The slice views draw no float64, float16, int64 or true/false (bool) numbers,
+  so these are converted as they are read, and a small **i** says so. float64 is
+  shown to about seven digits; int64 as int32, or as uint64 in an image that
+  says it is a label image; numbers too large for that show as the largest there
+  is, and the mark says so. Tools and renders read the numbers as they are.
+  (Precomputed images in these types are told of, and not drawn.)
 - Under **How it is read** you can set each dimension, the number type and the
   order of bytes yourself, or read the image exactly as it is described. Your
   choice is remembered in this browser.

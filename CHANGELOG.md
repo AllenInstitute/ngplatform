@@ -57,6 +57,9 @@ The production polish: the work of an audit of every panel and plugin
 - The render computer reads and tells of the same images in the same way. One
   damaged file no longer stops a render. `python -m ngplatform_render.examine
   IMAGE` checks an image, and `movie check` the images of a plan.
+- Images in float64, float16, int64 and true/false (bool) numbers show in the
+  slice views, which stayed blank before: they are converted as they are read,
+  and the mark says so.
 - A plugin added from a web address asks once on each visit before it runs.
 
 ### Movies that flow through their keyframes

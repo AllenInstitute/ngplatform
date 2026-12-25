@@ -109,6 +109,21 @@ def v3_array(a: np.ndarray, chunk, *, codec=None, said_codecs=None, said_type=No
     return files
 
 
+def sharded(a: np.ndarray, chunk) -> dict[str, bytes]:
+    """An array in Zarr v3 with all its chunks in one file, their places at its end."""
+    little = {"name": "bytes", "configuration": {"endian": "little"}}
+    shard = [-(-n // c) * c for n, c in zip(a.shape, chunk)]
+    pieces = v3_array(a, chunk)
+    meta = json.loads(pieces.pop("zarr.json"))
+    meta["chunk_grid"]["configuration"]["chunk_shape"] = shard
+    meta["codecs"] = [{"name": "sharding_indexed", "configuration": {"chunk_shape": chunk, "codecs": [little], "index_codecs": [little, CODEC["crc32c"]], "index_location": "end"}}]
+    body, index = b"", b""
+    for piece in pieces.values():
+        index += struct.pack("<QQ", len(body), len(piece))
+        body += piece
+    return {"zarr.json": js(meta), "c/" + "/".join("0" * len(chunk)): body + index + crc32c(index)}
+
+
 def v2_array(a: np.ndarray, chunk, *, order="C", said_type=None, compressor=None, filters=None, fill=0) -> dict[str, bytes]:
     files = {".zarray": js({"zarr_format": 2, "shape": a.shape, "chunks": chunk, "dtype": said_type or a.dtype.newbyteorder("<").str, "compressor": compressor, "fill_value": fill,
                             "order": order, "filters": filters})}
@@ -199,6 +214,26 @@ def images() -> None:
         b = (a % 251 if kind == "u1" else a).astype(kind)
         one(f"type {name}", f"The voxels are {name}", truth_of(b), a=b)
     one("type bool", "The voxels are true or false", truth_of((a % 2).astype(np.uint8)), a=(a % 2).astype(bool), fill=False)
+    # (What the page's views convert as they are read.)
+    f8, i8 = a.astype("f8"), a.astype("i8")
+    one("type float64, big-endian zstd", "The voxels are float64, high byte first, compressed", truth_of(f8 + 0.5), a=f8 + 0.5, endian="big", codec="zstd", fill="NaN")
+    far = f8.copy()
+    far[0, 1, 1], far[1, 1, 1], far[2, 1, 1] = 1e300, -1e300, np.nan
+    one("type float64, too large", "Some voxels are beyond what float32 holds", truth_of(far), a=far)
+    one("type int64, negative", "The voxels are int64, most of them below 0", truth_of(i8 - 400), a=i8 - 400)
+    far = i8.copy()
+    far[0, 1, 1], far[1, 1, 1] = 2**40, -(2**40)
+    one("type int64, too large", "Some voxels are beyond what int32 holds", truth_of(far), a=far)
+    ids = i8 + 2**40
+    labels = ome([v3_array(ids, chunk)], "zyx")
+    top = json.loads(labels["zarr.json"])
+    top["attributes"]["ome"]["image-label"] = {"version": "0.5"}
+    case("type int64, labels", "A label image in int64, its labels beyond what int32 holds", labels | {"zarr.json": js(top)}, truth_of(ids))
+    case("type float64, one file", "The voxels are float64, all chunks in one file (a shard)", ome([sharded(f8, chunk)], "zyx"), truth_of(f8))
+    for kind, name in (("<f8", "float64"), (">i8", "int64, high byte first"), ("<f2", "float16"), ("|b1", "bool")):
+        b = (a % 2 if kind == "|b1" else a).astype(kind)
+        case(f"v2 type {name}", f"Zarr v2, the voxels {name}", ome([v2_array(b, chunk, said_type=kind, fill=False if kind == "|b1" else 0, order="F" if kind == "<f8" else "C")], "zyx", version="0.4"),
+             truth_of(b.astype("u1") if kind == "|b1" else b))
     one("type complex64", "The voxels are complex numbers", None, a=a.astype("c8"), fill=[0, 0])
     one("type big-endian", "The bytes are stored high byte first, and the metadata says so", endian="big")
     one("type unknown", "The number type is one no reader knows", None, said_type="posit16")
@@ -374,18 +409,20 @@ def others() -> None:
     chunk = [5, 4, 3]
     x = order(a, "zyx", "xyz")
 
-    def n5(name, about, truth=ok, change=None, top=None, **attributes):
+    def n5(name, about, truth=ok, change=None, top=None, x=x, **attributes):
         files = {"attributes.json": js(top if top is not None else {"downsamplingFactors": [[1, 1, 1]], "axes": ["x", "y", "z"], "resolution": [1, 1, 1], "units": ["mm"] * 3}),
                  "s0/attributes.json": js({"dimensions": x.shape, "blockSize": chunk, "dataType": "uint16", "compression": {"type": "raw"}, **attributes})}
         for index in np.ndindex(*(-(-n // c) for n, c in zip(x.shape, chunk))):
             part = x[tuple(slice(i * c, (i + 1) * c) for i, c in zip(index, chunk))]
             head = struct.pack(">HH3I", 0, 3, *part.shape)
-            files["s0/" + "/".join(map(str, index))] = head + part.T.astype(">u2").tobytes()
+            files["s0/" + "/".join(map(str, index))] = head + part.T.astype(x.dtype.newbyteorder(">")).tobytes()
         if change:
             change(files)
         case(f"n5 {name}", about, files, truth, scheme="n5")
 
     n5("good", "Nothing is wrong")
+    n5("type float64", "The voxels are float64", x=x.astype("f8"), dataType="float64")
+    n5("type int64", "The voxels are int64", x=x.astype("i8"), dataType="int64")
     n5("said gzip, is raw", "The blocks are not compressed; the metadata says gzip", compression={"type": "gzip", "useZlib": False, "level": -1})
     n5("compression unknown", "The compression is one no reader knows", None, compression={"type": "jpegxs"})
     n5("said uint8, is uint16", "The metadata says uint8; the blocks hold uint16", dataType="uint8")
@@ -393,7 +430,7 @@ def others() -> None:
     n5("block is a web page", "The server answers a block with a web page", None, change=lambda f: f.update({"s0/0/0/0": b"<!DOCTYPE html><html><body>Sign in</body></html>"}))
     n5("description is a web page", "The server answers the description with a web page", None, change=lambda f: f.update({"attributes.json": b"<!DOCTYPE html><html></html>"}))
 
-    def pre(name, about, truth=ok, change=None, info=None, **scale):
+    def pre(name, about, truth=ok, change=None, info=None, x=x, **scale):
         files = {"info": js({"@type": "neuroglancer_multiscale_volume", "type": "image", "data_type": "uint16", "num_channels": 1,
                              "scales": [{"key": "1mm", "size": x.shape, "resolution": [1e6] * 3, "voxel_offset": [0, 0, 0], "chunk_sizes": [chunk], "encoding": "raw", **scale}], **(info or {})})}
         for index in np.ndindex(*(-(-n // c) for n, c in zip(x.shape, chunk))):
@@ -410,6 +447,7 @@ def others() -> None:
     pre("said uint8, is uint16", "The info says uint8; the chunks hold uint16", info={"data_type": "uint8"})
     pre("chunk cut short", "A chunk's file ends halfway", None, change=lambda f: f.update({"1mm/0-5_0-4_0-3": f["1mm/0-5_0-4_0-3"][:50]}))
     pre("three channels said, one stored", "The info says three channels; the chunks hold one", info={"num_channels": 3})
+    pre("type float64", "The voxels are float64, which precomputed images do not have", None, info={"data_type": "float64"}, x=x.astype("f8"))
     pre("resolution 0", "The voxels are 0 long along z", resolution=[1e6, 1e6, 0])
     pre("info is a web page", "The server answers the info with a web page", None, change=lambda f: f.update({"info": b"<!DOCTYPE html><html></html>"}))
 

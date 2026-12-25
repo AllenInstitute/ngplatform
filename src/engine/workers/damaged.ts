@@ -8,13 +8,13 @@ import { Chunk } from "neuroglancer/unstable/chunk_manager/backend.js";
 import "neuroglancer/unstable/datasource/zarr/codec/crc32c/decode.js";
 import { registerCodec } from "neuroglancer/unstable/datasource/zarr/codec/decode.js";
 import { CodecKind } from "neuroglancer/unstable/datasource/zarr/codec/index.js";
-import { DATA_TYPE_BYTES } from "neuroglancer/unstable/util/data_type.js";
 import type { Problem } from "../../sdk/data_problems.js";
 import { lookAt, lookAtN5 } from "../../sdk/examine.js";
 import { withoutChecksum } from "../../sdk/piece_bytes.js";
 import { madeFromFile, problemIn } from "../../sdk/file_problems.js";
 import { noteDamaged, noteProblem, UnreadError } from "../../sdk/pieces.js";
 import { gcsReadable } from "../../sdk/sources.js";
+import { convertStored, N5_PACKINGS, storedWidth } from "./converted.js";
 
 const product = (list: Iterable<number>) => [...list].reduce((a, b) => a * b, 1);
 
@@ -24,9 +24,6 @@ interface Place {
   /** What is wrong with it. */
   look?(bytes: Uint8Array): Promise<Problem | undefined>;
 }
-
-/** N5's compressions, by Neuroglancer's numbers for them (VolumeChunkEncoding in its datasource/n5/base.ts). */
-const N5_PACKINGS = ["none", "zlib", "gzip", "blosc", "zstd"];
 
 /** An address a page can fetch; undefined for one that needs a sign-in of its own. */
 function fetchable(url: string): string | undefined {
@@ -61,12 +58,12 @@ function placeOf(chunk: any): Place | undefined {
     const packings = metadata.codecs[2]?.map((c: { name: string }) => c.name) ?? [];
     return {
       url: `${folder}/${name}`,
-      ...(sharded ? {} : { look: async (bytes: Uint8Array) => problemIn(await lookAt(bytes, bytes.length, { packings, width: DATA_TYPE_BYTES[metadata.dataType as keyof typeof DATA_TYPE_BYTES] }, product(metadata.chunkShape as number[]), where)) }),
+      ...(sharded ? {} : { look: async (bytes: Uint8Array) => problemIn(await lookAt(bytes, bytes.length, { packings, width: storedWidth(source, metadata.dataType) }, product(metadata.chunkShape as number[]), where)) }),
     };
   }
   const { spec } = source;
   if (typeof encoding !== "number" || spec === undefined) return undefined;
-  const width = DATA_TYPE_BYTES[spec.dataType as keyof typeof DATA_TYPE_BYTES];
+  const width = storedWidth(source, spec.dataType);
   if (source.gridShape === undefined) {
     const where = `${folder.split("/").pop()}/${at.join("/")}`;
     const packing = N5_PACKINGS[encoding];
@@ -104,6 +101,7 @@ const told = new Set<string>();
 /** From now on, tells of every volume chunk that fails once it was read. `read`: the worker's fetch. */
 export function tellOfDamaged(read: typeof fetch): void {
   verifyChecksums();
+  convertStored();
   const failed = Chunk.prototype.downloadFailed;
   Chunk.prototype.downloadFailed = function (this: Chunk, error: any) {
     failed.call(this, error);

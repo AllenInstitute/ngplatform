@@ -114,6 +114,16 @@
       "what": "The numbers are {said}, which cannot be shown.",
       "todo": "Write the image again as uint8, uint16 or float32."
     },
+    "type-converted": {
+      "level": "changed",
+      "what": "The numbers are {said}, converted to {found} for the slice views.",
+      "done": "The slice views cannot draw {said}. The files are not changed, and tools and renders read the numbers as they are."
+    },
+    "type-clipped": {
+      "level": "changed",
+      "what": "Some of the {said} numbers are larger than {found} can hold.",
+      "done": "The slice views show the nearest value it can hold. Tools and renders read the numbers as they are."
+    },
     "type-not-drawn": {
       "level": "missing",
       "what": "The slice views cannot draw {said} numbers.",

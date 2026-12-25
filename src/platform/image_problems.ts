@@ -81,7 +81,7 @@ export class ImageProblems {
     const kinds = new Map<string, Problem>();
     for (const problem of this.pieces.get(key)?.values() ?? []) {
       const first = kinds.get(problem.code);
-      kinds.set(problem.code, first === undefined ? { ...problem, more: 0 } : { ...first, more: first.more! + 1 });
+      kinds.set(problem.code, first === undefined || problem.where === undefined ? { ...problem, more: 0 } : { ...first, more: first.more! + 1 });
     }
     // (One found on opening is among the damaged files met since.)
     const left = this.remembered[key]?.left ?? [];

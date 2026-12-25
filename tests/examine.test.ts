@@ -77,13 +77,22 @@ describe("an image's description against its files", () => {
     const separator = v2 ? (meta.dimension_separator ?? ".") : meta.chunk_key_encoding.configuration.separator;
     const prefix = v2 || meta.chunk_key_encoding.name === "v2" ? "" : `c${separator}`;
     const packs = v2 ? (meta.compressor ? [meta.compressor.id] : []) : meta.codecs.slice(1).map((k: { name: string }) => k.name);
-    const type = v2 ? ({ "<u2": "uint16", "|u1": "uint8" } as Record<string, string>)[meta.dtype] : meta.data_type;
-    const big = !v2 && meta.codecs[0].configuration?.endian === "big";
+    const type = v2 ? ({ u2: "uint16", u1: "uint8", f8: "float64", i8: "int64", f2: "float16", b1: "bool" } as Record<string, string>)[meta.dtype.slice(1)] : meta.data_type;
+    const big = v2 ? meta.dtype[0] === ">" : meta.codecs[0].configuration?.endian === "big";
+    // All the chunks in one file, and their places at its end.
+    const shard: number[] | undefined = meta.codecs?.[0].name === "sharding_indexed" ? meta.codecs[0].configuration.chunk_shape : undefined;
     const one = async (component: number) => {
       const index = names.map((n) => ("xyz".includes(n) ? voxel["xyz".indexOf(n)] : component));
       const file = await files(`${at}${prefix}${index.map((i, d) => Math.floor(i / chunk[d])).join(separator)}`, {});
       if (file === undefined) return Number(meta.fill_value ?? 0);
       let bytes = file.bytes;
+      if (shard !== undefined) {
+        const n = index.reduce((k, i, d) => k * (chunk[d] / shard[d]) + Math.floor(i / shard[d]), 0);
+        const all = shard.reduce((k, s, d) => k * (chunk[d] / s), 1);
+        const places = new DataView(bytes.slice(bytes.length - 16 * all - 4).buffer);
+        const from = Number(places.getBigUint64(16 * n, true));
+        return numbersOf(bytes.slice(from, from + Number(places.getBigUint64(16 * n + 8, true))), type, false)[index.reduce((k, i, d) => k * shard[d] + (i % shard[d]), 0)];
+      }
       for (const p of [...packs].reverse()) bytes = p === "crc32c" ? withoutChecksum(bytes)! : await unpack(bytes, p as Packing);
       const inside = index.map((i, d) => i % chunk[d]);
       const order = v2 && meta.order === "F" ? inside.map((_, d) => inside.length - 1 - d) : inside.map((_, d) => d);

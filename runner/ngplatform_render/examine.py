@@ -759,6 +759,7 @@ def _zarr(files: Files, described: Callable, out: Examined, choices: dict) -> No
     if choices.get("asDescribed"):
         out.group = top
         _check(out, arrays)
+        _tell_converted(arrays[0].type, out.problems, _is_labels(top))
         return
     arrays, looked, raw = _check_files(files, arrays, out.problems, choices)
     f = arrays[looked]
@@ -791,8 +792,7 @@ def _zarr(files: Files, described: Callable, out: Examined, choices: dict) -> No
     sizes_before = len(out.problems)
     transforms = _fit_transforms(copy.deepcopy(datasets), fitted, len(named) or len(fitted.axes), shapes, out.problems)
     sizes_changed = any(p.code != "scale-far" for p in out.problems[sizes_before:]) or json.dumps(fitted.axes) != units_before
-    if arrays[0].type in NOT_DRAWN:
-        out.problems.append(Problem("type-not-drawn", said=arrays[0].type, found=NOT_DRAWN[arrays[0].type]))
+    _tell_converted(arrays[0].type, out.problems, _is_labels(top))
 
     # ---- what the readers are given
     for a, old in zip(arrays, was):
@@ -996,6 +996,7 @@ def _n5(files: Files, described: Callable, out: Examined, choices: dict) -> None
         out.problems = []
         raise _Stop(first)
     if choices.get("asDescribed"):
+        _tell_converted(str(levels[0][1].get("dataType")).lower(), out.problems)
         return
     group = copy.deepcopy(top)
     pixel = group.get("pixelResolution") if isinstance(group.get("pixelResolution"), dict) else {}
@@ -1065,8 +1066,20 @@ def _n5(files: Files, described: Callable, out: Examined, choices: dict) -> None
 
     out.checks = checks
     out.pieces = lambda many: [checks(p, i[::-1]) for p, m in levels for i in places(m["dimensions"], m["blockSize"], many)]
+    _tell_converted(kind, out.problems)
+
+
+def _is_labels(group: Any) -> bool:
+    """Whether an image's own metadata says it is a label image."""
+    own = group.get("attributes", group) if isinstance(group, dict) else {}
+    ome = own.get("ome") if isinstance(own, dict) else None
+    return any(isinstance(d, dict) and d.get("image-label") is not None for d in (ome, own))
+
+
+def _tell_converted(kind: str, problems: list[Problem], labels: bool = False) -> None:
+    """Says so when the page's views convert numbers of this type (src/sdk/drawn.ts). Labels keep all their digits."""
     if kind in NOT_DRAWN:
-        out.problems.append(Problem("type-not-drawn", said=kind, found=NOT_DRAWN[kind]))
+        problems.append(Problem("type-converted", said=kind, found="uint64" if labels and kind == "int64" else NOT_DRAWN[kind]))
 
 
 def _precomputed(files: Files, described: Callable, out: Examined, choices: dict) -> None:
@@ -1093,6 +1106,8 @@ def _precomputed(files: Files, described: Callable, out: Examined, choices: dict
     kind, channels, s = str(value.get("data_type")).lower(), int(value.get("num_channels") or 1), value["scales"][-1]
     if kind not in WIDTH:
         raise _Stop(Problem("type-unread", said=kind))
+    if kind in NOT_DRAWN:
+        out.problems.append(Problem("type-not-drawn", said=kind, found=NOT_DRAWN[kind]))
     encoding = s.get("encoding")
     if not s.get("sharding") and encoding in ("raw", "jpeg", "png"):
         def where_of(scale: dict, index: list[int]) -> tuple[str, int]:

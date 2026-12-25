@@ -3,10 +3,12 @@
  * files show it to be (src/sdk/examine.ts): it reads the descriptions of the
  * images it opens here, and everything it draws follows from them.  The
  * files themselves are never changed, and every other request is made as
- * it is.  The tools' own readers examine a store in the same way, each in
+ * it is.  Numbers that Neuroglancer cannot draw are described as a type that
+ * it can, and converted as they are read (src/sdk/drawn.ts).  The tools' own readers examine a store in the same way, each in
  * its worker (src/sdk/examined.ts).
  */
 import type { Choices } from "../sdk/choices.js";
+import { drawnAs, drawnDescription, isLabels, STORED_AS } from "../sdk/drawn.js";
 import type { Examined, StoreKind } from "../sdk/examine.js";
 
 const KINDS: Record<string, StoreKind> = { "zarr.json": "zarr", ".zattrs": "zarr", ".zarray": "zarr", "attributes.json": "n5", info: "precomputed" };
@@ -75,14 +77,32 @@ export class Described {
     for (const root of [...this.roots.values()].filter((r) => r.kind === kind && base.startsWith(r.base)).sort((a, b) => b.base.length - a.base.length)) {
       const seen = await root.seen;
       const inside = base.slice(root.base.length);
-      if (inside === "" || seen?.levels.includes(inside.replace(/\/$/, ""))) return seen?.files.get(inside + name);
+      if (inside === "" || seen?.levels.includes(inside.replace(/\/$/, ""))) return this.given(root.base, inside + name, seen);
     }
     const root: Root = { base, kind, seen: this.examine(base, kind) };
     this.roots.set(base, root);
     const seen = await root.seen;
     // (Nothing there yet, or not read: asked again when it is next opened.)
     if (seen?.group === undefined) this.roots.delete(base);
-    return seen?.files.get(name);
+    return this.given(base, name, seen);
+  }
+
+  /** A description as the views are to have it. */
+  private async given(base: string, path: string, seen: Examined | undefined): Promise<unknown> {
+    const corrected = seen?.files.get(path);
+    if (corrected === null || seen?.how === undefined || drawnAs(seen.how.type) === undefined || !/(^|\/)(zarr\.json|\.zarray|\.zattrs|attributes\.json)$/.test(path)) return corrected;
+    // (Of an array of Zarr's second version, `.zattrs` tells how its numbers are stored.)
+    const beside = path.endsWith(".zattrs");
+    const level = path.replace(/\/?[^/]*$/, "") || ".";
+    if (beside && (seen.group?.zarr_format === 3 || !seen.levels.includes(level))) return corrected;
+    let own: any = corrected;
+    if (own === undefined) {
+      const [{ storeFiles }, { lenientJson }] = await Promise.all([import("../sdk/examined.js"), import("../sdk/piece_bytes.js")]);
+      const file = await storeFiles(base, this.plain)(path, {}).catch(() => undefined);
+      own = file === undefined ? undefined : lenientJson(new TextDecoder().decode(file.bytes));
+    }
+    if (beside) return { ...own, [STORED_AS]: seen.how.type };
+    return own === undefined ? undefined : drawnDescription(own, isLabels(seen.group));
   }
 
   private async examine(base: string, kind: StoreKind): Promise<Examined | undefined> {

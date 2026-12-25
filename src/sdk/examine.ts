@@ -17,6 +17,7 @@
  */
 import type { Choices } from "./choices.js";
 import { type Problem, problemOf } from "./data_problems.js";
+import { drawnAs, halfToNumber, isLabels } from "./drawn.js";
 import { isWebPage, lenientJson, type Packing, packingOf, unpack, UNPACKED, withoutChecksum } from "./piece_bytes.js";
 import { knownUnitMm, OME_LENGTHS, UNIT_MM } from "./units.js";
 
@@ -85,8 +86,6 @@ interface Facts {
 const WIDTH: Record<string, number> = { bool: 1, uint8: 1, int8: 1, uint16: 2, int16: 2, float16: 2, uint32: 4, int32: 4, float32: 4, uint64: 8, int64: 8, float64: 8 };
 const V2_TYPES: Record<string, string> = { b1: "bool", u1: "uint8", i1: "int8", u2: "uint16", i2: "int16", f2: "float16", u4: "uint32", i4: "int32", f4: "float32", u8: "uint64", i8: "int64", f8: "float64" };
 const V2_CODES = Object.fromEntries(Object.entries(V2_TYPES).map(([code, type]) => [type, code]));
-/** Number types that Neuroglancer's views do not draw, and one that holds the same values there. */
-export const NOT_DRAWN: Readonly<Record<string, string>> = { float64: "float32", int64: "int32", float16: "float32", bool: "uint8" };
 
 /** Whole files are read up to this size; of a larger one its beginning. */
 const WHOLE_BYTES = 8 * 1024 * 1024;
@@ -300,16 +299,6 @@ export function numbersOf(raw: Uint8Array, type: string, big: boolean): Float64A
   const at = get[type];
   for (let i = 0; i < n; ++i) out[i] = at(i * width);
   return out;
-}
-
-/** A 16-bit float's value. */
-export function halfToNumber(bits: number): number {
-  const sign = bits & 0x8000 ? -1 : 1;
-  const exponent = (bits >> 10) & 31;
-  const fraction = bits & 1023;
-  if (exponent === 0) return sign * fraction * 2 ** -24;
-  if (exponent === 31) return fraction === 0 ? sign * Infinity : NaN;
-  return sign * (1 + fraction / 1024) * 2 ** (exponent - 15);
 }
 
 /** The mean step between neighbours along dimension `d` of a block (the last dimension fastest); undefined when it is 1 long there. */
@@ -631,6 +620,7 @@ export async function examine(files: Files, kind: StoreKind, choices: Choices = 
     out.group = top;
     out.how = howOf(arrays, named.map(axisOf));
     out.pieces = piecesOf(arrays);
+    tellConverted(arrays[0].type, out.problems, isLabels(top));
     return out;
   }
 
@@ -669,7 +659,7 @@ export async function examine(files: Files, kind: StoreKind, choices: Choices = 
   const unitsBefore = JSON.stringify(fitted.axes);
   const transforms = fitTransforms(datasets, fitted, named.length === 0 ? fitted.axes.length : named.length, shapes, out.problems);
   const sizesChanged = out.problems.slice(sizesBefore).some((p) => p.code !== "scale-far") || JSON.stringify(fitted.axes) !== unitsBefore;
-  if (NOT_DRAWN[arrays[0].type] !== undefined) out.problems.push({ code: "type-not-drawn", said: arrays[0].type, found: NOT_DRAWN[arrays[0].type] });
+  tellConverted(arrays[0].type, out.problems, isLabels(top));
 
   // ---- what the readers are given
   for (const [k, a] of arrays.entries()) {
@@ -973,7 +963,10 @@ async function examineN5(files: Files, json: ReadJson, out: Examined, stop: (p: 
   const compression = meta.compression ?? { type: meta.compressionType ?? "raw" };
   const said = compression.type === "raw" ? "none" : compression.type === "gzip" && compression.useZlib ? "zlib" : String(compression.type);
   out.how = { axes: names.map((name, d) => ({ name, size: Number(levels[0].meta.dimensions[d]) })), type, bytes: "big", packing: said, levels: levels.length };
-  if (choices.asDescribed) return out;
+  if (choices.asDescribed) {
+    tellConverted(type, out.problems);
+    return out;
+  }
   const pixelUnit = top.value.pixelResolution?.unit;
   const strange = [...new Set([...(Array.isArray(top.value.units) ? top.value.units : []), pixelUnit])].filter((u) => typeof u === "string" && u !== "" && knownUnitMm(u) === undefined);
   if (strange.length > 0) {
@@ -1041,8 +1034,14 @@ async function examineN5(files: Files, json: ReadJson, out: Examined, stop: (p: 
         return { path: where, look: (bytes) => lookAtN5(bytes, { packings: packing === "none" ? [] : [packing], width: WIDTH[type] }, where) };
       }),
     );
-  if (NOT_DRAWN[type] !== undefined) out.problems.push({ code: "type-not-drawn", said: type, found: NOT_DRAWN[type] });
+  tellConverted(type, out.problems);
   return out;
+}
+
+/** Says so when the views are to convert numbers of this type (./drawn.ts). */
+function tellConverted(type: string, problems: Problem[], labels = false): void {
+  const found = drawnAs(type, labels);
+  if (found !== undefined) problems.push({ code: "type-converted", said: type, found });
 }
 
 /** One N5 block: its own header first, with the size it is. */
@@ -1108,6 +1107,8 @@ async function examinePrecomputed(files: Files, json: ReadJson, out: Examined, s
   }
   out.problems.splice(1, Math.max(0, out.problems.filter((p) => p.code === "scale-axis").length - 1));
   if (WIDTH[type] === undefined) return stop({ code: "type-unread", said: type });
+  const drawn = drawnAs(type);
+  if (drawn !== undefined) out.problems.push({ code: "type-not-drawn", said: type, found: drawn });
   const known = ["raw", "jpeg", "compressed_segmentation", "png", "compresso", "jxl"];
   if (s.sharding === undefined || s.sharding === null) {
     const looks = await lookAround(

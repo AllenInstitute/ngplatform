@@ -32,16 +32,16 @@
    "axes-2d"
   ],
   "type float64": [
-   "type-not-drawn"
+   "type-converted"
   ],
   "type int64": [
-   "type-not-drawn"
+   "type-converted"
   ],
   "type float16": [
-   "type-not-drawn"
+   "type-converted"
   ],
   "type bool": [
-   "type-not-drawn"
+   "type-converted"
   ],
   "type complex64": [
    "type-unread"
@@ -187,6 +187,45 @@
   ],
   "precomputed info is a web page": [
    "web-page"
+  ],
+  "type float64, big-endian zstd": [
+   "type-converted"
+  ],
+  "type float64, too large": [
+   "type-converted"
+  ],
+  "type int64, negative": [
+   "type-converted"
+  ],
+  "type int64, too large": [
+   "type-converted"
+  ],
+  "type int64, labels": [
+   "type-converted"
+  ],
+  "type float64, one file": [
+   "type-converted"
+  ],
+  "v2 type float64": [
+   "type-converted"
+  ],
+  "v2 type int64, high byte first": [
+   "type-converted"
+  ],
+  "v2 type float16": [
+   "type-converted"
+  ],
+  "v2 type bool": [
+   "type-converted"
+  ],
+  "n5 type float64": [
+   "type-converted"
+  ],
+  "n5 type int64": [
+   "type-converted"
+  ],
+  "precomputed type float64": [
+   "type-not-drawn"
   ]
  },
  "later": {
