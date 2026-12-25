@@ -10,7 +10,7 @@
  * size changes, and a file lies where the box was seen.
  */
 import type { Disposer, LayerTransform, PlatformContext, PluginModule, SharedBox, ViewFrameChange, ViewPanelInfo, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
-import { button, checkbox, clear, downloadBlob, el, emptyState, field, info, numberInput, region, safeFileName, select, slider, type StatusLine, statusLine } from "@ngplatform/sdk/dom";
+import { button, checkbox, clear, downloadBlob, el, emptyState, field, fold, info, numberInput, region, safeFileName, select, slider, type StatusLine, statusLine } from "@ngplatform/sdk/dom";
 import { bytesText, mmText } from "@ngplatform/sdk/format";
 import { identity4, type Mat4, multiply4, type Vec3 } from "@ngplatform/sdk/mat4";
 import { incomplete } from "@ngplatform/sdk/pieces";
@@ -697,7 +697,7 @@ export class DownloadRegion {
         el("div", { class: "dr-sizes" }, ...["Across, mm", "Down, mm", "Thick, mm"].map((name, k) => field(name, sizes[k]))),
         slice,
         el("div", { class: "row" }, edit, straightenButton),
-        el("details", { class: "dr-angles" }, el("summary", {}, "Angles"), ...angles.map((a, k) => el("div", { class: "dr-angle" }, el("span", {}, `About ${"xyz"[k]}`), a))),
+        fold("download-region.angles", "Angles", ...angles.map((a, k) => el("div", { class: "dr-angle" }, el("span", {}, `About ${"xyz"[k]}`), a))),
       ),
       el("div", { class: "stack" }, el("div", { class: "section-title" }, "Voxel size", info("The resolutions the image is stored at. An image is stored in blocks and every block the box meets is read whole, so the download can be much larger than the file.", "About the voxel size")), levels),
       el(
@@ -844,7 +844,6 @@ const STYLE = `
 .dr-views { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .dr-sizes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-3); }
 .dr-sizes .num-input { width: 100%; }
-.dr-angles > summary { cursor: pointer; color: var(--muted); }
 .dr-angle { display: grid; grid-template-columns: 56px minmax(0, 1fr); align-items: center; gap: var(--sp-3); }
 .dr-angle > span { color: var(--muted); }
 .dr-levels { display: grid; }

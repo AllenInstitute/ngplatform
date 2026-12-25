@@ -45,6 +45,27 @@ The production polish: the work of an audit of every panel and plugin
 - A tool is not run on an image it would misread, such as one of several
   channels: the panel says what to export first.
 
+### The tools work alike
+
+- **A box drawn once** is used by any tool: **Use a box…** in Download region,
+  Filters, the Anatomical cut and Track filtering lists the boxes in
+  annotation layers and in those tools.
+- **Filters** can be kept to a box; the image shows as it was round it.
+- The tools are listed under **Images**, **Vectors** and **Labels**, each by one
+  name, and every one has a **Show …** command. *Filtering* is now **Track
+  filtering**.
+- A tool works on the layer selected in Layers, and always names it.
+- Work that takes time is listed in Activity, and **Stop** ends it there or in
+  the panel.
+- An error is shown in the panel it is about, with what to do next.
+- **Ctrl+Z** takes back the last change in Proofreading too (it was Alt+Z).
+- **Runs on** is the one name for where work is done.
+- Networks' files, DICOM report text and a classifier saved from Segmentation
+  have the record of how they were made.
+- Download region no longer leaves its box in the views when another tool is
+  open, nor changes the workspace by being opened.
+- The command search finds a tool that is on by its name.
+
 ### A table of every object
 
 - **Object table**, a new plugin, lists the objects of a segmentation: find,

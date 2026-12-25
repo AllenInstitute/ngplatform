@@ -61,6 +61,15 @@ its values are scaled by the strongest response in each 64-voxel piece:
 they can step where two pieces meet, and are not for comparing one place
 with another far from it.
 
+## In a box only
+
+**Use a box…**, under the image, lists the boxes drawn in the scene: in
+**Annotations**, or in another tool. The filter is then worked out inside a
+copy of that box alone, with the image as it was round it, which is quicker
+on a large image. **Whole image** takes it back. The box lies along the
+image's own axes; a turned one is taken as the upright box round it, and the
+panel says so. A filter kept to a box is computed in the browser.
+
 ## Several steps, and your own Python
 
 **Own steps** shows the filter as a list of steps, run in order. **Add

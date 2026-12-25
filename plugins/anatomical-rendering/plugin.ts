@@ -8,7 +8,7 @@
  * back as they refine (./draw.ts).
  */
 import type { Disposer, Frame3d, JobControl, LayerInfo, PlatformContext, PluginModule, SharedBox, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
-import { button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, runsOn, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
+import { button, card, checkbox, downloadBlob, el, emptyState, field, fold, iconButton, info, numberInput, region, runsOn, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { type ColourByLook, colormapSamples, layerColourLook, lookAttributes } from "@ngplatform/sdk/colour_by";
 import { mmText } from "@ngplatform/sdk/format";
 import { boxBetween, boxPicker, uprightOf } from "@ngplatform/sdk/boxes";
@@ -517,9 +517,6 @@ const STYLE = `
 .ar-bar-row[aria-pressed="true"] { color: var(--text-strong); font-weight: 600; border-color: var(--text); }
 .ar-bar-name { line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-bar { display: block; width: 100%; height: 14px; outline: 1px solid var(--line); outline-offset: -1px; }
-.ar-more > summary { cursor: pointer; color: var(--muted); font: 600 var(--fs-body)/1.2 var(--ui); padding: var(--sp-3) 0; }
-.ar-more > summary:hover { color: var(--text); }
-.ar-more > .stack { padding: var(--sp-2) 0 var(--sp-4); }
 .ar-density > .slider { flex: 1 1 160px; }
 .ar-layers { display: grid; margin: 0 0 var(--sp-3); padding: 0; list-style: none; }
 .ar-layers > li { display: flex; align-items: center; gap: var(--sp-3); }
@@ -2144,7 +2141,7 @@ class AnatomicalRendering {
   private takeBox(box: SharedBox): void {
     const frame = this.lastFrame;
     const held = this.saved.on && frame !== undefined ? this.levelFrame(frame) : undefined;
-    if (frame === undefined || held === undefined) return void this.ctx.ui.toast("Switch Render on and wait for the image, then use the box.", "error");
+    if (frame === undefined || held === undefined) return void this.ctx.ui.toast("Switch Render on and wait for the image, then use the box.", "error", this.switchOnAction());
     const scope = this.ownScope();
     const list = cropsOf(this.saved, scope).boxes;
     if (list.length >= LIMITS.maxBoxes) return void this.ctx.ui.toast(`An image has ${LIMITS.maxBoxes} boxes at most. Remove one first.`, "error");
@@ -3259,11 +3256,21 @@ class AnatomicalRendering {
   }
 
   /** A keyframe of the view now (and the look), `at` an index to replace, else added two seconds after the last. */
+  /** What a message that needs the image drawn offers; nothing when it is switched on already. */
+  private switchOnAction(): { label: string; run(): void } | undefined {
+    return this.saved.on ? undefined : { label: "Switch Render on", run: () => (this.save((x) => (x.on = true)), this.update()) };
+  }
+
+  /** What a message that needs a render computer offers. */
+  private pairAction(): { label: string; run(): void } {
+    return { label: "Pair a computer…", run: () => void this.ctx.commands.invoke(COMPUTE_SETTINGS.command, COMPUTE_SETTINGS.args) };
+  }
+
   private addKeyframe(at?: number): void {
     // The view on screen, not the last one path-traced: that may be behind it, or not have come yet.
     const spec = this.currentSpec();
     if (spec === undefined) {
-      this.ctx.ui.toast("Render a view first: switch Render on and look at the image in 3-D.", "error");
+      this.ctx.ui.toast("Render a view first: switch Render on and look at the image in 3-D.", "error", this.switchOnAction());
       return;
     }
     const camera = this.camera();
@@ -3512,7 +3519,7 @@ class AnatomicalRendering {
    * and their presets are the view's now throughout.
    */
   private async movieHere(rotation?: Saved["rotation"]): Promise<void> {
-    if (this.lastFrame === undefined || !this.live.ready()) return this.ctx.ui.toast("Nothing is drawn here yet.", "error");
+    if (this.lastFrame === undefined || !this.live.ready()) return this.ctx.ui.toast("Nothing is drawn here yet. Switch Render on and look at the image in 3-D.", "error", this.switchOnAction());
     if (this.stillRunning) return this.ctx.ui.toast("A still or a movie is already rendering.", "error");
     if (!canEncodeMp4()) return this.ctx.ui.toast("This browser cannot make movies (it has no WebCodecs video encoder); render them on a computer.", "error");
     const m = movieSettings(this.saved.movie);
@@ -3523,10 +3530,10 @@ class AnatomicalRendering {
     try {
       if (rotation) {
         const spec = this.currentSpec();
-        if (spec === undefined) return this.ctx.ui.toast("Nothing is drawn here yet.", "error");
+        if (spec === undefined) return this.ctx.ui.toast("Nothing is drawn here yet. Switch Render on and look at the image in 3-D.", "error", this.switchOnAction());
         views = rotationFrames(spec.inv_view_projection, spec.orbit_center, rotation.axis, rotation.degrees, rotation.step, aspect);
       } else {
-        if (this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error");
+        if (this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error", { label: "Add this view", run: () => this.addKeyframe() });
         const keys = [...this.saved.keyframes].sort((p, q) => p.time - q.time), frame = this.lastFrame;
         views = framesFor(keys.map((k) => ({ time: k.time, inv: k.view.inv_view_projection, center: k.view.orbit_center })), m.fps, m.easing, aspect);
         const along = sceneAlong(keys, (layer) => this.movieCorners(layer, frame));
@@ -3700,7 +3707,7 @@ class AnatomicalRendering {
   /** Saves a finished job's file: the still's PNG, the movie's MP4, the splat. */
   private async download(j: JobRecord): Promise<void> {
     const service = this.serviceFor(j);
-    if (service === undefined) return this.ctx.ui.toast(`Connect to ${j.host} first.`, "error");
+    if (service === undefined) return this.ctx.ui.toast(`${j.host} does not answer. Start its runner, or pair it again.`, "error", this.pairAction());
     try {
       if (j.kind === "still") {
         const png = await service.stillFile(j.id);
@@ -3759,7 +3766,7 @@ class AnatomicalRendering {
 
   /** The keyframes, the movie's settings and the scene, saved as a movie plan (movie_plan.ts) for another computer to render. */
   private savePlan(): void {
-    if (this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error");
+    if (this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error", { label: "Add this view", run: () => this.addKeyframe() });
     const { scene, problems } = this.planScene();
     if (scene === undefined) return this.ctx.ui.toast(problems[0], "error");
     const m = movieSettings(this.saved.movie);
@@ -3847,8 +3854,8 @@ class AnatomicalRendering {
     if (extra === undefined && this.saved.where === "browser") return void this.movieHere();
     const sid = this.session?.id;
     const service = this.service;
-    if (sid === undefined || service === undefined) return this.ctx.ui.toast("Connect to a computer and switch Render on first.", "error");
-    if (extra === undefined && this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error");
+    if (sid === undefined || service === undefined) return this.ctx.ui.toast("Choose a computer under Runs on and switch Render on first.", "error", this.pairAction());
+    if (extra === undefined && this.saved.keyframes.length < 2) return this.ctx.ui.toast("Add two keyframes or more first.", "error", { label: "Add this view", run: () => this.addKeyframe() });
     if (this.serviceInfo?.ffmpeg === false) return this.ctx.ui.toast(NO_FFMPEG, "error");
     const m = movieSettings(this.saved.movie);
     let preview: MovieInfo | undefined;
@@ -3922,7 +3929,7 @@ class AnatomicalRendering {
     const sid = this.session?.id;
     const view = this.currentSpec();
     if (sid === undefined || view === undefined || this.service === undefined) {
-      this.ctx.ui.toast("Render a view on a computer first: the splat is made from it.", "error");
+      this.ctx.ui.toast("Render a view on a computer first: the splat is made from it.", "error", this.pairAction());
       return;
     }
     const sp = this.saved.splat;
@@ -3951,7 +3958,7 @@ class AnatomicalRendering {
   /** A finished splat, in a sheet over the page. */
   private async viewSplat(j: JobRecord): Promise<void> {
     const service = this.serviceFor(j);
-    if (service === undefined) return this.ctx.ui.toast(`Connect to ${j.host} first.`, "error");
+    if (service === undefined) return this.ctx.ui.toast(`${j.host} does not answer. Start its runner, or pair it again.`, "error", this.pairAction());
     try {
       const [data, cams] = await Promise.all([service.splatFile(j.id, "scene.splat"), service.splatFile(j.id, "cameras.json")]);
       const meta = JSON.parse(new TextDecoder().decode(cams)) as { centre: number[]; frames: { c2w: number[][]; fovy: number }[] };
@@ -4328,7 +4335,7 @@ class AnatomicalRendering {
       el("div", { class: "row" }, compositeButton, compositeClose, info("The image as Multiscale sees this view, as an OME-Zarr any viewer reads (served by this tab): its levels from the finest down to the one drawn, each part the store's own detail where the camera's rays saw it, elsewhere the coarser level scaled up (nothing read). Made from what the rays saw when you press it: Composite again after moving the camera. Two layers: the composite, and which level each brick of the finest truly holds (red the finest to blue the level drawn; hidden at first).", "About the composite")),
       compositeText);
     const lookGallery = el("div", { class: "stack" }, groupBar, lookBars.element, lookAbout);
-    const coloursPart = more("anatomical.colours", "Colours and values", references, windowPart, editorPart, loadLook);
+    const coloursPart = fold("anatomical.colours", "Colours and values", references, windowPart, editorPart, loadLook);
     const look = card("anatomical.look", "Look", { open: true },
       imageNote,
       volumePart,
@@ -4432,7 +4439,7 @@ class AnatomicalRendering {
     }, { info: "Over the object, the path-traced picture of the view (at the image's full detail) once the camera rests. Off, the view shows the object alone, and the render computer renders only stills, movies and splats." });
     const samples = slider(512, { min: 16, max: 4096, step: 16, label: "Samples per pixel", onchange: (v) => this.save((x) => (x.maxSamples = Math.max(1, Math.round(v)))) });
     const frameReadout = el("p", { class: "readout" });
-    const multiscalePart = more("anatomical.multiscale", "Multiscale's settings and checks", surfaceMapPart);
+    const multiscalePart = fold("anatomical.multiscale", "Multiscale's settings and checks", surfaceMapPart);
     const quality = card("anatomical.quality", "Detail", {},
       resolution,
       el("div", { class: "row" }, multiscale),
@@ -4489,7 +4496,7 @@ class AnatomicalRendering {
       lightNote,
       styleInfo,
       ballRow,
-      more("anatomical.light", "Exact light",
+      fold("anatomical.light", "Exact light",
       field("Light from", lightFrom, { info: "Front: the key light comes from the camera's side and turns with it. Back: from behind the object as the camera sees it (a rim of light), turning with the camera. A direction in the scene: fixed to the object as the camera turns." }),
       aroundField,
       upField,
@@ -4630,7 +4637,7 @@ class AnatomicalRendering {
       boxes,
       clipNote,
       maskNote,
-      more("anatomical.cuts", "More planes and boxes",
+      fold("anatomical.cuts", "More planes and boxes",
         cropsNote,
         el("div", { class: "row" }, addPlane, addBox, toCursor),
         boxPicker(ctx, (box) => this.takeBox(box))),
@@ -4670,7 +4677,7 @@ class AnatomicalRendering {
         }),
       { class: "list" });
     const stills = jobList("still");
-    const exactPart = more("anatomical.size", "Exact size and samples",
+    const exactPart = fold("anatomical.size", "Exact size and samples",
       el("div", { class: "row" }, width.field, height.field, outSamples.field),
       el("p", { class: "hint" }, "Of a picture and of a movie's frames; a picture has twice these samples a pixel."));
 
@@ -4702,7 +4709,7 @@ class AnatomicalRendering {
     const movieButton = button("Preview movie…", () => this.renderMovie());
     const rotationButton = button("Preview rotation…", () => void this.renderRotation());
     const movieInfo = info( "Add keyframes as you move, set each one's time, then preview: a small, quick version plays in a window, and from there the movie renders in the background at the Picture card's size and samples. Go to moves the view back to a keyframe; Replace puts the view now in its place. The camera, the cuts and the look move smoothly through the keyframes, without stopping at them. A cut that only some keyframes have drifts in and out from outside the specimen. The camera turns the shorter way: for more than half a turn, add a keyframe between. In this browser there is no preview: Render movie path-traces every frame here, as a still is, and saves an MP4; which layers are drawn, and their presets, stay as they are now.", "About movies");
-    const movie = more("anatomical.movie", "Movie",
+    const movie = fold("anatomical.movie", "Movie",
       onHost(noFfmpeg),
       keyframes,
       el("div", { class: "row" },
@@ -4729,7 +4736,7 @@ class AnatomicalRendering {
     const splatSteps = splatField("Fit steps", (p) => p.steps, 0, 200000, (p, v) => (p.steps = v), "0 renders the views only.");
     const splatCover = select([["180", "every side"], ["90", "this half"], ["50", "near this side"]], String(saved().splat.cover), (v) => this.save((x) => (x.splat.cover = Number(v))), "From");
     const splats = jobList("splat");
-    const splat = more("anatomical.splat", "3-D copy for the web (splat)",
+    const splat = fold("anatomical.splat", "3-D copy for the web (splat)",
       el("p", { class: "hint" }, "The look now, path-traced from all round and fitted with 3-D Gaussians that any browser, phone or headset draws at full speed."),
       cannotFit,
       el("div", { class: "row" }, splatViews.field, splatSize.field, splatSamples.field, field("From", splatCover), splatSteps.field),
@@ -5267,25 +5274,6 @@ interface Shot {
   cancel?: () => void;
   blob?: Blob;
   url?: string;
-}
-
-/** A part of a card that is folded away until it is wanted; whether it is open is kept, as a card's is. */
-function more(id: string, title: string, ...children: Child[]): HTMLDetailsElement {
-  const key = `ngplatform.card.${id}`;
-  const d = el("details", { class: "ar-more", "data-card": id }, el("summary", {}, title), el("div", { class: "stack" }, ...children));
-  try {
-    d.open = localStorage.getItem(key) === "1";
-  } catch {
-    // Storage refused: closed.
-  }
-  d.addEventListener("toggle", () => {
-    try {
-      localStorage.setItem(key, d.open ? "1" : "0");
-    } catch {
-      // Not kept.
-    }
-  });
-  return d;
 }
 
 /** A picture of the 3-D view's own shape: 1920 pixels along its longer side. */

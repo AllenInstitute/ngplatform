@@ -30,6 +30,10 @@ Its middle slice is the section you were looking at.
 - **Straighten** turns it the least that sets it along the image's own axes.
   Its angles are under **Angles**.
 
+**Use a box…** takes a copy of a box drawn before, in **Annotations** or in
+another tool, turned or not. The box you set here is in the other tools'
+lists too.
+
 ## Choose the voxel size
 
 Each row is a resolution the image is stored at, with the size of the file and

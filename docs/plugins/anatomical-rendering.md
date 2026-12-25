@@ -87,7 +87,8 @@ panel says which are rendered; press a name for its own look and cuts.
 
 The panel's cards: **Look** (the looks with their colours, density, exposure;
 **Colours and values** has the window, the colourmap and looks from
-files), **Cut** (the usual cuts as pictures; **More planes and boxes**),
+files), **Cut** (the usual cuts as pictures; **More planes and boxes**, where
+**Use a box…** keeps what is inside a box drawn in another tool),
 **Light** (styles as pictures, a ball to drag the light over; **Exact
 light** has the numbers), **Picture** (size and quality; **Exact size and
 samples**, **Movie** and **3-D copy for the web (splat)**), **Regions** and

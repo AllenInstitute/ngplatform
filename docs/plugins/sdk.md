@@ -54,6 +54,8 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `region` | Part of a panel drawn again only when what it shows changes. |
 | `roving` | Arrow keys, Home, End (and a letter, in menus) within a group of items: a list of tabs, a menu, a picker. |
 | `icon` | One of the app's icons by name (`IconName`): one set of line drawings at 16 px. |
+| `fold` | A part folded away inside a panel or card, which remembers whether it is open. |
+| `runsOn`, `RunsOnComputer`, `RunsOn` | Where a tool's work runs: this browser or a paired computer, by name. |
 | `downloadBlob`, `safeFileName` | Save a file the browser downloads; a file name made safe. |
 
 ## `@ngplatform/sdk/work`
@@ -61,6 +63,16 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | Export | What |
 |---|---|
 | `asJob` | Runs a panel's long work as a job in Activity, stopped there or by the panel's own Stop. |
+
+## `@ngplatform/sdk/follow`, `/undo`, `/boxes` and `/space`
+
+| Module | Export | What |
+|---|---|---|
+| `follow` | `FollowSelection` | The layer a tool works on, following the layer selected in Layers. |
+| `undo` | `chooseUndo` | Which comes back first: the tool's last change or the workspace's. |
+| `boxes` | `boxPicker` | "Use a box…": takes a copy of a box drawn in the scene, by any tool. |
+| `boxes` | `boxBetween`, `uprightOf`, `annotationBoxes` | A box from two corners; the upright box round a turned one; the boxes in annotation layers. |
+| `space` | `globalSpace`, `GlobalSpace`, `mmOf`, `annotationToGlobal` | The scene's axes and their steps, and where a layer's own coordinates are in them. |
 
 ## `@ngplatform/sdk/testing`
 
@@ -70,6 +82,8 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `FakeElement`, `FakeEvent`, `FakeDom` | Its parts and type. |
 | `fakeViewTools`, `FakeViewTools` | A stand-in for `ctx.views`: the shapes a plugin added, dragged (`drag(id, value, done)`) and clicked (`click(at)`, for a picker) as a person would. |
 | `fakePanel` | A stand-in for `ui.panelShown` and `ui.onPanelShown`: `show(false)` puts another tool in its place. |
+| `fakeSelection` | A stand-in for the layer selected: `select(name)` selects another. |
+| `fakeBoxes` | A stand-in for `ctx.boxes`: `there` is what others drew, `offered()` what the plugin offers. |
 | `fakeJobs` | A stand-in for `ctx.jobs`: the jobs run, each with the Stop that Activity has. |
 
 ## `@ngplatform/sdk/workers`, `/worker_rpc` and `/virtual`

@@ -8,7 +8,7 @@
  * Drawn once and brought up to date in place, so a change never loses what
  * is being typed or chosen.
  */
-import { append, button, card, el, emptyState, field, iconButton, numberInput, region, select, type Settable, statusLine, svgEl } from "@ngplatform/sdk/dom";
+import { append, button, card, el, emptyState, field, fold, iconButton, numberInput, region, select, type Settable, statusLine, svgEl } from "@ngplatform/sdk/dom";
 import { describeTransform } from "@ngplatform/sdk/ome";
 import { IDENTITY, type Mat4, sceneSystems, UNITS, unitOf, zarrGroupUrl } from "./collection.js";
 import { type GraphBox, layoutGraph, looseHeading, nextBox } from "./graph_view.js";
@@ -62,9 +62,6 @@ export const STYLE = `
 .cl-numbers > .num-input { width: 100%; }
 .cl-numbers > .cl-axis { text-align: center; }
 .cl-numbers > span { color: var(--muted); }
-.cl-fold > summary { cursor: pointer; color: var(--muted); font-size: var(--fs-body); min-height: var(--ctl-h); line-height: var(--ctl-h); }
-.cl-fold > summary:hover { color: var(--text); }
-.cl-fold > .stack { padding-top: var(--sp-2); }
 .cl-sheet { display: grid; gap: var(--sp-6); }
 `;
 
@@ -90,7 +87,6 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string,
 }
 
 /** A folded part of a card. */
-const fold = (title: string, ...children: (Node | null)[]) => el("details", { class: "cl-fold" }, el("summary", {}, title), el("div", { class: "stack" }, ...children));
 
 /** An editor for what is pressed in the drawing: kept while the same thing is, its values brought up to date. */
 interface Editor<T> {
@@ -153,6 +149,7 @@ function linkEditor(c: Collections, first: LinkInfo): Editor<LinkInfo> {
       void c.setLink(link, [...typed, 0, 0, 0, 1]);
     });
     const as = fold(
+      "collections.matrix",
       "As a matrix",
       el("div", { class: "cl-numbers cl-matrix", role: "group", "aria-label": "Matrix, rows x, y, z" }, el("span"), ...["x", "y", "z", "+ mm"].map((h) => el("span", { class: "cl-axis" }, h)), ...[0, 1, 2].flatMap((r) => [el("span", {}, "xyz"[r]), ...entries.slice(4 * r, 4 * r + 4)])),
       paste,
@@ -269,7 +266,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
   const copy = () =>
     void navigator.clipboard.writeText(c.json()).then(
       () => ctx.ui.toast("Copied the collection, as its file would hold it."),
-      () => ctx.ui.toast("Could not copy.", "error"),
+      () => ctx.ui.toast("Could not copy: this browser did not allow it.", "error", { label: "Try again", run: copy }),
     );
   const kept = el("p", { class: "hint cl-grow" });
   const local = el("p", { class: "hint" });
@@ -347,7 +344,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
   address.addEventListener("keydown", (e) => {
     if (e.key === "Enter") addImage();
   });
-  const addFold = fold("Add an image", pick, el("div", { class: "cl-open" }, address, button("Add", addImage)), el("p", { class: "hint" }, "It goes where its own file puts it."));
+  const addFold = fold("collections.image", "Add an image", pick, el("div", { class: "cl-open" }, address, button("Add", addImage)), el("p", { class: "hint" }, "It goes where its own file puts it."));
   const imagesCard = card("collections.images", "Images", { open: true, badge: "0" }, rows, addFold);
 
   // How they are joined: the drawing, and what is pressed in it.
@@ -480,7 +477,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
     if (added) pressed = `s:${added.id}`;
     sync();
   };
-  const spaceFold = fold("Add a space", el("div", { class: "row" }, field("Name", spaceName), field("Lengths in", unit)), el("div", { class: "row" }, button("Add the space", addSpace)));
+  const spaceFold = fold("collections.space", "Add a space", el("div", { class: "row" }, field("Name", spaceName), field("Lengths in", unit)), el("div", { class: "row" }, button("Add the space", addSpace)));
 
   let ends: { id: string; label: string; space: boolean }[] = [];
   let from: HTMLSelectElement | undefined;
@@ -507,7 +504,7 @@ export function renderPanel(c: Collections, host: HTMLElement): () => void {
     if (added) pressed = `l:${added.key}`;
     sync();
   };
-  const linkFold = fold("Add a link", endsRegion, field("Through a displacement field", fieldAddress), el("div", { class: "row" }, button("Add the link", addLink)), el("p", { class: "hint" }, "The two are the same place until its numbers are set."));
+  const linkFold = fold("collections.link", "Add a link", endsRegion, field("Through a displacement field", fieldAddress), el("div", { class: "row" }, button("Add the link", addLink)), el("p", { class: "hint" }, "The two are the same place until its numbers are set."));
   const joinsCard = card("collections.joins", "How they are joined", { open: true }, graph, pressHint, editorHost, spaceFold, linkFold);
 
   const open = el(

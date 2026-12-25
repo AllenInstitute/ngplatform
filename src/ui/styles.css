@@ -1437,6 +1437,11 @@ textarea.state-input.tall { min-height: 50vh; }
 .result-off { color: var(--muted); font-size: var(--fs-body); }
 .result[aria-selected="true"] .result-off { color: var(--accent-ink); }
 
+/* A part folded away inside a panel or card (sdk/dom.ts fold). */
+.fold > summary { cursor: pointer; min-height: var(--ctl-h); line-height: var(--ctl-h); color: var(--muted); font-size: var(--fs-body); }
+.fold > summary:hover { color: var(--text); }
+.fold > .stack { padding: var(--sp-2) 0 var(--sp-4); }
+
 /* "Use a box…" (sdk/boxes.ts): the scene's boxes under the button. */
 .box-picker { display: grid; gap: var(--sp-2); justify-items: start; }
 .box-list { width: 100%; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); }

@@ -1032,7 +1032,7 @@ export class Orientations {
       this.mapDue = undefined;
       if (!this.writeBackground(shader, map, quiet)) this.ctx.ui.toast("The image has not loaded yet; try again in a moment.");
     } catch (e) {
-      this.ctx.ui.toast(`Could not measure the image: ${(e as Error).message}`, "error");
+      this.ctx.ui.toast(`Could not measure the image: ${(e as Error).message}`, "error", { label: "Try again", run: () => void this.setBackground(background, quiet) });
     }
     this.panelUpdate?.();
   }

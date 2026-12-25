@@ -311,6 +311,7 @@ it is deactivated. Subscriptions a plugin makes itself go in
 | `ui.overlay / screenshotOverlay` | An element over the views, and painting into Neuroglancer's screenshots (labels use both). |
 | `ui.statusItem` | An element on the right of the status line below the views (also while the Activity dock is collapsed), `{ order, label }`, until its disposer is called or the plugin stops: a short value kept up to date in place, such as a scale breadcrumb or the level on screen. Drawn in the mono face (a child with the class `status-label` in the interface's), lower `order` further left, and shortened with … when the line is full. |
 | `views` | Shapes with handles in the 2-D and 3-D views (points, spheres, boxes, planes, frames), dragged in place, and a floating card while one is selected; a picker for clicks in the views. See [In-view tools](#in-view-tools). |
+| `boxes.offer / list` | The boxes of the scene, for every tool: `offer` this plugin's own, `list` those in annotation layers and other plugins. Take one with `boxPicker()`. |
 | `ui.toast / confirm / form / sheet` | Messages (an error is put at the top of the plugin's panel while that is on screen, else shown as a toast; give it the action that may mend it), confirmation, a dialog generated from a schema, and a sheet whose body the plugin draws. |
 | `workspace` | Scenes, datasets, layers and the selection; add datasets and derived layers, remove layers. `undoSteps` gives the change the workspace's undo and redo would take, with when it was made (Segmentation undoes strokes and workspace changes as one history with it). |
 | `viewer` | The active scene's Neuroglancer state as JSON (`patchState` applies only what changed, as one undo step), layers, the pointer, the position, a segmentation layer's segment properties, and a temporary set of visible segments (not saved in the link). `draw3d` draws in the 3-D view with a layer (raw WebGL2, Neuroglancer's camera and depth; volume rendering uses it); `panels` and `onRendered` place things over the views; `layerTransform` and `setLayerTransform` read and set a layer's transform (registration); `wipeLayer` draws a layer only right of a line in the sections, for a before and after (Filters); `setImageLook` changes an image's shader, opacity and shader controls in place, without the layer being made afresh as `patchState` does; `thumbnail(w, h, "3d")` a small picture of the 3-D view once loaded (bookmarks); `layerBounds` gives a layer's box in global coordinates, its finest voxel and its pyramid's levels, and `renderedLevel` the level Neuroglancer drew in the sections in its last frame (the scale navigator); `reloadData` has Neuroglancer read again what it holds from a URL (data a plugin serves and changed: Segmentation's label volumes). `lookupTables` lists the lookup tables that come with the app, reads one, and reads or sets a segmentation layer's (Atlas). |
@@ -444,6 +445,9 @@ element to append; the controls also have `set(value)`.
 | `statusLine()` | `progress(text, stop)` (with a Stop button that calls `stop`), `error(text, {label, run})` and `clear()`: progress and errors only, hidden otherwise. |
 | `readout(value, unit, attrs)` | A value shown, not edited (a size, a count, a coordinate, a status line item): Source Code Pro with tabular digits, the unit in the muted grey after a thin space. `set(value)` or `set({value, unit})` shows another. |
 | `region(render, attrs)` | A part drawn again only when its key changes: `update(key)`. |
+| `fold(id, title, …children)` | A part folded away inside a panel or card, for what few people set; open or closed is kept as a card's is. |
+| `runsOn(onchange, pair, about)` | "Runs on": this browser or a paired computer by name, for work that can run in either. |
+| `boxPicker(ctx, take)` (`@ngplatform/sdk/boxes`) | "Use a box…": the boxes drawn in the scene, whichever tool drew them; the one chosen is given to `take`. |
 
 Shared classes, in the app's stylesheet: `row` (controls on a line),
 `stack`, `grid-2`, `spacer`, `muted`, `faint`, `hint` (a short note),
@@ -468,6 +472,10 @@ The rules the parts keep:
 - A status line reports progress and errors only: no "Ready", nothing the panel already shows.
 - At most one primary button per panel.
 - Work that takes more than a moment is a job (`asJob()`), with **Stop** in the status line. Stop ends work under way; Cancel only leaves a dialog.
+- The layer a tool works on is the one selected in Layers (`FollowSelection`, `@ngplatform/sdk/follow`), and the panel always names it.
+- An error says what to do next, and offers it as the message's action when the app can do it (**Open data…**, **Try again**, **Pair a computer…**).
+- Ctrl+Z takes back the last change, the tool's or the workspace's (`chooseUndo()`, `@ngplatform/sdk/undo`); no tool has an undo key of its own.
+- A saved result has its record beside it or in it (`makeRecord()`, `@ngplatform/sdk/record`).
 - What a panel draws in the views goes when the panel is no longer on screen (`ui.onPanelShown`), and opening a panel changes nothing in the workspace.
 
 **Update in place.** Draw the panel once, and on a change of state bring

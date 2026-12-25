@@ -1,6 +1,7 @@
 /** The Compare labels panel: what to compare at the left, what came of it at the right. */
 import type { PlatformContext } from "@ngplatform/sdk";
 import { button, checkbox, el, emptyState, field, numberInput, region, safeFileName, select, statusLine } from "@ngplatform/sdk/dom";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { asJob } from "@ngplatform/sdk/work";
 import type { ImageLevel } from "../annotations/voxels.js";
@@ -234,7 +235,7 @@ export function renderPanel(ctx: PlatformContext, comparing: Comparing, host: HT
     return "scores" in result ? scored(result) : combined(result);
   }, { class: "cl-result" });
 
-  const empty = emptyState("Two segmentations are needed: open them, or draw one with the Segmentation plugin.");
+  const empty = emptyState("Two segmentations are needed: open them, or draw one with the Segmentation plugin.", { label: "Open data…", run: () => void ctx.commands.invoke("dataset.add") });
   const body = el("div", { class: "cl" }, ask, el("div", { class: "cl-side" }, status, results));
   host.append(empty, body);
 
@@ -254,7 +255,15 @@ export function renderPanel(ctx: PlatformContext, comparing: Comparing, host: HT
     }
     results.update([made, kind]);
   }
-  const offs = [ctx.viewer.onLayersChanged(() => draw())];
+  // The segmentation selected in Layers is the first of the two (they change places when it was the second).
+  const follow = new FollowSelection(ctx, (name) => comparing.layers().includes(name), () => {
+    const chosen = follow.layer();
+    if (running !== undefined || chosen === undefined || chosen === a) return;
+    if (chosen === b) b = a;
+    a = chosen;
+    draw();
+  });
+  const offs = [ctx.viewer.onLayersChanged(() => draw()), () => follow.dispose()];
   draw();
   return () => {
     gone = true;

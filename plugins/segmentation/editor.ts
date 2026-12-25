@@ -601,7 +601,7 @@ export class Editor implements LabelVolumes {
       if (!(await this.create({ layer, level: labels ? 0 : drawingLevel(levels), type: "uint8", name, copy: labels && !inPlace, inPlace }))) return;
       await this.setJob(job);
     } catch (e) {
-      this.ctx.ui.toast(`Could not start on ${layer}: ${(e as Error).message}`, "error");
+      this.ctx.ui.toast(`Could not start on ${layer}: ${(e as Error).message}`, "error", { label: "Try again", run: () => void this.start(job, layer) });
     } finally {
       this.starting = false;
       this.changed();
@@ -2487,7 +2487,7 @@ export class Editor implements LabelVolumes {
       await organ.run(boxes);
     } catch (e) {
       if (this.organ !== organ) return;
-      this.ctx.ui.toast(`Finding the organ: ${(e as Error).message}`, "error");
+      this.ctx.ui.toast(`Finding the organ: ${(e as Error).message}`, "error", { label: "Try again", run: () => void this.runOrgan(organ, boxes) });
       this.ctx.log.error(`Finding the organ: ${(e as Error).message}`);
       // Nothing found to start from: boxes can still say where it is.
       organ.state = "boxes";

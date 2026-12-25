@@ -379,7 +379,7 @@ export class Registration {
   /** Reports a failure in a part of the panel; as a toast when the panel is not shown. */
   private problem(part: Part, text: string, action?: Action): void {
     if (this.lines) this.lines[part].error(text, action);
-    else this.ctx.ui.toast(text, "error");
+    else this.ctx.ui.toast(text, "error", action);
   }
 
   private settle(part: Part): void {

@@ -1260,7 +1260,7 @@ export class TrackGroups {
    */
   place(what: Placed, fresh = this.editing() === undefined): void {
     if (this.dataset() === undefined) {
-      this.ctx.ui.toast("Open a tractogram, a segmentation or annotations to filter them.", "error");
+      this.ctx.ui.toast("Open a tractogram, a segmentation or annotations to filter them.", "error", this.openAction());
       return;
     }
     const waiting = this.placing;
@@ -1305,6 +1305,11 @@ export class TrackGroups {
     };
     this.syncShapes();
     this.updateAll();
+  }
+
+  /** What a message that needs data offers. */
+  private openAction(): { label: string; run(): void } {
+    return { label: "Open data…", run: () => void this.ctx.commands.invoke("dataset.add") };
   }
 
   /** A copy of a box drawn elsewhere, as a region of the edited group (a new one without). */
@@ -1369,7 +1374,7 @@ export class TrackGroups {
     // A mask needs an image to be one: the label volume added last, else the image added last.
     const image = shape === "mask" ? (label?.layer ?? readableImages(this.ctx, ["segmentation"]).at(-1) ?? readableImages(this.ctx).at(-1)) : undefined;
     if (shape === "mask" && image === undefined) {
-      this.ctx.ui.toast("Open an image or label volume (OME-Zarr, NIfTI, precomputed) to use as a mask.", "error");
+      this.ctx.ui.toast("Open an image or label volume (OME-Zarr, NIfTI, precomputed) to use as a mask.", "error", this.openAction());
       return;
     }
     // A fifth of a level-0 chunk, in global units: 5–6 mm on a typical
@@ -2556,7 +2561,7 @@ export class TrackGroups {
       this.ctx.log.info(`Exported ${names.length.toLocaleString()} streamlines of ${group.name}, after its edits, as CSV.`);
       void saveRecord(this.ctx, this.record("a group's streamlines after its edits", [group]), name);
     } catch (e) {
-      this.ctx.ui.toast(`Could not save the list: ${(e as Error).message}`, "error");
+      this.ctx.ui.toast(`Could not save the list: ${(e as Error).message}`, "error", { label: "Try again", run: () => void this.exportEditedCsv(group) });
     }
   }
 
@@ -2766,7 +2771,7 @@ export class TrackGroups {
       this.ctx.log.info(`${group.name}: ${message}`);
     } catch (e) {
       this.saved_.set(`${group.id} map`, controller.signal.aborted ? "Density map stopped." : `Density map failed: ${(e as Error).message}`);
-      if (!controller.signal.aborted) this.ctx.ui.toast(`Could not map ${group.name}: ${(e as Error).message}`, "error");
+      if (!controller.signal.aborted) this.ctx.ui.toast(`Could not map ${group.name}: ${(e as Error).message}`, "error", { label: "Try again", run: () => void this.densityMap(group, level, voxel) });
     } finally {
       this.saving = undefined;
       this.updateAll();
@@ -2808,7 +2813,7 @@ export class TrackGroups {
     const toast = this.ctx.ui.toast;
     if (group === undefined) return;
     if (!runner.available()) {
-      toast("Pair the runner on this computer first: Settings → Compute.", "error");
+      toast("Pair the runner on this computer first.", "error", { label: "Pair a computer…", run: () => void this.ctx.commands.invoke("settings.open", { section: "compute" }) });
       return;
     }
     if ((group.edits?.length ?? 0) > 0) {
@@ -3205,7 +3210,7 @@ export class TrackGroups {
    */
   addAtMouse(shape: "sphere" | "box"): void {
     if (this.dataset() === undefined) {
-      this.ctx.ui.toast("Open a tractogram, a segmentation or annotations to filter them.", "error");
+      this.ctx.ui.toast("Open a tractogram, a segmentation or annotations to filter them.", "error", this.openAction());
       return;
     }
     this.addRoi(shape, mousePoint(this.ctx.viewer.cursor()) ?? this.viewCentre());

@@ -40,6 +40,8 @@ With the mouse over a view, ++alt+shift+s++ adds a sphere there and
 
 **Add** a region, then click where it goes:
 
+- **Use a box…** takes a copy of a box drawn before, in **Annotations** or in
+  another tool; a turned one is taken as the upright box round it.
 - **Sphere** and **Box**.
 - **Disk**, TrackVis's: a flat region across x, y or z that a streamline must
   cross within its radius. An *angle limit* keeps only those that cross it

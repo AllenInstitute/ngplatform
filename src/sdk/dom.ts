@@ -513,6 +513,31 @@ export function statusLine(): StatusLine {
   return e;
 }
 
+/**
+ * A part of a panel or card folded away until it is wanted: smaller than a
+ * card, for what few people set.  Whether it is open is kept in this
+ * browser by its `id`, as a card's is.
+ *
+ *     fold("my-plugin.exact", "Exact size", field("Width", width))
+ */
+export function fold(id: string, title: string, ...children: Child[]): HTMLDetailsElement {
+  const key = `ngplatform.card.${id}`;
+  const d = el("details", { class: "fold", "data-card": id }, el("summary", {}, title), el("div", { class: "stack" }, ...children));
+  try {
+    d.open = localStorage.getItem(key) === "1";
+  } catch {
+    // Storage refused: closed.
+  }
+  d.addEventListener("toggle", () => {
+    try {
+      localStorage.setItem(key, d.open ? "1" : "0");
+    } catch {
+      // Not kept.
+    }
+  });
+  return d;
+}
+
 /** A computer some work can run on, as `runsOn()` lists it. */
 export interface RunsOnComputer {
   name: string;
