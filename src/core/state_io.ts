@@ -129,7 +129,7 @@ export function parseInput(text: string, parseFragment: FragmentParser): ParsedI
 }
 
 /** A URL's path names data the viewer reads (a Zarr, N5 or NIfTI store, a tractogram, a mesh…). */
-const DATA_PATH = /\.(zarr|zarrvectors|zv|n5|nii|nii\.gz|mgz|mgh|nrrd|mha|mif|mnc|trk|tck|trx|vzip)(\/|\?|$)|\/precomputed(\/|$)/i;
+const DATA_PATH = /\.(zarr|zarrvectors|zv|n5|nii|nii\.gz|mgz|mgh|nrrd|mha|mif|mnc|mrc|h5|hdf5|nwb|ims|trk|tck|trx|vzip)(\/|\?|$)|\/precomputed(\/|$)/i;
 
 /**
  * What to do with text pasted on the window (outside a text field):

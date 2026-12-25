@@ -9,7 +9,7 @@ there yet.
 
 | In Freeview | In ngplatform |
 |---|---|
-| File → Load Volume | **Open → Open a file…**, **+ → Local file or folder…** in the Layers panel, or drop files on the window (NIfTI, DICOM, `.mgz`/`.mgh`, NRRD, MetaImage, MRtrix, AFNI, MINC, TIFF, `.npy`); a FreeSurfer subject folder opens as its T1, aparc+aseg and white and pial surfaces |
+| File → Load Volume | **Open → Open a file…**, **+ → Local file or folder…** in the Layers panel, or drop files on the window (NIfTI, DICOM, `.mgz`/`.mgh`, NRRD, MetaImage, MRtrix, AFNI, MINC, HDF5, MRC, TIFF, `.npy`); a FreeSurfer subject folder opens as its T1, aparc+aseg and white and pial surfaces |
 | File → Load Surface | **+ → Local file or folder…**: FreeSurfer surfaces, GIFTI, OBJ, STL, PLY; a surface brings the curvature, thickness, overlays (`.mgh`/`.mgz`), `.annot` and `.label` files beside it |
 | Surface panel: main surface (white, pial, inflated, sphere) | the layer's **Display → Surface → Surface** |
 | Curvature (binary colour) | on by default for a surface with `?h.curv`; **Display → Surface → Colour** |

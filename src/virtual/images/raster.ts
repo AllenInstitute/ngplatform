@@ -28,7 +28,7 @@ export interface Raster {
   space?: number;
   /** An axis that is not space: time (`step` in seconds, where known) or components; `at` is how many axes vary faster than it does. */
   extra?: { name: "t" | "c"; size: number; at: 0 | 1 | 2 | 3; step?: number };
-  type: DType | "bit";
+  type: DType | "bit" | "float16";
   littleEndian: boolean;
   /** value = slope × stored + inter; several are for as many equal runs of the file's voxels (a slice's, a volume's). */
   scale?: { slope: number[]; inter: number[] };
@@ -65,6 +65,19 @@ export function bitSource(source: ByteSource, offset: number, voxels: number): B
       const out = new Uint8Array(Math.max(0, last - start));
       for (let i = 0, v = start; v < last; ++i, ++v) out[i] = (bytes[(v >> 3) - (start >> 3)] >> (7 - (v & 7))) & 1;
       return out;
+    },
+  };
+}
+
+/** Voxels of 16-bit floats as 32-bit ones. */
+export function halfSource(source: ByteSource, offset: number, voxels: number, littleEndian: boolean): ByteSource {
+  return {
+    size: 4 * voxels,
+    async read(start, end) {
+      const v0 = Math.floor(start / 4);
+      const stored = await source.read(offset + 2 * v0, offset + 2 * Math.min(voxels, Math.ceil(end / 4)));
+      const out = Float32Array.from(numbersOf(stored, "float16", !littleEndian));
+      return new Uint8Array(out.buffer).subarray(start - 4 * v0, Math.min(out.byteLength, end - 4 * v0));
     },
   };
 }
@@ -232,7 +245,7 @@ export function rasterStore(r: Raster, name: string, file: Blob, options: { labe
     offset = 0;
   };
   {
-    const [first, needed] = [offset, r.type === "bit" ? Math.ceil(voxels / 8) : (voxels * CODES[r.type][1]) / 8];
+    const [first, needed] = [offset, r.type === "bit" ? Math.ceil(voxels / 8) : r.type === "float16" ? 2 * voxels : (voxels * CODES[r.type][1]) / 8];
     const before = data;
     data = () => before().then((s) => (stopIfShort(s.size, first + needed), s));
   }
@@ -240,6 +253,10 @@ export function rasterStore(r: Raster, name: string, file: Blob, options: { labe
     const from = offset;
     change((s) => bitSource(s, from, voxels));
     type = "uint8";
+  } else if (r.type === "float16") {
+    const [from, order] = [offset, littleEndian];
+    change((s) => halfSource(s, from, voxels, order));
+    [type, littleEndian] = ["float32", true];
   } else type = r.type;
   let scale = { slope: 0, inter: 0 };
   if (r.scale !== undefined) {

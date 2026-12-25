@@ -9,10 +9,14 @@
  * either byte order, enumerations (h5py's booleans), fixed and
  * variable-length strings, compound rows (by field); arrays kept compact, in
  * one piece, or in chunks indexed by a B-tree, a fixed array, one chunk or
- * none; the filters gzip, shuffle, Fletcher 32, LZF, Zstandard and Blosc.
+ * none; the filters gzip, shuffle, Fletcher 32, LZF, LZ4, Zstandard and
+ * Blosc; links into other files, where those are at hand.  An array too large
+ * to read whole is read by the box (`slices`): only the chunks the box
+ * touches are looked up and unpacked.
  * What is not read says so by name.
  */
-import type { ByteSource } from "./images/store.js";
+import type { DType } from "./images/nifti.js";
+import { type ByteSource, Lru } from "./images/store.js";
 
 export type Values = Float64Array | Float32Array | BigInt64Array | BigUint64Array | Int32Array | Uint32Array | Int16Array | Uint16Array | Int8Array | Uint8Array | string[];
 
@@ -24,6 +28,23 @@ export interface HdfArray {
   /** A compound array's fields, each an array of its own (`values` is then empty). */
   fields?: Map<string, Values>;
 }
+
+/** An array of numbers, read by the box. */
+export interface HdfSlices {
+  path: string;
+  shape: number[];
+  type: DType;
+  /** Elements along each axis of the pieces it is stored in; none where it lies in one piece. */
+  chunk?: number[];
+  /**
+   * The elements from `lo` up to `hi`, row by row (the last axis fastest),
+   * lowest byte first; what lies past the array's edge is its fill value.
+   */
+  box(lo: number[], hi: number[]): Promise<Uint8Array>;
+}
+
+/** A link's object (its header's address), the path a soft link gives, or a place in another file. */
+type Link = number | string | { file: string; path: string };
 
 interface Type {
   cls: number;
@@ -56,6 +77,20 @@ interface Message {
   type: number;
   flags: number;
   bytes: Uint8Array;
+}
+
+/** Where a chunk is: its first element, address, stored size, and which filters it went without. */
+interface StoredChunk {
+  at: number[];
+  address: number;
+  size: number;
+  mask: number;
+}
+
+/** A node of a chunk index: at level 0 the chunks, above it other nodes, each by its first chunk. */
+interface ChunkNode {
+  level: number;
+  children: StoredChunk[];
 }
 
 /** Bytes read in order. */
@@ -125,13 +160,21 @@ export class Hdf5 {
   private root = 0;
   private readonly pages = new Map<number, Promise<Uint8Array>>();
   private readonly headers = new Map<number, Promise<Message[]>>();
-  private readonly links = new Map<number, Promise<Map<string, number | string>>>();
+  private readonly links = new Map<number, Promise<Map<string, Link>>>();
+  private readonly nodes = new Lru<ChunkNode>(16 << 20);
+  private readonly tables = new Map<number, Promise<Map<string, StoredChunk>>>();
+  /** Unpacked chunks of the arrays read by the box. */
+  private readonly unpacked = new Lru<Uint8Array>(256 << 20);
   private readonly heaps = new Map<number, Promise<Map<number, Uint8Array>>>();
 
-  private constructor(private readonly source: ByteSource) {}
+  private constructor(
+    private readonly source: ByteSource,
+    /** Another file, by the name a link gives. */
+    private readonly beside: (name: string) => Promise<Hdf5 | undefined>,
+  ) {}
 
-  static async open(source: ByteSource): Promise<Hdf5> {
-    const file = new Hdf5(source);
+  static async open(source: ByteSource, beside: (name: string) => Promise<Hdf5 | undefined> = () => Promise.resolve(undefined)): Promise<Hdf5> {
+    const file = new Hdf5(source, beside);
     for (let at = 0; at + 8 <= source.size; at = at === 0 ? 512 : at * 2) {
       const r = new Reader(await file.raw(at, Math.min(128, source.size - at)), file);
       if (r.mark(8) !== SIGNATURE) continue;
@@ -164,14 +207,14 @@ export class Hdf5 {
   /** The names in a group; undefined when there is no such group. */
   async children(path: string): Promise<string[] | undefined> {
     const at = await this.find(path);
-    if (at === undefined) return undefined;
+    if (at === undefined) return (await this.outside(path))?.((file, p) => file.children(p));
     return [...(await this.linksOf(at)).keys()];
   }
 
   /** An object's attributes; undefined when there is no such object.  One of a kind not read is left out. */
   async attributes(path: string): Promise<Record<string, unknown> | undefined> {
     const at = await this.find(path);
-    if (at === undefined) return undefined;
+    if (at === undefined) return (await this.outside(path))?.((file, p) => file.attributes(p));
     const messages = await this.header(at);
     const found = messages.filter((m) => m.type === 0x0c).map((m) => m.bytes);
     const info = messages.find((m) => m.type === 0x15);
@@ -233,6 +276,144 @@ export class Hdf5 {
     return values instanceof Map ? { shape, values: [], fields: values } : { shape, values };
   }
 
+  /** An array of numbers, to be read by the box; undefined when there is none of this name, or not of numbers. */
+  async slices(path: string): Promise<HdfSlices | undefined> {
+    const at = await this.find(path);
+    if (at === undefined) return (await this.outside(path))?.((file, p) => file.slices(p));
+    const messages = await this.header(at);
+    const get = (type: number) => messages.find((m) => m.type === type);
+    const [space, typed, laid] = [get(1), get(3), get(8)];
+    if (space === undefined || typed === undefined || laid === undefined) return undefined;
+    const shape = this.shapeOf(space.bytes);
+    if (shape === undefined) return undefined;
+    let stored = await this.typeOf(typed);
+    if (stored.cls === 8) stored = stored.base!;
+    const half = stored.cls === 1 && stored.size === 2;
+    const type = ({ 1: { 2: "float32", 4: "float32", 8: "float64" }, 0: Object.fromEntries([1, 2, 4, 8].map((n) => [n, `${stored.signed ? "" : "u"}int${8 * n}`])) } as Record<number, Record<number, string>>)[stored.cls]?.[stored.size] as DType | undefined;
+    if (type === undefined) return undefined;
+    const { size } = stored;
+    const layout = this.layoutOf(laid.bytes);
+    const filters = get(0x0b) === undefined ? [] : this.filtersOf(get(0x0b)!.bytes);
+    const fill = this.fillOf(get(5), size);
+    const box = async (lo: number[], hi: number[]): Promise<Uint8Array> => {
+      const want = hi.map((h, d) => h - lo[d]);
+      const out = new Uint8Array(want.reduce((a, b) => a * b, 1) * size);
+      if (fill !== undefined) for (let i = 0; i < out.length; i += size) out.set(fill, i);
+      const end = hi.map((h, d) => Math.min(h, shape[d]));
+      if (out.length > 0 && end.every((e, d) => e > lo[d])) {
+        if (layout.kind === "chunked") await this.boxOfChunks(shape, layout, filters, size, lo, end, out, want);
+        else await this.boxOfRows(shape, layout, size, lo, end, out, want);
+      }
+      if (!stored.little && size > 1) for (let i = 0; i < out.length; i += size) out.subarray(i, i + size).reverse();
+      return half ? new Uint8Array(Float32Array.from(new Uint16Array(out.buffer), halfFloat).buffer) : out;
+    };
+    return { path, shape, type, chunk: layout.kind === "chunked" ? layout.chunk : undefined, box };
+  }
+
+  /** A box of an array that lies in one piece: its rows, those that touch as one. */
+  private async boxOfRows(shape: number[], layout: Exclude<Layout, { kind: "chunked" }>, size: number, lo: number[], end: number[], out: Uint8Array, want: number[]): Promise<void> {
+    if (layout.kind === "contiguous" && layout.address === -1) return;
+    const rank = shape.length;
+    // From the axis `d` on, whole rows of the array are whole rows of the box.
+    let d = rank;
+    while (d > 0 && (d === rank || (lo[d] === 0 && end[d] === shape[d] && want[d] === shape[d]))) --d;
+    const inner = shape.slice(d + 1).reduce((a, b) => a * b, 1) * size;
+    const strides = shape.map((_, k) => shape.slice(k + 1).reduce((a, b) => a * b, 1) * size);
+    const outStrides = want.map((_, k) => want.slice(k + 1).reduce((a, b) => a * b, 1) * size);
+    const length = (rank === 0 ? 1 : end[d] - lo[d]) * inner;
+    const jobs: (() => Promise<void>)[] = [];
+    const walk = (k: number, from: number, to: number) => {
+      if (k >= d) {
+        const start = from + (rank === 0 ? 0 : lo[d] * strides[d]);
+        jobs.push(async () => out.set(layout.kind === "compact" ? layout.bytes.subarray(start, start + length) : await this.data(layout.address + start, length), to));
+        return;
+      }
+      for (let i = lo[k]; i < end[k]; ++i) walk(k + 1, from + i * strides[k], to + (i - lo[k]) * outStrides[k]);
+    };
+    walk(0, 0, 0);
+    await inTurn(jobs);
+  }
+
+  private async boxOfChunks(shape: number[], layout: Layout & { kind: "chunked" }, filters: Filter[], size: number, lo: number[], end: number[], out: Uint8Array, want: number[]): Promise<void> {
+    if (layout.index.address === -1) return;
+    const { chunk } = layout;
+    const chunkBytes = chunk.reduce((a, b) => a * b, 1) * size;
+    const jobs: (() => Promise<void>)[] = [];
+    const at = lo.map((l, d) => Math.floor(l / chunk[d]) * chunk[d]);
+    const first = [...at];
+    for (;;) {
+      const here = [...at];
+      jobs.push(async () => {
+        const c = await this.chunkAt(shape, layout, chunkBytes, here);
+        if (c === undefined || c.address === -1) return;
+        const bytes = await this.unpacked.get(String(c.address), async () => undo(await this.data(c.address, c.size), filters, c.mask, chunkBytes, size), (b) => b.byteLength);
+        const from = here.map((h, d) => Math.max(h, lo[d]));
+        const n = from.map((f, d) => Math.min(here[d] + chunk[d], end[d]) - f);
+        copyBox(bytes, chunk, from.map((f, d) => f - here[d]), out, want, from.map((f, d) => f - lo[d]), n, size);
+      });
+      let d = at.length - 1;
+      while (d >= 0 && (at[d] += chunk[d]) >= end[d]) {
+        at[d] = first[d];
+        --d;
+      }
+      if (d < 0) break;
+    }
+    await inTurn(jobs);
+  }
+
+  /** The chunk whose first element is `at`; undefined where nothing was written. */
+  private async chunkAt(shape: number[], layout: Layout & { kind: "chunked" }, chunkBytes: number, at: number[]): Promise<StoredChunk | undefined> {
+    const { index } = layout;
+    if (index.kind !== "btree") {
+      let table = this.tables.get(index.address);
+      if (table === undefined) {
+        table = (async () => {
+          const out = new Map<string, StoredChunk>();
+          for await (const c of this.chunks(shape, layout, chunkBytes)) out.set(c.at.join(), c);
+          return out;
+        })();
+        this.tables.set(index.address, table);
+      }
+      return (await table).get(at.join());
+    }
+    // Down the tree, to the last chunk that does not come after it.
+    let address = index.address;
+    for (;;) {
+      const node = await this.nodes.get(String(address), () => this.chunkNode(address, shape.length), (n) => 64 * n.children.length + 64);
+      let [low, high] = [0, node.children.length];
+      while (high - low > 1) {
+        const middle = (low + high) >> 1;
+        if (inOrder(node.children[middle].at, at) <= 0) low = middle;
+        else high = middle;
+      }
+      const c = node.children[low];
+      if (c === undefined || inOrder(c.at, at) > 0) return undefined;
+      if (node.level === 0) return inOrder(c.at, at) === 0 ? c : undefined;
+      address = c.address;
+    }
+  }
+
+  /** What is found at a path past a link into another file. */
+  private async outside(path: string): Promise<(<T>(ask: (file: Hdf5, path: string) => Promise<T | undefined>) => Promise<T | undefined>) | undefined> {
+    const parts = path.split("/").filter((p) => p !== "" && p !== ".");
+    for (let i = 0; i < parts.length; ++i) {
+      const group = await this.find(parts.slice(0, i).join("/"));
+      if (group === undefined) return undefined;
+      const link = (await this.linksOf(group)).get(parts[i]);
+      if (typeof link !== "object") continue;
+      const file = await this.beside(link.file);
+      return file === undefined ? undefined : (ask) => ask(file, [link.path, ...parts.slice(i + 1)].join("/"));
+    }
+    return undefined;
+  }
+
+  /** Bytes of an array's own, not kept as metadata's are. */
+  private data(address: number, length: number): Promise<Uint8Array> {
+    const at = address + this.base;
+    if (at < 0 || at + length > this.source.size) throw new Error("the HDF5 file is cut short, or damaged");
+    return this.source.read(at, at + length);
+  }
+
   // ---------------------------------------------------------------- the file
 
   /** Bytes at an address, read in pages that are kept: metadata lies in small pieces close together. */
@@ -272,6 +453,7 @@ export class Hdf5 {
       const link = (await this.linksOf(at)).get(parts[i]);
       if (link === undefined) return undefined;
       if (typeof link === "number") at = link;
+      else if (typeof link === "object") return undefined;
       else {
         // A soft link: a path, from here or from the top.
         const to = await this.find(link.startsWith("/") ? link : [...parts.slice(0, i), link].join("/"), depth + 1);
@@ -342,15 +524,15 @@ export class Hdf5 {
     return out;
   }
 
-  /** A group's links: each name's object (its header's address), or the path a soft link gives. */
-  private linksOf(address: number): Promise<Map<string, number | string>> {
+  /** A group's links, by name. */
+  private linksOf(address: number): Promise<Map<string, Link>> {
     let found = this.links.get(address);
     if (found === undefined) this.links.set(address, (found = this.readLinks(address)));
     return found;
   }
 
-  private async readLinks(address: number): Promise<Map<string, number | string>> {
-    const out = new Map<string, number | string>();
+  private async readLinks(address: number): Promise<Map<string, Link>> {
+    const out = new Map<string, Link>();
     const add = (bytes: Uint8Array) => {
       const r = this.reader(bytes, 1);
       const flags = r.u8();
@@ -360,6 +542,10 @@ export class Hdf5 {
       const name = new TextDecoder().decode(r.take(r.uint(1 << (flags & 3))));
       if (type === 0) out.set(name, r.address());
       else if (type === 1) out.set(name, new TextDecoder().decode(r.take(r.u16())));
+      else if (type === 64) {
+        r.at += 3;
+        out.set(name, { file: r.text(false), path: r.text(false) });
+      }
     };
     for (const m of await this.header(address)) {
       if (m.type === 6) add(m.bytes);
@@ -711,7 +897,7 @@ export class Hdf5 {
   }
 
   /** Where each chunk is: its first element, address, stored size, and which filters it went without. */
-  private async *chunks(shape: number[], layout: Layout & { kind: "chunked" }, chunkBytes: number): AsyncGenerator<{ at: number[]; address: number; size: number; mask: number }> {
+  private async *chunks(shape: number[], layout: Layout & { kind: "chunked" }, chunkBytes: number): AsyncGenerator<StoredChunk> {
     const { chunk, index } = layout;
     const rank = shape.length;
     if (index.kind === "btree") {
@@ -759,22 +945,29 @@ export class Hdf5 {
     }
   }
 
-  private async *chunkNodes(address: number, rank: number): AsyncGenerator<{ at: number[]; address: number; size: number; mask: number }> {
+  private async *chunkNodes(address: number, rank: number): AsyncGenerator<StoredChunk> {
+    const node = await this.chunkNode(address, rank);
+    for (const c of node.children) {
+      if (node.level > 0) yield* this.chunkNodes(c.address, rank);
+      else yield c;
+    }
+  }
+
+  private async chunkNode(address: number, rank: number): Promise<ChunkNode> {
     const head = this.reader(await this.raw(address, 8));
     if (head.mark(4) !== "TREE") throw new Error("the HDF5 file has an array whose index is damaged");
     head.u8();
     const level = head.u8();
     const count = head.u16();
     const r = this.reader(await this.raw(address + 8 + 2 * this.O, count * (16 + 8 * rank + this.O)));
-    for (let i = 0; i < count; ++i) {
+    const children = Array.from({ length: count }, () => {
       const size = r.u32();
       const mask = r.u32();
       const at = Array.from({ length: rank }, () => r.uint(8));
       r.at += 8;
-      const child = r.address();
-      if (level > 0) yield* this.chunkNodes(child, rank);
-      else yield { at, address: child, size, mask };
-    }
+      return { at, address: r.address(), size, mask };
+    });
+    return { level, children };
   }
 
   /** Values from their bytes. */
@@ -837,6 +1030,35 @@ export function halfFloat(h: number): number {
   return e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
 }
 
+/** Runs jobs a few at a time. */
+async function inTurn(jobs: (() => Promise<void>)[], atOnce = 16): Promise<void> {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(atOnce, jobs.length) }, async () => {
+      while (next < jobs.length) await jobs[next++]();
+    }),
+  );
+}
+
+/** Which of two places comes first, the first axis slowest. */
+function inOrder(a: number[], b: number[]): number {
+  for (let d = 0; d < a.length; ++d) if (a[d] !== b[d]) return a[d] - b[d];
+  return 0;
+}
+
+/** Copies a box of `n` elements between two arrays stored row by row. */
+function copyBox(from: Uint8Array, fromShape: number[], fromAt: number[], to: Uint8Array, toShape: number[], toAt: number[], n: number[], size: number): void {
+  const last = n.length - 1;
+  if (last < 0) return to.set(from.subarray(0, size));
+  const walk = (d: number, f: number, t: number) => {
+    f = f * fromShape[d] + fromAt[d];
+    t = t * toShape[d] + toAt[d];
+    if (d === last) return to.set(from.subarray(f * size, (f + n[d]) * size), t * size);
+    for (let i = 0; i < n[d]; ++i) walk(d + 1, f + i, t + i);
+  };
+  walk(0, 0, 0);
+}
+
 /** Puts a chunk's elements where they belong in the whole array. */
 function put(bytes: Uint8Array, chunk: number[], at: number[], out: Uint8Array, shape: number[], size: number): void {
   const rank = shape.length;
@@ -875,9 +1097,10 @@ async function undo(stored: Uint8Array, filters: Filter[], mask: number, size: n
     else if (id === 2) bytes = unshuffle(bytes, values[0] || elementSize);
     else if (id === 3) bytes = bytes.subarray(0, bytes.length - 4);
     else if (id === 32000) bytes = lzf(bytes, size);
+    else if (id === 32004) bytes = lz4(bytes);
     else if (id === 32015) bytes = (await import("fzstd")).decompress(bytes);
     else if (id === 32001) bytes = await (await import("numcodecs/blosc")).default.fromConfig({} as never).decode(bytes);
-    else throw new Error(`the HDF5 file's arrays are compressed with ${name || `filter ${id}`}, which is not read (gzip, LZF, Zstandard and Blosc are)`);
+    else throw new Error(`the HDF5 file's arrays are compressed with ${name || `filter ${id}`}, which is not read (gzip, LZF, LZ4, Zstandard and Blosc are)`);
   }
   return bytes;
 }
@@ -890,6 +1113,43 @@ function unshuffle(bytes: Uint8Array, size: number): Uint8Array {
   for (let b = 0; b < size; ++b) for (let i = 0, from = b * n, to = b; i < n; ++i, to += size) out[to] = bytes[from + i];
   // What does not fill an element is left as it was.
   out.set(bytes.subarray(n * size), n * size);
+  return out;
+}
+
+/** LZ4 as the HDF5 filter keeps it: the whole size, a block's size, then blocks, each its packed size and its bytes (not packed where that saved nothing). */
+function lz4(input: Uint8Array): Uint8Array {
+  const view = new DataView(input.buffer, input.byteOffset, input.byteLength);
+  const total = Number(view.getBigUint64(0));
+  const block = view.getUint32(8);
+  const out = new Uint8Array(total);
+  let i = 12;
+  for (let o = 0; o < total; ) {
+    const packed = view.getUint32(i);
+    i += 4;
+    const stop = i + packed;
+    const size = Math.min(block, total - o);
+    if (packed === size) {
+      out.set(input.subarray(i, stop), o);
+      o += size;
+      i = stop;
+      continue;
+    }
+    while (i < stop) {
+      const token = input[i++];
+      let n = token >> 4;
+      if (n === 15) for (let b = 255; b === 255; n += b) b = input[i++];
+      out.set(input.subarray(i, i + n), o);
+      i += n;
+      o += n;
+      // (The last run has nothing to copy after it.)
+      if (i >= stop) break;
+      let from = o - (input[i] | (input[i + 1] << 8));
+      i += 2;
+      n = token & 15;
+      if (n === 15) for (let b = 255; b === 255; n += b) b = input[i++];
+      for (let k = n + 4; k > 0; --k) out[o++] = out[from++];
+    }
+  }
   return out;
 }
 

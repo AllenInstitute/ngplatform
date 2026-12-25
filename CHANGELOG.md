@@ -59,13 +59,17 @@ The production polish: the work of an audit of every panel and plugin
 - Scans saved by 3D Slicer, ITK-SNAP, MRtrix3, AFNI and the MINC tools open
   as they are, from this computer: NRRD (`.nrrd`, `.nhdr`), MetaImage
   (`.mha`, `.mhd`), MRtrix (`.mif`, `.mih`), AFNI (`.HEAD` with its `.BRIK`)
-  and MINC 1 (`.mnc`), packed or not, each placed where its file says.
+  and MINC (`.mnc`), packed or not, each placed where its file says.
+- Images in HDF5 files open from this computer, a piece at a time and so at
+  any size: BigDataViewer's (`.h5` with its `.xml`), Imaris's (`.ims`), the
+  recordings in NWB files, and plain arrays such as ilastik's exports. A
+  file of several images lists each. MRC volumes and stacks open too.
 - DICOM: a folder of scans or a single file, compressed ones too. The
   **DICOM** plugin searches an archive, reads outlines and reports, and
   Segmentation reads and writes DICOM segmentations.
 - Pathology slides (Aperio, Hamamatsu, Philips, tiled TIFF) are read a tile at
   a time, in colour. TIFF files compressed with JPEG or JPEG 2000 open.
-- CZI, ND2, LIF and IMS files, and by Bio-Formats OIR, VSI and others, are
+- CZI, ND2 and LIF files, and by Bio-Formats OIR, VSI and others, are
   converted to OME-Zarr by an outside tool on your computer.
 - AnnData and SpatialData open from this computer, and point tables keep their
   text columns, such as gene names and cell types.

@@ -1,12 +1,14 @@
 /**
- * MINC 1 images (`.mnc`, `.mnc.gz`), the Montreal Neurological Institute's:
- * a NetCDF classic file whose variable `image` holds the voxels, each slice
+ * MINC images (`.mnc`, `.mnc.gz`), the Montreal Neurological Institute's.
+ * MINC 1 is a NetCDF classic file whose variable `image` holds the voxels, each slice
  * with its own scale (`image-min`, `image-max`), and whose variables
  * `xspace`, `yspace` and `zspace` say where they are.  Its world is RAS.
  * https://en.wikibooks.org/wiki/MINC/Reference/MINC1_File_Format_Reference
- * (MINC 2 files, which are HDF5, are not read here.)
+ * MINC 2 says the same in an HDF5 file, its voxels in chunks.
  */
 import { numbersOf } from "../../sdk/examine.js";
+import { Hdf5 } from "../hdf5.js";
+import { flatSource } from "./hdf_images.js";
 import type { DType } from "./nifti.js";
 import { joinedSource, type Raster, type Row, unpacked } from "./raster.js";
 import { type ByteSource, isGzip } from "./store.js";
@@ -103,63 +105,135 @@ function pieces(file: NetCdf, v: Variable): { start: number; size: number }[] {
   return Array.from({ length: file.records }, (_, i) => ({ start: v.begin + i * stride, size: voxels }));
 }
 
-export async function mincRaster(file: Blob & { name: string }): Promise<Raster> {
-  const packed = isGzip(new Uint8Array(await file.slice(0, 2).arrayBuffer()));
-  const source = await unpacked(file, 0, packed ? "gzip" : "raw")();
+/** A MINC image as either kind of file has it. */
+interface Minc {
+  type: DType;
+  littleEndian: boolean;
+  /** Its axes, slowest first. */
+  axes: { name: string; length: number }[];
+  /** The least and most a stored number may be; none: all its type holds. */
+  range?: number[];
+  /** Each slice's least and most value, slices in the file's order; `axes` names the axes they run along. */
+  low?: { axes: string[]; values: ArrayLike<number> };
+  high?: { axes: string[]; values: ArrayLike<number> };
+  /** What is said of an axis. */
+  about(name: string): { step?: number; start?: number; cosines?: number[]; space?: string } | undefined;
+  source: ByteSource;
+  offset: number;
+}
+
+async function minc1(source: ByteSource): Promise<Minc> {
   const cdf = await header(source);
   const image = cdf.variables.get("image");
   if (image === undefined) throw new Error("this NetCDF file holds no MINC image");
   const read = async (v: Variable) => numbersOf(await joinedSource(pieces(cdf, v).map((p) => ({ source, ...p }))).read(0, Infinity), NAMES[v.type], true);
-
   const text = (v: Variable | undefined, key: string) => (typeof v?.attributes.get(key) === "string" ? (v.attributes.get(key) as string).trim() : undefined);
   const list = (v: Variable | undefined, key: string) => (Array.isArray(v?.attributes.get(key)) ? (v!.attributes.get(key) as number[]) : undefined);
   const signed = text(image, "signtype")?.startsWith("signed") ?? image.type !== 2;
   const type = ({ 1: signed ? "int8" : "uint8", 2: signed ? "int8" : "uint8", 3: signed ? "int16" : "uint16", 4: signed ? "int32" : "uint32", 5: "float32", 6: "float64" } as Record<number, DType>)[image.type];
   if (type === undefined) throw new Error(`MINC voxels of NetCDF type ${image.type} are not read`);
+  const ends = async (name: string) => {
+    const v = cdf.variables.get(name);
+    return v && { axes: v.dims.map((d) => cdf.dims[d].name), values: await read(v) };
+  };
+  const [least, most] = [list(image, "valid_min")?.[0], list(image, "valid_max")?.[0]];
+  const own = pieces(cdf, image);
+  return {
+    type,
+    littleEndian: false,
+    axes: image.dims.map((d) => ({ name: cdf.dims[d].name, length: cdf.dims[d].length || cdf.records })),
+    range: list(image, "valid_range") ?? (least !== undefined && most !== undefined ? [least, most] : undefined),
+    low: await ends("image-min"),
+    high: await ends("image-max"),
+    about: (name) => {
+      const v = cdf.variables.get(name);
+      return v && { step: list(v, "step")?.[0], start: list(v, "start")?.[0], cosines: list(v, "direction_cosines"), space: text(v, "spacetype") };
+    },
+    source: own.length === 1 ? source : joinedSource(own.map((p) => ({ source, ...p }))),
+    offset: own.length === 1 ? own[0].start : 0,
+  };
+}
+
+async function minc2(source: ByteSource): Promise<Minc> {
+  const h5 = await Hdf5.open(source);
+  const at = "minc-2.0/image/0";
+  const array = await h5.slices(`${at}/image`);
+  if (array === undefined) throw new Error("this HDF5 file holds no MINC image of plain numbers");
+  const said = (await h5.attributes(`${at}/image`)) ?? {};
+  const order = (v: unknown) => (typeof v === "string" ? v.split(",").map((n) => n.trim()).filter(Boolean) : []);
+  const names = order(said.dimorder);
+  if (names.length !== array.shape.length) throw new Error("the MINC image does not name its axes");
+  const ends = async (name: string) => {
+    const values = (await h5.read(`${at}/${name}`))?.values;
+    return values && { axes: order((await h5.attributes(`${at}/${name}`))?.dimorder), values: Array.from(values as Float64Array, Number) };
+  };
+  const about = new Map<string, Record<string, unknown>>();
+  for (const name of new Set([...names, "xspace", "yspace", "zspace"])) {
+    const found = await h5.attributes(`minc-2.0/dimensions/${name}`);
+    if (found !== undefined) about.set(name, found);
+  }
+  const number = (v: unknown) => (typeof v === "number" ? v : typeof v === "object" ? Number((v as ArrayLike<number>)[0]) : undefined);
+  const range = said.valid_range;
+  return {
+    type: array.type,
+    littleEndian: true,
+    axes: names.map((name, d) => ({ name, length: array.shape[d] })),
+    range: typeof range === "object" ? Array.from(range as ArrayLike<number>, Number) : undefined,
+    low: await ends("image-min"),
+    high: await ends("image-max"),
+    about: (name) => {
+      const v = about.get(name);
+      return v && { step: number(v.step), start: number(v.start), cosines: typeof v.direction_cosines === "object" ? Array.from(v.direction_cosines as ArrayLike<number>, Number) : undefined, space: typeof v.spacetype === "string" ? v.spacetype : undefined };
+    },
+    source: flatSource(array),
+    offset: 0,
+  };
+}
+
+export async function mincRaster(file: Blob & { name: string }): Promise<Raster> {
+  const packed = isGzip(new Uint8Array(await file.slice(0, 2).arrayBuffer()));
+  const source = await unpacked(file, 0, packed ? "gzip" : "raw")();
+  const m = (await source.read(0, 1))[0] === 0x89 ? await minc2(source) : await minc1(source);
+  const { type } = m;
 
   // Fastest first, as the rest of the platform counts.
-  const axes = image.dims.map((d) => ({ ...cdf.dims[d], length: cdf.dims[d].length || cdf.records })).reverse();
+  const axes = [...m.axes].reverse();
   const world = ["xspace", "yspace", "zspace"];
   const space = axes.filter((a) => world.includes(a.name));
   const others = axes.filter((a) => !world.includes(a.name) && a.length > 1);
   if (space.length === 0) throw new Error("this MINC image has no axis of space");
-  if (others.length > 1) throw new Error(`a MINC image with axes ${axes.map((a) => a.name).reverse().join(", ")} is not read: ${others.length} of them are not space, and one is read`);
+  if (others.length > 1) throw new Error(`a MINC image with axes ${m.axes.map((a) => a.name).join(", ")} is not read: ${others.length} of them are not space, and one is read`);
   const [other] = others;
   const placed = [...space, ...world.filter((n) => !space.some((a) => a.name === n)).map((name) => ({ name, length: 1 }))];
   const columns = placed.map(({ name }) => {
-    const v = cdf.variables.get(name);
+    const about = m.about(name);
     const w = world.indexOf(name);
-    const cosines = list(v, "direction_cosines") ?? [0, 1, 2].map((r) => (r === w ? 1 : 0));
-    return { cosines, step: list(v, "step")?.[0] || 1, start: list(v, "start")?.[0] ?? 0 };
+    return { cosines: about?.cosines?.length === 3 ? about.cosines : [0, 1, 2].map((r) => (r === w ? 1 : 0)), step: about?.step || 1, start: about?.start ?? 0 };
   });
   const voxelToRas = [0, 1, 2].map((r) => [...columns.map((c) => c.cosines[r] * c.step), columns.reduce((s, c) => s + c.cosines[r] * c.start, 0)]) as [Row, Row, Row];
 
   let scale: Raster["scale"];
-  const low = cdf.variables.get("image-min");
-  const high = cdf.variables.get("image-max");
-  if (low !== undefined && high !== undefined && !type.startsWith("float")) {
+  if (m.low !== undefined && m.high !== undefined && !type.startsWith("float")) {
     const bits = Number(/\d+/.exec(type)![0]);
-    const whole = signed ? [-(2 ** (bits - 1)), 2 ** (bits - 1) - 1] : [0, 2 ** bits - 1];
-    const range = list(image, "valid_range") ?? [list(image, "valid_min")?.[0] ?? whole[0], list(image, "valid_max")?.[0] ?? whole[1]];
+    const range = m.range ?? (type.startsWith("u") ? [0, 2 ** bits - 1] : [-(2 ** (bits - 1)), 2 ** (bits - 1) - 1]);
     const [from, to] = [Math.min(...range), Math.max(...range)];
-    if (low.dims.some((d, i) => d !== image.dims[i])) throw new Error("this MINC image's slices are scaled along an axis that is not read");
-    const [mins, maxs] = await Promise.all([read(low), read(high)]);
-    const slope = Array.from(mins, (m, i) => (maxs[i] - m) / (to - from));
-    scale = { slope, inter: Array.from(mins, (m, i) => m - slope[i] * from) };
+    if (m.low.axes.some((a, i) => a !== m.axes[i].name)) throw new Error("this MINC image's slices are scaled along an axis that is not read");
+    const [mins, maxs] = [m.low.values, m.high.values];
+    const slope = Array.from(mins, (least, i) => (maxs[i] - least) / (to - from));
+    scale = { slope, inter: Array.from(mins, (least, i) => least - slope[i] * from) };
   }
-  const own = pieces(cdf, image);
-  const step = other?.name === "time" ? list(cdf.variables.get("time"), "step")?.[0] : undefined;
+  const step = other?.name === "time" ? m.about("time")?.step : undefined;
   return {
     format: "MINC image",
     size: placed.map((a) => a.length) as [number, number, number],
     voxelToRas,
     unit: "mm",
-    space: [...cdf.variables.values()].some((v) => text(v, "spacetype")?.startsWith("talairach")) ? 3 : 1,
+    space: world.some((n) => m.about(n)?.space?.startsWith("talairach")) ? 3 : 1,
     extra: other === undefined ? undefined : { name: other.name === "time" ? "t" : "c", size: other.length, at: axes.slice(0, axes.indexOf(other)).filter((a) => world.includes(a.name)).length as 0 | 1 | 2 | 3, ...(step !== undefined && step > 0 ? { step } : {}) },
     type,
-    littleEndian: false,
+    littleEndian: m.littleEndian,
     scale,
-    data: () => Promise.resolve(own.length === 1 ? source : joinedSource(own.map((p) => ({ source, ...p })))),
-    offset: own.length === 1 ? own[0].start : 0,
+    data: () => Promise.resolve(m.source),
+    offset: m.offset,
   };
 }

@@ -1,12 +1,15 @@
-/** Opens an image file as its virtual store, by its name: TIFF, NumPy, MGH/MGZ, NRRD, MetaImage, MRtrix, AFNI, MINC, DICOM or NIfTI. */
+/** Opens an image file as its virtual store, by its name: TIFF, NumPy, MGH/MGZ, NRRD, MetaImage, MRtrix, AFNI, MINC, MRC, HDF5, DICOM or NIfTI. */
 import { AFNI_FILE, afniRaster } from "./afni.js";
 import { DICOM_FILE, openDicom } from "./dicom.js";
+import { openHdfImage } from "./hdf_images.js";
+import { HDF_FILE, HDF_PART } from "./hdf_names.js";
 import { METAIMAGE_FILE, metaImageRaster } from "./metaimage.js";
 import { MGH_FILE, openMgh } from "./mgh.js";
 import { MIF_FILE, mifRaster } from "./mif.js";
 import { MINC_FILE, mincRaster } from "./minc.js";
 import { openNifti } from "./nifti.js";
 import { NPY_FILE, openNpy } from "./npy.js";
+import { MRC_FILE, mrcRaster } from "./mrc.js";
 import { NRRD_FILE, nrrdRaster } from "./nrrd.js";
 import { type Raster, rasterStore } from "./raster.js";
 import { FilteredStore, parseFilterName } from "./filters.js";
@@ -32,11 +35,13 @@ const SCANS: [pattern: RegExp, read: (file: Blob & { name: string }, related: Re
   [MIF_FILE, mifRaster],
   [AFNI_FILE, afniRaster],
   [MINC_FILE, mincRaster],
+  [MRC_FILE, mrcRaster],
 ];
 
 export async function openImage(file: Blob & { name: string }, related: Record<string, File> = {}): Promise<VirtualStore & { name: string }> {
   // A Zarr hierarchy in a refkv vzip archive, its references read from the files beside it.
   if (VZIP_FILE.test(file.name)) return openVzip(file, related);
+  if (HDF_FILE.test(file.name) || HDF_PART.test(file.name)) return openHdfImage(file, related);
   if (DICOM_FILE.test(file.name)) return openDicom(file, related);
   const filtered = FILTER_FILE.exec(file.name);
   if (filtered !== null) {

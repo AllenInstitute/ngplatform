@@ -46,7 +46,7 @@ tool's name and your settings, never a command, and only tools you installed at 
 
 ## Microscope makers' files
 
-A browser cannot read these, so a tool on your computer copies them into an OME-Zarr image, which then opens at any size.
+A browser cannot read these (but for Imaris `.ims`, which also opens directly), so a tool on your computer copies them into an OME-Zarr image, which then opens at any size.
 
 1. Choose **Microscope files to OME-Zarr**, or the one by Bio-Formats, and under **File** choose the file.
 2. A file may hold several pictures: scenes, stage positions, the images of a project. The run lists them in its log. **Which picture of the file** says

@@ -6,7 +6,7 @@ export type ExportFormat = ImageFormat | GeometryFormat;
 
 /** What a file on this computer is, for exporting: by its name. */
 export function exportKind(name: string): "image" | "streamlines" | "mesh" | "points" | "graph" | undefined {
-  if (/\.(nii(\.gz)?|hdr|mg[hz]|npy|nrrd|nhdr|mh[ad]|mif(\.gz)?|mih|head|mnc(\.gz)?|p?tiff?|svs|ndpi)$/i.test(name)) return "image";
+  if (/\.(nii(\.gz)?|hdr|mg[hz]|npy|nrrd|nhdr|mh[ad]|mif(\.gz)?|mih|head|mnc(\.gz)?|mrcs?|rec|st|ali|map|h5|hdf5|he5|nwb|ims|hdfimage|p?tiff?|svs|ndpi)$/i.test(name)) return "image";
   if (/\.(trk|tck|trx)$/i.test(name)) return "streamlines";
   if (/\.(obj|stl|ply|gii)$/i.test(name) || /^[lr]h\.[a-z0-9_.-]+$/i.test(name)) return "mesh";
   if (/\.graphml$/i.test(name) || /(^|[_\-. ])edges?\.(csv|tsv)$/i.test(name)) return "graph";

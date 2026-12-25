@@ -22,10 +22,12 @@ import type { FoundSeries } from "./dicom_folder.js";
 import { idbRequest } from "../core/idb.js";
 import type { VirtualFormat } from "../sdk/types.js";
 import { AFNI_FILE } from "./images/afni.js";
+import { HDF_FILE, HDF_PART, partName } from "./images/hdf_names.js";
 import { METAIMAGE_FILE } from "./images/metaimage.js";
 import { MGH_FILE } from "./images/mgh.js";
 import { MIF_FILE } from "./images/mif.js";
 import { MINC_FILE } from "./images/minc.js";
+import { MRC_FILE } from "./images/mrc.js";
 import { NPY_FILE } from "./images/npy.js";
 import { NRRD_FILE } from "./images/nrrd.js";
 import { LABEL_NAME, listingHtml, pairAsSingleFile, TIFF_FILE, VIRTUAL_FILE } from "./images/store.js";
@@ -87,7 +89,30 @@ export const SCAN_FORMATS: VirtualFormat[] = [
   { ...NIFTI_FORMAT, pattern: MIF_FILE, extensions: [".mif", ".mif.gz", ".mih"], format: "MRtrix image", related: besideHeader(/\.mih$/i) },
   { ...NIFTI_FORMAT, pattern: AFNI_FILE, extensions: [".HEAD"], format: "AFNI dataset", related: besideHeader(AFNI_FILE) },
   { ...NIFTI_FORMAT, pattern: MINC_FILE, extensions: [".mnc", ".mnc.gz"], format: "MINC image" },
+  { ...NIFTI_FORMAT, pattern: MRC_FILE, extensions: [".mrc", ".mrcs", ".rec", ".st", ".ali", ".map"], format: "MRC image" },
 ];
+
+/** The parts of a BigDataViewer image kept in files of their own (`name-00-00.h5`), which its main file leads into. */
+const HDF_PIECE = /-\d\d-\d\d\.h5$/i;
+
+/**
+ * Images in HDF5 files (images/hdf_images.ts), read by the same worker:
+ * BigDataViewer's, Imaris's, NWB's, and plain arrays.  One image of a file
+ * of several is named `<file>~<path>.hdfimage`.
+ */
+export const HDF_FORMAT: VirtualFormat = {
+  ...NIFTI_FORMAT,
+  pattern: /\.(h5|hdf5|he5|nwb|ims|hdfimage)$/i,
+  extensions: [".h5", ".hdf5", ".nwb", ".ims"],
+  format: "HDF5 image",
+  // What a BigDataViewer image says of its views, and its parts.
+  related: async (path, list) => {
+    const name = path.split("/").pop()!;
+    const stem = (HDF_PART.exec(name)?.[1] ?? name).replace(HDF_FILE, "");
+    const dir = path.slice(0, path.length - name.length).replace(/\/$/, "");
+    return (await list(dir)).filter((f) => f === `${stem}.xml` || (f.startsWith(`${stem}-`) && HDF_PIECE.test(f)));
+  },
+};
 
 export const TIFF_FORMAT: VirtualFormat = {
   ...NIFTI_FORMAT,
@@ -201,7 +226,7 @@ export class LocalData {
   readonly base: string;
   private worker: Promise<ServiceWorker | undefined> | undefined;
   /** Files read as virtual stores, and the workers that serve them. */
-  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
+  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, HDF_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
   private readonly virtualWorkers = new Map<VirtualFormat, Worker>();
   /** Each file's related files (`VirtualFormat.related`), found once: by entry id and path. */
   private readonly relatedFiles = new Map<string, Promise<Record<string, File>>>();
@@ -488,6 +513,12 @@ export class LocalData {
       const folder = virtual.file.slice(0, -own.length).replace(/\/$/, "");
       const entry = this.entries.get(id);
       return entry === undefined || (entry.kind === "file" && virtual.format !== DICOM_FORMAT) ? undefined : new File([folder === "" ? entry.name : folder.split("/").pop()!], own, { lastModified: 0 });
+    }
+    // One image of a file that holds several: the file's own bytes, under the image's name.
+    const part = HDF_PART.exec(own);
+    if (part !== null) {
+      const whole = await this.file(id, virtual.file.slice(0, -own.length) + part[1]);
+      return whole === undefined ? undefined : new File([whole], own, { lastModified: whole.lastModified });
     }
     let file = (await this.file(id, virtual.file)) ?? (await this.collection(id, virtual.file, virtual.format));
     // A .hdr's image is in the .img beside it.
@@ -777,14 +808,34 @@ export class LocalData {
   async detect(id: string): Promise<FoundDataset[]> {
     const found = await this.detectAll(id);
     // A TIFF of a few channels opens as a layer for each, as Neuroglancer does for a source whose type it is left to find.
-    return Promise.all(
-      found.map(async (d) => {
+    const out = await Promise.all(
+      found.map(async (d): Promise<FoundDataset | FoundDataset[]> => {
+        if (HDF_FILE.test(d.path) && d.kind === "image") return this.hdfImages(id, d);
         if (d.kind !== "image" || !/\.p?tiff?$/i.test(d.path)) return d;
         const file = await this.file(id, d.path).catch(() => undefined);
         const n = file === undefined ? 1 : await import("./images/tiff.js").then((m) => m.channelsOf(file)).catch(() => 1);
         return n > 1 && n <= 8 ? { ...d, kind: "auto" } : d;
       }),
     );
+    return out.flat();
+  }
+
+  /** The images in an HDF5 file: each a dataset. */
+  private async hdfImages(id: string, d: FoundDataset): Promise<FoundDataset[]> {
+    const whole = await this.file(id, d.path);
+    if (whole === undefined) return [d];
+    const { hdfPictures } = await import("./images/hdf_images.js");
+    const name = d.path.split("/").pop()!;
+    // (A part of an image in several files is shown by its main file.)
+    const main = name.replace(HDF_PIECE, ".h5");
+    if (main !== name && (await this.file(id, d.path.slice(0, -name.length) + main)) !== undefined) return [];
+    const pictures = await hdfPictures(whole, name, await this.related(id, d.path, HDF_FORMAT));
+    if (pictures.length === 0) throw new Error(`there is no image in ${name}: no array in it has two sides of 16 or more`);
+    return pictures.map((p, i) => {
+      const path = pictures.length === 1 && i === 0 ? d.path : `${d.path.slice(0, -name.length)}${partName(name, p.path)}`;
+      const channels = p.channels ?? 1;
+      return { source: HDF_FORMAT.source(this.urlOf(id, path)), path, name: p.name, format: p.format, kind: p.label ? "segmentation" : channels > 1 && channels <= 8 ? "auto" : "image" };
+    });
   }
 
   private async detectAll(id: string): Promise<FoundDataset[]> {

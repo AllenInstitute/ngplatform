@@ -1,0 +1,128 @@
+<?xml version='1.0' encoding='utf-8'?>
+<SpimData version="0.2">
+  <BasePath type="relative">.</BasePath>
+  <generatedBy>
+    <library version="1.1.0">npy2bdv</library>
+    <microscope>
+      <name>default</name>
+      <version>0.0</version>
+      <user>user</user>
+    </microscope>
+  </generatedBy>
+  <SequenceDescription>
+    <ImageLoader format="bdv.hdf5">
+      <hdf5 type="relative">bdv.h5</hdf5>
+    </ImageLoader>
+    <ViewSetups>
+      <ViewSetup>
+        <id>0</id>
+        <name>setup 0</name>
+        <size>51 37 20</size>
+        <voxelSize>
+          <unit>um</unit>
+          <size>0.5 0.5 2</size>
+        </voxelSize>
+        <camera>
+          <name>default</name>
+          <exposureTime>0</exposureTime>
+          <exposureUnits>s</exposureUnits>
+        </camera>
+        <attributes>
+          <illumination>0</illumination>
+          <channel>0</channel>
+          <tile>0</tile>
+          <angle>0</angle>
+        </attributes>
+      </ViewSetup>
+      <ViewSetup>
+        <id>1</id>
+        <name>setup 1</name>
+        <size>51 37 20</size>
+        <voxelSize>
+          <unit>um</unit>
+          <size>0.5 0.5 2</size>
+        </voxelSize>
+        <camera>
+          <name>default</name>
+          <exposureTime>0</exposureTime>
+          <exposureUnits>s</exposureUnits>
+        </camera>
+        <attributes>
+          <illumination>0</illumination>
+          <channel>1</channel>
+          <tile>0</tile>
+          <angle>0</angle>
+        </attributes>
+      </ViewSetup>
+      <Attributes name="illumination">
+        <Illumination>
+          <id>0</id>
+          <name>0</name>
+        </Illumination>
+      </Attributes>
+      <Attributes name="channel">
+        <Channel>
+          <id>0</id>
+          <name>0</name>
+        </Channel>
+        <Channel>
+          <id>1</id>
+          <name>1</name>
+        </Channel>
+      </Attributes>
+      <Attributes name="angle">
+        <Angle>
+          <id>0</id>
+          <name>0</name>
+        </Angle>
+      </Attributes>
+      <Attributes name="tile">
+        <Tile>
+          <id>0</id>
+          <name>0</name>
+        </Tile>
+      </Attributes>
+    </ViewSetups>
+    <Timepoints type="range">
+      <first>0</first>
+      <last>1</last>
+    </Timepoints>
+    <MissingViews />
+  </SequenceDescription>
+  <ViewRegistrations>
+    <ViewRegistration timepoint="0" setup="0">
+      <ViewTransform type="affine">
+        <Name>calibration</Name>
+        <affine>1 0.0 0.0 0.0 0.0 1 0.0 0.0 0.0 0.0 1 0.0</affine>
+      </ViewTransform>
+    </ViewRegistration>
+    <ViewRegistration timepoint="0" setup="1">
+      <ViewTransform type="affine">
+        <Name>manually defined</Name>
+        <affine>1.000000 0.000000 0.500000 3.000000 0.000000 1.000000 0.000000 -4.000000
+ 0.000000 0.000000 1.000000 5.000000</affine>
+      </ViewTransform>
+      <ViewTransform type="affine">
+        <Name>calibration</Name>
+        <affine>1 0.0 0.0 0.0 0.0 1 0.0 0.0 0.0 0.0 1 0.0</affine>
+      </ViewTransform>
+    </ViewRegistration>
+    <ViewRegistration timepoint="1" setup="0">
+      <ViewTransform type="affine">
+        <Name>calibration</Name>
+        <affine>1 0.0 0.0 0.0 0.0 1 0.0 0.0 0.0 0.0 1 0.0</affine>
+      </ViewTransform>
+    </ViewRegistration>
+    <ViewRegistration timepoint="1" setup="1">
+      <ViewTransform type="affine">
+        <Name>manually defined</Name>
+        <affine>1.000000 0.000000 0.500000 3.000000 0.000000 1.000000 0.000000 -4.000000
+ 0.000000 0.000000 1.000000 5.000000</affine>
+      </ViewTransform>
+      <ViewTransform type="affine">
+        <Name>calibration</Name>
+        <affine>1 0.0 0.0 0.0 0.0 1 0.0 0.0 0.0 0.0 1 0.0</affine>
+      </ViewTransform>
+    </ViewRegistration>
+  </ViewRegistrations>
+</SpimData>
