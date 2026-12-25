@@ -77,6 +77,8 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
         await wb.localData.write(at.id, at.path, data as BufferSource | string);
       },
       open: async (file, options) => (await wb.localData.openFile(file, options?.derived === true)).map(({ source, name, kind }) => ({ source, name, kind })),
+      show: async (files, name) => (await import("./sheets.js")).openFiles(wb, files, name),
+      dicomReports: () => wb.localData.dicomReports(),
       close: (source) => wb.localData.close(source),
       sourceFile: async (source) => (await wb.localData.sourceFile(source))?.file,
       send: (url, message) => wb.localData.send(url, message),

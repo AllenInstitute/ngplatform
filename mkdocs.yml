@@ -61,6 +61,7 @@ nav:
       - Registration: plugins/registration.md
       - Anatomical rendering: plugins/anatomical-rendering.md
       - Collections: plugins/collections.md
+      - DICOM: plugins/dicom.md
       - Download region: plugins/download-region.md
       - Filters: plugins/filters.md
       - Outside tools: plugins/tools.md

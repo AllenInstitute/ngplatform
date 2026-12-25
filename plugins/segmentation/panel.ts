@@ -16,7 +16,7 @@ import { incomplete } from "@ngplatform/sdk/pieces";
 import { voxelEdges, voxelVolume } from "../annotations/geometry.js";
 import { fmt, physical } from "../annotations/ui.js";
 import { layerStore, readableImages, type Voxels } from "../annotations/voxels.js";
-import { type Editor, fmtBytes, type ImageLevel, labelTypeOf, MAX_COPY, MAX_NIFTI } from "./editor.js";
+import { type Editor, fmtBytes, type ImageLevel, labelTypeOf, MAX_COPY, MAX_NIFTI, type SaveFormat } from "./editor.js";
 import { CowVolume } from "./cow_volume.js";
 import { icon as drawnIcon, iconButton } from "./icons.js";
 import { age, type KeptInfo, keptBytes } from "./keep.js";
@@ -132,7 +132,7 @@ export class Panel {
         const rows = e.rows();
         badge(segmentsCard, String(rows.length));
         const v = s.volume;
-        saveBody.update([s.fileName, v instanceof CowVolume, e.saveInPlace, e.saveFormat, e.saveCrop, niftiBytes(v) > MAX_NIFTI, v.chunkCount, s.unsaved, s.keptHere, s.savedTo, s.savedTo && Math.floor(Date.now() / 60_000), s.from, e.saveStatus?.kind]);
+        saveBody.update([s.fileName, v instanceof CowVolume, e.saveInPlace, e.saveFormat, e.saveReport, e.onDicom(s), e.saveCrop, niftiBytes(v) > MAX_NIFTI, v.chunkCount, s.unsaved, s.keptHere, s.savedTo, s.savedTo && Math.floor(Date.now() / 60_000), s.from, e.saveStatus?.kind]);
         workBody.update(this.workKey(s, rows.find((r) => r.value === e.value)));
         // A hash of the rows, not the rows: with 100k segments their text alone is megabytes.
         segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type, e.overlaps(s)]);
@@ -483,13 +483,14 @@ export class Panel {
             : `Not saved to a file yet; ${here}`;
     const pending = volume.chunkCount > 0 && (to === undefined || n > 0);
     const big = !inPlace && niftiBytes(volume) > MAX_NIFTI;
+    const dicom = e.saveFormat === "dicom" || e.saveFormat === "outlines";
     const how = inPlace
       ? select([["edits", "Edits only (OME-Zarr)"], ["whole", "The whole volume (OME-Zarr)"]], e.saveInPlace, (v) => {
           e.saveInPlace = v as "edits" | "whole";
           e.changed();
         }, "Save as")
-      : select([["nii.gz", "NIfTI (.nii.gz)"], ["zarr", "OME-Zarr folder"]], e.saveFormat, (v) => {
-          e.saveFormat = v as "nii.gz" | "zarr";
+      : select([["nii.gz", "NIfTI (.nii.gz)"], ["zarr", "OME-Zarr folder"], ...(e.onDicom(session) || dicom ? ([["dicom", "DICOM segmentation (.dcm)"], ["outlines", "DICOM outlines (RT structure set)"]] as [string, string][]) : [])], e.saveFormat, (v) => {
+          e.saveFormat = v as SaveFormat;
           e.changed();
         }, "Save as");
     const save = button("Save…", () => void e.save(), "Save to this computer", pending ? "btn primary small" : "btn outline small");
@@ -507,7 +508,14 @@ export class Panel {
             save,
             inPlace ? info(`Edits only: the edited chunks, in an OME-Zarr that names ${volume.original.layer}; Open saved… puts them back over it. The whole volume: every chunk, into a folder, as a job in Activity (edits made while it runs may or may not be in it).`, "About saving") : null,
           ),
-      inPlace || volume.chunkCount === 0
+      !inPlace && e.saveFormat === "dicom" && volume.chunkCount > 0
+        ? checkbox("With a report of the measures", e.saveReport, (v) => {
+            e.saveReport = v;
+            e.changed();
+          }, { info: "A second DICOM file: each segment's volume, and the mean, spread, smallest and largest of the scan's values in it." })
+        : null,
+      // (A DICOM file leaves out the empty slices itself, and lies on the scan's own.)
+      inPlace || volume.chunkCount === 0 || dicom
         ? null
         : checkbox("Only the painted box", e.saveCrop, (v) => {
             e.saveCrop = v;

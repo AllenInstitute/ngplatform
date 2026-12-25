@@ -474,6 +474,23 @@ segments, or edited in place, only the colours given by hand: Neuroglancer
 gives the rest again, and 100,000 of them would make its metadata
 megabytes); NIfTI holds every voxel.
 
+Labels drawn on a **DICOM scan** (one opened from this computer) can also be
+saved as DICOM, for other viewers and for an archive:
+
+- **DICOM segmentation (.dcm)**: every voxel, with each segment's name and
+  colour. **With a report of the measures** adds a second file with each
+  segment's volume, and the mean, spread, smallest and largest of the scan's
+  values in it.
+- **DICOM outlines (RT structure set)**: an outline round each segment on
+  each image, as radiotherapy planning uses. A segment one voxel wide has an
+  outline round that voxel.
+
+Both name the scan, the patient and the study they belong to, as the scan's
+files do, so treat them as you treat the scan. Layers that overlap are saved
+together in one file. 3D Slicer opens both in the right place (its Quantitative
+Reporting and SlicerRT extensions read them). The [DICOM plugin](dicom.md)
+sends them to an archive.
+
 Saves are compressed off the page's main thread and written as they are
 made: a NIfTI a few sections at a time straight into its file, an
 OME-Zarr folder a chunk at a time, so a large volume is never held whole

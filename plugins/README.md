@@ -14,6 +14,7 @@ plugins/
   scale-navigator/     a tool, on by default: breadcrumb, pyramid level and zoom boxes for image layers nested in space (HiP-CT zooms)
   track-filtering/     a tool: TrackVis-style track groups, saved as .trk
   download-region/     a tool: a turned piece of a large image, saved at one of its voxel sizes as NIfTI or a TIFF stack
+  dicom/               a tool: an archive of scans over DICOMweb, DICOM reports; and the files Segmentation saves as DICOM
   volume-view/         not a plugin: volume readers (OME-Zarr, precomputed, NIfTI) the tools share
   proofreading/        a tool: skeletons and segments corrected through a service (zarr-vectors-tools), as in CATMAID and CAVE
   luxar/               a tool: chosen Zarr Vectors layers drawn as Luxar draws lines, in the 2-D and 3-D views

@@ -414,6 +414,28 @@ export class LocalData {
     return { id, name: entry.name, kind: entry.kind, needsPermission: false };
   }
 
+  /** Files a page was given (a series from an archive), as a folder dropped on the window would be: for this visit only. */
+  async addFiles(files: File[], name: string): Promise<LocalEntry> {
+    await this.start();
+    const id = newId();
+    this.entries.set(id, { id, name, kind: "folder", files: new Map(files.map((f) => [f.name, f])), needsPermission: false });
+    this.register();
+    this.changed();
+    return { id, name, kind: "folder", needsPermission: false };
+  }
+
+  /** The DICOM reports in what is open and has been looked through. */
+  async dicomReports(): Promise<{ name: string; from: string; file: File }[]> {
+    const out: { name: string; from: string; file: File }[] = [];
+    for (const [id, found] of this.series) {
+      for (const { path, name } of (await found.catch(() => undefined))?.reports ?? []) {
+        const file = await this.file(id, path);
+        if (file !== undefined) out.push({ name, from: this.entries.get(id)?.name ?? "", file });
+      }
+    }
+    return out;
+  }
+
   /**
    * Opens a file made in the page (a density map, say) as data on this
    * computer, for this visit only; returns the datasets found in it.  A
@@ -437,7 +459,7 @@ export class LocalData {
       // The folder it stands for, by name; its files are the ones the format asks for beside it.
       const folder = virtual.file.slice(0, -own.length).replace(/\/$/, "");
       const entry = this.entries.get(id);
-      return entry === undefined || entry.kind === "file" ? undefined : new File([folder === "" ? entry.name : folder.split("/").pop()!], own, { lastModified: 0 });
+      return entry === undefined || (entry.kind === "file" && virtual.format !== DICOM_FORMAT) ? undefined : new File([folder === "" ? entry.name : folder.split("/").pop()!], own, { lastModified: 0 });
     }
     let file = (await this.file(id, virtual.file)) ?? (await this.collection(id, virtual.file, virtual.format));
     // A .hdr's image is in the .img beside it.
@@ -696,12 +718,31 @@ export class LocalData {
   private dicom(id: string): Promise<FoundSeries> {
     let found = this.series.get(id);
     if (found === undefined) {
-      found = import("./dicom_folder.js").then((m) => m.findSeries({ files: (d) => this.files(id, d), folders: (d) => this.subfolders(id, d), open: (p) => this.file(id, p) }));
+      const entry = this.entries.get(id);
+      const one = entry?.kind === "file" ? entry.name : undefined;
+      found = import("./dicom_folder.js").then(async (m) => {
+        if (one === undefined) return m.findSeries({ files: (d) => this.files(id, d), folders: (d) => this.subfolders(id, d), open: (p) => this.file(id, p) });
+        const file = await this.file(id, one);
+        return m.seriesIn(new Map(file === undefined ? [] : [[one, file]]));
+      });
       this.series.set(id, found);
       // (Nothing found may be a folder that cannot be read yet: it is looked in again.)
       found.then((f) => f.volumes.length === 0 && this.series.delete(id), () => this.series.delete(id));
     }
     return found;
+  }
+
+  private dicomDatasets(id: string, found: FoundSeries): FoundDataset[] {
+    return found.volumes.map((v) => {
+      const own = this.virtual(id, `@${v.id}.dicom`, DICOM_FORMAT);
+      return {
+        ...own, name: v.name, format: v.about, path: v.files[0].split("/").slice(0, -1).join("/"),
+        ...(v.label ? { kind: "segmentation" } : {}),
+        // (A segmentation's names go with it, as a lookup table its layer reads too.)
+        ...(v.names === undefined ? {} : { layer: { ...v.layer, source: [own.source, v.names] } }),
+        ...(v.notes === "" ? {} : { notes: v.notes }),
+      };
+    });
   }
 
   /** The datasets in an entry: itself, or (for a folder of them) its sub-folders, a level down. */
@@ -710,10 +751,13 @@ export class LocalData {
     if (entry === undefined) return [];
     if (entry.kind === "file") {
       const format = this.formatOf(entry.name);
-      if (format !== undefined) return [this.virtual(id, entry.name, format)];
+      if (format !== undefined && format !== DICOM_FORMAT) return [this.virtual(id, entry.name, format)];
       const file = await this.file(id, entry.name);
       const { isDicom } = await import("./images/dicom_file.js");
-      return file !== undefined && (await isDicom(file)) ? [{ ...this.virtual(id, `${entry.name}.dcm`, DICOM_FORMAT), name: entry.name }] : [];
+      if (file === undefined || !(await isDicom(file))) return [];
+      const dicom = await this.dicom(id);
+      if (dicom.volumes.length === 0) throw new Error(dicom.refused[0]?.replace(/^[^:]*: /, "") ?? (dicom.reports.length > 0 ? "it is a DICOM report, which the DICOM plugin shows" : "there is no image in the DICOM file"));
+      return this.dicomDatasets(id, dicom);
     }
     const set = await this.spatialSet(id, "", entry.name);
     if (set !== undefined) return set;
@@ -751,7 +795,7 @@ export class LocalData {
       }
       return out;
     };
-    const found: FoundDataset[] = dicom.volumes.map((v) => ({ ...this.virtual(id, `@${v.id}.dicom`, DICOM_FORMAT), name: v.name, format: v.about, path: v.files[0].split("/").slice(0, -1).join("/"), ...(v.notes === "" ? {} : { notes: v.notes }) }));
+    const found = this.dicomDatasets(id, dicom);
     found.push(...(await inFolder("")));
     for (const child of await this.children(id)) {
       const parts = await this.spatialSet(id, child, child);

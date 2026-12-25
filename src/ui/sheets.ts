@@ -49,6 +49,11 @@ export async function openDroppedItems(wb: Workbench, dropped: Promise<DroppedIt
   return entry !== undefined && (await addLocalEntry(wb, entry, name));
 }
 
+/** Opens files a plugin was given (a series from an archive) as if they were dropped on the window as a folder. */
+export async function openFiles(wb: Workbench, files: File[], name: string): Promise<boolean> {
+  return addLocalEntry(wb, await wb.localData.addFiles(files, name));
+}
+
 /** Adds what a local entry holds as datasets of the scene; false when it holds nothing readable. */
 async function addLocalEntry(wb: Workbench, entry: LocalEntry, name: (name: string) => string = (n) => n): Promise<boolean> {
   const local = wb.localData;

@@ -4,7 +4,9 @@
  * named .dcm or nothing at all.
  */
 import { isDicom } from "./images/dicom_file.js";
-import { type DicomVolume, readSeries } from "./images/dicom_series.js";
+import { readAll } from "./images/dicom_all.js";
+import type { DicomVolume } from "./images/dicom_series.js";
+import { inlineLookupSource } from "../core/lookup_table.js";
 
 export interface Folder {
   files(dir: string): Promise<string[]>;
@@ -51,22 +53,36 @@ async function dicomFiles(root: Folder): Promise<Map<string, File>> {
 }
 
 export interface FoundSeries {
-  volumes: { id: string; name: string; about: string; notes: string; files: string[] }[];
+  volumes: { id: string; name: string; about: string; notes: string; files: string[]; label: boolean; layer?: Record<string, unknown>; names?: string }[];
   refused: string[];
+  reports: { path: string; name: string }[];
 }
 
 /** What a volume is, in a few words: "CT, 512 × 512 × 134; 2 slices missing, left empty". */
 export function aboutVolume(v: DicomVolume): string {
   const [x, y, z, t] = v.size;
-  return [`DICOM ${v.modality || "image"}, ${x} × ${y}${z > 1 ? ` × ${z}` : ""}${t > 1 ? `, ${t} times` : ""}`, ...v.notes].join("; ");
+  return [`DICOM ${v.labels === undefined ? v.modality || "image" : v.modality === "SEG" ? "segmentation" : "outlines"}, ${x} × ${y}${z > 1 ? ` × ${z}` : ""}${t > 1 ? `, ${t} times` : ""}`, ...v.notes].join("; ");
 }
 
 export async function findSeries(root: Folder): Promise<FoundSeries> {
-  const files = await dicomFiles(root);
-  if (files.size === 0) return { volumes: [], refused: [] };
-  const { volumes, refused } = await readSeries(files);
+  return seriesIn(await dicomFiles(root));
+}
+
+/** The volumes some files make, by path. */
+export async function seriesIn(files: Map<string, File>): Promise<FoundSeries> {
+  if (files.size === 0) return { volumes: [], refused: [], reports: [] };
+  const { volumes, refused, reports } = await readAll(files);
   return {
-    volumes: volumes.map((v) => ({ id: v.id, name: v.name, about: aboutVolume(v), notes: v.notes.join("; "), files: [...new Set(v.slices.flat().flatMap((s) => (s === undefined ? [] : [s.image.path])))] })),
+    volumes: await Promise.all(volumes.map(async (v) => ({ id: v.id, name: v.name, about: aboutVolume(v), notes: v.notes.join("; "), files: v.files, label: v.labels !== undefined, ...(await namesOf(v)) }))),
     refused,
+    reports,
   };
+}
+
+/** A segmentation's names, as the lookup table its layer reads, and its colours. */
+export async function namesOf(v: DicomVolume): Promise<{ names?: string; layer?: Record<string, unknown> }> {
+  if (v.labels === undefined) return {};
+  const hex = (c: number[]) => `#${c.map((x) => x.toString(16).padStart(2, "0")).join("")}`;
+  const names = await inlineLookupSource(v.name, { entries: v.labels.map((l) => ({ value: BigInt(l.value), name: l.name, colour: l.colour ?? [0, 0, 0] })) });
+  return { names, layer: { segmentColors: Object.fromEntries(v.labels.flatMap((l) => (l.colour === undefined ? [] : [[String(l.value), hex(l.colour)]]))) } };
 }

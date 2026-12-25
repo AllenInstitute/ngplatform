@@ -30,6 +30,7 @@
 import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { downloadBlob, el } from "@ngplatform/sdk/dom";
+import type { DicomSource } from "@ngplatform/sdk/dicom";
 import { cleanAddress, type ImageUse, makerText, makeRecord, recordAttributes, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { askUnit } from "@ngplatform/sdk/units";
@@ -149,6 +150,9 @@ type FilePicker = {
   showDirectoryPicker?(o?: unknown): Promise<FileSystemDirectoryHandle>;
 };
 
+/** What Save writes: NIfTI, OME-Zarr, or (drawn on a DICOM scan) a DICOM segmentation or radiotherapy outlines. */
+export type SaveFormat = "nii.gz" | "zarr" | "dicom" | "outlines";
+
 export class Editor implements LabelVolumes {
   readonly sessions: Session[] = [];
   /** The images shown only inside a label volume (masks.ts). */
@@ -233,7 +237,9 @@ export class Editor implements LabelVolumes {
   cutBy: "line" | "outline" = "line";
   /** Pieces of fewer voxels than this are small ones. */
   smallPiece = 100;
-  saveFormat: "nii.gz" | "zarr" = "nii.gz";
+  saveFormat: SaveFormat = "nii.gz";
+  /** With a DICOM segmentation, a report of its segments' measures beside it. */
+  saveReport = false;
   saveCrop = false;
   /** Edited in place: save the edits only, or the whole volume (a job). */
   saveInPlace: "edits" | "whole" = "edits";
@@ -2650,6 +2656,7 @@ export class Editor implements LabelVolumes {
   private async saveSession(session: Session): Promise<void> {
     const volume = session.volume;
     if (volume instanceof CowVolume) return this.saveEdited(session, volume);
+    if (this.saveFormat === "dicom" || this.saveFormat === "outlines") return this.saveDicom(session, this.saveFormat);
     const zarr = this.saveFormat === "zarr";
     // Those that overlap go together, if the format holds them and none is edited in place (its original is not read whole here).
     const set = this.overlapping(session);
@@ -2728,6 +2735,56 @@ export class Editor implements LabelVolumes {
       together.forEach((s, i) => this.markSaved(s, before[i], where));
       const apart = left.length ? ` It does not hold ${left.join(", ")}, which overlap${left.length === 1 ? "s" : ""} it: save ${set.some((s) => s.volume instanceof CowVolume) ? "each on its own" : "as OME-Zarr to keep them together"}.` : "";
       this.saved(`Saved ${together.map((s) => s.layer).join(" and ")} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.${apart}${this.guessed(session.layer)}`);
+    } catch (e) {
+      this.saveFailed(`Could not save: ${(e as Error).message}`);
+    }
+  }
+
+  /** Whether the image the labels are drawn on is a DICOM scan opened from this computer (its labels can then be saved as DICOM). */
+  onDicom(session: Session): boolean {
+    return session.reference !== undefined && /\/(@\w+\.dicom|[^/]+\.(dcm|dicom|ima))\/?$/i.test(session.reference.store.replace(/[|?#].*$/, ""));
+  }
+
+  /** Saves labels drawn on a DICOM scan, and those that overlap them, as a DICOM segmentation or outlines. */
+  private async saveDicom(session: Session, kind: "dicom" | "outlines"): Promise<void> {
+    if (!this.onDicom(session)) {
+      this.ctx.ui.toast("A DICOM file has to name the scan it was drawn on: choose a DICOM scan as the image, or save as NIfTI.", "error");
+      return;
+    }
+    const together = this.overlapping(session).filter((s) => !(s.volume instanceof CowVolume));
+    const name = `${fileName(together[0].layer)}${kind === "outlines" ? "_outlines" : "_seg"}.dcm`;
+    const picker = window as unknown as FilePicker;
+    let file: FileSystemFileHandle | undefined;
+    try {
+      if (picker.showSaveFilePicker) file = await picker.showSaveFilePicker({ id: "ngplatform-save", suggestedName: name, types: [{ description: "DICOM", accept: { "application/dicom": [".dcm"] } }] });
+    } catch (e) {
+      if ((e as DOMException).name === "AbortError") return;
+      throw e;
+    }
+    const before = together.map((s) => s.unsaved);
+    this.saveProgress("Writing…");
+    try {
+      const source = (await this.ctx.workspace.local.send(session.reference!.store.replace(/[|?#].*$/, ""), { dicom: "source" })) as DicomSource | undefined;
+      if (source === undefined) throw new Error("the image they were drawn on is no DICOM scan");
+      const { dicomOf } = await import("./save_dicom.js");
+      const { made, report } = await dicomOf(source, together.map((s) => ({ volume: s.volume, labels: this.savedLabels(s).filter((l) => (s.volume.counts().get(l.value) ?? 0) > 0), values: (lo, hi) => s.imageBox(lo, hi) })), {
+        kind: kind === "outlines" ? "outlines" : "segmentation", description: session.layer, report: this.saveReport, progress: (text) => this.saveProgress(text),
+      });
+      const record = await this.record(session, { saved: kind === "outlines" ? "DICOM outlines" : "a DICOM segmentation", size: session.volume.size });
+      let where = file?.name ?? name;
+      if (file !== undefined) {
+        const stream = await file.createWritable();
+        await stream.write(made.file);
+        await stream.close();
+      } else downloadBlob(made.file, name);
+      if (report !== undefined) {
+        const second = where.replace(/(\.dcm)?$/i, "_report.dcm");
+        downloadBlob(report.file, second);
+        where += ` and ${second}`;
+      }
+      void saveRecord(this.ctx, record, file?.name ?? name);
+      together.forEach((s, i) => this.markSaved(s, before[i], where));
+      this.saved(`Saved ${together.map((s) => s.layer).join(" and ")} as ${where}.${this.guessed(session.layer)}`);
     } catch (e) {
       this.saveFailed(`Could not save: ${(e as Error).message}`);
     }

@@ -10,6 +10,7 @@
 import type { Manifest, PluginModule, VirtualFormat } from "@ngplatform/sdk";
 import { ANATOMICAL_RENDERING_MANIFEST } from "./anatomical-rendering/manifest.js";
 import { ANNOTATIONS_MANIFEST } from "./annotations/manifest.js";
+import { DICOM_MANIFEST } from "./dicom/manifest.js";
 import { OBJECT_TABLE_MANIFEST } from "./object-table/manifest.js";
 import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
@@ -189,6 +190,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "Names a label image's regions: finds the table that fits, lists them with left and right volumes, goes to them.",
     group: "labels",
     offer: offer(ATLAS_MANIFEST.id),
+  },
+  {
+    manifest: DICOM_MANIFEST,
+    guide: async () => (await import("./dicom/guide.js")).GUIDE,
+    load: async () => (await import("./dicom/plugin.js")).plugin,
+    summary: "Searches an archive of scans, opens a series from it, sends files back; and reads DICOM reports.",
+    group: "data",
+    offer: offer(DICOM_MANIFEST.id),
   },
   {
     manifest: OBJECT_TABLE_MANIFEST,

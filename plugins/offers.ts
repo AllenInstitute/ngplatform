@@ -115,6 +115,11 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: async (scene) => vectorLayers(scene).length > 0 || (await hasPrecomputedMeshes(scene)),
   },
+  "org.ngplatform.dicom": {
+    pitch: "search an archive of scans, send files to it, and read DICOM reports",
+    toast: false,
+    applies: (scene) => scene.layers.some((l) => l.sources.some((s) => /@\w+\.dicom\b/.test(s))) && "list",
+  },
   "org.ngplatform.object-table": {
     pitch: "a table of a layer's objects: find, sort, plot and colour them",
     toast: false,

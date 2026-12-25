@@ -327,6 +327,26 @@ table above, and of Python only the platform's own median and Frangi
 (`own_python.json`, by their exact text) unless started with
 `--allow-code`.
 
+### The DICOMweb service
+
+The DICOM plugin searches archives of scans over DICOMweb. Most archives do
+not let a web page read them; this service stands between, on a computer
+that can reach the archive:
+
+```
+python -m ngplatform_runner --root ~/data \
+  --service dicomweb="python -m ngplatform_runner.dicomweb_service --to http://localhost:8042/dicom-web --login ~/.archive-login"
+```
+
+| Option | What |
+|---|---|
+| `--to URL` | The archive's DICOMweb address |
+| `--login FILE` | Its sign-in, `name:password` or `bearer TOKEN`, in a file only you can read. Without it, the one given in the page is passed on |
+| `--send` | Also pass on files to keep (`POST /studies`), up to 64 MB each; else it only reads |
+
+It passes on searches and reads of studies, series and images, and nothing
+else the archive offers. It does not follow the archive to another address.
+
 ### The render service
 
 `ngplatform_render` (beside the runner here) is a service that path-traces

@@ -82,6 +82,6 @@ describe("DICOM on this computer", () => {
     const [[, file]] = filesOf("plain");
     const l = local("file", "IM0001", new Map([["IM0001", new File([file], "IM0001")]]));
     const found = await l.detect("s");
-    expect(found.map((f: any) => f.name)).toEqual(["IM0001"]);
+    expect(found.map((f: any) => f.name)).toEqual(["1 made"]);
   });
 });

@@ -7,9 +7,10 @@
  * One image a file (CT, MR, PET), many (enhanced CT and MR, dose grids),
  * and Siemens's mosaics, a volume's slices side by side in one image.
  */
+import type { DicomLabel } from "./dicom_labels.js";
 import { type DicomFile, type DicomSet, framesOf, isDicom, readDicom } from "./dicom_file.js";
 
-type Vec3 = [number, number, number];
+export type Vec3 = [number, number, number];
 const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: readonly number[], b: readonly number[]): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const along = (p: readonly number[], d: readonly number[], t: number): Vec3 => [p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t];
@@ -58,6 +59,8 @@ export interface Slice {
   spacing: [number, number];
   /** From slice to slice, where the file says. */
   thick: number | undefined;
+  /** How thick the slice itself is, whatever their spacing. */
+  measured?: number;
   slope: number;
   intercept: number;
   /** What orders images of one place: time point, acquisition, number. */
@@ -83,6 +86,13 @@ export interface DicomVolume {
   window: [number, number] | undefined;
   /** What was missing or put right, in words. */
   notes: string[];
+  /** What one of its files says of it. */
+  set: DicomSet;
+  /** The files it is made from. */
+  files: string[];
+  /** A segmentation's or outlines' segments; its numbers then come from `plane`, a slice at a time, not from `slices`. */
+  labels?: DicomLabel[];
+  plane?(k: number): Promise<Uint16Array>;
 }
 
 const first = (sets: (DicomSet | undefined)[], tag: number): DicomSet | undefined => sets.find((s) => s?.has(tag));
@@ -141,13 +151,10 @@ function paletteOf(s: DicomSet): Uint8Array[] | undefined {
   return tables.every((t) => t !== undefined) ? (tables as Uint8Array[]) : undefined;
 }
 
-/** Files that hold pixels but no image to look at as one: segmentations have a reader of their own. */
-const NOT_IMAGES = new Set(["1.2.840.10008.5.1.4.1.1.66.4"]);
-
-/** The slices a file holds; none when it holds no image. */
-export function slicesOf(file: DicomFile, path: string): Slice[] {
+/** The slices a file holds; none when it holds no image, or masks (dicom_labels.ts reads those) unless `masks`. */
+export function slicesOf(file: DicomFile, path: string, masks = false): Slice[] {
   const s = file.set;
-  if (file.pixels === undefined || NOT_IMAGES.has(s.text(0x00080016))) return [];
+  if (file.pixels === undefined || (!masks && /^1\.2\.840\.10008\.5\.1\.4\.1\.1\.66\.[47]$/.test(s.text(0x00080016)))) return [];
   const allocated = s.number(0x00280100, "US") ?? 16;
   const stored = s.number(0x00280101, "US") ?? allocated;
   const format: PixelFormat = {
@@ -200,6 +207,7 @@ export function slicesOf(file: DicomFile, path: string): Slice[] {
     out.push({
       image, frame: f, rows: format.rows, cols: format.cols, position, across, down, spacing,
       thick: between !== undefined && Math.abs(between) > 0 ? Math.abs(between) : thick,
+      measured: thick,
       slope: slope === 0 ? 1 : slope, intercept,
       order: [index, s.number(0x00200012, "IS") ?? 0, instance, f],
       apart: `${echo.toFixed(3)} ${type.join(" ")}`.trim(),
@@ -229,7 +237,7 @@ function tilesOf(whole: Slice, s: DicomSet, type: string[]): Slice[] | undefined
 }
 
 /** A short name for what identifies a series, which does not give it away. */
-function shortId(text: string): string {
+export function shortId(text: string): string {
   let [a, b] = [0x811c9dc5, 0x01000193];
   for (let i = 0; i < text.length; ++i) {
     a = Math.imul(a ^ text.charCodeAt(i), 0x01000193) >>> 0;
@@ -313,6 +321,8 @@ function volumeOf(slices: Slice[], id: string, name: string, s: DicomSet): Dicom
     repetition: times > 1 && repetition !== undefined && repetition > 0 ? repetition / 1000 : undefined,
     window: windowOf(s),
     notes,
+    set: s,
+    files: [...new Set(slices.map((x) => x.image.path))],
   };
 }
 
@@ -325,20 +335,24 @@ function windowOf(s: DicomSet): [number, number] | undefined {
   return centre !== undefined && width > 1 ? [centre - width / 2, centre + width / 2] : undefined;
 }
 
-/** The volumes in some files, by series; those that are not DICOM images are passed over, and `refused` says which could not be read. */
-export async function readSeries(files: Iterable<[string, Blob]>, only?: string): Promise<{ volumes: DicomVolume[]; refused: string[] }> {
+/** The images in some files, by series; `others` are DICOM files that hold none, and `refused` says which could not be read. */
+export async function readSeries(files: Iterable<[string, Blob]>, only?: string): Promise<{ volumes: DicomVolume[]; refused: string[]; others: { file: DicomFile; path: string }[] }> {
   const refused: string[] = [];
   const groups = new Map<string, { slices: Slice[]; set: DicomSet }>();
   const seen = new Set<string>();
   const list = [...files];
   let next = 0;
   const read: (Slice[] | undefined)[] = new Array(list.length);
+  const others: { file: DicomFile; path: string }[] = [];
   await Promise.all(
     Array.from({ length: Math.min(12, list.length) }, async () => {
       for (let i = next++; i < list.length; i = next++) {
         const [path, blob] = list[i];
         try {
-          if (await isDicom(blob)) read[i] = slicesOf(await readDicom(blob), path);
+          if (!(await isDicom(blob))) continue;
+          const file = await readDicom(blob);
+          read[i] = slicesOf(file, path);
+          if (read[i]!.length === 0) others.push({ file, path });
         } catch (e) {
           refused.push(`${path}: ${(e as Error).message}`);
         }
@@ -376,7 +390,7 @@ export async function readSeries(files: Iterable<[string, Blob]>, only?: string)
       refused.push(`${title}: ${(e as Error).message}`);
     }
   }
-  return { volumes, refused };
+  return { volumes, refused, others };
 }
 
 /** Bytes a frame takes uncompressed (with 1-bit values, not always a whole number). */

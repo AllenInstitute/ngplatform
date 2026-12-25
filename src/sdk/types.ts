@@ -246,6 +246,15 @@ export interface WorkspaceApi {
      * computer, for this visit; the datasets in it, to add with addDataset.
      */
     open(file: File, options?: { derived?: boolean }): Promise<{ source: string; name: string; kind: string }[]>;
+    /**
+     * Adds files to the scene as if they were dropped on the window as a
+     * folder of this name (a series from an archive): what is in them is
+     * found, chosen from when there is much, and shown.  For this visit
+     * only.  False when nothing was added.
+     */
+    show(files: File[], name: string): Promise<boolean>;
+    /** The DICOM reports in the files and folders open from this computer. */
+    dicomReports(): Promise<{ name: string; from: string; file: File }[]>;
     /** Lets go of a file opened with `open`, given its source. */
     close(source: string): void;
     /** The file on this computer a layer's source reads (an image or tractogram opened from it), if any. */

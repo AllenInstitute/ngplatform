@@ -89,6 +89,8 @@ function fakeEditor(session?: Partial<Session>) {
     canSpread: () => false,
     rows: vi.fn(() => [{ value: 1, name: "", colour: "#ff0000", voxels: 10, visible: true }]),
     overlaps: () => [],
+    onDicom: () => false,
+    saveReport: false,
     groups: () => noGroups(),
     inScene: () => (session ? [session] : []),
     refreshKept: vi.fn(async () => {}),

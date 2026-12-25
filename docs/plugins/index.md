@@ -38,6 +38,7 @@ it on in the Plugins panel.
 | [Filters](filters.md) | tool | an image | An image filtered on the fly (mean, median, Gaussian, Frangi vesselness) as a layer of its own. |
 | [Outside tools](tools.md) | tool | an image | Tools installed on your own computer (brain regions, skull stripping, trained networks) run on an image, the result as a layer. |
 | [Download region](download-region.md) | tool | an image on a server | A piece of a large image, turned as a section is turned, saved at the voxel size you choose as NIfTI or a TIFF stack, with the size of the download shown first. |
+| [DICOM](dicom.md) | tool | a DICOM scan | An archive of scans (DICOMweb) searched, a series opened from it, files sent back; DICOM reports read as a list. |
 | [OME Collections](collections.md) | tool | an image inside an OME collection | OME-Zarr collections (RFC-8, draft): open one or make one of a scene's images, each in a tab; see and build how its images relate. |
 | [Luxar rendering](luxar.md) | tool | a tractogram or Zarr Vectors store | Chosen Zarr Vectors layers drawn as Luxar draws lines (HDR glow, mitred joins), in the 2-D and 3-D views. |
 | [Orientations](orientations.md) | tool | a tensor, SH or peaks image | ODF glyphs from spherical harmonics, tensor ellipsoids and peak lines over an image, finer as you zoom in; direction colour. |

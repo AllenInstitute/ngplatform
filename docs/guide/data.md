@@ -102,6 +102,14 @@ patient's name is not shown or put in a link.
   shows the nearest slice, and the message says how far off that is at most.
   A file cut short keeps the pixels it has.
 - Two echoes, or magnitude and phase, open as separate datasets.
+- **Segmentations and radiotherapy outlines** open as label layers with the
+  names and colours they hold. Open them with their scan (all in one
+  folder), and outlines are filled on the scan's own voxels; alone, on a
+  grid of 500 voxels across. Segments that overlap go in a second layer. A
+  segmentation of a slide (tiled microscopy) is not read.
+- **Reports** in the folder are listed by the [DICOM plugin](../plugins/dicom.md),
+  which also searches archives of scans.
+- **Saving** as DICOM is in [Segmentation](../plugins/segmentation.md#saving).
 
 ### Cells and transcripts
 

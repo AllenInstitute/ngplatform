@@ -8,15 +8,15 @@
  * dose grid's scaling) applied, as whole numbers where they stay whole.
  */
 import { codecName, decompress, type Plain, reads } from "./dicom_codecs.js";
-import { type DicomImage, type DicomVolume, frameBytes, type PixelFormat, readSeries, type Slice } from "./dicom_series.js";
+import { readAll } from "./dicom_all.js";
+import { numbersOf, type Values } from "./dicom_pixels.js";
+import { type DicomImage, type DicomVolume, frameBytes, type Slice } from "./dicom_series.js";
 import { type CacheKey, type NiftiHeader, NiftiStore } from "./nifti.js";
 import { type ByteSource, Lru } from "./store.js";
 
 /** Files named so, or a series of a folder (`@<id>.dicom`). */
 export const DICOM_FILE = /\.(dcm|dicom|ima)$/i;
 export const DICOM_SERIES = /^@(\w+)\.dicom$/;
-
-type Values = Uint8Array | Int8Array | Uint16Array | Int16Array | Uint32Array | Int32Array | Float32Array | Float64Array;
 
 /** What a volume's values are served as: a NIfTI type, its bytes, and what is done to the file's numbers. */
 interface Served {
@@ -42,6 +42,7 @@ function whole(lo: number, hi: number): Pick<Served, "datatype" | "bytes" | "mak
 const isColour = (image: DicomImage) => image.format.samples > 1 || image.palette !== undefined;
 
 export function servedAs(v: DicomVolume): Served {
+  if (v.plane !== undefined) return { datatype: 512, bytes: 2, make: (n) => new Uint16Array(n), apply: false, slope: 1, intercept: 0, colour: false };
   const all = v.slices.flat().filter((s) => s !== undefined);
   const [one] = all;
   const f = one.image.format;
@@ -58,28 +59,6 @@ export function servedAs(v: DicomVolume): Served {
   if (!same) return { datatype: 16, bytes: 4, make: (n) => new Float32Array(n), apply: true, slope: 1, intercept: 0, colour: false };
   if (one.slope === 1 && Number.isInteger(one.intercept)) return { ...whole(lo + one.intercept, hi + one.intercept), apply: true, slope: 1, intercept: 0, colour: false };
   return { ...whole(lo, hi), apply: false, slope: one.slope, intercept: one.intercept, colour: false };
-}
-
-/** A frame's values as numbers of the file's type, its unused bits (which may hold an overlay) put right. */
-function numbersOf(bytes: Uint8Array, f: PixelFormat, little: boolean): Values {
-  const n = f.rows * f.cols * f.samples;
-  if (f.allocated === 1) return Uint8Array.from({ length: n }, (_v, i) => (bytes[i >> 3] >> (i & 7)) & 1);
-  const size = f.allocated / 8;
-  const own = new Uint8Array(n * size);
-  // (Of a file cut short, the rest stays empty.)
-  own.set(bytes.subarray(0, own.length));
-  if (!little && size > 1) for (let i = 0; i < own.length; i += size) own.subarray(i, i + size).reverse();
-  const b = own.buffer;
-  if (f.float) return size === 8 ? new Float64Array(b) : new Float32Array(b);
-  const v: Values = size === 1 ? (f.signed ? new Int8Array(b) : own) : size === 2 ? (f.signed ? new Int16Array(b) : new Uint16Array(b)) : size === 4 ? (f.signed ? new Int32Array(b) : new Uint32Array(b)) : new Float64Array(0);
-  if (v.length !== n) throw new Error(`values of ${f.allocated} bits are not read`);
-  if (f.stored < f.allocated && f.stored > 0) {
-    const up = 32 - 1 - f.high;
-    const down = 32 - f.stored;
-    if (f.signed) for (let i = 0; i < n; ++i) v[i] = (v[i] << up) >> down;
-    else for (let i = 0; i < n; ++i) v[i] = (v[i] << up) >>> down;
-  }
-  return v;
 }
 
 /** A colour frame as one number a pixel, red lowest. */
@@ -126,11 +105,12 @@ export function volumeSource(v: DicomVolume, served: Served): ByteSource {
       let f = image.format;
       // 4:2:2 as it is written: two values a pixel.
       if (!pixels!.encapsulated && f.photometric === "YBR_FULL_422") f = { ...f, samples: 2 };
-      const values = numbersOf(plain.bytes, f, pixels!.encapsulated || image.file.set.little);
+      const values = numbersOf(plain.bytes, f, pixels!.encapsulated || image.file.set.little, pixels!.encapsulated ? 0 : k);
       return served.colour ? coloursOf(values, image, plain.colours) : values;
     }, (x) => x.byteLength);
   const slice = (i: number) =>
     slices.get(String(i), async () => {
+      if (v.plane !== undefined) return new Uint8Array((await v.plane(i)).buffer);
       const s: Slice | undefined = v.slices[Math.floor(i / nz)][i % nz];
       const out = served.make(plane);
       if (s === undefined) {
@@ -199,18 +179,63 @@ export function headerOf(v: DicomVolume, served: Served): NiftiHeader {
 }
 
 export function volumeStore(v: DicomVolume, cacheKey?: CacheKey): NiftiStore {
-  const pixels = v.slices.flat().find((s) => s !== undefined)!.image.file;
-  if (pixels.pixels!.encapsulated && !reads(pixels.syntax)) throw new Error(`the pixels are compressed as ${codecName(pixels.syntax)}, which is not read`);
+  const pixels = v.slices.flat().find((s) => s !== undefined)?.image.file;
+  if (pixels?.pixels!.encapsulated && !reads(pixels.syntax)) throw new Error(`the pixels are compressed as ${codecName(pixels.syntax)}, which is not read`);
   const served = servedAs(v);
   const source = volumeSource(v, served);
-  return new NiftiStore(headerOf(v, served), () => Promise.resolve(source), v.name, { rgb: served.colour, cacheKey });
+  return new DicomStore(v, headerOf(v, served), () => Promise.resolve(source), v.name, { rgb: served.colour, label: v.labels !== undefined, cacheKey });
+}
+
+/** What a file made from a scan (a segmentation, outlines, a report) has to say of it. */
+export interface DicomSource {
+  /** The patient's and the study's elements, as text, by tag. */
+  about: { tag: number; vr: string; text: string }[];
+  series: string;
+  frameOfReference: string;
+  modality: string;
+  size: [number, number, number, number];
+  /** Millimetres between columns and between rows, and their directions (left-posterior-superior). */
+  spacing: [number, number];
+  across: number[];
+  down: number[];
+  /** By slice of the volume: the image it shows, where that lies, and how thick it is; undefined where one is missing. */
+  slices: ({ sopClass: string; sopInstance: string; frame: number; frames: number; position: number[] | undefined; thick: number | undefined } | undefined)[];
+}
+
+/** Patient and study attributes that everything made of a study repeats. */
+const REPEATED: [number, string][] = [
+  [0x00080020, "DA"], [0x00080030, "TM"], [0x00080050, "SH"], [0x00080090, "PN"], [0x00081030, "LO"],
+  [0x00100010, "PN"], [0x00100020, "LO"], [0x00100030, "DA"], [0x00100040, "CS"], [0x00101010, "AS"], [0x00101030, "DS"],
+  [0x0020000d, "UI"], [0x00200010, "SH"], [0x00201040, "LO"],
+];
+
+function sourceOf(v: DicomVolume): DicomSource | undefined {
+  if (v.plane !== undefined) return undefined;
+  const one = v.slices[0].find((s) => s !== undefined)!;
+  const { set } = v;
+  return {
+    about: REPEATED.map(([tag, vr]) => ({ tag, vr, text: set.words(tag) })),
+    series: set.text(0x0020000e), frameOfReference: set.text(0x00200052), modality: v.modality, size: v.size,
+    spacing: [one.spacing[1], one.spacing[0]], across: [...one.across], down: [...one.down],
+    slices: v.slices[0].map((s) => s && { sopClass: s.image.file.set.text(0x00080016), sopInstance: s.image.file.set.text(0x00080018), frame: s.frame + 1, frames: s.image.frames, position: s.position && [...s.position], thick: s.measured ?? s.thick }),
+  };
+}
+
+/** A DICOM volume's store; it answers `{ dicom: "source" }` with what a file made from it must repeat. */
+class DicomStore extends NiftiStore {
+  constructor(private readonly volume: DicomVolume, ...rest: ConstructorParameters<typeof NiftiStore>) {
+    super(...rest);
+  }
+  override message(body: unknown): unknown {
+    return (body as { dicom?: string } | null)?.dicom === "source" ? sourceOf(this.volume) : super.message(body);
+  }
 }
 
 /** Opens a series of a folder (`@<id>.dicom`, with the folder's files), or the images of one file. */
 export async function openDicom(file: Blob & { name: string }, related: Record<string, File>): Promise<NiftiStore> {
   const id = DICOM_SERIES.exec(file.name)?.[1];
   const files: [string, Blob][] = id === undefined ? [[file.name, file]] : Object.entries(related);
-  const { volumes, refused } = await readSeries(files, id);
+  const { volumes, refused } = await readAll(files, id);
   if (volumes.length === 0) throw new Error(refused[0] ?? "there is no image in the DICOM file");
   const v = volumes[0];
   const key = { name: `${v.id}.dicom`, size: files.reduce((n, [, f]) => n + f.size, 0), lastModified: files.reduce((t, [, f]) => Math.max(t, f instanceof File ? f.lastModified : 0), 0) };
