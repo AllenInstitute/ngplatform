@@ -17,7 +17,9 @@ class PathRefused(ValueError):
 
 
 class Roots:
-    def __init__(self, roots: list[str | Path]):
+    """The folders that may be read and written, and (`read_only`) folders of which files may be read by their path, but not listed or written."""
+
+    def __init__(self, roots: list[str | Path], read_only: list[Path] | tuple[Path, ...] = ()):
         resolved = []
         for root in roots:
             path = Path(os.path.expanduser(str(root))).resolve()
@@ -25,6 +27,7 @@ class Roots:
                 raise ValueError(f"{root}: not a folder")
             resolved.append(path)
         self.roots: list[Path] = resolved
+        self.read_only: list[Path] = [p.resolve() for p in read_only]
 
     def __iter__(self):
         return iter(self.roots)
@@ -46,8 +49,10 @@ class Roots:
         raise PathRefused(f"{path} is outside the folders this runner may use ({', '.join(map(str, self.roots))})")
 
     def existing(self, path: str | Path, *, folder: bool | None = None) -> Path:
-        """An existing file or folder under a root."""
-        resolved = self.resolve(path)
+        """An existing file or folder under a root (or in a folder that may be read)."""
+        real = Path(os.path.expanduser(str(path or ""))) if "\0" not in str(path) else Path()
+        inside = real.is_absolute() and any(r in (now := real.resolve()).parents for r in self.read_only)
+        resolved = now if inside else self.resolve(path)
         if not resolved.exists():
             raise PathRefused(f"{path} does not exist")
         if folder is True and not resolved.is_dir():

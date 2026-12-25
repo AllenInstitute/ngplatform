@@ -4,6 +4,7 @@
  * as promises, with progress and cancelling.
  */
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
+import type { CellCounts } from "./cells.js";
 import { withSharedChunks } from "../volume-view/chunk_host.js";
 
 /** One label's voxels at the level counted. */
@@ -34,6 +35,25 @@ export interface Counted {
   part?: [number, number, number];
   /** Pieces the server refused, counted as empty: the volumes may be too small. */
   unread?: number;
+}
+
+/** Where cells come from: a layer's points, the middles of a segmentation's objects, or points given; `toViews`: their places to the views', RAS mm. */
+export interface CellSource {
+  kind: "points" | "objects" | "given";
+  store?: string;
+  points?: Float64Array;
+  toViews: number[];
+}
+
+/** Cells counted by region, with each one's place (RAS mm in the views), label (NaN outside the image) and whether a border is near. */
+export interface CellsFound extends CellCounts {
+  /** The label image's voxel, mm, and how near a border was looked for. */
+  voxel: [number, number, number];
+  distance: number;
+  places: Float64Array;
+  values: Float64Array;
+  isNear: Uint8Array;
+  unread: number;
 }
 
 /** An image whose coarsest level is so large that it is counted only when asked. */
@@ -71,6 +91,20 @@ export class LabelClient {
   /** Which values an image has: every label's voxels at a small level (see `Counted.part` for a level still large). */
   look(store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {
     return this.read({ type: "look", store }, store, progress, signal);
+  }
+
+  /** What a Zarr Vectors store holds ("point_cloud", "streamline", …). */
+  async kind(store: string): Promise<{ kind: string; points?: number }> {
+    return this.request({ type: "kind", store });
+  }
+
+  /** The region of a label image each cell lies in; `toFile`: the views' places to the label image's own, RAS mm; `distance`: how near a border counts, mm (default: one voxel). */
+  async cells(store: string, toFile: number[], cells: CellSource, distance: number | undefined, progress?: (what: string, done: number, total: number) => void, signal?: AbortSignal): Promise<CellsFound> {
+    const { near: isNear, nearCounts: near, ...rest } = await this.rpc.request<Omit<CellsFound, "isNear" | "near"> & { near: Uint8Array; nearCounts: Float64Array }>(
+      { type: "cells", store, toFile, cells, distance },
+      { signal, progress: progress && ((msg) => progress(msg.what as string, msg.done as number, msg.total as number)) },
+    );
+    return { ...rest, isNear, near };
   }
 
   private async read(message: object, store: string, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<Counted> {

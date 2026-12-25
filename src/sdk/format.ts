@@ -121,3 +121,9 @@ export function splitAddress(url: string): { where: string; path: string; name: 
 
 /** Said of a saved image whose voxel size nobody has given: its file has to hold a number. */
 export const UNKNOWN_SIZE = "Its voxel size is a guess: the image states no unit.";
+
+/** A round length (1, 2 or 5 times a power of ten) of at most this. */
+export function roundLength(most: number): number {
+  const ten = 10 ** Math.floor(Math.log10(most));
+  return [5, 2, 1].map((n) => n * ten).find((v) => v <= most * (1 + 1e-9)) ?? ten;
+}

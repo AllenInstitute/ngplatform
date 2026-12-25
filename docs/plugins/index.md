@@ -29,22 +29,24 @@ you need them: turn one on in the Plugins panel, or find it by what it does in
 | [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels with leader lines for point annotations, and one switch for a clean view. |
 | [Scale navigator](scale-navigator.md) | tool | (on by default) | For image layers nested in space (a HiP-CT overview and its zooms): a breadcrumb and the pyramid level drawn in the status line, zoom boxes in the views, Alt+↑ and Alt+↓ to step coarser and finer. |
 | [Track filtering](track-filtering.md) | tool | a tractogram or Zarr Vectors store | TrackVis-style groups of the objects that pass through regions. |
-| [Proofreading](proofreading.md) | tool | a store set up for proofreading, or a graphene segmentation | Skeletons corrected a node at a time, as in CATMAID; segments merged and split, as in CAVE; with other people, a history and undo. |
+| [Proofreading](proofreading.md) | tool | a store set up for proofreading, or a graphene segmentation | Skeletons corrected a node at a time, as in CATMAID, or traced along a branch from the image; synapses; SWC files; segments merged and split, as in CAVE; with other people, a history and undo. |
 | [Annotations](annotations.md) | tool | an annotation layer | Labels on the views for figures, measurements, and statistics in a region. |
 | [Object table](object-table.md) | tool | a segmentation or Zarr Vectors layer | A row for each object of a layer, or of your own CSV or Parquet table: measure size, shape and brightness, find, sort, plot, go to one, show only some, colour by any column. |
 | [Networks](networks.md) | tool | a table of links, a graph file, or a Zarr Vectors layer | A network laid out by forces on the graphics card, in 2-D or 3-D: colour, size, find, choose, filter with charts, and save the layout. |
 | [Compare labels](compare-labels.md) | tool | two segmentations of one image | One segmentation scored against another (overlap, distance between borders, where they differ), and several people's labels combined into one (STAPLE, most votes). |
+| [Connections](connections.md) | tool | a map of regions, with streamlines or an image over time | How regions are connected: a matrix, measures of the network, and balls and sticks in the 3-D view. |
 | [Segmentation](segmentation.md) | tool | a segmentation (label volume) | Label volumes drawn by hand, as in WebKnossos: a new segmentation layer on an image's grid or a copy of a segmentation, a tool bar over the views, a segment list, saving as NIfTI or OME-Zarr. |
-| [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image. |
+| [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image; bend layers with a warp file (ANTs, FSL, SPM, FreeSurfer). |
 | [Anatomical rendering](anatomical-rendering.md) | tool | an image | Photorealistic, path-traced views of an image on a GPU: this computer, another over SSH, or WebGPU in the page. |
 | [Filters](filters.md) | tool | an image | An image filtered on the fly (mean, median, Gaussian, Frangi vesselness) as a layer of its own. |
+| [Slabs and curves](slices.md) | tool | an image | The brightest or mean value through a thick slab in a section, and a section straightened along a drawn line. |
 | [Outside tools](tools.md) | tool | an image | Tools installed on your own computer (brain regions, skull stripping, trained networks) run on an image, the result as a layer. |
 | [Download region](download-region.md) | tool | an image on a server | A piece of a large image, turned as a section is turned, saved at the voxel size you choose as NIfTI or a TIFF stack, with the size of the download shown first. |
 | [DICOM](dicom.md) | tool | a DICOM scan | An archive of scans (DICOMweb) searched, a series opened from it, files sent back; DICOM reports read as a list. |
 | [Collections](collections.md) | tool | an image inside an OME collection | OME-Zarr collections (RFC-8, draft): open one or make one of a scene's images, each in a tab; see and build how its images relate. |
 | [Luxar](luxar.md) | tool | a tractogram or Zarr Vectors store | Chosen Zarr Vectors layers drawn as Luxar draws lines (HDR glow, mitred joins), in the 2-D and 3-D views. |
 | [Orientations](orientations.md) | tool | a tensor, SH or peaks image | ODF glyphs from spherical harmonics, tensor ellipsoids and peak lines over an image, finer as you zoom in; direction colour. |
-| [Atlas](atlas.md) | tool | a segmentation with a lookup table | A segmentation's regions as a tree (Allen CCF hierarchy, FreeSurfer grouped): search, show a region with its parts, go to it, the region under the cursor, volumes. |
+| [Atlas](atlas.md) | tool | a segmentation with a lookup table | A segmentation's regions as a tree (Allen CCF hierarchy, FreeSurfer grouped): search, show a region with its parts, go to it, the region under the cursor, volumes. Fit an atlas to your own brain; count the cells in each region. |
 | [Time series](time-series.md) | tool | a 4-D image, or a CIFTI series on a surface | The time course of the voxel under the mouse, pinned voxels and region means in a 4-D image; playing through time; CSV. |
 
 ## Switching, adding and writing plugins

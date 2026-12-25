@@ -18,6 +18,8 @@ import { colormapOf, colormapSamples } from "../colormaps.js";
 import { button, checkbox, colour, el, embed, type Scope, select, slider, type Watch } from "./ui.js";
 
 export interface ShaderModels {
+  /** The heading; "Shader" when there is only one. */
+  title?: string;
   fragmentMain: Watch<string>;
   shaderError: Watch<unknown>;
   shaderControlState: ShaderControlState;
@@ -50,7 +52,7 @@ export function shaderErrorText(error: unknown): string | undefined {
 export function shaderSection(scope: Scope, layer: UserLayer, m: ShaderModels): HTMLElement {
   const root = el("section", { class: "ins-section ins-shader" });
   const code = new ShaderCodeWidget({
-    fragmentMain: m.fragmentMain as never,
+    fragment: m.fragmentMain as never,
     shaderError: m.shaderError as never,
     shaderControlState: m.shaderControlState,
   });
@@ -61,7 +63,7 @@ export function shaderSection(scope: Scope, layer: UserLayer, m: ShaderModels): 
   // The editor may be gone by the next frame (the inspector closed or moved on).
   const refresh = () => requestAnimationFrame(() => code.textEditor?.refresh());
 
-  const head = el("div", { class: "ins-section-head" }, el("h4", { class: "ins-section-title" }, "Shader"));
+  const head = el("div", { class: "ins-section-head" }, el("h4", { class: "ins-section-title" }, m.title ?? "Shader"));
   const tools = el("div", { class: "ins-head-tools" });
   if (m.codeVisible !== undefined) {
     const visible = m.codeVisible;
@@ -179,6 +181,8 @@ function controlRow(scope: Scope, layer: UserLayer, m: ShaderModels, name: strin
           [trackable],
         ),
       );
+    case "property":
+      return wrap(propertySelect(scope, control.segmentProperties, trackable));
   }
   // Histogram editors: Neuroglancer's own, as components.
   const histogramIndex = (() => {
@@ -206,6 +210,7 @@ function controlRow(scope: Scope, layer: UserLayer, m: ShaderModels, name: strin
   } else if (control.type === "propertyInvlerp") {
     factory = propertyInvlerpLayerControl(() => ({
       properties: control.properties,
+      values: control.values,
       watchableValue: trackable,
       histogramSpecifications: state.histogramSpecifications,
       histogramIndex,
@@ -238,6 +243,23 @@ function controlRow(scope: Scope, layer: UserLayer, m: ShaderModels, name: strin
     rangePreset(scope, made.controlElement, made.control, trackable);
   }
   return el("div", { class: "ins-row ins-wide" }, el("div", { class: "ins-label-with-pickers" }, label, pickers), host);
+}
+
+/** Which of the segments' properties a control stands for. */
+function propertySelect(scope: Scope, properties: { tags: string[]; numericalProperties: Map<string, unknown>; stringProperties: string[] }, chosen: Watch<{ type: string; id: string } | undefined>): HTMLElement {
+  const of = (type: string, ids: Iterable<string>) => Array.from(ids, (id) => ({ value: JSON.stringify([type, id]), label: id }));
+  const options = [...of("tag", properties.tags), ...of("numerical", properties.numericalProperties.keys()), ...of("string", properties.stringProperties)];
+  if (options.length === 0) return el("span", { class: "ins-faint" }, "The segments have no such property.");
+  return select(
+    scope,
+    options,
+    () => (chosen.value === undefined ? "" : JSON.stringify([chosen.value.type, chosen.value.id])),
+    (v) => {
+      const [type, id] = JSON.parse(v) as [string, string];
+      chosen.value = { type, id };
+    },
+    [chosen],
+  );
 }
 
 /** An invlerp's range and window, as Neuroglancer keeps them (numbers, or big integers for 64-bit data). */

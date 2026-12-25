@@ -13,7 +13,7 @@ import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
 import { commentControls, valueControls } from "./editor.js";
 import { BUILTIN_COLUMNS, type Column, fieldColumns, matches, parseQuery, type Row, rowName, sortRows, type TableLayer } from "./table.js";
 import { ANNOTATIONS_PANEL } from "./manifest.js";
-import { physical } from "./ui.js";
+import { sizeText } from "./draw.js";
 import { type Field, fieldsOf } from "./values.js";
 
 /** A line icon inside a heading's text, at its size; `label` names it where it stands for a word. */
@@ -31,7 +31,6 @@ function inline(name: string, label?: string): SVGSVGElement {
 /** Rows drawn at once; a query finds the others. */
 const MAX_ROWS = 500;
 
-const POWER = { length: 1, area: 2, volume: 3 } as const;
 
 export class TablePanel {
   private query = "";
@@ -194,7 +193,7 @@ export class TablePanel {
     const body = el("tbody", {});
     for (const r of v.rows.slice(0, MAX_ROWS)) {
       const cells = v.columns.map((c) => {
-        if (c.key === "size") return el("td", { class: "num" }, r.size && Number.isFinite(r.size.value) ? physical(r.size.value, POWER[r.size.quantity]) : "");
+        if (c.key === "size") return el("td", { class: "num" }, r.size && Number.isFinite(r.size.value) ? sizeText(r.size) : "");
         if (c.key === "comments") return el("td", { class: "num", title: r.comments.map((x) => x.text).join("\n") }, r.comments.length ? String(r.comments.length) : "");
         if (c.key === "type") return el("td", { class: "faint" }, c.text(r));
         if (c.number) return el("td", { class: "num" }, c.text(r));
@@ -230,7 +229,7 @@ export class TablePanel {
         "div",
         { class: "an-editor-head" },
         el("strong", {}, rowName(row)),
-        el("span", { class: "faint" }, `${row.size && Number.isFinite(row.size.value) ? physical(row.size.value, POWER[row.size.quantity]) + " · " : ""}${name}`),
+        el("span", { class: "faint" }, `${row.size && Number.isFinite(row.size.value) ? sizeText(row.size) + " · " : ""}${name}`),
       ),
       el(
         "div",

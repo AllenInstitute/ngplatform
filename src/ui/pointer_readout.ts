@@ -35,6 +35,8 @@ export function valueText(value: unknown, colour = false): string | undefined {
 }
 
 export interface UnderPointer {
+  /** Where it is, in whole steps; else as Neuroglancer writes it. */
+  place?(): { name: string; value: string }[] | undefined;
   /** Each layer's name and value there, the most wanted first. */
   values(): { name: string; text: string }[];
   onChanged(callback: () => void): () => void;
@@ -58,7 +60,8 @@ export function pointerReadout(host: HTMLElement, under?: UnderPointer): () => v
   };
 
   const render = () => {
-    const parts = parsePointerText(widget?.textContent ?? "");
+    const written = parsePointerText(widget?.textContent ?? "");
+    const parts = written.length === 0 ? written : (under?.place?.()?.map(({ name, value }) => ({ name, value: value.replace(/^-/, "−") })) ?? written);
     const unitOf = units();
     out.replaceChildren(
       ...parts.map(({ name, value }) => el("span", { class: "pointer-dim" }, el("span", { class: "pointer-name" }, name), " ", readout(value, unitOf.get(name) || undefined))),

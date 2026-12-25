@@ -48,6 +48,8 @@ export interface ProjectInfo extends ProjectEntry {
   image: string | null;
   /** Skeletons: which values its nodes carry. */
   attributes?: string[];
+  /** Skeletons: how many synapses there are; missing in a service that keeps none. */
+  synapses?: number;
 }
 
 export interface Edit {
@@ -91,19 +93,44 @@ export interface EditResult {
   undone?: number;
   redone?: number;
   kind?: string;
+  synapse?: number;
   /** The edits that divided a supervoxel before the split. */
   divided?: number[];
 }
 
 /** One change to a skeleton; several go together as one edit, all or none. */
 export type Step =
-  | { do: "create"; xyz: Vec3; parent?: number; radius?: number; confidence?: number }
+  /** `"last"`: the node the step before it made. */
+  | { do: "create"; xyz: Vec3; parent?: number | "last"; radius?: number; confidence?: number }
   | { do: "insert"; xyz: Vec3; parent: number; children: number[]; radius?: number; confidence?: number }
   | { do: "move"; id: number; xyz: Vec3 }
   | { do: "delete" | "reroot" | "split"; id: number }
   | { do: "set"; id: number; radius?: number; confidence?: number }
   | { do: "join"; child: number; parent: number }
-  | { do: "tag"; id: number; label: string; on: boolean };
+  | { do: "tag"; id: number; label: string; on: boolean }
+  | { do: "synapse"; xyz: Vec3 }
+  | { do: "delete_synapse"; id: number }
+  | { do: "link" | "unlink"; synapse: number | "last"; node: number; relation: Relation };
+
+/** What a node is to a synapse: before it, after it, on one side of a gap junction, or something else. */
+export type Relation = "pre" | "post" | "gap" | "other";
+
+/** One node's link to a synapse. */
+export interface SynapseLink {
+  synapse: number;
+  node: number;
+  relation: Relation;
+  confidence: number;
+  /** Where the synapse is. */
+  xyz: Vec3;
+}
+
+export interface Synapse {
+  id: number;
+  xyz: Vec3;
+  user: string;
+  links: { node: number; relation: Relation; skeleton: string | null }[];
+}
 
 /** A skeleton as sent: columns with one value for each node; `positions` three. */
 export interface SkeletonData {
@@ -117,6 +144,7 @@ export interface SkeletonData {
   tags: Record<string, number[]>;
   /** By user, the nodes each has looked at. */
   reviewed: Record<string, number[]>;
+  synapses?: SynapseLink[];
 }
 
 export interface Picked {
@@ -284,6 +312,16 @@ export class ProofreadClient {
   }
 
   async call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const text = await this.text(method, path, body, signal);
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new ServiceError("What answers there is not a proofreading service", 200);
+    }
+  }
+
+  /** An answer as it comes. */
+  async text(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<string> {
     let response: Response;
     try {
       response = await this.send(path, { method, signal, ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } }) });
@@ -292,15 +330,14 @@ export class ProofreadClient {
       throw new ServiceError("url" in this.place ? `Nothing answers at ${this.place.url}, or it does not let this page in (start it with --origin ${globalThis.location?.origin ?? "and this page's address"})` : (e as Error).message, 0);
     }
     const text = await response.text();
-    let answer: unknown;
+    if (response.ok) return text;
+    let said: unknown;
     try {
-      answer = JSON.parse(text);
+      said = (JSON.parse(text) as { error?: unknown }).error;
     } catch {
-      answer = undefined;
+      // Not the service's own words.
     }
-    if (!response.ok) throw new ServiceError(String((answer as { error?: unknown } | undefined)?.error ?? `The service answered ${response.status}`), response.status);
-    if (answer === undefined) throw new ServiceError("What answers there is not a proofreading service", response.status);
-    return answer as T;
+    throw new ServiceError(String(said ?? `The service answered ${response.status}`), response.status);
   }
 
   async about(signal?: AbortSignal): Promise<About> {
@@ -370,6 +407,11 @@ export class ProjectClient {
   skeleton = (id: string) => this.get<SkeletonData>(`skeleton/${id}`);
   nearest = ([x, y, z]: Vec3, reach?: number) => this.get<{ id: number; skeleton: string }>("nearest", { x, y, z, reach });
   edit = (kind: string, steps: Step[]) => this.post<EditResult>("edit", { kind, steps });
+  synapse = (id: number) => this.get<Synapse>(`synapse/${id}`);
+  /** A skeleton as an SWC file's text, in micrometres. */
+  swc = (id: string) => this.client.text("GET", `${this.base}/skeleton/${id}.swc`);
+  /** A file's trees as new skeletons, one edit. */
+  addSwc = (text: string, name: string, unit_nm: number) => this.post<EditResult & { nodes: number; new_skeletons: string[] }>("swc", { text, name, unit_nm });
   review = (nodes: number[], on = true) => this.post<{ reviewed: number }>("review", { nodes, on });
 
   at = ([x, y, z]: Vec3, objects?: string[]) => this.get<Picked>("at", { x, y, z, object: objects?.join(",") });

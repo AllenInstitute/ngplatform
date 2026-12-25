@@ -54,10 +54,10 @@ import {
 import { type Edit, type EditStep, readEdits } from "./edits.js";
 import { StreamlineEditing } from "./editing.js";
 import { FILTERING_PANEL, TRACTS_PANEL } from "./manifest.js";
-import { multiply, placement } from "../annotations/geometry.js";
 import { layerStore, readableImages } from "../annotations/voxels.js";
 import { PLOT_STYLE } from "../time-series/plot.js";
 import { groupMask, type MaskSource, type Roi, type RoiGeometry, type RoiOp, type RoiShape, rowIndex, rowMask } from "./roi.js";
+import { storeToVoxel } from "./tract_space.js";
 import { type Curves, type Dimensions, type EditedLines, previewLevel, RoiEngine, type RoiResult, type StoreInfo, toStore } from "./roi_client.js";
 import { groupPredicate, type JobRegion, safeName, usesTags, type ZvfDocument } from "./runner_job.js";
 import { fileName, millimetres, trkBody, trkHeader, trkSpace, writeTrk } from "./trk.js";
@@ -2016,23 +2016,8 @@ export class TrackGroups {
     return { store: this.maskStore(roi)!, level: levels.indexOf(level), storeToVoxel: this.storeToVoxel(m.layer, level.voxelToRas, dims, info), ...(m.threshold === undefined ? {} : { threshold: m.threshold }), ...(m.label === undefined ? {} : { label: m.label }) };
   }
 
-  /** The map (rows of 4) from the store's coordinates to a layer's voxels, through the viewer's coordinates and the layer's placement there. */
   private storeToVoxel(layer: string, voxelToRas: ArrayLike<number>, dims: Dimensions, info: StoreInfo): number[] {
-    const globalSpace = { names: Object.keys(dims), scales: Object.values(dims).map((d) => d[0]), units: Object.values(dims).map((d) => d[1]) };
-    const placed = placement(this.ctx.viewer.layerTransform(layer), Float64Array.from(voxelToRas), globalSpace);
-    if (placed === undefined) throw new Error(`${layer} is not placed in x, y and z`);
-    // Store coordinates to the viewer's, in the rows of the placement's dimensions.
-    const toGlobal = new Float64Array(16);
-    toGlobal[15] = 1;
-    const offset = info.coordinateOffset ?? [0, 0, 0];
-    placed.dims.forEach((d, r) => {
-      const k = info.axisNames.indexOf(globalSpace.names[d]);
-      if (k < 0) throw new Error(`the tracks have no ${globalSpace.names[d]} axis`);
-      const factor = info.axisScales[k] > 0 && dims[info.axisNames[k]] ? dims[info.axisNames[k]][0] / info.axisScales[k] : 1;
-      toGlobal[4 * r + k] = 1 / factor;
-      toGlobal[4 * r + 3] = (offset[k] ?? 0) / factor;
-    });
-    return Array.from(multiply(placed.globalToVoxel, toGlobal));
+    return storeToVoxel(this.ctx, layer, voxelToRas, dims, info);
   }
 
   /** A region in nanometres, from the viewer's coordinates. */

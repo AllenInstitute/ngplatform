@@ -830,6 +830,8 @@ export class Panel {
   private tidy(session: Session): HTMLElement {
     const e = this.editor;
     const voxel = Math.min(...voxelEdges(session.volume.voxelToRas));
+    // Cells and other small things in µm.
+    const [unit, per] = voxel < 0.01 ? ["µm", 1000] : ["mm", 1];
     const where = e.morphScope === "section" ? `in the section in view (across the view last drawn in)` : "in 3-D";
     return el(
       "div",
@@ -847,12 +849,12 @@ export class Panel {
         "div",
         { class: "row" },
         field(
-          "By (mm)",
-          numberInput(e.morphAmount, (v) => {
+          `By (${unit})`,
+          numberInput(+(e.morphAmount * per).toPrecision(6), (v) => {
             if (!(v > 0)) return;
-            e.morphAmount = v;
+            e.morphAmount = v / per;
             e.changed();
-          }, { min: voxel / 4, step: +(voxel / 2).toPrecision(2), "aria-label": "Grow, shrink, smooth or split by (mm)" }),
+          }, { min: (voxel * per) / 4, step: +((voxel * per) / 2).toPrecision(2), "aria-label": `Grow, shrink, smooth or split by (${unit})` }),
         ),
         field(
           "Where",

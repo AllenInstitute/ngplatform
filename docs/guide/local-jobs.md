@@ -58,7 +58,7 @@ computer**, with **Convert a tractogram…** and **Open a file…**.
 
 Each job in the Activity dock shows its title, state (queued, running, done,
 failed, cancelled), PID, time, progress and last message. **Log** shows
-the end of its output. **Cancel** ends its process and any it started; a
+the end of its output. **Stop** ends its process and any it started; a
 cancelled filter job deletes the `.trk` it was writing. **Open** adds an
 output as a layer. Files the runner serves to the viewer appear as
 "Serve …" jobs while they are served; **Stop** ends one. Two jobs run at

@@ -312,6 +312,20 @@ describe("sign-ins", () => {
     expect(store.datasets()).toHaveLength(1);
   });
 
+  it("shows an image as labels, its file read so, and back", () => {
+    const { store, engine } = setup();
+    const FILE = "zarr3://https://app/local/aaa/rater1.nii.gz";
+    store.open({ ng: { layers: [{ name: "rater1", type: "image", source: `${FILE}/`, shader: "void main() {}", shaderControls: { normalized: {} }, opacity: 1, visible: false }, { name: "img", type: "image", source: IMAGE }] }, app: {} }, "test");
+    store.noteInput();
+    store.setLayerType("rater1", "segmentation", `${FILE}~labels/`, "Show as labels");
+    expect((engine.ng.layers as Json[])[0]).toEqual({ name: "rater1", type: "segmentation", source: `${FILE}~labels/`, visible: false });
+    expect(store.datasets().map((d) => [d.name, d.source, d.kind])).toEqual([["rater1", `${FILE}~labels/`, "segmentation"], ["img", IMAGE, "image"]]);
+    expect(store.historyRows().at(-1)?.label).toBe("Show as labels");
+    store.undo();
+    expect((engine.ng.layers as Json[])[0]).toMatchObject({ type: "image", source: `${FILE}/`, opacity: 1 });
+    expect(store.datasets()).toHaveLength(2);
+  });
+
   it("gives sources their rule's sign-in before the layers open, as part of opening or adding", () => {
     const { store, engine } = setup();
     store.sourceRules = (source) => (typeof source === "string" ? source.replace("gs://b/", "gs+google://b/") : source);

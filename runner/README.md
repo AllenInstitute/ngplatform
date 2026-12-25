@@ -131,6 +131,9 @@ list is `<state-dir>/state.json`.
 | `filter` | `input` (a tractogram or a Zarr Vectors store), `filter` (a zvf-predicate document), and one or more of `trk`, `store` (with `levels`), `density` (with `voxel`, mm); `name`, `overwrite` | The streamlines that pass, as a `.trk`, a store, a density map (NIfTI) |
 | `density` | `input`, `filter`, `output` (.nii or .nii.gz), `voxel` | A density map |
 | `tool` | `tool` (an installed tool's name), `input` (a NIfTI or OME-Zarr image; for a tool that converts, a file with one of its endings), `output` (`.nii.gz` for a NIfTI, `.ome.zarr` for a store), `settings`, `orientation` (what z, y and x point to, such as `SPR`, when the image does not say), `cards` | What the tool makes: an image, labels or a mask (see [Outside tools](#outside-tools)) |
+| `fit` | `tool` (an installed tool that bends), `moving` and `fixed` (NIfTI or OME-Zarr images), `output` (`.nii.gz`), `start` (where it begins: 16 numbers, row after row, from places of the fixed image to places of the moving one, RAS mm; default: as their files lie), `settings`, `cards` | A warp: a displacement field as ANTs writes them |
+| `template` | `tool`, `images` (2 to 200 paths), `output` (`.nii.gz`), `starts` (one placement for each image, as `start`), `settings`, `cards` | The average image, and a warp for each image in `NAME_warps/` beside it |
+| `bring` | `warp` (`.nii.gz`, as a fit writes it), `image` (the one that moved, or labels in its place), `like` (whose voxels are used), `output` (`.nii.gz` when `like` is a NIfTI, else `.ome.zarr`), `labels` (true for numbers of regions: never a mean of two), `voxel_um` (use the level of `like` with voxels nearest this size) | What the warp shows, as an image of its own |
 
 A `filter` document is zarr-vectors-tools' filter tree
 (`zarr_vectors_tools.filtering.predicates`): regions (sphere, box, slab,
@@ -174,6 +177,15 @@ With jobs run by another Python (`--python`), name it here too: `tools --python 
 `{tools, offered, why}`: the installed tools without their commands or paths, the cards that could be added, and why there can be none.
 A request that names a tool that is not installed, a path outside the roots, or anything but the arguments above is refused. The
 job checks each setting against the card before anything starts, and cancelling it ends the program.
+
+## Brain atlases
+
+`GET /atlases` lists the atlases BrainGlobe keeps on this computer (`brainglobe install -a allen_mouse_25um` fetches one), each with the path of its image and
+of its regions, and `GET /atlases/<id>/names` gives its table of region names. BrainGlobe fetches
+only the voxel sizes asked for, but describes all of them, and one that is missing would be read as empty. So the runner keeps a description of its own of each atlas (in
+`~/.ngplatform-runner/atlases`), with only the levels that are there, each a link to BrainGlobe's files. BrainGlobe's folder (`~/.brainglobe`, or the one its settings
+name) is only read, and is not listed among the folders. Atlases fetched before BrainGlobe moved to OME-Zarr hold TIFF
+files, which are not offered: they are named under `old`.
 
 ## API
 

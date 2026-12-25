@@ -358,10 +358,18 @@ class JobManager:
         elif returncode == 0:
             job["state"] = "done"
             job["progress"] = 1.0
-            job["message"] = "Done" if "serve" not in job else "Stopped"
+            job["message"] = "Stopped" if "serve" in job else self._last_said(job) or "Done"
         else:
             job["state"] = "failed"
             job["message"] = self._last_error(job) or f"Ended with exit code {returncode}"
+
+    def _last_said(self, job: dict[str, Any]) -> str | None:
+        """What a tool that bends found out, which it says on its last line."""
+        if job["kind"] not in ("fit", "template"):
+            return None
+        log = self.log(job["id"], tail=4096)
+        said = progress_line((log["text"].strip().splitlines() or [""])[-1]) if log else None
+        return said[1][:500] if said and said[0] == 1.0 and said[1] else None
 
     def _last_error(self, job: dict[str, Any]) -> str | None:
         log = self.log(job["id"], tail=8192)

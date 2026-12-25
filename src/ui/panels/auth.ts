@@ -521,6 +521,9 @@ export function signInControl(wb: Workbench, name: string, onlyIfNeeded = false)
   const spec = layersOf(wb.store.ng()).find((l) => layerName(l) === name);
   const url = spec === undefined ? undefined : sourceUrls(spec.source)[0];
   if (spec === undefined || url === undefined) return null;
+  // What this page serves itself, from files on this computer, needs none.
+  const own = url.split(`${location.origin}/`)[1];
+  if (own !== undefined && /(^|\/)(local|virtual)\//.test(own)) return null;
   const signIns = auth.sourceSignIns(workspaceSources(wb));
   const current = signInOf(url, signIns);
   if (current === undefined) return null;

@@ -11,7 +11,7 @@
  * the job list is fetched every 1.5 s.
  */
 import { RUNNER_TIMEOUT, seconds, timedOut, withDeadline } from "./deadline.js";
-import type { HostGpu, HostServiceState, InstalledTools, RunnerJob } from "../sdk/types.js";
+import type { HostGpu, HostServiceState, InstalledAtlases, InstalledTools, RunnerJob } from "../sdk/types.js";
 
 /**
  * The oldest runner this app works with: 0.1.0 brought what it asks of
@@ -319,6 +319,18 @@ export class RunnerClient {
       throw e;
     }
   }
+  /** The atlases BrainGlobe keeps there; none from a runner older than the app. */
+  async atlases(): Promise<InstalledAtlases> {
+    try {
+      return await this.request("GET", "/atlases");
+    } catch (e) {
+      if (e instanceof RunnerError && e.status === 404) return { atlases: [], old: [] };
+      throw e;
+    }
+  }
+  async atlasNames(id: string): Promise<string> {
+    return (await this.request<{ names: string }>("GET", `/atlases/${encodeURIComponent(id)}/names`)).names;
+  }
   files(path = ""): Promise<RunnerListing> {
     return this.request("GET", `/files?path=${encodeURIComponent(path)}`);
   }
@@ -526,6 +538,14 @@ export class RunnerService {
     return this.need().tools(fresh);
   }
 
+  atlases(): Promise<InstalledAtlases> {
+    return this.need().atlases();
+  }
+
+  atlasNames(id: string): Promise<string> {
+    return this.need().atlasNames(id);
+  }
+
   /** The files and folders the runner serves to the viewer. */
   serves(): Promise<RunnerServe[]> {
     return this.need().serves();
@@ -604,6 +624,15 @@ export class RunnerService {
     }
     if (!served.ready) throw new RunnerError(served.error ?? `${served.name} is not served`, 0);
     return served;
+  }
+
+  /** A file under the runner's folders, which it serves as it is (a NIfTI), read whole. */
+  async read(path: string, signal?: AbortSignal): Promise<File> {
+    const { url, name, mode } = await this.serve(path, signal);
+    if (mode !== "file") throw new RunnerError(`${name} is not a file that can be read as it is`, 0);
+    const got = await fetch(url, { signal });
+    if (!got.ok) throw new RunnerError(`${name} could not be read (${got.status})`, got.status);
+    return new File([await got.blob()], name);
   }
 
   /** The path on this computer a layer source reads, when this runner serves it. */

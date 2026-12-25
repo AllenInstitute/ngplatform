@@ -79,12 +79,35 @@ and cannot export MP4: see
 | Book icon | **Help**: Show me round, the keyboard and mouse reference, the guide, the code on GitHub. (On a phone, which has no room for the **?** and the GitHub logo, they are here only.) |
 | **Commands** | The command palette (++ctrl+k++). |
 
+### Scenes side by side
+
+Two to four scenes can be shown together, a view each: right-click a scene's
+tab → **Side by side…**, or the command *Show scenes side by side*. Choose the
+scenes and what each view shows (a section, the 3-D view, or several). A new
+scene is made of copies of their layers; the scenes themselves stay as they
+are.
+
+Moving, turning or zooming one view moves them all. Over each view is its
+scene's name and how it moves:
+
+- **Moves with the others**: the same place in all, for images already
+  aligned (each scene's layers keep their own placement).
+- **Moves along, from its own place**: by the same amount as the others, for
+  images that are not aligned. Let a view go, find the matching place in it,
+  then choose this.
+- **On its own**: let go. **Moves with the others** brings it back to their
+  place.
+
+What is added to such a scene is shown in every view; to leave it, choose
+another scene or any ordinary layout. The images need a voxel size in the
+same kind of unit. Plugins' settings come from the first scene only.
+
 ### Capture
 
 The camera icon's menu, or the commands *Capture a picture* and *Capture a
 movie*, open one dialog:
 
-- **What**: a **Picture**; a **sweep** along a dimension (z steps through
+- **What**: a **Picture**; a **page of slices** (below); a **sweep** along a dimension (z steps through
   the slices; a dimension the views do not show, such as time, plays it),
   from, to and step in that dimension's coordinates; or a **turn of the 3-D
   view** about its own vertical axis, in a number of frames.
@@ -102,6 +125,15 @@ movie*, open one dialog:
   everything in view has loaded, or after this many seconds (the activity
   log says how many frames were taken early), so a movie's frames are
   complete and consistent.
+
+A **page of slices** is for a figure: one cross-section at even places along
+the dimension it is across, in rows. Choose how many **slices** and
+**columns**, the first and last place, the page's **width** in millimetres
+and its **dots per inch** (180 mm at 300 is two columns of most journals).
+Each slice has its place written over it, and one scale bar under the page
+serves them all. The zoom is the view's: what the view shows is what each
+slice shows, or with **Trim empty borders** the part of it that is not empty
+in any slice.
 
 The job runs in the **Activity** dock, where it can be cancelled. The view
 is put back as it was afterwards, and a capture adds nothing to undo.
@@ -294,6 +326,24 @@ become the layer's segment colours; the names show in the Segments tab
 link, a table from your computer included. **None** takes them off again.
 Where each table comes from, and its licence:
 [`data/lookup-tables/`](https://github.com/AllenInstitute/ngplatform/tree/main/data/lookup-tables).
+
+### Colour by code
+
+A segmentation layer's **Rendering → Colour by code** sets each segment's
+colour with a few lines of GLSL, in the sections, on meshes and on skeletons.
+The code is given the colour the segment would have and returns the one to draw:
+
+```glsl
+#uicontrol property big(type="number")
+vec4 segmentColor(vec4 color, bool hasProperties, bool isStated) {
+  return big > 500.0 ? color : vec4(color.rgb, 0.2);
+}
+```
+
+A `vec4` sets the opacity too. The control picks one of the segments'
+properties. **Docs** has the rest, and a mistake in the code is told under it.
+Outlines keep the segments' own colours. Tracts, points and surfaces from Zarr
+Vectors stores have **Colour by** instead.
 
 ### Outlines
 

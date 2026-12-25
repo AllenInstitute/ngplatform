@@ -14,6 +14,10 @@ If the tool has to know which way the image points and the image does not say (a
 
 Set what there is to set, press **Run…** and choose where the result goes. The job is listed in **Activity** too, with its log. It carries on if you close the page.
 
+If the tool can use a graphics card, **Runs on** offers the working ones, with how much of their memory is in use: on a shared computer, take one that nobody is using.
+
+Tools that bend one image onto another (ANTs, chunkreg) are in the **Registration** plugin, which knows where the two images lie.
+
 ## Microscope makers' files
 A browser cannot read \`.czi\`, \`.nd2\`, \`.lif\`, \`.oir\` or \`.vsi\`. The tools \`microscope-files\` and \`bio-formats\` copy one picture of such a file into an OME-Zarr image. Values, channel names, colours and the voxel size are kept. The run's log lists the pictures in the file; **Which picture of the file** chooses one.
 

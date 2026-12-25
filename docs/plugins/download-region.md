@@ -80,7 +80,7 @@ values were made.
 
 If the server refuses some pieces of the image, they are saved as 0, and the
 app, the file's description and the record all say it is incomplete. If the
-connection is lost, or you press **Cancel**, no file is left.
+connection is lost, or you press **Stop**, no file is left.
 
 ## What it does not do yet
 

@@ -10,7 +10,7 @@ A row for each object: segments, regions, cells, streamlines, neurons. The table
 - **Yours.** Press **Open a table…** and choose a CSV or Parquet file with a row for each object. One column has to hold the object's number in the layer (`label`, `segment_id`, `id`…). The layer's own columns are added beside yours. The file stays on this computer: it is not in the link, and whoever opens the link is asked for it.
 
 ## Measuring
-**Measure…** makes a table of every object of a segmentation, painted ones too, with an image's brightness in each if you choose one.
+**Measure…** makes a table of every object of a segmentation, painted ones too, with an image's brightness in each if you choose one. (Labels that opened as an image become a segmentation by **Show as labels** in the **⋯** menu under **Layers**.)
 - **Size, surface, roundness, three axes, thickness.** Surfaces of balls read about 1 % large and those of boxes about 2 % small (small boxes more). Roundness is 1 for a ball and 0.81 for a cube. Thickness is the largest ball that fits, to one or two voxels; it is measured when you choose **Thickness up to**, and objects thicker than that have none.
 - **Mean, SD, smallest, largest, range, sum** of the image's values, as FreeSurfer's `mri_segstats` gives them. The image's nearest voxel is taken where the two differ in size.
 - **at edge** is 1 where an object reaches the image's edge and may go on beyond it.

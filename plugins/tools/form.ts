@@ -16,6 +16,9 @@ export interface Input {
   path?: string;
 }
 
+/** Whether a tool bends images onto one another: the Registration panel runs those. */
+export const bends = (tool: Pick<InstalledTool, "how">): boolean => tool.how === "fit" || tool.how === "template";
+
 const NIFTI = /\.nii(\.gz)?(?=$|[|?#/])/i;
 export const isNifti = (text: string): boolean => NIFTI.test(text);
 
@@ -112,10 +115,20 @@ export function suggested(path: string, tool: Pick<InstalledTool, "name" | "take
   return `${folder(path)}/${stem}_${tool.name}${nifti ? ".nii.gz" : ".ome.zarr"}`;
 }
 
-/** What the job is started with: only settings that differ from the card's are sent. */
+/** The settings that differ from the card's: only these are sent. */
+export function changedSettings(tool: InstalledTool, values: Values): Values {
+  return Object.fromEntries(Object.entries(tool.settings ?? {}).filter(([name, s]) => values[name] !== undefined && values[name] !== s.default).map(([name]) => [name, values[name]]));
+}
+
+/** Where a warp is suggested to go: beside the image that moves, named after both. */
+export function suggestedWarp(moving: string, fixed: string): string {
+  const stem = (path: string) => base(path).replace(/(\.nii(\.gz)?|\.ome\.zarr|\.zarr)$/i, "");
+  return `${folder(moving)}/${stem(moving)}_to_${stem(fixed)}_warp.nii.gz`;
+}
+
+/** What the job is started with. */
 export function jobArgs(tool: InstalledTool, input: string, output: string, values: Values, direction?: string): Record<string, unknown> {
-  const settings = Object.fromEntries(Object.entries(tool.settings ?? {}).filter(([name, s]) => values[name] !== undefined && values[name] !== s.default).map(([name]) => [name, values[name]]));
-  return { tool: tool.name, input, output, settings, ...(direction !== undefined ? { orientation: direction } : {}) };
+  return { tool: tool.name, input, output, settings: changedSettings(tool, values), ...(direction !== undefined ? { orientation: direction } : {}) };
 }
 
 /** What a run takes, in a few words: "about 2 min, 16 GB of memory, a graphics card". */
@@ -123,7 +136,7 @@ export function needsText(tool: InstalledTool): string {
   const parts = [
     tool.minutes ? `about ${tool.minutes} min` : "",
     tool.memory_gb ? `${tool.memory_gb} GB of memory` : "",
-    tool.needs_card ? "a graphics card" : "",
+    tool.needs_card ? "a graphics card" : tool.can_use_card ? "a graphics card if there is one" : "",
   ].filter(Boolean);
   return [parts.length > 0 ? `Takes ${parts.join(", ")}.` : "", tool.at ? `Works at ${tool.at}; the result is laid over the full image.` : ""].filter(Boolean).join(" ");
 }

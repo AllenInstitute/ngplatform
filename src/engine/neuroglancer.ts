@@ -25,6 +25,10 @@ export {
 export { TabView } from "neuroglancer/unstable/widget/tab_view.js";
 export { setNamedPanelOrientation } from "neuroglancer/unstable/data_panel_layout.js";
 export { SegmentationUserLayer } from "neuroglancer/unstable/layer/segmentation/index.js";
+// Views side by side, each with layers of its own, and how each moves with the others.
+export { LayerGroupViewer } from "neuroglancer/unstable/layer_group_viewer.js";
+export { StackLayoutComponent } from "neuroglancer/unstable/layer_groups_layout.js";
+export { NavigationLinkType } from "neuroglancer/unstable/navigation_state.js";
 export { WatchableValue } from "neuroglancer/unstable/trackable_value.js";
 // Settings › View and the chunk statistics, as the app's own fields and table (./view_settings.ts).
 export { columnSpecifications, getChunkSourceIdentifier, getFormattedNames } from "neuroglancer/unstable/ui/statistics.js";

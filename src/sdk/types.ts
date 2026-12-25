@@ -181,7 +181,10 @@ export interface LayerInfo {
   name: string;
   type: string;
   visible: boolean;
+  /** Data source URLs; none for a layer bent as it is viewed (`bent`), whose data is not where the layer shows it. */
   sources: string[];
+  /** Bent as it is viewed, by a warp. */
+  bent?: boolean;
   ready: boolean;
   error?: string;
   /** The dataset the layer shows. */
@@ -259,6 +262,8 @@ export interface WorkspaceApi {
     close(source: string): void;
     /** The file on this computer a layer's source reads (an image or tractogram opened from it), if any. */
     sourceFile(source: string): Promise<File | undefined>;
+    /** The same, with the files read beside it (a surface's thickness, say), by the names its format asks for them. */
+    sourceFiles(source: string): Promise<{ file: File; related: Record<string, File> } | undefined>;
     /**
      * Sends a message to the store a format's worker serves from a file on
      * this computer (`url` under it), and returns its answer: for stores
@@ -306,6 +311,11 @@ export interface ComputedPipeline {
   source: string;
   /** chunkmirage's op specs, in order: {op: "gaussian", sigma: 2}, {op: "python", code}. */
   ops?: Record<string, unknown>[];
+  /**
+   * Instead of ops: the brightest, darkest or mean value through a slab of the image round each voxel, along one of
+   * its own axes, `voxels` (odd) of its finest level thick (src/virtual/slab.ts).
+   */
+  slab?: { axis: "x" | "y" | "z"; voxels: number; how: "max" | "min" | "mean" };
   /** Output chunks, one size per axis (z, y, x). */
   chunk: number[];
   /** Non-spatial axes pinned: {c: 1, t: 0}. */
@@ -458,6 +468,13 @@ export interface ViewerApi {
    */
   wipeLayer?(layer: string, at: number | undefined): void;
   /**
+   * Draws a layer, for a while, only in the sections looked at along a
+   * direction (of the three displayed dimensions, in lengths), those turned
+   * at most 45° from it; whole again with undefined.  Takes the place of
+   * `wipeLayer`'s line, and like it is not saved in the link.
+   */
+  showAlong?(layer: string, along: [number, number, number] | undefined): void;
+  /**
    * Changes how an image layer is drawn, in place and in the link, as its
    * own Display controls do: its shader and opacity (null: the default)
    * and values of its shader's controls; what is not given stays.  Unlike
@@ -572,8 +589,12 @@ export interface LookupTablesApi {
 
 export interface LayerTransform {
   rank: number;
-  /** The source's own space; `bounds` is its extent there, in input coordinates, when the source gives one. */
-  input: { names: string[]; scales: number[]; units: string[]; bounds?: { lower: number[]; upper: number[] } };
+  /**
+   * The source's own space; `bounds` is its extent there, in input coordinates, when the source gives one.
+   * Neuroglancer names a placed image's axes after the space it is placed in, by their order; `stored` is
+   * what the file itself calls them, which for an image stored y, z, x is another thing (`fileAxes`, ./sources.ts).
+   */
+  input: { names: string[]; scales: number[]; units: string[]; bounds?: { lower: number[]; upper: number[] }; stored?: string[] };
   output: { names: string[]; scales: number[]; units: string[] };
   matrix: Float64Array;
   /** The transform the source gives itself, in the same form (and output scales) as `matrix`. */
@@ -923,6 +944,10 @@ export interface InstalledTool {
   at?: string | null;
   /** For a tool that converts a file nothing here reads into an OME-Zarr image: the endings it takes (".czi"). */
   takes?: string[] | null;
+  /** What it does with its images: "fit" bends one onto another (`start("fit", …)`), "template" makes the average of several (`start("template", …)`); others give an image for an image. */
+  how?: string;
+  /** Whether it is quicker with a graphics card, and does without. */
+  can_use_card?: boolean;
   /** Whether it needs a graphics card, and to know which way the image points. */
   needs_card?: boolean;
   needs_orientation?: boolean;
@@ -934,7 +959,7 @@ export interface InstalledTool {
 export interface InstalledTools {
   tools: InstalledTool[];
   /** Tools it has a card for that its owner could add. */
-  offered: Pick<InstalledTool, "name" | "title" | "about" | "made_for" | "group">[];
+  offered: Pick<InstalledTool, "name" | "title" | "about" | "made_for" | "group" | "how">[];
   /** Why there can be none (no block runner there), or null. */
   why: string | null;
 }
@@ -976,7 +1001,7 @@ export interface RunnerApi {
   jobs(): RunnerJob[];
   /**
    * Starts a job of a kind the runner knows ("convert", "filter",
-   * "density", "tool"); resolves with it as started (queued or running).  Fails
+   * "density", "tool", "fit", "template"); resolves with it as started (queued or running).  Fails
    * when the runner refuses the arguments (a path outside its folders, an
    * output that exists).
    */
@@ -1000,11 +1025,39 @@ export interface RunnerApi {
    * names them, as in a tool's output.
    */
   open(path: string, options?: { name?: string } & Pick<RunnerOutput, "show" | "names">): Promise<string>;
+  /** A NIfTI file under the runner's folders, read whole: a warp a tool wrote, say. */
+  read(path: string): Promise<File>;
   /**
    * The outside tools installed on that computer, for `start("tool", …)`.
    * `fresh` asks again rather than taking a list some seconds old.
    */
   tools(fresh?: boolean): Promise<InstalledTools>;
+  /** The brain atlases BrainGlobe keeps on that computer; the runner can read them wherever they are. */
+  atlases(): Promise<InstalledAtlases>;
+  /** An atlas's table of region names, as the text of its file (`parseLookupTable` reads it). */
+  atlasNames(id: string): Promise<string>;
+}
+
+/** A brain atlas on the runner's computer: an image of a standard brain, and its regions. */
+export interface InstalledAtlas {
+  id: string;
+  title: string;
+  species: string;
+  /** Its finest voxel, µm. */
+  voxel_um: number[];
+  /** The paths of the image and of the regions, two OME-Zarr images. */
+  image: string;
+  regions: string;
+  /** Whether it has a table of names. */
+  names: boolean;
+  /** How it is cited. */
+  cite: string;
+}
+
+export interface InstalledAtlases {
+  atlases: InstalledAtlas[];
+  /** The names of atlases in BrainGlobe's former layout (TIFF files), which are not read. */
+  old: string[];
 }
 
 // ------------------------------------------------------------------ hosts

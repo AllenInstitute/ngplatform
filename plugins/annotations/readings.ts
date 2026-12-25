@@ -195,9 +195,9 @@ export function saveProfile(ctx: PlatformContext, p: ProfileReading, name: strin
 export async function saveMeasurements(ctx: PlatformContext): Promise<void> {
   const asked = askUnit(ctx.viewer);
   if (asked) await asked;
-  const rows: (string | number)[][] = [["layer", "id", "description", "type", "quantity", "value", "unit", "sides_or_radii_mm"]];
+  const rows: (string | number)[][] = [["layer", "id", "description", "type", "quantity", "value", "unit", "sides_or_radii_mm", "angle_degrees"]];
   for (const m of measureAll(annotationLayers(ctx), (layer, rank) => toGlobalOf(ctx, layer, rank), space(ctx))) {
-    rows.push([m.layer, m.id, m.description, m.type, m.quantity, blank(m.value), Number.isFinite(m.value) ? ["mm", "mm2", "mm3"][powerOf(m.quantity) - 1] : "", (m.sides ?? []).map((v) => fmt(v, 6)).join(" ")]);
+    rows.push([m.layer, m.id, m.description, m.type, m.quantity, blank(m.value), Number.isFinite(m.value) ? ["mm", "mm2", "mm3"][powerOf(m.quantity) - 1] : "", (m.sides ?? []).map((v) => fmt(v, 6)).join(" "), m.angle === undefined ? "" : Number(m.angle.toFixed(4))]);
   }
   save(ctx, rows, "measurements.csv", "measurements", drawnOver(ctx), { layers: annotationLayers(ctx).map((l) => l.name) });
 }

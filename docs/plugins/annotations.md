@@ -23,6 +23,7 @@ asked for it first ([Images without a unit](../guide/data.md#images-without-a-un
 | **Line** | ++l++ | Its two ends |
 | **Polyline** | ++y++ | Along it; a double-click or ++enter++ ends it, ++backspace++ takes back a click |
 | **Box** | ++b++ | Two opposite corners |
+| **Angle** | ++g++ | Along one side, the corner, along the other side. For two lines: select one, and choose the other under **Angle to** |
 | **Ellipsoid** | ++o++ | Its middle, then a corner of the box round it |
 | **Label** | ++t++ | What to name; then type the name |
 
@@ -152,7 +153,7 @@ annotation keeps its value by name; a field's kind cannot be changed);
 - ++ctrl++ + right-click an annotation in a view selects it in the table
   too. Pointing at one shows its group, values and latest comments beside
   the pointer.
-- **Save CSV** writes the rows found, with coordinates and comments.
+- **Save CSV** writes the rows found, with coordinates and comments. Coordinates count in the image's own steps, which the last column (`steps`) states: `x 1 mm, y 1 mm, z 1.3 mm`.
   **Open CSV…** reads one back: rows naming an annotation of the scene update
   it, others are added (to the layer chosen, if theirs is not in the scene, or a
   new one if there is none);
@@ -176,7 +177,7 @@ number, or press the target beside it to take the label at the views' position.
 **Compute** gives the voxel count, volume (mm³), mean, standard deviation
 (n − 1), minimum, maximum and median. The finest level of the image whose box
 round the label fits the **memory** chosen is read (the result says which).
-**Cancel** stops it. Results gather as cards; **Save as CSV** writes them,
+**Stop** ends it. Results gather as cards; **Save as CSV** writes them,
 **Clear** empties the list.
 
 ## Notes from users

@@ -24,7 +24,8 @@ describe("a private image's store", () => {
     expect(storeOf("precomputed://middleauth+https://em.test/table/em")).toBe("precomputed:https://em.test/table/em/");
     // As before: public ones, and formats that are not read.
     expect(storeOf("zarr://gs://b/a.zarr")).toBe("https://storage.googleapis.com/b/a.zarr/");
-    expect(storeOf("nifti://gs+google://b/a.nii")).toBeUndefined();
+    expect(storeOf("nifti://gs+google://b/a.nii")).toBe("https://app.test/ngplatform/local/web/https%3A//app.test/ngplatform/gcs-google/b/a.nii/");
+    expect(storeOf("nifti://middleauth+https://a.org/a.nii")).toBeUndefined();
     expect(storeOf(undefined)).toBeUndefined();
     expect(signedAddress("https://a.test/x").signIn).toBeUndefined();
   });

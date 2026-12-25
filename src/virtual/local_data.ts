@@ -20,6 +20,7 @@
 
 import type { FoundSeries } from "./dicom_folder.js";
 import { idbRequest } from "../core/idb.js";
+import { gcsReadable, WEB_FILES } from "../sdk/sources.js";
 import type { VirtualFormat } from "../sdk/types.js";
 import { AFNI_FILE } from "./images/afni.js";
 import { HDF_FILE, HDF_PART, partName } from "./images/hdf_names.js";
@@ -30,7 +31,7 @@ import { MINC_FILE } from "./images/minc.js";
 import { MRC_FILE } from "./images/mrc.js";
 import { NPY_FILE } from "./images/npy.js";
 import { NRRD_FILE } from "./images/nrrd.js";
-import { LABEL_NAME, listingHtml, pairAsSingleFile, TIFF_FILE, VIRTUAL_FILE } from "./images/store.js";
+import { AS_LABELS, LABEL_NAME, listingHtml, pairAsSingleFile, TIFF_FILE, VIRTUAL_FILE } from "./images/store.js";
 import type { VirtualRequest } from "../sdk/virtual.js";
 import { ZARR_VECTORS_VIRTUAL } from "./vectors/formats.js";
 
@@ -58,6 +59,15 @@ export const FILTER_FORMAT: VirtualFormat = {
   pattern: /\.vfilter$/i,
   extensions: [],
   format: "Filtered image",
+};
+
+/** A warp between two images (images/warps.ts), as a transformation for layers rather than a layer. */
+const WARP_FORMAT: VirtualFormat = {
+  ...NIFTI_FORMAT,
+  pattern: /\.vwarp$/i,
+  extensions: [],
+  format: "Warp",
+  source: (url) => `${url}/`,
 };
 
 /** NumPy .npy arrays (2-D to 4-D), read by the same worker (images/npy.ts). */
@@ -213,6 +223,8 @@ function surfaceColour(name: string): string | undefined {
 
 /** Ids of derived files start so; `DERIVED_LOCAL` finds them in a URL. */
 const DERIVED_PREFIX = "derived-";
+/** How long a read waits for a web server's file to come before it is told to ask again. */
+const WEB_WAIT_MS = 20_000;
 
 /** A short id for URLs. */
 function newId(): string {
@@ -226,7 +238,7 @@ export class LocalData {
   readonly base: string;
   private worker: Promise<ServiceWorker | undefined> | undefined;
   /** Files read as virtual stores, and the workers that serve them. */
-  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, HDF_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
+  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, HDF_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, WARP_FORMAT, ...ZARR_VECTORS_VIRTUAL];
   private readonly virtualWorkers = new Map<VirtualFormat, Worker>();
   /** Each file's related files (`VirtualFormat.related`), found once: by entry id and path. */
   private readonly relatedFiles = new Map<string, Promise<Record<string, File>>>();
@@ -235,6 +247,26 @@ export class LocalData {
 
   constructor(base = new URL(".", location.href).href) {
     this.base = base;
+    this.entries.set(WEB_FILES, { id: WEB_FILES, name: "On the web", kind: "folder", needsPermission: false });
+  }
+
+  /** Files of web servers read as virtual stores (`webNiftiStore`), by address: each fetched whole, once a visit. */
+  private readonly web = new Map<string, Promise<File | undefined>>();
+
+  private webFile(url: string): Promise<File | undefined> {
+    let file = this.web.get(url);
+    if (file === undefined) {
+      file = (async () => {
+        const response = await fetch(gcsReadable(url));
+        if (response.status === 404) return undefined;
+        if (!response.ok) throw new Error(`the server answered ${response.status}`);
+        return new File([await response.blob()], decodeURIComponent(url.split("/").pop()!), { lastModified: Date.parse(response.headers.get("last-modified") ?? "") || 0 });
+      })();
+      this.web.set(url, file);
+      // (One not read, or not there, is asked for again the next time.)
+      file.then((f) => f === undefined && this.web.delete(url), () => this.web.delete(url));
+    }
+    return file;
   }
 
   /** Adds kinds of file read as virtual stores (a data type plugin's). */
@@ -270,7 +302,7 @@ export class LocalData {
   }
 
   list(): LocalEntry[] {
-    return [...this.entries.values()].filter((e) => !e.id.startsWith(DERIVED_PREFIX)).map(({ id, name, kind, needsPermission }) => ({ id, name, kind, needsPermission }));
+    return [...this.entries.values()].filter((e) => e.id !== WEB_FILES && !e.id.startsWith(DERIVED_PREFIX)).map(({ id, name, kind, needsPermission }) => ({ id, name, kind, needsPermission }));
   }
 
   /** Files read as virtual stores whose metadata has been read, by place. */
@@ -507,6 +539,10 @@ export class LocalData {
 
   /** The file a virtual store is made from (an Analyze pair as one file), given its place. */
   private async virtualFile(id: string, virtual: { file: string; format: VirtualFormat }): Promise<File | undefined> {
+    if (AS_LABELS.test(virtual.file)) {
+      const base = await this.virtualFile(id, { ...virtual, file: virtual.file.replace(AS_LABELS, "") });
+      return base === undefined ? undefined : new File([base], `${base.name}~labels`, { lastModified: base.lastModified });
+    }
     const own = virtual.file.split("/").pop()!;
     if (virtual.format.folder?.test(own)) {
       // The folder it stands for, by name; its files are the ones the format asks for beside it.
@@ -543,6 +579,13 @@ export class LocalData {
     return undefined;
   }
 
+  /** Whether an address is of a store made here from an image file (not of a Zarr folder). */
+  readFrom(source: string): boolean {
+    const at = this.parse(source.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""));
+    const virtual = at && splitVirtual(`${at.path.replace(/\/$/, "")}/`, this.formats);
+    return virtual?.format.kind === "image" && virtual.key.replace(/\/$/, "") === "";
+  }
+
   /**
    * The file on this computer a dataset's source reads, when it is one read
    * as a virtual store (for exporting it), with its format.
@@ -552,8 +595,17 @@ export class LocalData {
     if (at === undefined) return undefined;
     const virtual = splitVirtual(`${at.path.replace(/\/$/, "")}/`, this.formats);
     if (virtual === undefined) return undefined;
-    const file = await this.virtualFile(at.id, virtual);
+    const file = await this.virtualFile(at.id, { ...virtual, file: virtual.file.replace(AS_LABELS, "") });
     return file === undefined ? undefined : { file, format: virtual.format };
+  }
+
+  /** The same, with the files read beside it (a surface's values, a header's data), by the names the format asks for them. */
+  async sourceFiles(source: string): Promise<{ file: File; related: Record<string, File> } | undefined> {
+    const found = await this.sourceFile(source);
+    if (found === undefined) return undefined;
+    const at = this.parse(source.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""))!;
+    const { file } = splitVirtual(`${at.path.replace(/\/$/, "")}/`, this.formats)!;
+    return { file: found.file, related: found.format.related === undefined ? {} : await this.related(at.id, file, found.format) };
   }
 
   /** Drops a file opened with openFile, given a URL under it. */
@@ -610,6 +662,7 @@ export class LocalData {
   async file(id: string, path: string): Promise<File | undefined> {
     const entry = this.entries.get(id);
     if (entry === undefined) return undefined;
+    if (id === WEB_FILES) return /^https?:\/\/./.test(path) ? this.webFile(path) : undefined;
     if (entry.files !== undefined) return entry.files.get(entry.kind === "file" ? entry.name : path);
     const handle = entry.handle;
     if (handle === undefined || entry.needsPermission) return undefined;
@@ -681,7 +734,12 @@ export class LocalData {
     }
     const virtual = splitVirtual(request.path, this.formats);
     if (virtual !== undefined) {
-      const file = await this.virtualFile(request.id, virtual);
+      const still = Symbol();
+      const file = await Promise.race([this.virtualFile(request.id, virtual), ...(request.id === WEB_FILES ? [new Promise<typeof still>((r) => setTimeout(() => r(still), WEB_WAIT_MS))] : [])]);
+      if (file === still) {
+        port.postMessage({ status: 503, message: `${virtual.file} is still being loaded.` });
+        return;
+      }
       if (file === undefined) {
         port.postMessage({ status: 404 });
         return;
@@ -734,7 +792,8 @@ export class LocalData {
    * (handles to them, nothing read); found on the first request for its
    * store and kept for the visit.
    */
-  private related(id: string, path: string, format: VirtualFormat): Promise<Record<string, File>> {
+  private related(id: string, name: string, format: VirtualFormat): Promise<Record<string, File>> {
+    const path = name.replace(AS_LABELS, "");
     const key = `${id}/${path}`;
     let found = this.relatedFiles.get(key);
     if (found === undefined) {
@@ -1141,7 +1200,7 @@ export class LocalData {
 export function splitVirtual(path: string, formats: VirtualFormat[] = [NIFTI_FORMAT]): { file: string; key: string; format: VirtualFormat } | undefined {
   const parts = path.split("/");
   for (let i = 1; i < parts.length; ++i) {
-    const format = formats.find((f) => f.pattern.test(parts[i - 1]));
+    const format = formats.find((f) => f.pattern.test(parts[i - 1].replace(AS_LABELS, "")));
     if (format !== undefined) return { file: parts.slice(0, i).join("/"), key: parts.slice(i).join("/"), format };
   }
   return undefined;

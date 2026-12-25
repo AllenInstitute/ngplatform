@@ -13,11 +13,12 @@ import { SegmentEditor } from "./segment_editor.js";
 import type { Windows } from "./client.js";
 import { readSaved, Session } from "./session.js";
 import { SkeletonEditor } from "./skeleton_editor.js";
+import type { Tracer } from "./tracer.js";
 
 /** The parts, wired together. */
-export function start(ctx: PlatformContext, storage: Pick<Storage, "getItem" | "setItem" | "removeItem">, fetchImpl?: typeof fetch, windows?: Windows): Parts & { dispose(): void } {
+export function start(ctx: PlatformContext, storage: Pick<Storage, "getItem" | "setItem" | "removeItem">, fetchImpl?: typeof fetch, windows?: Windows, makeTracer?: () => Promise<Tracer>): Parts & { dispose(): void } {
   const session = new Session(ctx, storage, fetchImpl, windows);
-  const skeletons = new SkeletonEditor(session);
+  const skeletons = new SkeletonEditor(session, makeTracer);
   const segments = new SegmentEditor(session);
   const parts: Parts = { session, skeletons, segments };
   const overlay = new Overlay(ctx);
@@ -60,7 +61,7 @@ export function start(ctx: PlatformContext, storage: Pick<Storage, "getItem" | "
     if (active) return run([...position]);
     ctx.ui.toast("Put the mouse over a view first.");
   };
-  const as = (mode: "add" | "insert" | "select" | "join") => here((at) => skeletons.act(mode, at, "2d"));
+  const as = (mode: "add" | "insert" | "select" | "join" | "synapse") => here((at) => skeletons.act(mode, at, "2d"));
   const commands: Record<string, () => unknown> = {
     undo: () => session.undoLast(false),
     redo: () => session.undoLast(true),
@@ -71,6 +72,13 @@ export function start(ctx: PlatformContext, storage: Pick<Storage, "getItem" | "
     insertHere: as("insert"),
     selectHere: as("select"),
     joinHere: as("join"),
+    synapseHere: as("synapse"),
+    traceHere: here((at) => {
+      const nm = session.toNm(at);
+      if (nm !== undefined) return skeletons.traceOn(nm);
+    }),
+    keep: skeletons.keep,
+    drop: skeletons.drop,
     split: skeletons.split,
     remove: skeletons.remove,
     toggleEnd: skeletons.toggleEnd,

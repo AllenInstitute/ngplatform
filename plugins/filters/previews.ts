@@ -6,6 +6,7 @@
  * platform's engine, so any image that can be filtered has previews.
  */
 import type { LayerTransform, PlatformContext } from "@ngplatform/sdk";
+import { fileAxes } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { CHUNK, opsOf, type Step } from "./pipeline.js";
 import { marginOf, type Place, placePatch, type Three } from "./preview.js";
@@ -81,7 +82,7 @@ export function arrayMap(
   axes: string[],
   space: { names: string[]; scales: number[] },
 ): { toVoxel(global: ArrayLike<number>): Three; step(axis: number): number[]; length(axis: number): number } | undefined {
-  const bare = t.input.names.map((n) => n.replace(/['^]$/, ""));
+  const bare = fileAxes(t);
   const extent = (i: number) => (t.input.bounds === undefined ? Number.NaN : t.input.bounds.upper[i] - t.input.bounds.lower[i]);
   let inputs = axes.map((a) => bare.indexOf(a));
   if (inputs.includes(-1)) inputs = bare.map((_, i) => i).filter((i) => /m$/.test(t.input.units[i]) && !(extent(i) <= 1)).slice(0, 3).reverse();

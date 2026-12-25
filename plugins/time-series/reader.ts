@@ -496,14 +496,60 @@ export class SeriesReader {
     const td = dimOf[timeAxis];
     const points = shape[timeAxis];
     const off = takenOff(points, line);
+    const out: LevelCurves = { parts: [], points, voxels: spatial.reduce((n, a) => n * shape[a], 1), flat: 0, missing: 0, unread: 0 };
+    for (const { s, total, voxels, first, inside, index, stride } of this.spots(level, at)) {
+      const curves = new Float32Array(voxels * points);
+      let next = 0;
+      let done = 0;
+      const run = async () => {
+        while (next < grid[td] && !signal.aborted) {
+          const tc = next++;
+          const where = [...first];
+          where[td] = tc;
+          const data = await (this.cache.has(this.key(level, where)) ? this.read(level, where) : this.fetch(level, where, signal));
+          if (signal.aborted) return;
+          if (data === REFUSED) ++out.unread;
+          for (let t = tc * chunk[td], k = 0; t < Math.min(points, (tc + 1) * chunk[td]); ++t, k += stride) {
+            for (let v = 0, to = t; v < voxels; ++v, to += points) curves[to] = data === undefined || data === REFUSED ? fill : data[k + inside[v]];
+          }
+          progress?.(s * grid[td] + ++done, total * grid[td]);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, grid[td]) }, run));
+      signal.throwIfAborted();
+      // Prepared in place, those with a curve moved to the front.
+      let kept = 0;
+      for (let v = 0; v < voxels; ++v) {
+        const what = prepare(curves, v * points, points, off);
+        if (what !== "ok") {
+          out[what]++;
+          continue;
+        }
+        if (kept !== v) curves.copyWithin(kept * points, v * points, (v + 1) * points);
+        index[kept++] = index[v];
+      }
+      if (kept > 0) out.parts.push(kept === voxels ? { index, data: curves } : { index: index.slice(0, kept), data: curves.slice(0, kept * points) });
+    }
+    this.tell(out.unread);
+    return out;
+  }
+
+  /**
+   * A level's chunks in space, one after another, and where their voxels
+   * are: in the chunk (at its first time point; `stride` to the next one),
+   * and in the level's volume (the last spatial axis fastest).  `at` gives
+   * the index along each axis that is neither space nor time.
+   */
+  private *spots(level: number, at: number[]): Generator<{ s: number; total: number; voxels: number; first: number[]; inside: Uint32Array; index: Uint32Array; stride: number }> {
+    const { timeAxis, spatial, levels } = this.info!;
+    const { shape } = levels[level];
+    const { dimOf, chunk, grid } = this.arrays[level];
     const strides = new Array<number>(chunk.length).fill(1);
     for (let d = chunk.length - 2; d >= 0; --d) strides[d] = strides[d + 1] * chunk[d + 1];
-    // Strides in the level's volume, the last spatial axis fastest.
     const across = new Array<number>(spatial.length).fill(1);
     for (let k = spatial.length - 2; k >= 0; --k) across[k] = across[k + 1] * shape[spatial[k + 1]];
     const spots = spatial.map((a) => grid[dimOf[a]]);
     const total = spots.reduce((n, g) => n * g, 1);
-    const out: LevelCurves = { parts: [], points, voxels: spatial.reduce((n, a) => n * shape[a], 1), flat: 0, missing: 0, unread: 0 };
     for (let s = 0; s < total; ++s) {
       // This chunk's place along each spatial axis, and the box of it inside the image.
       const c = new Array<number>(spatial.length);
@@ -538,40 +584,59 @@ export class SeriesReader {
         inside[v] = from;
         index[v] = to;
       }
-      const curves = new Float32Array(voxels * points);
+      yield { s, total, voxels, first, inside, index, stride: strides[dimOf[timeAxis]] };
+    }
+  }
+
+  /**
+   * The mean time course of each of `count` parcels, one after another, in
+   * one pass over the finest level.  `parcel`: which one each voxel of the
+   * volume is in, from 1 (0: none; the last spatial axis fastest).  NaN
+   * where a parcel has no value.  Chunks are not kept.
+   */
+  async parcels(parcel: Uint16Array, count: number, at: number[], signal: AbortSignal, progress?: Progress, unread?: Unread): Promise<Float64Array> {
+    if (this.info === undefined) throw new Error("no image is open");
+    const { timeAxis, shape } = this.info;
+    const { dimOf, chunk, grid, fill } = this.arrays[0];
+    const td = dimOf[timeAxis];
+    const points = shape[timeAxis];
+    const sum = new Float64Array(count * points);
+    const known = new Uint32Array(count * points);
+    let refused = 0;
+    let done = 0;
+    for (const { total, first, inside, index, stride } of this.spots(0, at)) {
+      const wanted: number[] = [];
+      index.forEach((i, v) => parcel[i] > 0 && wanted.push(v));
+      if (wanted.length === 0) {
+        progress?.((done += grid[td]), total * grid[td]);
+        continue;
+      }
       let next = 0;
-      let done = 0;
       const run = async () => {
         while (next < grid[td] && !signal.aborted) {
           const tc = next++;
           const where = [...first];
           where[td] = tc;
-          const data = await (this.cache.has(this.key(level, where)) ? this.read(level, where) : this.fetch(level, where, signal));
+          const data = await (this.cache.has(this.key(0, where)) ? this.read(0, where) : this.fetch(0, where, signal));
           if (signal.aborted) return;
-          if (data === REFUSED) ++out.unread;
-          for (let t = tc * chunk[td], k = 0; t < Math.min(points, (tc + 1) * chunk[td]); ++t, k += strides[td]) {
-            for (let v = 0, to = t; v < voxels; ++v, to += points) curves[to] = data === undefined || data === REFUSED ? fill : data[k + inside[v]];
+          if (data === REFUSED) ++refused;
+          for (let t = tc * chunk[td], k = 0; t < Math.min(points, (tc + 1) * chunk[td]); ++t, k += stride) {
+            for (const v of wanted) {
+              const x = data === undefined || data === REFUSED ? fill : data[k + inside[v]];
+              if (!Number.isFinite(x)) continue;
+              const to = (parcel[index[v]] - 1) * points + t;
+              sum[to] += x;
+              ++known[to];
+            }
           }
-          progress?.(s * grid[td] + ++done, total * grid[td]);
+          progress?.(++done, total * grid[td]);
         }
       };
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, grid[td]) }, run));
       signal.throwIfAborted();
-      // Prepared in place, those with a curve moved to the front.
-      let kept = 0;
-      for (let v = 0; v < voxels; ++v) {
-        const what = prepare(curves, v * points, points, off);
-        if (what !== "ok") {
-          out[what]++;
-          continue;
-        }
-        if (kept !== v) curves.copyWithin(kept * points, v * points, (v + 1) * points);
-        index[kept++] = index[v];
-      }
-      if (kept > 0) out.parts.push(kept === voxels ? { index, data: curves } : { index: index.slice(0, kept), data: curves.slice(0, kept * points) });
     }
-    this.tell(out.unread);
-    return out;
+    this.tell(refused, unread);
+    return sum.map((v, i) => (known[i] === 0 ? NaN : v / known[i]));
   }
 
   /** Adds a read's refused chunks to `unread`; an error when the server refused everything asked for. */

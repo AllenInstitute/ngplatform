@@ -144,6 +144,11 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: (scene) => labelVolumes(scene).length > 1 && "list",
   },
+  "org.ngplatform.connections": {
+    pitch: "how these regions are connected: a matrix, network measures, balls and sticks",
+    toast: false,
+    applies: (scene) => labelVolumes(scene).length > 0 && (vectorLayers(scene).length > 0 || images(scene).some((l) => scene.hasTimeAxis(l.name))) && "list",
+  },
   "org.ngplatform.annotations": {
     pitch: "a table of annotations, with groups, values and comments",
     toast: true,
@@ -166,6 +171,11 @@ export const OFFERS: Record<string, Offer> = {
     pitch: "smooth, threshold or find vessels as you view",
     toast: false,
     applies: (scene) => images(scene).length > 0,
+  },
+  "org.ngplatform.slices": {
+    pitch: "see through a thick slab, or straighten a section along a vessel",
+    toast: false,
+    applies: (scene) => images(scene).length > 0 && "list",
   },
   "org.ngplatform.tools": {
     pitch: "run a tool installed on your computer on an image, such as SynthSeg",

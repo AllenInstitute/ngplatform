@@ -1,11 +1,12 @@
 /** The Proofreading panel: the project, what is edited, tasks and the history. */
 import { button, card, el, field, iconButton, numberInput, readout, region, select, statusLine } from "@ngplatform/sdk/dom";
-import type { Edit, Place } from "./client.js";
+import type { Edit, Place, Relation } from "./client.js";
 import { serviceUrl } from "./client.js";
 import type { SegmentEditor, Mode as SegmentMode, Side } from "./segment_editor.js";
 import { readRelease, releaseUrl, roleText, showRelease, showStore } from "./release.js";
 import type { Session } from "./session.js";
 import { CLOSED } from "./skeleton.js";
+import type { Fault } from "./warnings.js";
 import type { SkeletonEditor, Mode as SkeletonMode } from "./skeleton_editor.js";
 import { mmText } from "@ngplatform/sdk/format";
 
@@ -168,43 +169,148 @@ function skeletonPart(session: Session, e: SkeletonEditor): Node[] {
     ["off", "Off"],
     ["select", "Select"],
     ["add", "Add"],
+    ["trace", "Trace"],
     ["insert", "Insert"],
     ["join", "Join"],
+    ...(session.keepsSynapses ? [["synapse", "Synapse"] as [SkeletonMode, string]] : []),
   ];
   const mode = choice("What a click does", modes, () => e.mode, (m) => (e.mode = m));
   const does: Record<SkeletonMode, string> = {
     off: "Clicks are the viewer's.",
     select: "Click a skeleton or one of its nodes. Drag the selected node to move it.",
     add: "Click in a section: a node joined to the selected one. Click a node to go on from it.",
+    trace: "Click further along the branch: the way there is found in the image. If it went wrong, click where it should have gone. Then keep it.",
     insert: "Click in a section by a link: a node on it.",
     join: "Click another skeleton: it is joined, at that node, to the selected one.",
+    synapse: "Click where the synapse is: it is put there, from the selected node. Then click each node on its other side. Select another node to begin another.",
   };
   const said = el("div", { class: "hint" });
   const part = (key: () => unknown, render: () => Node[]) => {
     const r = region(render, STACK);
     return live(r, () => r.update(key()));
   };
+  const path = part(
+    () => [e.mode === "trace", e.trail?.places, e.trail?.found?.length, e.trail?.problem, e.reading, e.tracing.image, e.tracing.dark, session.mayEdit],
+    () => pathPart(e),
+  );
+  const odd = part(
+    () => [e.skeleton?.id, e.skeleton?.lastOp, session.mayEdit],
+    () => oddPlaces(session, e),
+  );
   const about = part(
-    () => [e.skeleton?.id, e.name, e.skeleton?.lastOp, e.skeleton?.nodes.size, e.skeleton?.reviewed.size, session.mayEdit],
+    () => [e.skeleton?.id, e.name, e.skeleton?.lastOp, e.skeleton?.nodes.size, e.skeleton?.reviewed.size, session.mayEdit, e.reading],
     () => aboutSkeleton(session, e),
   );
   const node = part(
-    () => [e.node, e.node?.parent, e.node?.radius, e.node?.confidence, e.node?.tags, session.mayEdit],
+    () => [e.node, e.node?.parent, e.node?.radius, e.node?.confidence, e.node?.tags, session.mayEdit, e.reading],
     () => aboutNode(session, e),
+  );
+  const synapses = part(
+    () => [e.mode === "synapse", e.skeleton, e.active, e.synapse, e.side, session.mayEdit, ...nodeSynapses(e).map((s) => e.about(s.synapse))],
+    () => synapsePart(session, e),
   );
   const list = skeletonList(session, e);
   return [
     card(
       "proofreading.edit",
       "Skeleton",
-      { open: true, info: "Keys: Alt+A add a node at the mouse, Alt+I insert one, Alt+G select the nearest, Alt+J join what is under the mouse, Alt+X cut above the node, Alt+Backspace delete it, Alt+E mark an end, Alt+[ and Alt+] go to the last and next branch, Alt+O to the next open end, Alt+C centre on the node. Ctrl+Z undoes and Ctrl+Y redoes, your edits and the workspace's changes as one history." },
+      { open: true, info: "Keys: Alt+A add a node at the mouse, Alt+T find the way through the image to the mouse, Alt+K keep that way, Alt+D let go of it, Alt+I insert one, Alt+G select the nearest, Alt+J join what is under the mouse, Alt+Y put a synapse at the mouse or link the node there to it, Alt+X cut above the node, Alt+Backspace delete it, Alt+E mark an end, Alt+[ and Alt+] go to the last and next branch, Alt+O to the next open end, Alt+C centre on the node. Ctrl+Z undoes and Ctrl+Y redoes, your edits and the workspace's changes as one history." },
       titled("A click", live(mode, () => (mode.sync(), said.replaceChildren(does[e.mode])))),
       said,
+      path,
       undoRow(session),
       about,
       node,
+      synapses,
     ),
+    card("proofreading.odd", "Worth a look", { info: "Found from the skeleton alone, and only while it is being edited here: sharp turns back, cable that comes back beside itself, links far longer than the others, and stretches much thinner than both sides of them (once radii are read from the image). Each may be right: mark it so, and it is not listed again." }, odd),
     card("proofreading.skeletons", "All skeletons", {}, list),
+  ];
+}
+
+/** The path being found: which image, and what to do with it. */
+function pathPart(e: SkeletonEditor): Node[] {
+  if (e.mode !== "trace" && e.trail === undefined) return [];
+  const image = select([["", "the first that can be read"]], e.tracing.image ?? "", (v) => e.setTracing({ image: v || undefined }), "The image the path is found in");
+  void e.images().then((names) => {
+    image.replaceChildren(...[["", names.length > 0 ? `${names[0]} (the first)` : "none can be read"], ...names.map((n) => [n, n])].map(([v, text]) => el("option", { value: v }, text)));
+    image.value = e.tracing.image ?? "";
+  });
+  const { trail } = e;
+  const said = trail?.problem ?? e.reading ?? (trail?.found === undefined ? undefined : `${mmText(trail.found.length / 1e6)}, ${trail.found.nodes.length} nodes${trail.found.faint ? ". The branch hardly stands out here: look along it before you keep it." : ""}`);
+  const dark = e.tracing.dark === undefined ? "" : String(e.tracing.dark);
+  return [
+    el(
+      "div",
+      { class: "grid-2" },
+      field("Image", image),
+      field("Branches are", select([["", "found by itself"], ["false", "brighter"], ["true", "darker"]], dark, (v) => e.setTracing({ dark: v === "" ? undefined : v === "true" }), "Whether branches are brighter or darker than what surrounds them")),
+    ),
+    said === undefined ? el("div", { class: "hint" }, "No path yet.") : el("div", { class: trail?.problem === undefined ? "readout" : "hint", role: "status" }, said),
+    trail === undefined ? null : el("div", { class: "row" }, Object.assign(button("Keep", () => void e.keep(), "Its nodes are added, and its end is selected (Alt+K)", "btn primary"), { disabled: trail.found === undefined || e.reading !== undefined }), button("Let go", e.drop, "Alt+D")),
+  ].filter((n) => n !== null);
+}
+
+const WORDS: Record<Fault, string> = { jump: "jumps", bridge: "thin bridges", loop: "meetings with itself", turn: "sharp turns" };
+
+/** What in the skeleton may be a mistake. */
+function oddPlaces(session: Session, e: SkeletonEditor): Node[] {
+  if (e.skeleton === undefined) return [el("div", { class: "hint" }, "Select a skeleton.")];
+  const all = e.warnings();
+  if (all.length === 0) return [el("div", { class: "hint" }, "Nothing: no sharp turns, meetings with itself, jumps or thin bridges.")];
+  const count = (k: Fault) => all.filter((w) => w.kind === k).length;
+  return [
+    el("div", { class: "hint" }, `${(Object.keys(WORDS) as Fault[]).filter((k) => count(k) > 0).map((k) => `${count(k)} ${count(k) === 1 ? WORDS[k].replace(/s\b/, "") : WORDS[k]}`).join(", ")}${all.length > LISTED ? `; the first ${LISTED} are listed` : ""}`),
+    el(
+      "ul",
+      { class: "list" },
+      ...all.slice(0, LISTED).map((w) => el("li", { class: "row" }, button(w.text, () => e.select(w.node, true), `Go to node ${w.node}`, "btn small"), el("span", { class: "spacer" }), session.mayEdit ? iconButton("check", "It is right: do not list it again", () => void e.check(w.node)) : null)),
+    ),
+  ];
+}
+
+/** The selected node's links to synapses: as many as a list is good for. */
+const nodeSynapses = (e: SkeletonEditor) => (e.skeleton?.synapses ?? []).filter((s) => s.node === e.active).slice(0, 20);
+
+const SIDES: Record<Relation, string> = { pre: "before", post: "after", gap: "at a gap junction", other: "at" };
+
+function synapsePart(session: Session, e: SkeletonEditor): Node[] {
+  const { skeleton, node } = e;
+  if (!session.keepsSynapses || skeleton === undefined || node === undefined) return [];
+  const all = skeleton.synapses;
+  if (all.length === 0 && e.mode !== "synapse") return [];
+  const may = session.mayEdit;
+  const here = nodeSynapses(e);
+  const before = all.filter((s) => s.relation === "pre").length;
+  const after = all.filter((s) => s.relation === "post").length;
+  const go = (skeletonId: string | null, id: number) => {
+    if (skeletonId === skeleton.id) e.select(id, true);
+    else if (skeletonId !== null) void e.open(skeletonId, id).then(() => e.go("here"));
+  };
+  return [
+    titled(
+      "Synapses",
+      el("div", { class: "readout" }, `This skeleton is before ${before} and after ${after}${all.length > before + after ? `, and has ${all.length - before - after} other links` : ""}`),
+      ...(e.mode === "synapse" && e.synapse === undefined ? [choice("The selected node is", [["pre", "Before the synapse"], ["post", "After it"]], () => e.side, (v) => ((e.side = v), session.changed()))] : []),
+      ...here.map((s) => {
+        const others = e.about(s.synapse)?.links.filter((l) => l.node !== s.node || l.relation !== s.relation);
+        const on = e.synapse === s.synapse;
+        return el(
+          "div",
+          { class: "stack" },
+          el(
+            "div",
+            { class: "row" },
+            el("span", {}, `${on ? "Linking to" : "Node is"} ${on ? "" : `${SIDES[s.relation]} `}synapse ${s.synapse}`),
+            el("span", { class: "spacer" }),
+            iconButton("target", "Go to it", () => session.goTo(s.xyz)),
+            may ? button(on ? "Done" : "Link more", () => (on ? (e.synapse = undefined) : ((e.side = s.relation === "post" ? "post" : "pre"), (e.mode = "synapse"), (e.synapse = s.synapse)), session.changed()), on ? "Clicks then begin another synapse" : "Clicks then link nodes on its other side", "btn small") : null,
+            may ? iconButton("trash", "Delete this synapse", () => void e.removeSynapse(s.synapse)) : null,
+          ),
+          others === undefined ? el("div", { class: "hint" }, "Reading what else is linked…") : others.length === 0 ? el("div", { class: "hint" }, "Nothing else is linked to it.") : el("ul", { class: "list" }, ...others.map((l) => el("li", { class: "row" }, button(`${SIDES[l.relation]} it: skeleton ${l.skeleton ?? "?"}`, () => go(l.skeleton, l.node), `Go to node ${l.node}`, "btn small"), el("span", { class: "spacer" }), may ? iconButton("close", "Take this link away", () => void e.link(s.synapse, l.node, l.relation, false)) : null))),
+        );
+      }),
+    ),
   ];
 }
 
@@ -224,7 +330,8 @@ function aboutSkeleton(session: Session, e: SkeletonEditor): Node[] {
       { class: "readout" },
       `${skeleton.nodes.size} nodes, ${mmText(skeleton.length() / 1e6)}, ${open} open end${open === 1 ? "" : "s"}, ${Math.round((100 * skeleton.reviewed.size) / skeleton.nodes.size)}% reviewed`,
     ),
-    el("div", { class: "row" }, button("Next open end", () => e.go("open"), "Alt+O"), button("New skeleton", () => (e.clear(), (e.mode = "add")), "The next node you add begins one")),
+    ...(!session.mayEdit || session.info?.attributes?.includes("radius") === false ? [] : [el("div", { class: "row" }, Object.assign(button("Read all widths from the image", () => void e.measure(true), "Every node's radius, where the image shows an edge"), { disabled: e.reading !== undefined }), el("span", { class: "faint" }, e.trail === undefined ? (e.reading ?? "") : ""), e.trail === undefined && e.reading !== undefined ? button("Stop", e.stopReading, undefined, "btn small") : null)]),
+    el("div", { class: "row" }, button("Next open end", () => e.go("open"), "Alt+O"), button("New skeleton", () => (e.clear(), (e.mode = "add")), "The next node you add begins one"), session.keepsSynapses ? button("Save as SWC", () => void e.save(), "A file in micrometres, read by most programs for neurons") : null),
   ];
 }
 
@@ -265,6 +372,7 @@ function aboutNode(session: Session, e: SkeletonEditor): Node[] {
       has("radius") ? field("Radius (nm)", numberInput(Math.round(node.radius * 10) / 10, (v) => void e.setRadius(v), { min: 0, disabled: !may, "aria-label": "Radius in nanometres" })) : null,
       has("confidence") ? field("Confidence", Object.assign(select([...(node.confidence === 0 ? [["0", "not given"] as [string, string]] : []), ...["5", "4", "3", "2", "1"].map((v): [string, string] => [v, v])], String(node.confidence), (v) => void e.setConfidence(Number(v)), "Confidence in its link to its parent"), { disabled: !may })) : null,
     ),
+    ...(may && has("radius") ? [el("div", { class: "row" }, Object.assign(button("Radius from the image", () => void e.measure(false), "Half the width of the branch here, across it", "btn small"), { disabled: e.reading !== undefined }))] : []),
     titled(
       "Tags",
       el(
@@ -309,8 +417,15 @@ function skeletonList(session: Session, e: SkeletonEditor): Node {
   };
   void read();
   let last = session.history[0]?.op;
+  const unit = select([["1000", "micrometres"], ["1", "nanometres"]], "1000", () => {}, "The files' unit, where they do not say");
+  const files = () => {
+    const input = el("input", { type: "file", accept: ".swc", multiple: true });
+    input.addEventListener("change", () => void e.addFiles([...(input.files ?? [])], Number(unit.value)));
+    input.click();
+  };
+  const add = session.mayEdit && session.keepsSynapses ? el("div", { class: "row" }, button("Add SWC files…", files, "Each tree becomes a new skeleton; each file is one edit"), el("span", { class: "faint" }, "in"), unit) : null;
   // Read again when edits have made or removed skeletons.
-  return live(el("div", { class: "stack" }, find, count, list), () => {
+  return live(el("div", { class: "stack" }, find, count, list, add), () => {
     const now = session.history[0]?.op;
     if (now !== last && session.api !== undefined) {
       last = now;

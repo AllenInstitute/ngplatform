@@ -9,14 +9,14 @@ import { type AnnotationJson, type Measurement, powerOf, sectionAxis } from "./m
 import { type ShapeTool, toolInfo } from "./tools.js";
 import { physical } from "./ui.js";
 
-/** Neuroglancer's name for each kind of shape. */
-export const TYPE_OF: Record<ShapeTool, string> = { point: "point", line: "line", polyline: "polyline", box: "axis_aligned_bounding_box", ellipsoid: "ellipsoid" };
+/** Neuroglancer's name for each kind of shape: an angle is a polyline of three points. */
+export const TYPE_OF: Record<ShapeTool, string> = { point: "point", line: "line", angle: "polyline", polyline: "polyline", box: "axis_aligned_bounding_box", ellipsoid: "ellipsoid" };
 export const ICON_OF: Record<string, string> = Object.fromEntries((Object.keys(TYPE_OF) as ShapeTool[]).map((t) => [TYPE_OF[t], toolInfo(t).icon]));
 
 const same = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9 * Math.max(1, Math.abs(v)));
 
 /** How many clicks finish a shape (a polyline is ended by the person). */
-export const clicksOf = (tool: ShapeTool): number => (tool === "point" ? 1 : tool === "polyline" ? Infinity : 2);
+export const clicksOf = (tool: ShapeTool): number => (tool === "point" ? 1 : tool === "polyline" ? Infinity : tool === "angle" ? 3 : 2);
 
 /**
  * The shape through these places (in its layer's coordinates), or undefined
@@ -28,7 +28,7 @@ export function shapeOf(tool: ShapeTool, points: number[][], id: string): Annota
   const base = { type: TYPE_OF[tool], id };
   if (points.length === 0) return undefined;
   if (tool === "point") return { ...base, point: points[0] };
-  if (tool === "polyline") {
+  if (tool === "polyline" || tool === "angle") {
     const path = points.filter((p, i) => i === 0 || !same(p, points[i - 1]));
     return path.length < 2 ? undefined : { ...base, points: path };
   }
@@ -132,10 +132,14 @@ export function withSide(a: AnnotationJson, k: number, mm: number, mmPer: number
   return { ...a, pointA: put(a.pointA!, lo), pointB: put(a.pointB!, hi) };
 }
 
-/** A measurement in words: a box's or ellipsoid's sides, then its area or volume; a line's length. */
-export function sizeText(m: Pick<Measurement, "type" | "quantity" | "value"> | undefined): string {
-  return m === undefined ? "" : physical(m.value, powerOf(m.quantity));
+/** A measurement in words: an area, a volume or a length; an angle first, where three points make one. */
+export function sizeText(m: Pick<Measurement, "quantity" | "value" | "angle"> | undefined): string {
+  if (m === undefined) return "";
+  const size = physical(m.value, powerOf(m.quantity));
+  return m.angle === undefined ? size : `${degrees(m.angle)}, ${size}`;
 }
+
+export const degrees = (v: number): string => `${v.toFixed(1)}°`;
 
 /** The inverse of a layer's map to the global space (affine), at `rank` coordinates; undefined where it has none. */
 export function toLayerOf(toGlobal: (p: ArrayLike<number>) => number[], rank: number): ((global: ArrayLike<number>) => number[]) | undefined {

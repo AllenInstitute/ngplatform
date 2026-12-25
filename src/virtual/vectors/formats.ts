@@ -8,6 +8,9 @@ import type { VirtualFormat } from "../../sdk/types.js";
 import { FREESURFER_SURFACE } from "./mesh_files.js";
 import { surfaceRelated } from "./surfaces.js";
 
+/** (The pattern of ./bent.ts, which the page has no other use for.) */
+const BENT_FILE = /\.vbent$/i;
+
 /** An edge list's name: edges.csv, graph_edges.csv, graph-edge.tsv … (its node table beside it: nodes.csv …). */
 export const EDGE_LIST = /(^|[_\-. ])edges?\.(csv|tsv)$/i;
 
@@ -106,6 +109,15 @@ async function spatialRelated(path: string, _list: (folder: string) => Promise<s
 }
 
 export const ZARR_VECTORS_VIRTUAL: VirtualFormat[] = [
+  {
+    // One of the files below, moved by a warp (./bent.ts).
+    pattern: BENT_FILE,
+    extensions: [],
+    format: "Bent by a warp",
+    kind: "auto",
+    source: (url) => `${url}/|zarr-vectors:`,
+    worker,
+  },
   {
     pattern: /(\.h5ad|^@(cells|points|shapes)\.spatial)$/i,
     extensions: [".h5ad"],

@@ -17,9 +17,12 @@
  */
 import type { Choices } from "./choices.js";
 import { type Problem, problemOf } from "./data_problems.js";
-import { drawnAs, halfToNumber, isLabels } from "./drawn.js";
+import { drawnAs, isLabels } from "./drawn.js";
 import { isWebPage, lenientJson, type Packing, packingOf, unpack, UNPACKED, withoutChecksum } from "./piece_bytes.js";
+import { numbersOf, WIDTH } from "./numbers.js";
 import { knownUnitMm, OME_LENGTHS, UNIT_MM } from "./units.js";
+
+export { numbersOf };
 
 /** Reads a file of the store: whole, or its first `head` bytes, with its whole size; undefined when it is not there. */
 export type Files = (path: string, options: { head?: number; signal?: AbortSignal }) => Promise<{ bytes: Uint8Array; size: number } | undefined>;
@@ -85,7 +88,6 @@ interface Facts {
   half: boolean;
 }
 
-const WIDTH: Record<string, number> = { bool: 1, uint8: 1, int8: 1, uint16: 2, int16: 2, float16: 2, uint32: 4, int32: 4, float32: 4, uint64: 8, int64: 8, float64: 8 };
 const V2_TYPES: Record<string, string> = { b1: "bool", u1: "uint8", i1: "int8", u2: "uint16", i2: "int16", f2: "float16", u4: "uint32", i4: "int32", f4: "float32", u8: "uint64", i8: "int64", f8: "float64" };
 const V2_CODES = Object.fromEntries(Object.entries(V2_TYPES).map(([code, type]) => [type, code]));
 
@@ -275,31 +277,6 @@ export function placesToLook(shape: readonly number[], chunk: readonly number[],
   for (const f of [0.5, 0, 0.75, 0.25]) add((n) => n * f);
   // Then spread out, the same every time.
   for (let k = 1; out.length < many && k < 4 * many; ++k) add((n, d) => n * ((k * [0.618, 0.414, 0.732, 0.236, 0.646][d % 5]) % 1));
-  return out;
-}
-
-/** Numbers as they are stored. */
-export function numbersOf(raw: Uint8Array, type: string, big: boolean): Float64Array {
-  const width = WIDTH[type];
-  const n = Math.floor(raw.length / width);
-  const view = new DataView(raw.buffer, raw.byteOffset, n * width);
-  const out = new Float64Array(n);
-  const get: Record<string, (at: number) => number> = {
-    bool: (i) => view.getUint8(i),
-    uint8: (i) => view.getUint8(i),
-    int8: (i) => view.getInt8(i),
-    uint16: (i) => view.getUint16(i, !big),
-    int16: (i) => view.getInt16(i, !big),
-    float16: (i) => halfToNumber(view.getUint16(i, !big)),
-    uint32: (i) => view.getUint32(i, !big),
-    int32: (i) => view.getInt32(i, !big),
-    float32: (i) => view.getFloat32(i, !big),
-    uint64: (i) => Number(view.getBigUint64(i, !big)),
-    int64: (i) => Number(view.getBigInt64(i, !big)),
-    float64: (i) => view.getFloat64(i, !big),
-  };
-  const at = get[type];
-  for (let i = 0; i < n; ++i) out[i] = at(i * width);
   return out;
 }
 

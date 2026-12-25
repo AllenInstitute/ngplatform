@@ -39,7 +39,11 @@ export async function whyNotLoaded(source: string, message: string, ask: typeof 
       () => "The server did not answer. Check the address and your connection.",
     );
   }
-  void response.body?.cancel();
+  // A file on this computer, or an image computed from one, read in this page: the reader says what is the matter with it.
+  if (!response.ok && /\/(local|virtual)\//.test(url)) {
+    const said = (await response.text().catch(() => "")).replace(/^(.+?): (?=\1\b)/, "");
+    if (said !== "" && !/^\s*</.test(said)) return said;
+  } else void response.body?.cancel();
   if (response.status === 401 || response.status === 403) return "The server refused access. The data may be private, or the address may be wrong.";
   if (response.status >= 500 || response.status === 429) return `The server has a problem (error ${response.status}). Try again later.`;
   // A folder in a bucket answers 404 itself even when it holds data; none of the files a dataset starts with were there either.

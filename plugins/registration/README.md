@@ -27,6 +27,10 @@ Balbastre (transform files, moving-to-fixed RAS mm).
 | `volume_io.ts` | Resampling (nearest, trilinear, cubic B-spline with its prefilter) and the enlarged grid; the memory a save needs (`saveBytes`); the writers (NIfTI, MGH, OME-Zarr, zip) are the platform's (`src/virtual/out/volume.ts`) |
 | `blocks.ts` | Saving at full resolution however large: OME-Zarr in 256³ blocks (levels 0–2 per block, the coarser ones from level 3 in memory), NIfTI and MGH in slabs of z planes made of 256-wide tiles; each part resampled from only the source box it needs |
 | `save_worker.ts` | Off the main thread: reads two layers' stores and aligns them (`align`), or reads one and writes it moved |
+| `warps.ts` | Warp files of ANTs, FSL, SPM and FreeSurfer into one form (`src/virtual/warp_field.ts`): linear maps with a small displacement field between |
+| `warp_layers.ts` | A warp applied to the scene's layers: bent as viewed, or copied with their points moved |
+| `fit_panel.ts` | Bending with the tools installed on this computer (`runner` jobs `fit` and `template`; settings and cards from `../tools/{form,controls}.ts`): where a fit begins, and the warp shown where the two images are |
+| `warp_panel.ts`, `warp_worker.ts` | The panel's part for warp files; reading them, and whole remote stores of lines, off the main thread |
 | `tests/` | `npm test` runs them: the maths and formats, and the Registration class and its panel against a fake context and worker (`panel.test.ts`) |
 
 Only 3-D layers (rank 3) can be moved: `candidates()` leaves out 2-D
@@ -99,6 +103,28 @@ levels, in the fixed space) sampled trilinearly where the spline takes it;
 a chunk reads only the box of the moving level it maps into. The pairs are
 taken in x, y, z order (fixed by the layer's output dimensions' names,
 moving by its own).
+
+**Warp files.** Whatever the program, a file is read as the place each sample
+of a grid on the image that stays goes to in the image that moves. Its linear
+part, by least squares, is taken out, so the displacements are small: the
+coarser levels and the way back (`PointMover.toFixed`, step by step) rely on
+that. The result is kept as a `.vwarp` file for the visit, which the service
+worker serves as an OME-Zarr 0.6 transformation
+(`src/virtual/images/warps.ts`); a layer names it as its `transformSource`,
+with its placement now put before it (`prependTransform`). Neuroglancer bends
+such layers itself. Zarr Vectors layers are read again from their file wrapped
+with the warp (`.vbent`, `src/virtual/vectors/bent.ts`), each point moved as it
+is read. A bent layer has no `sources` for plugins, and `layerSourceUrl` gives
+none, so no tool measures its data at the wrong place. FSL counts along the
+voxels as a file stores them: `asStored` (`volume-view/volume_reader.ts`)
+gives those, for FLIRT's `.mat` and `register.dat` too.
+
+Checked on FreeSurfer's sample head fitted to the MNI 2 mm template (SPM: to
+its own): images of x, y and z moved by each program, and 1,000 places
+compared. Largest difference 0.0002 mm for ANTs (field and affine, field,
+`.h5`), FSL (coefficients, fields of places and of displacements), SPM 12
+(`y_`) and FreeSurfer (`mri_synthmorph`'s `.mgz` and `.m3z`,
+`talairach.m3z`). There and back again: at most 0.0008 mm.
 
 Neuroglancer keeps a layer transform's linear part as a ratio of physical
 lengths and its translation in multiples of the output scales; `physical()`

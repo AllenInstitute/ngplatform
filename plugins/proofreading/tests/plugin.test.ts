@@ -5,7 +5,9 @@ import { signInWindow } from "../client.js";
 import { EDITING, SKELETONS } from "../manifest.js";
 import { renderPanel } from "../panel.js";
 import { start } from "../plugin.js";
-import { fakeContext, fakeService, fakeWindows, settle, storage, URL_ } from "./fixtures.js";
+import type { Vec3 } from "../client.js";
+import type { Tracer } from "../tracer.js";
+import { fakeContext, fakeService, fakeWindows, settle, skeletonData, storage, URL_ } from "./fixtures.js";
 
 let dom: FakeDom;
 let ends: (() => void)[] = [];
@@ -21,11 +23,11 @@ afterEach(() => {
   dom.restore();
 });
 
-async function open(kind: "skeletons" | "segments", o: Parameters<typeof fakeService>[1] & { state?: unknown; token?: string; blocked?: boolean } = {}, given?: string) {
+async function open(kind: "skeletons" | "segments", o: Parameters<typeof fakeService>[1] & { state?: unknown; token?: string; blocked?: boolean; tracer?: Partial<Tracer> } = {}, given?: string) {
   const f = fakeContext(o.state);
   const service = fakeService(kind, o);
   const windows = fakeWindows(o.blocked);
-  const parts = start(f.ctx, storage(), service.fetch, windows);
+  const parts = start(f.ctx, storage(), service.fetch, windows, o.tracer && (async () => ({ images: () => ["image"], warm: () => {}, dispose: () => {}, ...o.tracer }) as Tracer));
   const host = dom.host();
   const off = renderPanel(host, parts);
   ends.push(off, () => parts.dispose());
@@ -303,6 +305,110 @@ describe("skeletons", () => {
     expect(service.bodies("v1/trial/edit").map((b) => b.kind)).toEqual(["add node", "tag"]);
     expect(skeletons.node!.tags).toEqual(["ends"]);
     expect(skeletons.mode).toBe("off");
+  });
+
+  it("finds the way to a click in the image, again by way of another, and keeps it as one edit", async () => {
+    const asked: Vec3[][] = [];
+    const trace = async (places: Vec3[]) => {
+      asked.push(places);
+      // Straight from place to place, with a node at each.
+      return { line: places, nodes: places.slice(1).map((xyz, i) => ({ xyz, radius: i === 0 ? 40 : undefined })), length: 1234, faint: false };
+    };
+    const { f, service, skeletons, host, press } = await open("skeletons", { tracer: { trace } });
+    await skeletons.open("1", 3);
+    skeletons.mode = "trace";
+    // Voxels are 8 x 8 x 40 nm; node 3 is at 300, 100, 10.
+    await click(f, [500, 100, 10]);
+    expect(asked).toEqual([[[2400, 800, 400], [4000, 800, 400]]]);
+    expect(service.bodies("v1/trial/edit")).toEqual([]);
+    expect(host.textContent).toContain("1.23 µm, 1 nodes");
+    // It should have gone through here.
+    await click(f, [400, 160, 10]);
+    expect(asked[1]).toEqual([[2400, 800, 400], [3200, 1280, 400], [4000, 800, 400]]);
+    expect(skeletons.drawing()!.trail).toHaveLength(3);
+    await press("Keep");
+    expect(service.bodies("v1/trial/edit")).toEqual([
+      { kind: "trace", steps: [{ do: "create", xyz: [3200, 1280, 400], parent: 3, radius: 40 }, { do: "create", xyz: [4000, 800, 400], parent: "last", radius: 40 }] },
+    ]);
+    expect(skeletons.trail).toBeUndefined();
+    expect(skeletons.node).toMatchObject({ xyz: [4000, 800, 400], parent: 100 });
+    // Another click goes on from there; leaving the mode lets it go.
+    await click(f, [600, 100, 10]);
+    expect(asked[2]![0]).toEqual([4000, 800, 400]);
+    skeletons.mode = "select";
+    expect(skeletons.trail).toBeUndefined();
+  });
+
+  it("says why there is no path, and keeps none", async () => {
+    const { f, service, skeletons, host } = await open("skeletons", { tracer: { trace: () => Promise.reject(new Error("That place is outside the image.")) } });
+    await skeletons.open("1", 3);
+    skeletons.mode = "trace";
+    await click(f, [500, 100, 10]);
+    expect(host.textContent).toContain("That place is outside the image.");
+    await skeletons.keep();
+    expect(service.bodies("v1/trial/edit")).toEqual([]);
+    expect(f.toasts().at(-1)).toContain("There is no path to keep");
+  });
+
+  it("reads widths across each branch, leaving nodes where the image shows no edge", async () => {
+    const asked: { along: Vec3 }[][] = [];
+    const { service, skeletons, press, f } = await open("skeletons", { tracer: { widths: async (places) => (asked.push(places), places.map((_, i) => (i === 3 ? undefined : { radius: 10 + i, middle: [0, 0, 0] as Vec3 }))) } });
+    await skeletons.open("1", 2);
+    await press("Read all widths from the image");
+    expect(asked[0].map((p) => p.along.map(Math.round))).toEqual([[-1, 0, 0], [-1, 0, 0], [-1, 0, 0], [0, -1, 0]].map((v) => v.map((x) => x + 0)).map((v) => v.map((x) => (x === 0 ? expect.closeTo(0) : x))));
+    expect(service.bodies("v1/trial/edit")[0]).toEqual({ kind: "set radius", steps: [1, 2, 3].map((id, i) => ({ do: "set", id, radius: 10 + i })) });
+    expect(skeletons.node?.radius).toBe(11);
+    expect(f.toasts().at(-1)).toContain("1 of 4 nodes keep their radius");
+  });
+
+  it("puts a synapse from the selected node, and links what is clicked next to it", async () => {
+    const { f, service, skeletons, host } = await open("skeletons");
+    await skeletons.open("1", 3);
+    skeletons.mode = "synapse";
+    await click(f, [330, 110, 10]);
+    expect(service.bodies("v1/trial/edit")).toEqual([
+      { kind: "add synapse", steps: [{ do: "synapse", xyz: [2640, 880, 400] }, { do: "link", synapse: "last", node: 3, relation: "pre" }] },
+    ]);
+    expect(skeletons.synapse).toBe(100);
+    // Its mark, joined to the node by a line of its own.
+    const drawing = skeletons.drawing()!;
+    expect(drawing.marks.filter((m) => m.look === "out")).toHaveLength(1);
+    expect(drawing.thin).toHaveLength(1);
+    // A node of another skeleton, as the service finds it.
+    service.answers.nearest = { id: 90, skeleton: "9" };
+    await click(f, [500, 500, 10]);
+    expect(service.bodies("v1/trial/edit")[1]).toEqual({ kind: "link synapse", steps: [{ do: "link", synapse: 100, node: 90, relation: "post" }] });
+    await settle();
+    expect(host.textContent).toContain("This skeleton is before 1 and after 0");
+    expect(host.textContent).toContain("after it: skeleton 9");
+    // Another node: the next click begins another synapse.
+    skeletons.select(2);
+    expect(skeletons.synapse).toBeUndefined();
+  });
+
+  it("offers no synapses where the service keeps none", async () => {
+    const offered = async (older: boolean) => {
+      const { host, skeletons } = await open("skeletons", { older });
+      await skeletons.open("1", 3);
+      await settle();
+      return ["Synapse", "Add SWC files…", "Save as SWC"].map((t) => [...host.querySelectorAll("button")].some((b) => b.textContent === t));
+    };
+    expect(await offered(false)).toEqual([true, true, true]);
+    expect(await offered(true)).toEqual([false, false, false]);
+  });
+
+  it("lists what is odd, goes there, and lists it no more once it is said to be right", async () => {
+    const { service, skeletons, host } = await open("skeletons");
+    service.held["1"] = skeletonData("1", [[1, 0, 0, 0, 0], ...[1, 2, 3, 4, 5].map((i): [number, number, number, number, number] => [i + 1, i, 100 * i, 0, 0]), [7, 6, 2000, 0, 0]]);
+    await skeletons.open("1");
+    await settle();
+    expect(skeletons.warnings().map((w) => [w.kind, w.node])).toEqual([["jump", 7]]);
+    expect(host.textContent).toContain("Jump: a link 15 times as long as most");
+    await skeletons.check(7);
+    await settle();
+    expect(skeletons.active).toBe(7);
+    expect(service.bodies("v1/trial/edit").at(-1)).toMatchObject({ steps: [{ do: "tag", id: 7, label: "checked", on: true }] });
+    expect(skeletons.warnings()).toEqual([]);
   });
 
   it("has no control inside another's label", async () => {

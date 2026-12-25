@@ -1699,6 +1699,11 @@ textarea.state-input.tall { min-height: 50vh; }
 .ins-pickers:empty { display: none; }
 .ins-pickers { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-caption); color: var(--muted); }
 .ins-pickers select, .ins-pickers input { background: var(--ink-0); color: var(--text); border: 1px solid var(--line); border-radius: 0; font: inherit; }
+/* Scenes side by side: over each view its scene's name and how it moves with the others. */
+.view-head { position: absolute; top: var(--sp-4); left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: var(--sp-4); max-width: 60%; padding: 0 0 0 var(--sp-4); background: var(--ink-2); border: 1px solid var(--line); font-size: var(--fs-caption); }
+.view-head-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.view-head select { width: auto; min-width: 0; border: 0; font-size: var(--fs-caption); }
+.link-scenes { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-4); }
 .view-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
 
 /* In-view tools (view_tools.ts): a canvas over each view for shapes and

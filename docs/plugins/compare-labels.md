@@ -5,6 +5,8 @@
 
 How well two segmentations of the same image agree, and one segmentation made from several people's. The panel is in the **Activity** dock, under **Compare labels**. The layers may have voxels of different sizes: all are read on the first one's.
 
+A label file opens as labels when its name says so (`labels`, `seg`, `dseg`, `aseg` …), else as an image. To make it labels, choose **Show as labels** in its **⋯** menu under **Layers**.
+
 ## Score one against another
 Choose the **Reference** and the one **Scored**, then press **Score**. Labels are matched by their number. Each has:
 - **Dice** and **Jaccard**: how much the two overlap, from 0 (nothing) to 1 (the same).

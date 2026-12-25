@@ -2,7 +2,7 @@
  * One skeleton as the page holds it: a tree of nodes, changed as the
  * service's answers say, with what moving about in it needs.
  */
-import type { EditResult, SkeletonData, Step, Vec3 } from "./client.js";
+import type { EditResult, SkeletonData, Step, SynapseLink, Vec3 } from "./client.js";
 
 export interface Node {
   id: number;
@@ -27,6 +27,8 @@ export class Skeleton {
   readonly reviewed: Set<number>;
   /** The project's last edit this shows. */
   lastOp: number;
+  /** Its nodes' links to synapses. */
+  synapses: SynapseLink[];
   private kids: Map<number, number[]> | undefined;
 
   constructor(data: SkeletonData) {
@@ -43,6 +45,7 @@ export class Skeleton {
       }),
     );
     for (const [label, at] of Object.entries(data.tags)) for (const n of at) this.nodes.get(n)?.tags.push(label);
+    this.synapses = data.synapses ?? [];
     this.reviewed = new Set(Object.values(data.reviewed).flat());
   }
 
@@ -73,7 +76,7 @@ export class Skeleton {
     switch (step.do) {
       case "create":
       case "insert": {
-        if (result.node === undefined) return false;
+        if (result.node === undefined || step.parent === "last") return false;
         nodes.set(result.node, { id: result.node, parent: step.parent ?? 0, xyz: step.xyz, radius: step.radius ?? 0, confidence: step.confidence ?? 5, tags: [] });
         if (step.do === "insert") for (const c of step.children) nodes.get(c)!.parent = result.node;
         break;
@@ -88,6 +91,7 @@ export class Skeleton {
         if (gone === undefined || gone.parent === 0) return false;
         for (const c of this.children(step.id)) nodes.get(c)!.parent = gone.parent;
         nodes.delete(step.id);
+        this.synapses = this.synapses.filter((s) => s.node !== step.id);
         this.reviewed.delete(step.id);
         break;
       }

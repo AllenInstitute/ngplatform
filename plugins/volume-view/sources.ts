@@ -1,5 +1,5 @@
 /** Which image sources the volume view reads, kept apart from the readers so the main thread loads no decoders. */
-import { precomputedUrl, signedAddress } from "@ngplatform/sdk/sources";
+import { precomputedUrl, signedAddress, webNiftiStore } from "@ngplatform/sdk/sources";
 import { type Choices, choicesOf, withChoices, withoutChoices } from "@ngplatform/sdk/choices";
 import { stepOf } from "@ngplatform/sdk/units";
 import { needSignIn } from "./signed_reads.js";
@@ -67,15 +67,17 @@ export function storeHttpUrl(address: string): string | undefined {
 
 /**
  * The store the reader opens for an image layer: an OME-Zarr URL or `precomputed:<url>`; undefined for formats it does
- * not read.  A private one is given at the address the app reads it at, its sign-in noted for the reads (./signed_reads.ts).
+ * not read.  A NIfTI on a web server is read as one of this computer is (`webNiftiStore`).  A private one is given at the address the app reads it at, its sign-in noted for the reads (./signed_reads.ts).
  * One whose file states no unit has the step the user gave after it, so what is kept by store is read again for another
  * (`withoutStep`; the volume reader takes it off).  With `spec`, the layer's state, the store of an OME-Zarr image has
  * the layer's own channel after it, which is then the one read.
  */
 export function storeOf(source: string | undefined, spec?: unknown): string | undefined {
-  const m = /^((?:zarr[23]?|n5|precomputed):\/\/)?(.+)$/i.exec(source?.trim() ?? "");
+  const m = /^((?:zarr[23]?|n5|precomputed|nifti):\/\/)?(.+)$/i.exec(source?.trim() ?? "");
   if (m === null) return undefined;
   const { address, signIn } = signedAddress(m[2]);
+  // (A NIfTI is fetched whole by the page, which goes signed in to Google's and Amazon's stores only.)
+  if (/^nifti:/i.test(m[1] ?? "") && (signIn?.kind === "ngauth" || signIn?.kind === "middleauth")) return undefined;
   const store = storeAt(`${m[1] ?? ""}${address}`);
   if (store === undefined) return undefined;
   if (signIn !== undefined) needSignIn(signIn);
@@ -88,7 +90,7 @@ function storeAt(source: string): string | undefined {
   const pre = precomputedUrl(source);
   if (pre !== undefined) return PRECOMPUTED + pre;
   const n5 = n5Url(source);
-  return n5 !== undefined ? N5 + n5 : omeZarrUrl(source);
+  return n5 !== undefined ? N5 + n5 : (webNiftiStore(source) ?? omeZarrUrl(source));
 }
 
 /** The store an N5 source names (`n5://<url>`, or a path ending `.n5`), as an http(s) URL ending in "/"; else undefined. */

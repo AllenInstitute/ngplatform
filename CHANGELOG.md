@@ -34,6 +34,41 @@ The production polish: the work of an audit of every panel and plugin
   other users of the computer can list, and the runner's job folders and
   list of served files can be read by its own account only.
 
+### Atlases and cells
+
+- **Atlas** fits an atlas to your own brain image: an atlas that BrainGlobe
+  keeps on this computer (or an image and its regions in the scene) is
+  aligned, bent onto the brain by an installed tool, and its regions are
+  written on the brain's own voxels, with their names.
+- **Atlas** counts the cells in each region, from a table, a point cloud,
+  drawn points or a segmentation of cells. Every cell is accounted for, and
+  those near a border are reported apart.
+- BrainGlobe's tables of region names (`terminology.csv`) are read as lookup
+  tables, with the regions above each.
+- The runner lists BrainGlobe's atlases (`GET /atlases`), and a new job,
+  `bring`, writes what a warp shows as an image of its own.
+- A NIfTI opened by its web address, or by the runner, can be read by the
+  plugins (aligning, volumes of regions, the volume view…), as one opened
+  from this computer can. Before, only the views showed it.
+- An OME-Zarr that says it is a label image opens from the runner as a
+  segmentation, not as an image.
+
+### Warps
+
+- **Registration** opens warp files from ANTs, FSL, SPM and FreeSurfer and
+  bends layers with them: images, labels and precomputed meshes as you view
+  them; tracts, surfaces, neurons, points and drawn annotations as copies with
+  every point moved. It works both ways, and with an OME-Zarr transformation
+  at an address.
+- **Registration** bends one image onto another, and makes a template from
+  several, with a tool you installed on your own computer: ANTs, or chunkreg
+  for large images. It begins where the views show the two, and says how far
+  apart your landmark pairs are after a fit that did not use them.
+- FSL's `.mat` and FreeSurfer's `register.dat` were read wrongly against an
+  image whose file does not store its voxels along x, y and z (a sagittal
+  scan, say): the image was put in the wrong place. Mended. Transforms saved
+  as LTA now give such a volume's geometry as its file has it.
+
 ### Tools other people made
 
 - **Outside tools**, a new plugin, runs a program made elsewhere on an image,
@@ -143,6 +178,14 @@ The production polish: the work of an audit of every panel and plugin
   them, by group or by person. Bundles sorted into clusters, and two bundles
   compared: overlap, distance, volume.
 
+### Connections
+
+- **Connections**, a new plugin, shows how regions are connected: from
+  streamlines (how many join two regions, by MRtrix3's rules), from time
+  courses (correlation and partial correlation, as nilearn finds them) or
+  from a matrix in a file. It gives each region's measures and the network's,
+  and draws balls and sticks in the 3-D view.
+
 ### Segmentation
 
 - **3-D surface**: a painted segment's surface, shown in the 3-D view or saved
@@ -169,8 +212,59 @@ The production polish: the work of an audit of every panel and plugin
 - **To its edge** grows a structure in 3-D from a click, without a model, and
   the brush can paint patches that follow the image's edges.
 
+### Slabs, curves and angles
+
+- A new plugin, Slabs and curves. A section can show the brightest, darkest
+  or mean value through a thick slab, in the views you choose, computed as you
+  move. And a section can be straightened along a line you draw: along a
+  vessel, a canal or a layer, with lengths along the picture those along the
+  line, saved as a picture or as values.
+- The camera icon has a **page of slices**: a section at even places in rows
+  and columns, each labelled, with one scale bar, at the width and dots an
+  inch a journal asks for.
+- **Scenes side by side**: two to four scenes, a view each, moving, turning and
+  zooming together. Any of them can be let go, moved to its own place, and set
+  moving along again.
+- Annotations has an **Angle** tool (three clicks), and tells the angle
+  between two lines, in millimetres whatever the shape of the voxels.
+
+### Tracing neurons
+
+- **Trace**, in Proofreading: click further along a branch and the way there is
+  found from the image, with a radius for each node. A click on the right branch
+  corrects a wrong turn. Widths can be read for a whole skeleton.
+- **Worth a look** lists sharp turns, branches that come back to themselves,
+  long jumps and thin bridges.
+- **Synapses** can be placed and linked to skeletons, and SWC files read and
+  written. The service copies whole CATMAID projects.
+
+### A newer Neuroglancer
+
+- Neuroglancer of 21 December 2026, with the Allen Institute's branch that
+  bends images, meshes and points in the browser.
+- **Colour by code**, in a segmentation's Rendering tab: a few lines of code
+  that set each segment's colour and opacity, and can read its properties.
+- Skeletons can be drawn in 3-D as **cylinders**, with or without spheres, lit
+  like solid things.
+- The plain Neuroglancer page can paint into images on a server that lets it.
+  The AWS sign-in stays for reading only.
+- The first download is 173 KiB larger for it (60 KiB compressed).
+
 ### The views
 
+- **Show as labels**, in the menu of an image under **Layers**: an atlas or
+  a segmentation that opened as a picture becomes one, its file read as
+  labels (whole numbers, coarser levels picked rather than averaged).
+  Labels kept as floats are read too, and TIFF and NumPy labels no longer
+  show made-up numbers at coarser levels.
+- An image from a Zarr ends where its finest level ends. Its coarser levels
+  no longer show as large blocks past its edge.
+- Slabs, the filters' previews and the small map are right for images whose
+  file lists its axes in another order than x, y, z.
+- The position under the mouse names the voxel whose value is shown beside it.
+- The voxel size of a tilted scan is the scan's own.
+- A header opened without the file its voxels are in says which file that is.
+- The names of layers over the views no longer cover one another.
 - The values under the mouse are shown beside its position.
 
 ### A smaller start
@@ -181,6 +275,9 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Data with something wrong
 
+- Label images opened from this computer, and other segmentations, were now
+  and then drawn with holes and their files called damaged when they were not:
+  the first pieces could be sent for packing before the packer had loaded.
 - Every image is checked against its own files as it opens. A wrong number
   type, compression, order of axes, or place for the numbers of a vector or a
   colour is put right when the files show plainly what is right, and a mark on

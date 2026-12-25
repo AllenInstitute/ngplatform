@@ -12,12 +12,14 @@ import { ANATOMICAL_RENDERING_MANIFEST } from "./anatomical-rendering/manifest.j
 import { ANNOTATIONS_MANIFEST } from "./annotations/manifest.js";
 import { DICOM_MANIFEST } from "./dicom/manifest.js";
 import { COMPARE_LABELS_MANIFEST } from "./compare-labels/manifest.js";
+import { CONNECTIONS_MANIFEST } from "./connections/manifest.js";
 import { NETWORKS_MANIFEST } from "./networks/manifest.js";
 import { OBJECT_TABLE_MANIFEST } from "./object-table/manifest.js";
 import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
 import { DOWNLOAD_REGION_MANIFEST } from "./download-region/manifest.js";
 import { FILTERS_MANIFEST } from "./filters/manifest.js";
+import { SLICES_MANIFEST } from "./slices/manifest.js";
 import { LUXAR_MANIFEST } from "./luxar/manifest.js";
 import { ORIENTATIONS_MANIFEST } from "./orientations/manifest.js";
 import { PROOFREADING_MANIFEST } from "./proofreading/manifest.js";
@@ -119,6 +121,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     offer: offer(FILTERS_MANIFEST.id),
   },
   {
+    manifest: SLICES_MANIFEST,
+    guide: async () => (await import("./slices/guide.js")).GUIDE,
+    load: async () => (await import("./slices/plugin.js")).plugin,
+    summary: "The brightest or mean value through a thick slab, and a section straightened along a vessel, canal or drawn line.",
+    group: "images",
+    offer: offer(SLICES_MANIFEST.id),
+  },
+  {
     manifest: TOOLS_MANIFEST,
     guide: async () => (await import("./tools/guide.js")).GUIDE,
     load: async () => (await import("./tools/plugin.js")).plugin,
@@ -215,6 +225,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "Lays out large networks by forces on the graphics card, in 2-D or 3-D; colours, sizes, finds, filters and saves them.",
     group: "vectors",
     offer: offer(NETWORKS_MANIFEST.id),
+  },
+  {
+    manifest: CONNECTIONS_MANIFEST,
+    guide: async () => (await import("./connections/guide.js")).GUIDE,
+    load: async () => (await import("./connections/plugin.js")).plugin,
+    summary: "How regions are connected, from streamlines, time courses or a file: a matrix, measures of the network, and balls and sticks in the 3-D view.",
+    group: "vectors",
+    offer: offer(CONNECTIONS_MANIFEST.id),
   },
   {
     manifest: COMPARE_LABELS_MANIFEST,

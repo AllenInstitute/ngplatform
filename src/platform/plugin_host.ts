@@ -81,7 +81,10 @@ const NO_RUNNER: RunnerApi = {
   pathOf: async () => undefined,
   choose: unpaired,
   open: unpaired,
+  read: unpaired,
   tools: async () => ({ tools: [], offered: [], why: null }),
+  atlases: async () => ({ atlases: [], old: [] }),
+  atlasNames: unpaired,
 };
 
 /** The hosts API where the host has none: no computers. */

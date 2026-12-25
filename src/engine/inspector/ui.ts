@@ -172,10 +172,10 @@ export function select<T>(scope: Scope, options: Option<T>[] | (() => Option<T>[
   return sel;
 }
 
-/** A select over one of Neuroglancer's `TrackableEnum`s. */
-export function enumSelect(scope: Scope, w: Watch<number> & { enumType: Record<string, string | number> }): HTMLSelectElement {
+/** A select over one of Neuroglancer's `TrackableEnum`s. `only`: the names offered, where not all of them do something here. */
+export function enumSelect(scope: Scope, w: Watch<number> & { enumType: Record<string, string | number> }, only?: readonly string[]): HTMLSelectElement {
   const options = Object.entries(w.enumType)
-    .filter(([key, value]) => Number.isNaN(Number(key)) && typeof value === "number")
+    .filter(([key, value]) => Number.isNaN(Number(key)) && typeof value === "number" && (only === undefined || only.includes(key)))
     .map(([key, value]) => ({ value: value as number, label: key.toLowerCase().replace(/_/g, " ") }));
   return select(
     scope,

@@ -9,6 +9,7 @@ its progress from its log.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -258,47 +259,70 @@ def channels_of(store: Path) -> int:
     return 1
 
 
-def plan_tool(roots: Roots, args: dict) -> Plan:
-    """An installed outside tool (toolbox.py) on an image: its name and settings, never a command."""
-    known = {"tool", "input", "output", "settings", "orientation", "cards"}
+def _tool_name(args: dict, known: set[str]) -> str:
+    """The name of the installed tool a job runs, after refusing arguments no such job has."""
     if extra := sorted(set(args) - known - {"_title", "_result", "_takes"}):
-        raise BadRequest(f"a tool takes {', '.join(sorted(known))}, not {', '.join(extra)[:200]}")
+        raise BadRequest(f"this takes {', '.join(sorted(known))}, not {', '.join(extra)[:200]}")
     name = _text(args, "tool")
     if name is None or not TOOL_NAME.match(name):
         raise BadRequest("tool is the name of an installed tool")
-    path = _text(args, "input")
-    if path is None:
-        raise BadRequest("input is missing")
-    source = roots.existing(path)
-    # A converter reads a file nothing else here does; the card says which endings.
-    takes = [t for t in args.get("_takes") or [] if isinstance(t, str)]
-    if takes:
-        if not source.is_file() or not source.name.lower().endswith(tuple(takes)):
-            raise BadRequest(f"{path}: this tool reads files ending in {', '.join(takes)}")
-    elif not (source.name.lower().endswith(NIFTI) if source.is_file() else is_store(source)):
-        raise BadRequest(f"{path}: the input must be a NIfTI image or an OME-Zarr image")
-    nifti = source.is_file() and not takes
-    if not nifti and not takes and (n := channels_of(source)) > 1:
-        raise BadRequest(f"{path}: this image has {n} channels, and a tool takes one: save that channel as an image of its own first")
-    # A NIfTI scan gives a NIfTI, which keeps its position and direction; a store gives a store.
-    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if nifti else (".ome.zarr",))
+    return name
+
+
+def _tool_settings(args: dict) -> tuple[dict, str]:
     settings = args.get("settings") or {}
     if not isinstance(settings, dict) or not all(isinstance(v, (bool, int, float, str)) for v in settings.values()):
         raise BadRequest("settings are names with a number, a text, or true or false")
     text = json.dumps(settings)
     if len(text) > MOST_SETTINGS:
         raise BadRequest("the settings are too long")
+    return settings, text
+
+
+def _tool_cards(args: dict) -> tuple[list[str] | None, list[str]]:
+    cards = args.get("cards")
+    if cards is None:
+        return None, []
+    if not isinstance(cards, list) or not cards or not all(isinstance(c, str) and CARD.match(c) for c in cards):
+        raise BadRequest("cards is a list of graphics card numbers or identifiers")
+    return cards, ["--cards", ",".join(cards)]
+
+
+def _tool_image(roots: Roots, path: Any) -> Path:
+    """An image an outside tool can be given: a NIfTI, or an OME-Zarr with one channel."""
+    if not isinstance(path, str) or not path:
+        raise BadRequest("an image is missing")
+    source = roots.existing(path)
+    if not (source.name.lower().endswith(NIFTI) if source.is_file() else is_store(source)):
+        raise BadRequest(f"{path}: the input must be a NIfTI image or an OME-Zarr image")
+    if source.is_dir() and (n := channels_of(source)) > 1:
+        raise BadRequest(f"{path}: this image has {n} channels, and a tool takes one: save that channel as an image of its own first")
+    return source
+
+
+def plan_tool(roots: Roots, args: dict) -> Plan:
+    """An installed outside tool (toolbox.py) on an image: its name and settings, never a command."""
+    name = _tool_name(args, {"tool", "input", "output", "settings", "orientation", "cards"})
+    path = _text(args, "input")
+    if path is None:
+        raise BadRequest("input is missing")
+    # A converter reads a file nothing else here does; the card says which endings.
+    takes = [t for t in args.get("_takes") or [] if isinstance(t, str)]
+    source = roots.existing(path) if takes else _tool_image(roots, path)
+    if takes and (not source.is_file() or not source.name.lower().endswith(tuple(takes))):
+        raise BadRequest(f"{path}: this tool reads files ending in {', '.join(takes)}")
+    nifti = source.is_file() and not takes
+    # A NIfTI scan gives a NIfTI, which keeps its position and direction; a store gives a store.
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if nifti else (".ome.zarr",))
+    settings, text = _tool_settings(args)
     argv = ["tools", "run", name, str(source), str(output), "--settings", "{job}/settings.json", "--work", "{job}/work", "--progress"]
     orientation = _text(args, "orientation")
     if orientation is not None:
         if not DIRECTION.match(orientation):
             raise BadRequest("orientation is three letters, one of each pair: R or L, A or P, S or I")
         argv += ["--orientation", orientation]
-    cards = args.get("cards")
-    if cards is not None:
-        if not isinstance(cards, list) or not cards or not all(isinstance(c, str) and CARD.match(c) for c in cards):
-            raise BadRequest("cards is a list of graphics card numbers or identifiers")
-        argv += ["--cards", ",".join(cards)]
+    cards, more = _tool_cards(args)
+    argv += more
     # Both from the installed card (server.py puts them here, over whatever a request says).
     title = str(args.get("_title") or name)[:120]
     result = args.get("_result") if isinstance(args.get("_result"), dict) else {}
@@ -310,6 +334,96 @@ def plan_tool(roots: Roots, args: dict) -> Plan:
         outputs=[{"path": str(output), "type": "nifti" if nifti else "ome-zarr", **look}],
         files={"settings.json": text},
         shown={"tool": name, "input": str(source), "output": str(output), "settings": settings, **({"orientation": orientation} if orientation else {}), **({"cards": cards} if cards else {})},
+    )
+
+
+#: The most images a template is made from at once.
+MOST_IMAGES = 200
+
+
+def _placement(value: Any) -> list[float]:
+    """Where a fit begins: a 4 x 4 matrix row after row, from places of the image that stays to the one that moves, RAS mm."""
+    if not isinstance(value, list) or len(value) != 16 or not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in value):
+        raise BadRequest("where it begins is 16 numbers, a 4 x 4 matrix row after row")
+    return [float(v) for v in value]
+
+
+def plan_fit(roots: Roots, args: dict) -> Plan:
+    """An installed tool that bends one image onto another; it writes the warp."""
+    name = _tool_name(args, {"tool", "moving", "fixed", "output", "start", "settings", "cards"})
+    moving, fixed = (_tool_image(roots, args.get(k)) for k in ("moving", "fixed"))
+    if moving == fixed:
+        raise BadRequest("the image that moves and the one that stays are the same file")
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",))
+    settings, text = _tool_settings(args)
+    cards, more = _tool_cards(args)
+    files = {"settings.json": text}
+    argv = ["tools", "fit", name, str(moving), str(fixed), str(output), "--settings", "{job}/settings.json", "--progress", *more]
+    if args.get("start") is not None:
+        files["start.json"] = json.dumps(_placement(args["start"]))
+        argv += ["--start", "{job}/start.json"]
+    return Plan(
+        module=TOOLS_MODULE,
+        argv=argv,
+        title=f"{str(args.get('_title') or name)[:120]}: {moving.name} onto {fixed.name}",
+        outputs=[{"path": str(output), "type": "warp"}],
+        files=files,
+        shown={"tool": name, "moving": str(moving), "fixed": str(fixed), "output": str(output), "settings": settings, **({"cards": cards} if cards else {})},
+    )
+
+
+def plan_template(roots: Roots, args: dict) -> Plan:
+    """An installed tool that makes the average of several images, each bent onto it."""
+    name = _tool_name(args, {"tool", "images", "output", "starts", "settings", "cards"})
+    paths = args.get("images")
+    if not isinstance(paths, list) or not 2 <= len(paths) <= MOST_IMAGES:
+        raise BadRequest(f"a template is made from 2 to {MOST_IMAGES} images")
+    images = [_tool_image(roots, p) for p in paths]
+    if len(set(images)) < len(images):
+        raise BadRequest("the same image is given twice")
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",))
+    settings, text = _tool_settings(args)
+    cards, more = _tool_cards(args)
+    files = {"settings.json": text}
+    argv = ["tools", "template", name, str(output), *map(str, images), "--settings", "{job}/settings.json", "--progress", *more]
+    starts = args.get("starts")
+    if starts is not None:
+        if not isinstance(starts, list) or len(starts) != len(images):
+            raise BadRequest("starts has one placement for each image")
+        files["starts.json"] = json.dumps([_placement(s) for s in starts])
+        argv += ["--starts", "{job}/starts.json"]
+    return Plan(
+        module=TOOLS_MODULE,
+        argv=argv,
+        title=f"{str(args.get('_title') or name)[:120]} of {len(images)} images",
+        outputs=[{"path": str(output), "type": "nifti", "show": "image"}],
+        files=files,
+        shown={"tool": name, "images": [str(i) for i in images], "output": str(output), "settings": settings, **({"cards": cards} if cards else {})},
+    )
+
+
+def plan_bring(roots: Roots, args: dict) -> Plan:
+    """What a warp shows, as an image of its own: an atlas's regions, say, on the voxels of the brain it was fitted to."""
+    if extra := sorted(set(args) - {"warp", "image", "like", "output", "labels", "voxel_um"}):
+        raise BadRequest(f"this takes warp, image, like, output, labels and voxel_um, not {', '.join(extra)[:200]}")
+    warp = roots.existing(_text(args, "warp") or "")
+    if not warp.is_file() or not warp.name.lower().endswith(".nii.gz"):
+        raise BadRequest("the warp is a .nii.gz file, as a fit writes it")
+    image, like = (_tool_image(roots, args.get(k)) for k in ("image", "like"))
+    nifti = like.is_file()
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if nifti else (".ome.zarr",))
+    labels = _bool(args, "labels")
+    argv = ["tools", "bring", str(warp), str(image), str(like), str(output), "--progress", *(["--labels"] if labels else [])]
+    voxel = None
+    if args.get("voxel_um") is not None:
+        voxel = _float(args, "voxel_um", 1.0, 0.001, 1e5)
+        argv += ["--voxel", f"{voxel:g}"]
+    return Plan(
+        module=TOOLS_MODULE,
+        argv=argv,
+        title=f"{image.name} on the voxels of {like.name}",
+        outputs=[{"path": str(output), "type": "nifti" if nifti else "ome-zarr", "show": "labels" if labels else "image"}],
+        shown={"warp": str(warp), "image": str(image), "like": str(like), "output": str(output), "labels": labels, **({"voxel_um": voxel} if voxel else {})},
     )
 
 
@@ -382,6 +496,27 @@ KINDS: dict[str, Kind] = {
         "the image does not say and the tool must know), cards (graphics cards it may use). A tool that converts takes a "
         "file of its own endings and gives an .ome.zarr.",
         plan_tool,
+    ),
+    "fit": Kind(
+        "fit", "Bend one image onto another",
+        "An installed tool that bends (its card says how: fit) on two images. Arguments: tool, moving and fixed (NIfTI or "
+        "OME-Zarr images), output (the warp, .nii.gz), start (where it begins: 16 numbers, a place of the fixed image to the "
+        "moving one, RAS mm; default: as their files lie), settings, cards.",
+        plan_fit,
+    ),
+    "template": Kind(
+        "template", "Make a template",
+        "An installed tool that makes the average of several images, each bent onto it (how: template). Arguments: tool, "
+        "images (a list of paths), output (the template, .nii.gz; the warps go into a folder beside it), starts (one "
+        "placement for each image, as for fit), settings, cards.",
+        plan_template,
+    ),
+    "bring": Kind(
+        "bring", "Write what a warp shows",
+        "The image that a warp moves, or labels in its place, written on the voxels of the image that stayed. Arguments: warp "
+        "(.nii.gz, as a fit writes it), image, like (whose voxels are used), output (.nii.gz when like is a NIfTI, else "
+        ".ome.zarr), labels (numbers of regions: never a mean of two), voxel_um (use the level of like nearest this size).",
+        plan_bring,
     ),
     "sleep": Kind("sleep", "Sleep (test)", "Waits, reporting progress; for tests.", plan_sleep, test_only=True),
 }

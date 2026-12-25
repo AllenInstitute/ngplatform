@@ -592,6 +592,18 @@ export function brightness(rgba: Uint8Array): Uint8Array {
   return out;
 }
 
+/**
+ * A level's voxels counted as its file stores them, the first axis fastest
+ * (as NIfTI, FreeSurfer and FSL count them), where the level itself has them
+ * along x, y and z.
+ */
+export function asStored({ axes, size, voxelToRas }: Pick<LevelInfo, "axes" | "size" | "voxelToRas">): { size: [number, number, number]; voxelToRas: Float64Array } {
+  const order = [...axes].reverse().map((a) => "xyz".indexOf(a));
+  const m = Float64Array.from(voxelToRas);
+  for (let r = 0; r < 3; ++r) order.forEach((from, c) => (m[4 * r + c] = voxelToRas[4 * r + from]));
+  return { size: [size[order[0]], size[order[1]], size[order[2]]], voxelToRas: m };
+}
+
 export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number, numbers?: LabelNumbers, seen?: Examined): Promise<RawLevel> {
   let store = accesses.get(level.url);
   if (store === undefined) {

@@ -48,6 +48,8 @@ export interface SceneRecord {
    * were a viewer of its own: groups, labels, styles and the rest.
    */
   app?: Json;
+  /** For scenes shown side by side (./linked_scenes.ts): the name over each view. */
+  views?: string[];
 }
 
 export interface PlatformState {
@@ -170,6 +172,7 @@ export function readPlatform(app: Json, makeId: IdMaker = randomId): PlatformSta
       ...(typeof s.kind === "string" ? { kind: s.kind } : {}),
       ...(s.ng ? { ng: s.ng } : {}),
       ...(s.app ? { app: s.app } : {}),
+      ...(Array.isArray(s.views) ? { views: s.views.map(String) } : {}),
     }));
   if (scenes.length === 0) return { ...emptyPlatform(makeId), datasets: readDatasets(p.datasets) };
   const activeScene = scenes.some((s) => s.id === p.activeScene) ? (p.activeScene as string) : scenes[0].id;
@@ -340,11 +343,11 @@ export function switchScene(p: PlatformState, currentNg: Json, id: string, curre
   return { platform: { ...p, scenes, activeScene: id }, ng: target.ng ?? {}, app: target.app ?? {} };
 }
 
-/** Adds a scene after the active one and switches to it: empty, or a copy of the current scene. */
+/** Adds a scene after the active one and switches to it: empty, a copy of the current scene, or as given (`ng`, `app`, `views`). */
 export function addScene(
   p: PlatformState,
   currentNg: Json,
-  options: { copy?: boolean; name?: string; kind?: string } = {},
+  options: { copy?: boolean; name?: string; kind?: string; ng?: Json; app?: Json; views?: string[] } = {},
   makeId: IdMaker = randomId,
   currentApp: Json = {},
 ): { platform: PlatformState; ng: Json; app: Json; id: string } {
@@ -352,13 +355,14 @@ export function addScene(
   const current = activeScene(p);
   const base = options.name ?? (options.copy ? `${current.name} copy` : `Scene ${p.scenes.length + 1}`);
   const name = uniqueName(base, p.scenes.map((s) => s.name));
-  const ng = options.copy ? structuredClone(currentNg) : emptySceneFrom(currentNg);
+  const ng = options.ng ?? (options.copy ? structuredClone(currentNg) : emptySceneFrom(currentNg));
   // A copy keeps the plugins' state too; a new scene starts without any.
-  const app = options.copy ? structuredClone(currentApp) : {};
+  const app = options.app ?? (options.copy ? structuredClone(currentApp) : {});
+  const views = options.views ?? (options.copy ? current.views : undefined);
   const index = p.scenes.findIndex((s) => s.id === p.activeScene);
   const scenes = p.scenes.map((s) => (s.id === p.activeScene ? { ...s, ng: currentNg, app: currentApp } : s));
   // A copy is an ordinary scene, whatever the kind of the one copied.
-  scenes.splice(index + 1, 0, options.kind !== undefined && !options.copy ? { id, name, kind: options.kind } : { id, name });
+  scenes.splice(index + 1, 0, { id, name, ...(options.kind !== undefined && !options.copy ? { kind: options.kind } : {}), ...(views === undefined ? {} : { views }) });
   return { platform: { ...p, scenes, activeScene: id }, ng, app, id };
 }
 

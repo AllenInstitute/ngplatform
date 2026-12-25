@@ -20,6 +20,8 @@ User guide: [docs/plugins/proofreading.md](../../docs/plugins/proofreading.md)
 | `session.ts` | The project: its layers in the scene, edits sent one after another, other people's as they come (polled), tasks. |
 | `skeleton.ts` | One skeleton as the page holds it, changed as the service's answers say; branches, open ends, the nearest node or link. |
 | `skeleton_editor.ts` | Clicks, drags and keys on a skeleton. |
+| `tracer.ts`, `trace_worker.ts`, `trace.ts` | The way along a branch and its widths, from the image: a coarse level is read whole, a fine one near the way found; the search and the measuring run in workers. |
+| `warnings.ts` | The places listed under Worth a look. |
 | `segment_editor.ts` | Merge, split with its preview, and path; the layer then shows the new segments. |
 | `release.ts` | A release: reads what its folder says is in it, and what each store is shown as. |
 | `overlay.ts` | Nodes, links and picked places, drawn over the views after each frame. |
@@ -41,6 +43,11 @@ PROOFREAD_SERVICE=http://127.0.0.1:8767 npx vitest run plugins/proofreading/test
   (a join, a cut, somebody else's edit in between) it reads the skeleton again.
 - **Ids.** A segment's id can be larger than a number holds, so object ids are
   text. A node's id is a number and never changes. Positions are nanometres.
+- **Tracing.** A step costs more the less its place stands out from what
+  surrounds it, compared with the two places clicked. What is much brighter
+  than both is dear too, though never as dear as no branch: that keeps the way
+  off a brighter neighbour. Each node is then moved to the middle of the branch
+  as measured there.
 - **Layers.** Segments are a `graphene://` layer, which needs
   `neuroglancer/datasource/graphene:enabled` in `vite.config.ts`. Skeletons are
   a Zarr Vectors layer on the store as the service has it now, read again after

@@ -64,6 +64,7 @@ import { addStatusItem, statusItems } from "./statusbar.js";
 import { h, icon, iconButton, isMac, keyLabel, mark } from "./dom.js";
 import { closeSheet, confirmDialog, copyText, formDialog, offer, promptDialog, sheet, sheetIsOpen, showMenu, showPalette, showSheet, toast } from "./overlays.js";
 import { ActivityLog, type LogAction, WARNING_EVENT, warningLine } from "./panels/activity.js";
+import { changeType } from "./as_labels.js";
 import { layerTarget } from "./panels/layer.js";
 import { renderLayersPanel } from "./panels/layers.js";
 import { askToRunPlugins, renderJobsPanel, renderPluginsPanel } from "./panels/misc.js";
@@ -83,6 +84,7 @@ import { createPlatformApis } from "./apis.js";
  */
 const pythonPanel = () => import("./panels/python.js");
 const captureSheet = () => import("./capture.js");
+const linkedViews = () => import("./linked_views.js");
 const historyView = () => import("./history_view.js");
 const walkthrough = () => import("./walkthrough.js");
 const unitDialog = () => import("./unit_dialog.js");
@@ -198,6 +200,7 @@ export class Shell {
         iconButton("camera", "Capture", (e) =>
           showMenu(e.currentTarget as HTMLElement, [
             { label: "Picture…", run: () => this.wb.run("view.capture") },
+            { label: "Page of slices…", run: () => this.wb.run("view.capturePage") },
             { label: "Movie: sweep slices or time…", run: () => this.wb.run("view.captureSweep") },
             { label: "Movie: turn the 3-D view…", run: () => this.wb.run("view.captureTurntable") },
             "-",
@@ -302,6 +305,7 @@ export class Shell {
     // The pointer's position after the position bar, with units.
     // …and what the layers hold there, the selected one's first.
     pointerReadout(this.engineHost.parentElement!, {
+      place: () => engine.pointerStep(),
       values: () => {
         const { values } = engine.cursor();
         const selected = engine.selectedLayer();
@@ -581,6 +585,7 @@ export class Shell {
       this.updateContext();
       this.updateStatus();
       this.renderSceneTabs();
+      void this.labelViews();
       this.showKindPanel();
       this.updateControls();
     };
@@ -965,6 +970,14 @@ export class Shell {
       const next = p.scenes[(i + delta + p.scenes.length) % p.scenes.length];
       store.switchScene(next.id);
     };
+    add({
+      id: "scene.sideBySide",
+      title: "Show scenes side by side, moving together…",
+      group: "Scenes",
+      hint: "Two to four, a view each; any of them can be let go",
+      when: "sceneCount != 1",
+      run: async () => (await linkedViews()).showLinkSheet(wb),
+    });
     add({ id: "scene.next", title: "Next scene", group: "Scenes", when: "sceneCount != 1", run: () => step(1) });
     add({ id: "scene.previous", title: "Previous scene", group: "Scenes", when: "sceneCount != 1", run: () => step(-1) });
     add({
@@ -1126,6 +1139,18 @@ export class Shell {
       },
     });
     add({
+      id: "layer.type",
+      title: "Show the selected image as labels, or labels as an image",
+      group: "Datasets",
+      hint: "An atlas or a segmentation that opened as a picture: its values are then labels, each in a colour",
+      when: "selectedLayer",
+      args: { type: "object", properties: { layer: { type: "string" } } },
+      run: ({ layer }: { layer?: string }) => {
+        const name = layer ?? layerTarget(wb).layer?.name;
+        if (name !== undefined) changeType(wb, name);
+      },
+    });
+    add({
       id: "dataset.addView",
       title: "Add another view of the selected dataset",
       group: "Datasets",
@@ -1241,6 +1266,7 @@ export class Shell {
     add({ id: "settings.compute", title: "Compute: pair a computer…", group: "View", run: () => showSettingsSheet(wb, "compute") });
     add({ id: "view.screenshot", title: "Screenshot (Neuroglancer)…", group: "View", run: () => engine.showScreenshotDialog() });
     add({ id: "view.capture", title: "Capture a picture (magnified, trimmed)…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "picture") });
+    add({ id: "view.capturePage", title: "Capture a page of slices, for a figure…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "page") });
     add({ id: "view.captureSweep", title: "Capture a movie: sweep slices or time…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "sweep") });
     add({ id: "view.captureTurntable", title: "Capture a movie: turn the 3-D view…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "turntable") });
     const options: [string, string][] = [
@@ -1695,6 +1721,14 @@ export class Shell {
     ]);
   }
 
+  /** The names over scenes side by side; nothing to load while there are none. */
+  private async labelViews(): Promise<void> {
+    if (this.wb.engine.groupViews().length === 0) return;
+    const { labelViews } = await linkedViews();
+    labelViews(this.wb.engine.groupViews(), activeScene(this.wb.store.state()).views);
+  }
+
+  private tabInSight: string | undefined;
   private renderSceneTabs(): void {
     const { store } = this.wb;
     const p = store.state();
@@ -1716,6 +1750,7 @@ export class Shell {
                 store.newScene({ copy: true });
               },
             },
+            { label: "Side by side…", disabled: p.scenes.length < 2, run: () => this.wb.run("scene.sideBySide") },
             "-",
             { label: "Move left", disabled: index === 0, run: () => store.moveScene(scene.id, index - 1) },
             { label: "Move right", disabled: index === p.scenes.length - 1, run: () => store.moveScene(scene.id, index + 1) },
@@ -1801,6 +1836,11 @@ export class Shell {
           );
         }),
     );
+    // A scene just made or switched to may have its tab beyond the strip's edge.
+    if (current.id !== this.tabInSight) {
+      this.tabInSight = current.id;
+      requestAnimationFrame(() => this.sceneTabs.querySelector('.scene-tab[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    }
   }
 
   /**

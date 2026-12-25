@@ -1,8 +1,8 @@
 /** A context with what the plugin uses, and a proofreading service that lives in the test. */
 import { vi } from "vitest";
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { fakeViewTools } from "@ngplatform/sdk/testing";
-import type { Edit, Kind, SkeletonData, Step, Task } from "../client.js";
+import { fakeJobs, fakeViewTools } from "@ngplatform/sdk/testing";
+import type { Edit, Kind, SkeletonData, Step, Task, Synapse } from "../client.js";
 
 export const URL_ = "http://localhost:8767";
 
@@ -61,6 +61,7 @@ export function fakeContext(state?: unknown) {
     },
     settings: { get: (k: string) => settings.get(k), set: (k: string, v: unknown) => void settings.set(k, v) },
     context: { set: (k: string, v: unknown) => void context.set(k, v) },
+    jobs: fakeJobs().jobs,
     ui: {
       panel: (id: string, render: (host: HTMLElement) => (() => void) | void) => (panels.set(id, render), () => panels.delete(id)),
       showPanel: vi.fn(),
@@ -125,7 +126,7 @@ export const skeletonData = (id: string, rows: [number, number, number, number, 
 });
 
 /** A service with one project; the skeleton one makes the simple edits, the segments one answers as told. */
-export function fakeService(kind: Kind, o: { token?: string; account?: string; role?: "view" | "edit"; public?: boolean; surfaces?: string; layered?: boolean } = {}) {
+export function fakeService(kind: Kind, o: { token?: string; account?: string; role?: "view" | "edit"; public?: boolean; surfaces?: string; layered?: boolean; older?: boolean } = {}) {
   const log: Edit[] = [];
   const tasks: Task[] = [];
   const names: Record<string, string> = {};
@@ -142,19 +143,36 @@ export function fakeService(kind: Kind, o: { token?: string; account?: string; r
     log.unshift({ op: (log[0]?.op ?? 0) + 1, time: Date.now() / 1000, user, kind: what, detail: {}, undone: false, objects: [], ...extra });
     return log[0].op;
   };
-  const edit = (what: string, step: Step) => {
-    const s = held["1"];
+  const edit = (what: string, steps: Step[]) => {
     const op = entry("me", what, { objects: ["1"] });
-    s.last_op = op;
+    held["1"].last_op = op;
+    let last = 0;
+    return steps.reduce((_, step) => {
+      const made = one(op, step, last);
+      last = made.node ?? last;
+      return made;
+    }, {} as { op: number; node?: number });
+  };
+  let synapse: Synapse | undefined;
+  const one = (op: number, step: Step, last: number): { op: number; node?: number; synapse?: number } => {
+    const s = held["1"];
+    if (step.do === "synapse") return { op, synapse: (synapse = { id: next++, xyz: step.xyz, user: "me", links: [] }).id };
+    if (step.do === "link") {
+      synapse!.links.push({ node: step.node, relation: step.relation, skeleton: s.nodes.includes(step.node) ? "1" : "9" });
+      if (s.nodes.includes(step.node)) s.synapses = [...(s.synapses ?? []), { synapse: synapse!.id, node: step.node, relation: step.relation, confidence: 5, xyz: synapse!.xyz }];
+      return { op, node: step.node, synapse: synapse!.id };
+    }
+    if (step.do === "set") s.radii[s.nodes.indexOf(step.id)] = step.radius ?? 0;
+    if (step.do === "tag" && step.on) (s.tags[step.label] ??= []).push(step.id);
     if (step.do === "create" || step.do === "insert") {
       const node = next++;
       s.nodes.push(node);
-      s.parents.push(step.parent ?? 0);
+      s.parents.push(step.parent === "last" ? last : (step.parent ?? 0));
       s.positions.push(...step.xyz);
       s.radii.push(step.radius ?? 0);
       s.confidence.push(5);
       if (step.do === "insert") for (const c of step.children) s.parents[s.nodes.indexOf(c)] = node;
-      return { op, node, skeleton: "1" };
+      return { op, node, skeleton: "1" } as { op: number; node?: number };
     }
     return { op, ...(step.do === "delete" ? { parent: s.parents[s.nodes.indexOf(step.id)] } : {}) };
   };
@@ -183,7 +201,8 @@ export function fakeService(kind: Kind, o: { token?: string; account?: string; r
       if (path === "v1") return answer({ service: "proofread", version: 1, public: o.public ?? o.token === undefined, user: "me", role, projects: [project] });
       const call = path.replace(/^v1\/trial\//, "");
       if (call in answers) return answers[call] instanceof Error ? answer({ error: (answers[call] as Error).message }, 409) : answer(answers[call]);
-      if (call === "info") return answer({ ...project, last_op: log[0]?.op ?? 0, bounds_nm: [[0, 0, 0], [1, 1, 1]], chunk_nm: [1, 1, 1], read_only: false, layered: o.layered ?? false, user: "me", role, image: null, attributes: ["radius", "confidence"] });
+      if (call === "info") return answer({ ...project, last_op: log[0]?.op ?? 0, bounds_nm: [[0, 0, 0], [1, 1, 1]], chunk_nm: [1, 1, 1], read_only: false, layered: o.layered ?? false, user: "me", role, image: null, attributes: ["radius", "confidence"], ...(o.older ? {} : { synapses: 0 }) });
+      if (call.startsWith("synapse/")) return answer(synapse);
       if (call === "log") return answer(log.filter((e) => e.op > Number(url.searchParams.get("after") ?? 0)));
       if (call === "tasks") return answer(tasks);
       if (call === "tasks/next") {
@@ -195,7 +214,7 @@ export function fakeService(kind: Kind, o: { token?: string; account?: string; r
       if (call === "skeletons") return answer({ ids: Object.keys(held), names });
       if (call.startsWith("skeleton/")) return held[call.slice(9)] ? answer(held[call.slice(9)]) : answer({ error: "no such skeleton" }, 404);
       if (call.startsWith("object/")) return answer({ id: call.split("/")[1], name: names[call.split("/")[1]] ?? null, notes: {}, supervoxels: 3 });
-      if (call === "edit") return answer(edit(body.kind as string, (body.steps as Step[])[0]));
+      if (call === "edit") return answer(edit(body.kind as string, body.steps as Step[]));
       return answer({ error: `not in this test: ${call}` }, 404);
     }) as typeof fetch,
   };

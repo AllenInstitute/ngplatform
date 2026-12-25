@@ -54,7 +54,7 @@ import {
 } from "neuroglancer/unstable/layer/index.js";
 import type { LoadedDataSubsource } from "neuroglancer/unstable/layer/layer_data_source.js";
 import { SegmentationUserLayer } from "neuroglancer/unstable/layer/segmentation/index.js";
-import { SkeletonRenderMode } from "neuroglancer/unstable/skeleton/frontend.js";
+import { SkeletonRenderMode2d } from "neuroglancer/unstable/skeleton/frontend.js";
 import { mergeSegmentPropertyMaps } from "neuroglancer/unstable/segmentation_display_state/property_map.js";
 import { VolumeType } from "neuroglancer/unstable/sliceview/volume/base.js";
 import {
@@ -388,10 +388,10 @@ export class ZarrVectorsSegmentationUserLayer extends SegmentationUserLayer {
    */
   private adoptThinLines() {
     const { mode, lineWidth } = this.displayState.skeletonRenderingOptions.params2d;
-    const enumDefault = mode as unknown as { defaultValue: SkeletonRenderMode };
-    if (mode.value === enumDefault.defaultValue && mode.value !== SkeletonRenderMode.LINES) {
-      enumDefault.defaultValue = SkeletonRenderMode.LINES;
-      mode.value = SkeletonRenderMode.LINES;
+    const enumDefault = mode as unknown as { defaultValue: SkeletonRenderMode2d };
+    if (mode.value === enumDefault.defaultValue && mode.value !== SkeletonRenderMode2d.LINES) {
+      enumDefault.defaultValue = SkeletonRenderMode2d.LINES;
+      mode.value = SkeletonRenderMode2d.LINES;
     }
     if (lineWidth.value === lineWidth.defaultValue && lineWidth.value !== 1) {
       lineWidth.defaultValue = 1;

@@ -105,6 +105,11 @@ export class WorkspaceStore {
 
   // ------------------------------------------------------------- reading
 
+  /** The active scene's plugin state, by plugin. */
+  appState(): Json {
+    return this.app;
+  }
+
   /** The active scene's Neuroglancer state. */
   ng(): Json {
     return this.engine.getState();
@@ -484,7 +489,7 @@ export class WorkspaceStore {
     this.changePlatform(platform, ng, app);
   }
 
-  newScene(options: { copy?: boolean; name?: string; kind?: string } = {}): string {
+  newScene(options: { copy?: boolean; name?: string; kind?: string; ng?: Json; app?: Json; views?: string[] } = {}): string {
     const { platform, ng, app, id } = addScene(this.platform, this.ng(), options, undefined, this.app);
     this.changePlatform(platform, ng, app);
     this.options.log(`Added the scene “${activeScene(this.platform).name}”.`);
@@ -651,6 +656,29 @@ export class WorkspaceStore {
     spec.source = source;
     const key = datasetKey(spec);
     this.platform = { ...this.platform, datasets: this.platform.datasets.map((d) => (d.key === key ? { ...d, source } : d)) };
+    this.engine.setState(ng);
+    this.nextLabel = label;
+    this.settle();
+  }
+
+  /**
+   * Shows a layer's image as labels, or labels as an image (`type`), its file
+   * read so where `source` says how: one undo step.  What only the other type
+   * of layer has goes; the dataset takes the new source when nothing else
+   * shows it as it was.
+   */
+  setLayerType(name: string, type: "image" | "segmentation", source: unknown, label: string): void {
+    if (this.settleTimer !== undefined) this.settle();
+    const ng = structuredClone(this.ng());
+    const layers = Array.isArray(ng.layers) ? (ng.layers as Json[]) : [];
+    const spec = layers.find((l) => l.name === name);
+    if (spec === undefined || (spec.type === type && JSON.stringify(spec.source) === JSON.stringify(source))) return;
+    const before = datasetKey(spec);
+    const kept = new Set(["name", "source", "visible", "archived", "localPosition", "localDimensions", "tab"]);
+    for (const key of Object.keys(spec)) if (!kept.has(key)) delete spec[key];
+    Object.assign(spec, { type, source });
+    const after = datasetKey(spec);
+    if (!layers.some((l) => l !== spec && datasetKey(l) === before)) this.platform = { ...this.platform, datasets: this.platform.datasets.map((d) => (d.key === before ? { ...d, source, key: after, kind: type } : d)) };
     this.engine.setState(ng);
     this.nextLabel = label;
     this.settle();

@@ -13,6 +13,10 @@ the views linked both ways. Off by default.
 | `hierarchy.ts` | The tree a lookup table makes (`Atlas`): left and right paired, paths, descendants, search, totals per region and side |
 | `match.ts` | Which tables fit an image's values (`matchTables`) |
 | `labels.ts` | Passes over a label volume chunk by chunk: each label's count, position sums and bounds; a region's voxel nearest a point |
+| `cells.ts` | Which region each cell lies in and whether a border is near (`CellCounter`), a block of the label image at a time |
+| `cells_card.ts` | The card *Cells in each region*: where the cells are, the count, what it found, one row a cell |
+| `fit_card.ts` | The card *Fit an atlas to a brain*: the atlases on this computer, aligning, the tool's run, the regions written and opened |
+| `places.ts` | Where a layer shows its file (RAS mm), and moving it there |
 | `label_worker.ts`, `label_client.ts` | The worker running those passes through the volume view's `VolumeReader`, and its main-thread side |
 
 The panel follows the scene, and reads data, only while it is shown.
@@ -144,7 +148,32 @@ The reader is the volume view's `VolumeReader`: OME-Zarr (uint64 labels as
 32-bit), which this plugin added to it, with `eachRawChunk` (a level's own
 values chunk by chunk). Labels past 2^32 are refused.
 
+## Cells
+
+`toRasMm` (Registration's `warp_layers.ts`) takes a store's or a drawn
+point's own coordinates to RAS mm in the views; the inverse of `moved` takes
+those to the label image's file, and its voxel matrix to voxels. The worker
+sorts the cells by block (whole chunks of the label image, about 128 voxels a
+side), so only blocks with cells are read, each with a margin of the voxels a
+border is looked for in. `near` is measured to the faces of the voxels that
+differ, not their middles. A count is kept with a key of both images, both
+places and the drawn points; when the key changes the card says so.
+
+## Fitting
+
+The atlas's image *moves* and the brain *stays*, so the warp takes places of
+the brain's file to the atlas's, which is what looking up the atlas's regions
+at each voxel of the brain needs. The runner's jobs are `fit`, then `bring`
+(runner/README.md). The regions are written on the brain's voxels, so they
+are shown where the brain is (`movedTo`). The tool's part of the card is
+`plugins/tools/run_tool.ts`, shared with Registration.
+
 ## Tests
+
+`tests/cells.test.ts`: a count against one by hand, however the image is cut
+into blocks, and the distance to a border against every voxel.
+`tests/fit_card.test.ts`: from the atlas opened to its regions where the
+brain is.
 
 `tests/hierarchy.test.ts`: the Allen tree from a 22-structure excerpt of the
 structure graph (`tests/fixtures/allen_structure_graph.json`, from

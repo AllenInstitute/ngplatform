@@ -5,6 +5,7 @@ export const GUIDE = `Draw in the views, and read what you drew: its size, and t
 Press a tool, or its key, then **click** in the views (dragging still moves them; Ctrl+click works too). The size shows beside the pointer as you draw. The tool stays on for the next one until **Esc**.
 - **Point** (P): each click is one.
 - **Line** (L): its two ends. **Polyline** (Y): click along it; a double-click or Enter ends it, Backspace takes back a click.
+- **Angle** (G): three clicks, along one side, the corner, along the other side. It is kept as a polyline of three points: any of those has its angle. For the angle **between two lines**, select one and choose the other under **Angle to**.
 - **Box** (B): two opposite corners. **Ellipsoid** (O): its middle, then a corner of the box round it. Clicked in one section they are flat (an area): type a depth in the panel, or click the second place in another section, for a volume.
 - **Label** (T): click what to name, then type: a pin, a thin line and the name, for figures. Drag a label to move it, by its corner to resize it; double-click puts it back.
 
@@ -16,7 +17,7 @@ What is drawn is listed newest first, with its size; press one to go to it. Belo
 - the **image** at it: the value at a point; the profile along a line, as a plot (point at it to see the place in the views); the mean, SD, range and median inside a box or ellipsoid. The level read is chosen by size and shown: **Read at** changes it;
 - its group and values, if the layer has them, a **label** in the views, and **comments**.
 
-**Save CSV** writes every annotation, **Open CSV…** reads them back, **Save statistics** writes the image's statistics inside every box and ellipsoid.
+**Save CSV** writes every annotation (the measurements, with the angles, are the command "Save measurements as CSV"), **Open CSV…** reads them back, **Save statistics** writes the image's statistics inside every box and ellipsoid.
 
 ## Layers, groups and fields
 In a card below: the **layer** new shapes go to; **groups**, named and nested, shown or hidden and coloured; and **fields**, values each annotation has: a list of values (cell types, say), a number, text, or an ontology term (from a lookup table such as the Allen structures, or a list, OBO or JSON file).

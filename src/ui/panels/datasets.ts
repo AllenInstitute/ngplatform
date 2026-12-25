@@ -15,6 +15,7 @@
  * move of the views, and not when another dataset changes), and the
  * control that had the keyboard keeps it.
  */
+import { changeType, otherType } from "../as_labels.js";
 import { shortFailure } from "../../core/load_failure.js";
 import { told } from "../../sdk/data_problems.js";
 import { evaluateWhen } from "../../core/when.js";
@@ -257,7 +258,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
         ? { label: "Export as…", run: () => void exportDataset(wb, dataset) }
         : { label: "Export as…", disabled: true, detail: "only data on this computer", run: () => {} },
       ...(entries[index].layers.some((l) => wb.engine.layers().some((e) => e.name === l && (e.type === "image" || e.type === "segmentation") && !/zarr-vectors/.test(e.sources[0] ?? "")))
-        ? [{ label: "Voxel size…", run: () => void import("../voxel_size.js").then((m) => m.changeVoxelSize(wb, entries[index].layers[0])) }]
+        ? [...asOther(entries[index].layers[0]), { label: "Voxel size…", run: () => void import("../voxel_size.js").then((m) => m.changeVoxelSize(wb, entries[index].layers[0])) }]
         : []),
       ...pluginActions(entries[index]),
       ...(url === undefined
@@ -275,6 +276,12 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
     ]);
   };
 
+  /** The image shown as labels, or the other way round. */
+  const asOther = (layer: string) => {
+    const to = otherType(wb, layer);
+    return to === undefined ? [] : [{ label: to.label, run: () => changeType(wb, layer) }];
+  };
+
   const viewMenu = (id: string, name: string, at: { x: number; y: number }) =>
     showMenu(at, [
       {
@@ -284,6 +291,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
           if (renamed !== undefined) store.renameLayer(name, renamed);
         },
       },
+      ...asOther(name),
       { label: "Duplicate view", run: () => store.addLayerView(id, name) },
       { label: "Remove view", danger: true, run: () => store.removeLayer(name) },
     ]);

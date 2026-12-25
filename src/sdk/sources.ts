@@ -1,4 +1,5 @@
 /** Recognising data sources by their URL, for plugins (light: no readers). */
+import type { LayerTransform } from "./types.js";
 
 /** The http(s) URL, ending in "/", of a `precomputed://` source; undefined for other sources. */
 export function precomputedUrl(source: string | undefined): string | undefined {
@@ -24,13 +25,34 @@ export function gcsReadable(url: string): string {
   return `https://storage.googleapis.com/storage/v1/b/${m[1]}/o/${encodeURIComponent(decodeURIComponent(m[2]))}?alt=media`;
 }
 
-/** A layer's first source as a URL, whatever form its spec gives it in (a string, a list, `{ url }`). */
+/**
+ * A layer's first source as a URL, whatever form its spec gives it in (a
+ * string, a list, `{ url }`).  None for a layer bent as it is viewed
+ * ("transformSource"): the data behind the address is not where the layer
+ * shows it, so a tool that read it would measure another place.
+ */
 export function layerSourceUrl(spec: unknown): string | undefined {
   const source = (spec as { source?: unknown } | undefined)?.source;
   const first = Array.isArray(source) ? source[0] : source;
+  if ((first as { transformSource?: unknown } | undefined)?.transformSource !== undefined) return undefined;
   if (typeof first === "string") return first;
   const url = (first as { url?: unknown } | undefined)?.url;
   return typeof url === "string" ? url : undefined;
+}
+
+/** The local entry (src/virtual/local_data.ts) whose files are those of the web, each at its own address. */
+export const WEB_FILES = "web";
+
+/**
+ * The store a NIfTI on a web server is read as: `nifti://https://…/a.nii.gz`, which Neuroglancer reads by itself, at an
+ * address under this app's local ones, where it is read as a NIfTI of this computer is.  Undefined for other sources, and
+ * for an address with a query or a sign-in.
+ */
+export function webNiftiStore(source: string | undefined, base: string = defaultBase()): string | undefined {
+  const m = /^nifti:\/\/((?:https?|gs|s3):\/\/[^?#|]+\.nii(?:\.gz)?)$/i.exec(source?.trim() ?? "");
+  if (m === null) return undefined;
+  const url = m[1].replace(/^gs:\/\/([^/]+)\//, "https://storage.googleapis.com/$1/").replace(/^s3:\/\/([^/]+)\//, "https://$1.s3.amazonaws.com/");
+  return `${base}local/${WEB_FILES}/${url.split("/").map(encodeURIComponent).join("/")}/`;
 }
 
 /** The sign-in a data source's reads need, as its URL's scheme says. */
@@ -77,4 +99,11 @@ export function meshSourceOf(source: string | undefined, base: string = defaultB
 function defaultBase(): string {
   const href = (globalThis as { location?: { href?: string } }).location?.href;
   return href === undefined ? "/" : new URL(".", href).href;
+}
+
+/** A layer's own axes by the names its file gives them, in Neuroglancer's order of them; by Neuroglancer's names where the file does not say which are x, y and z. */
+export function fileAxes({ input }: { input: Pick<LayerTransform["input"], "names" | "stored"> }): string[] {
+  const plain = (names: string[]) => names.map((n) => n.replace(/['^]$/, "").toLowerCase());
+  const stored = plain(input.stored ?? []);
+  return ["x", "y", "z"].every((n) => stored.includes(n)) ? stored : plain(input.names);
 }

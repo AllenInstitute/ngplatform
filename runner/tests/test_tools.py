@@ -39,6 +39,21 @@ CARD = {
     },
     "results": {"result": {"title": "Sum", "show": "image"}}, "needs": {"programs": ["adder"]},
 }
+# Moves everything by "--by" mm along x: the warp says so, and the template is the first image.
+BENDER = """
+import json, os, sys, nibabel as nib, numpy as np
+a = sys.argv[1:]; d = json.load(open(a[0])); i = nib.load((d.get("fixed") or d["images"][0])["path"]); s = (d.get("start") or d["images"][0]["start"])[3]
+def warp(f): u = np.zeros((*i.shape, 1, 3), "f4"); u[..., 0] = -(float(a[-1]) + s); w = nib.Nifti1Image(u, i.affine); w.header.set_intent("vector"); nib.save(w, f)
+if "images" in d: nib.save(i, a[1]); [warp(os.path.join(a[2], f"{k}.nii.gz")) for k in range(len(d["images"]))]
+else: warp(a[1])
+print("[says] moved")
+"""
+BY = {"by": {"title": "By", "type": "number", "default": 1, "low": 0, "high": 10, "words": ["--by", "{by}"]}, "detail": {"title": "Detail", "type": "choice", "choices": ["all"], "default": "all"}}
+FIT, TEMPLATE = (
+    {"card": 1, "name": name, "title": name.title(), "about": "Moves.", "made_for": "Tests", "how": how, "licence": {"name": "Own"}, "options": {"copies": {"all": 1}}, "settings": BY,
+     "run": {"kind": "program", "command": ["bender", "{images}", "{result}", *more, "{options}"]}, "needs": {"programs": ["bender"]}}
+    for name, how, more in (("bender", "fit", []), ("averager", "template", ["{warps}"]))
+)
 
 
 class WithoutTheBlockRunner(unittest.TestCase):
@@ -82,6 +97,13 @@ class ToolsTest(unittest.TestCase):
         from blockrunner import tools
 
         tools.add_tool(str(card), ask=lambda q: "yes", say=lambda t: None)
+        bender = base / "bin" / "bender"
+        bender.write_text(f"#!{sys.executable}\n{BENDER}")
+        bender.chmod(0o755)
+        for more in (FIT, TEMPLATE):
+            card = base / f"{more['name']}.json"
+            card.write_text(json.dumps(more))
+            tools.add_tool(str(card), ask=lambda q: "yes", say=lambda t: None)
         cls.values = np.arange(12 * 10 * 8, dtype="int16").reshape(12, 10, 8)
         cls.affine = np.array([[0, 0, 1.5, -20], [-2, 0, 0, 30], [0, 2.5, 0, 7], [0, 0, 0, 1.0]])
         cls.scan = cls.runner.root / "scan.nii.gz"
@@ -103,7 +125,8 @@ class ToolsTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIsNone(answer["why"])
         self.assertIn("synthstrip", [t["name"] for t in answer["offered"]])
-        (tool,) = answer["tools"]
+        self.assertEqual({t["name"]: t["how"] for t in answer["tools"]}, {"adder": "whole", "bender": "fit", "averager": "template"})
+        tool = next(t for t in answer["tools"] if t["name"] == "adder")
         self.assertEqual((tool["name"], tool["problem"], tool["settings"]["add"]["high"]), ("adder", None, 10))
         self.assertNotIn(str(self.program.parent), json.dumps(answer))
         self.assertNotIn("command", json.dumps(answer))
@@ -157,6 +180,70 @@ class ToolsTest(unittest.TestCase):
         status, *said = self.start(input=str(self.runner.root / "two.ome.zarr"), output=str(self.runner.root / "out.ome.zarr"))
         self.assertEqual(status, 400)
         self.assertIn("2 channels", str(said))
+
+    def second(self, name="other.nii.gz"):
+        import nibabel as nib
+
+        path = self.runner.root / name
+        nib.save(nib.Nifti1Image(self.values[::-1], self.affine), str(path))
+        return path
+
+    def post(self, kind, **args):
+        return self.runner.request("POST", "/jobs", {"kind": kind, "args": args})
+
+    def test_what_a_warp_shows_is_written_on_the_others_voxels(self):
+        import nibabel as nib
+        import numpy as np
+
+        root = self.runner.root
+        field = np.zeros((*self.values.shape, 1, 3), "f4")
+        field[..., 0] = -1.0  # One mm to the right, as ANTs writes it (its x runs left).
+        nib.save(nib.Nifti1Image(field, self.affine), str(root / "known_warp.nii.gz"))
+        out = root / "brought.nii.gz"
+        given = dict(warp=str(root / "known_warp.nii.gz"), image=str(self.scan), like=str(self.scan), output=str(out))
+        status, _, job = self.post("bring", **given)
+        self.assertEqual(status, 201, job)
+        job = self.runner.wait(job["id"])
+        self.assertEqual(job["state"], "done", self.runner.request("GET", f"/jobs/{job['id']}/log")[2])
+        self.assertEqual(job["outputs"], [{"path": str(out.resolve()), "type": "nifti", "show": "image"}])
+        self.assertEqual(nib.load(str(out)).shape, self.values.shape)
+        for wrong in ({"labels": 1}, {"voxel_um": 0}, {"voxel_um": "25; ls"}, {"warp": str(root)}, {"output": str(root / "x.ome.zarr")}, {"tool": "bender"}, {"like": "/etc/passwd"}):
+            self.assertIn(self.post("bring", **{**given, "output": str(root / "y.nii.gz"), **wrong})[0], (400, 403), wrong)
+
+    def test_a_fit_writes_its_warp(self):
+        import nibabel as nib
+
+        other, out = self.second(), self.runner.root / "warp.nii.gz"
+        start = [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        status, _, job = self.post("fit", tool="bender", moving=str(self.scan), fixed=str(other), output=str(out), start=start, settings={"by": 3})
+        self.assertEqual(status, 201, job)
+        self.assertEqual(job["title"], "Bender: scan.nii.gz onto other.nii.gz")
+        job = self.runner.wait(job["id"])
+        self.assertEqual((job["state"], job["message"]), ("done", "moved"), self.runner.request("GET", f"/jobs/{job['id']}/log")[2])
+        self.assertEqual(job["outputs"], [{"path": str(out.resolve()), "type": "warp"}])
+        self.assertEqual(float(nib.load(str(out)).dataobj[3, 3, 3, 0, 0]), -5)
+        self.assertEqual([p.name for p in self.runner.root.glob(".bending_*")], [])
+
+    def test_a_template_writes_a_warp_for_each_image(self):
+        other, out = self.second("third.nii.gz"), self.runner.root / "average.nii.gz"
+        status, _, job = self.post("template", tool="averager", images=[str(self.scan), str(other)], output=str(out))
+        self.assertEqual(status, 201, job)
+        job = self.runner.wait(job["id"])
+        self.assertEqual(job["state"], "done", self.runner.request("GET", f"/jobs/{job['id']}/log")[2])
+        self.assertEqual(job["outputs"], [{"path": str(out.resolve()), "type": "nifti", "show": "image"}])
+        self.assertEqual(sorted(p.name for p in (self.runner.root / "average_warps").iterdir()), ["01_scan_warp.nii.gz", "02_third_warp.nii.gz"])
+
+    def test_a_fit_that_cannot_be_is_refused(self):
+        other, out, one = str(self.second("fourth.nii.gz")), str(self.runner.root / "no.nii.gz"), [1.0] * 16
+        good = {"tool": "bender", "moving": str(self.scan), "fixed": other, "output": out}
+        for more, want in (({"fixed": str(self.scan)}, 400), ({"fixed": "/etc/passwd"}, 403), ({"output": "/tmp/w.nii.gz"}, 403), ({"output": other}, 403), ({"start": one[:15]}, 400), ({"start": ["1"] * 16}, 400), ({"start": "x"}, 400),
+                           ({"tool": "adder"}, 400), ({"tool": "averager"}, 400), ({"command": "rm"}, 400), ({"cards": ["; rm"]}, 400), ({"settings": {"by": []}}, 400)):
+            self.assertEqual(self.post("fit", **{**good, **more})[0], want, more)
+        self.assertEqual(self.start(tool="bender")[0], 400)
+        for images in ([other], [other, other], "x", [other, 5], [other, "/etc/passwd"]):
+            self.assertIn(self.post("template", tool="averager", images=images, output=out)[0], (400, 403), images)
+        self.assertEqual(self.post("template", tool="averager", images=[other, str(self.scan)], output=out, starts=[one])[0], 400)
+        self.assertFalse(Path(out).exists())
 
     def test_only_installed_tools_by_name(self):
         for name in ("synthseg", "../adder", "adder; ls", "/bin/sh", "", None, 3, ["adder"], {"command": "ls"}):

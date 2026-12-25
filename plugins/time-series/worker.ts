@@ -5,6 +5,7 @@
  *
  * In:  { type: "open", id, url }
  *      { type: "mean", id, url, voxels: Int32Array, plan?: ReadPlan }
+ *      { type: "parcels", id, url, parcel: Uint16Array, count, at }  (each parcel's mean course; `parcel` numbers the volume's voxels from 1)
  *      { type: "cached", id, url, voxels: Int32Array }  (the finest level's mean if no chunk need be read)
  *      { type: "curves", id, url, level, at: number[], line }  (every voxel's curve, prepared and kept until the next)
  *      { type: "correlate", id, reference: Float32Array | number }  (r of the kept curves with this one, or with a voxel's of theirs)
@@ -12,6 +13,7 @@
  *      { type: "again", id }  (what the server refused is asked for again when next wanted)
  *      { type: "cancel", id }
  * Out: { type: "opened", id, info }
+ *      { type: "parcels", id, values: Float64Array, unread }  (one parcel's course after another)
  *      { type: "mean", id, values: Float32Array | null, unread }  (`unread`: pieces the server refused, taken as empty)
  *      { type: "curves", id, points, voxels, flat, missing, unread }
  *      { type: "correlation", id, r: Float32Array, strongest }
@@ -64,6 +66,10 @@ self.onmessage = (event: MessageEvent) => {
     work = readerOf(msg.url)
       .then((r) => r.meanIfCached(msg.voxels, unread))
       .then((values) => postMessage({ type: "mean", id: msg.id, values: values ?? null, unread: unread.count }, { transfer: values ? [values.buffer] : [] }));
+  } else if (msg.type === "parcels") {
+    work = readerOf(msg.url)
+      .then((r) => r.parcels(msg.parcel, msg.count, msg.at, signal, progress, unread))
+      .then((values) => postMessage({ type: "parcels", id: msg.id, values, unread: unread.count }, { transfer: [values.buffer] }));
   } else if (msg.type === "curves") {
     // The last ones go first: two would not fit.
     kept = undefined;

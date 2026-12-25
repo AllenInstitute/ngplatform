@@ -532,7 +532,7 @@ export class NiftiStore implements VirtualStore {
     /**
      * rgb: each voxel's colour packed in a uint32 (R lowest), which the group's metadata says.
      * label: a label image whatever its intent says (a FreeSurfer aseg, say): picked, not
-     * averaged, when downsampled, and signed integers as uint32, as segmentations are read.
+     * averaged, when downsampled, and signed integers and floats as uint32, as segmentations are read.
      */
     readonly options: {
       rgb?: boolean;
@@ -571,7 +571,8 @@ export class NiftiStore implements VirtualStore {
     this.scale = Number.isFinite(slope) && slope !== 0 && (slope !== 1 || inter !== 0) ? { slope, inter } : undefined;
     this.label = options.label === true || LABEL_INTENTS.has(h.intentCode);
     this.outType =
-      this.label && (inType === "int8" || inType === "int16" || inType === "int32")
+      // (Many programs write labels as floats: whole numbers all the same.)
+      this.label && (this.scale !== undefined || ["int8", "int16", "int32", "float32", "float64"].includes(inType))
         ? "uint32"
         : this.scale !== undefined || inType === "float64"
           ? "float32"

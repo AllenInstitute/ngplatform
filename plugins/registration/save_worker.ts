@@ -7,7 +7,7 @@
  *      { type: "save", id, store, grid?, move, header, method, format, name, label, maker, record?, maxBytes }
  *      { type: "align", id, fixed: { store, move }, moving: { store, move }, model, near }
  *      { type: "cancel", id }
- * Out: { type: "geometry", id, size, voxelToRas, voxelSize, levels }
+ * Out: { type: "geometry", id, size, voxelToRas, voxelSize, levels } (`size` and `voxelToRas` along the axes as the file has them)
  *      { type: "saved", id, files: [path, bytes][], level, voxelSize, size, written, unread }
  *      { type: "aligned", id, result, levels: { fixed, moving }, unread }
  *        (`unread`: the server refused some of the pieces read, taken as empty)
@@ -17,7 +17,7 @@
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
 import type { Unread } from "@ngplatform/sdk/pieces";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
-import { VolumeReader } from "../volume-view/volume_reader.js";
+import { asStored, VolumeReader } from "../volume-view/volume_reader.js";
 import { align, type AlignModel, type AlignResult, type AlignVolume, atMost, pickLevel } from "./align.js";
 import { saveInBlocks, saveInSlabs } from "./blocks.js";
 import { identity4, multiply4 } from "./fit.js";
@@ -339,7 +339,8 @@ self.onmessage = (event: MessageEvent) => {
   if (msg.type === "geometry") {
     work = new VolumeReader().open([msg.store], undefined, signal).then(({ levels }) => {
       const l = levels[0];
-      postMessage({ type: "geometry", id: msg.id, size: l.size, voxelToRas: Array.from(l.voxelToRas), voxelSize: l.voxelSize, levels: levels.map((x) => ({ size: x.size, voxelSize: x.voxelSize })) });
+      const stored = asStored(l);
+      postMessage({ type: "geometry", id: msg.id, size: stored.size, voxelToRas: Array.from(stored.voxelToRas), voxelSize: l.voxelSize, levels: levels.map((x) => ({ size: x.size, voxelSize: x.voxelSize })) });
     });
   } else if (msg.type === "save") {
     work = save(msg, signal);

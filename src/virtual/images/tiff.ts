@@ -657,7 +657,7 @@ const NIFTI_TYPE: Record<string, number> = { "1/8": 2, "2/8": 256, "1/16": 512, 
  * A TIFF stack as an OME-Zarr store (the NIfTI store's), through a header
  * made from its tags: x, y, z, then channels or time points.
  */
-export async function openTiff(file: Blob, name: string): Promise<NiftiStore> {
+export async function openTiff(file: Blob, name: string, options: { label?: boolean } = {}): Promise<NiftiStore> {
   const stack = await readTiffStack(file);
   const first = stack.pages[0];
   const rgb = first.samples > 1;
@@ -706,7 +706,7 @@ export async function openTiff(file: Blob, name: string): Promise<NiftiStore> {
     const factor = [first.width / pages[0].width, first.height / pages[0].height, 1].map(nominal);
     return { size: [pages[0].width, pages[0].height, layout.z], factor, read: () => Promise.resolve(level) };
   });
-  return new NiftiStore(header, () => Promise.resolve(source), name, { rgb, levels, ...(layout.c > 1 ? { channels: tiffChannels(stack.description, layout.c) } : {}), cacheKey: cacheKeyOf(file) });
+  return new NiftiStore(header, () => Promise.resolve(source), name, { rgb, label: options.label === true && !rgb, levels, ...(layout.c > 1 ? { channels: tiffChannels(stack.description, layout.c) } : {}), cacheKey: cacheKeyOf(file) });
 }
 
 /** A level's scale: the power of two it is within 5 % of (1023 → 512 pixels is 2), else the ratio itself. */

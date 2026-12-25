@@ -2,7 +2,8 @@
  * Capture: pictures and movies of the views, as Freeview's Save Screenshot
  * (with magnification and trimmed borders), Save Movie Frames and Save GIF.
  *
- * A picture is one frame; a movie is a sweep along a dimension (slices
+ * A picture is one frame; a page of slices is one section at even places
+ * along a dimension, in rows (../core/slice_page.ts); a movie is a sweep along a dimension (slices
  * through z, or time) or a turntable turn of the 3-D view.  Each frame is
  * drawn once its data has loaded (../engine/capture.ts) and kept as a PNG;
  * then they are written out as a GIF, a WebM (MediaRecorder), an MP4
@@ -14,17 +15,20 @@
  */
 import { captureName, evenBox, frameName, sweepFrames, trimBox, turntableFrames, unionBox, type Box, type CaptureFrame } from "../core/capture.js";
 import { GifEncoder } from "../core/gif.js";
+import { drawPage, evenPlaces, type PageSettings, pageLayout, placeText, pngAtDpi } from "../core/slice_page.js";
 import { recordFiles } from "../core/record_files.js";
 import { encodeMp4 as encodeFrames } from "../sdk/video.js";
 import { zipStore } from "../core/zip.js";
 import { checkbox, downloadBlob } from "../sdk/dom.js";
+import { physicalText } from "../sdk/format.js";
 import type { JobControl } from "../sdk/types.js";
+import type { CapturedFrame } from "../engine/capture.js";
 import { formatScaleWithUnitAsString } from "../engine/neuroglancer.js";
 import { h } from "./dom.js";
 import { closeSheet, sheet, showSheet, toast } from "./overlays.js";
 import type { Workbench } from "./workbench.js";
 
-type Mode = "picture" | "sweep" | "turntable";
+type Mode = "picture" | "page" | "sweep" | "turntable";
 type Format = "png" | "gif" | "webm" | "mp4" | "zip" | "folder";
 
 export interface CaptureSettings {
@@ -40,6 +44,8 @@ export interface CaptureSettings {
   from: number;
   to: number;
   step: number;
+  /** A page of slices, evenly from `from` to `to`. */
+  page?: PageSettings;
   /** Turntable: frames per turn, and degrees. */
   frames: number;
   degrees: number;
@@ -90,6 +96,8 @@ export function planFrames(settings: CaptureSettings, orientation: [number, numb
   switch (settings.mode) {
     case "picture":
       return [{ kind: "still" }];
+    case "page":
+      return evenPlaces(settings.from, settings.to, settings.page?.count ?? 0).map((value) => ({ kind: "position", dimension: settings.dimension, value }));
     case "sweep":
       return sweepFrames(settings.dimension, settings.from, settings.to, settings.step);
     case "turntable":
@@ -121,12 +129,16 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
   const mode = select(
     [
       ["picture", "Picture"],
+      ["page", "Page of slices, for a figure"],
       ["sweep", "Movie: sweep slices or time"],
       ["turntable", "Movie: turn the 3-D view"],
     ],
     initialMode,
   );
   const panel = select([["-1", "All the views"], ...panels.map((p): [string, string] => [String(p.index), p.label])], String(saved.panel !== undefined && saved.panel < panels.length ? saved.panel : -1));
+  // A page is of one section.
+  const sections = panels.filter((p) => p.kind === "2d");
+  const section = select(sections.map((p): [string, string] => [String(p.index), p.label]), String(sections[0]?.index ?? ""));
   const scale = number(saved.scale ?? 1, { min: 0.5, max: 8, step: 0.5 });
   const trimBorders = checkbox("Trim empty borders", saved.trim ?? false, () => {});
   const trim = trimBorders.input;
@@ -142,15 +154,22 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
   const to = number(0, { step: "any" });
   const step = number(1, { step: "any", min: 0 });
   const rangeUnit = h("span", { class: "field-hint" });
+  const slices = number(saved.page?.count ?? 24, { min: 1, max: 400, step: 1 });
+  const columns = number(saved.page?.columns ?? 6, { min: 1, max: 40, step: 1 });
+  const pageWidth = number(saved.page?.width ?? 180, { min: 20, max: 1000, step: "any" });
+  const dpi = number(saved.page?.dpi ?? 300, { min: 50, max: 1200, step: 1 });
+  const paper = select([["white", "White"], ["black", "Black"]], saved.page?.dark ? "black" : "white");
   const setRange = () => {
     const d = dims[Number(dimension.value)];
     if (d === undefined) return;
-    rangeUnit.textContent = `From, to and step in ${unitLabel(d.scale, d.unit)}.`;
+    rangeUnit.textContent = `${mode.value === "page" ? "From and to" : "From, to and step"} in ${unitLabel(d.scale, d.unit)}.`;
     // Voxel centres from the first to the last.
     const lo = Number.isFinite(d.lower) ? Math.floor(d.lower) + 0.5 : d.position;
     const hi = Number.isFinite(d.upper) ? Math.ceil(d.upper) - 0.5 : d.position;
-    from.value = String(lo);
-    to.value = String(hi);
+    // A page leaves out the image's very ends.
+    const inset = mode.value === "page" ? Math.round((hi - lo) / 20) : 0;
+    from.value = String(lo + inset);
+    to.value = String(hi - inset);
     step.value = "1";
   };
   dimension.addEventListener("change", () => {
@@ -164,12 +183,23 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
   const format = h("select", { class: "text-input" }) as HTMLSelectElement;
   const count = h("span", { class: "detected" });
 
-  const pictureRows = h("div", { class: "field-row" }, field("View", panel), field("Magnification (×)", scale, "2 doubles the width and height"));
+  const viewField = field("View", panel);
+  const magnification = field("Magnification (×)", scale, "2 doubles the width and height");
+  const sectionField = field("View", section);
+  const pictureRows = h("div", { class: "field-row" }, viewField, sectionField, magnification, field("Slices", slices));
+  const slicesField = slices.parentElement!;
+  const pageRows = h(
+    "div",
+    { class: "capture-sweep" },
+    h("div", { class: "field-row" }, field("Columns", columns), field("Page", paper)),
+    h("div", { class: "field-row" }, field("Width (mm)", pageWidth, "Of the whole page: 180 mm is two columns of most journals"), field("Dots per inch", dpi)),
+  );
+  const stepField = field("Step", step);
   const trimRow = h("div", { class: "field-row" }, trimBorders, h("span"));
   const sweepRows = h(
     "div",
     { class: "capture-sweep" },
-    h("div", { class: "field-row" }, field("Dimension", dimension, "z for slices, t for time"), field("Step", step)),
+    h("div", { class: "field-row" }, field("Dimension", dimension, "z for slices, t for time"), stepField),
     h("div", { class: "field-row" }, field("From", from), field("To", to)),
     rangeUnit,
   );
@@ -186,7 +216,7 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
   const settings = (): CaptureSettings => ({
     mode: mode.value as Mode,
     format: format.value as Format,
-    panel: Number(panel.value),
+    panel: Number(mode.value === "page" ? section.value : panel.value),
     scale: Math.max(0.25, Number(scale.value) || 1),
     trim: trim.checked,
     margin: Math.max(0, Number(margin.value) || 0),
@@ -194,6 +224,7 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
     from: Number(from.value),
     to: Number(to.value),
     step: Number(step.value),
+    page: { count: Math.max(1, Math.min(400, Math.round(Number(slices.value) || 0))), columns: Math.max(1, Math.round(Number(columns.value) || 1)), width: Math.max(10, Math.min(1000, Number(pageWidth.value) || 180)), dpi: Math.max(50, Math.min(1200, Number(dpi.value) || 300)), dark: paper.value === "black" },
     frames: Math.max(2, Math.round(Number(frames.value) || 72)),
     degrees: Number(degrees.value) || 360,
     fps: Math.max(1, Math.min(60, Number(fps.value) || 10)),
@@ -202,28 +233,45 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
 
   const update = () => {
     const m = mode.value as Mode;
-    const options: Format[] = m === "picture" ? ["png"] : (["gif", ...(canRecordWebm() ? ["webm" as const] : []), ...(canEncodeMp4() ? ["mp4" as const] : []), "zip", ...(canPickFolder() ? ["folder" as const] : [])] as Format[]);
+    const options: Format[] = m === "picture" || m === "page" ? ["png"] : (["gif", ...(canRecordWebm() ? ["webm" as const] : []), ...(canEncodeMp4() ? ["mp4" as const] : []), "zip", ...(canPickFolder() ? ["folder" as const] : [])] as Format[]);
     const current = format.value || saved.format;
     format.replaceChildren(...options.map((f) => h("option", { value: f }, FORMATS[f])));
     format.value = options.includes(current as Format) ? (current as string) : options[0];
-    sweepRows.hidden = m !== "sweep";
+    sweepRows.hidden = m !== "sweep" && m !== "page";
+    pageRows.hidden = slicesField.hidden = sectionField.hidden = m !== "page";
+    viewField.hidden = magnification.hidden = m === "page";
+    stepField.hidden = m === "page";
     turnRows.hidden = m !== "turntable";
-    movieRows.hidden = m === "picture";
+    movieRows.hidden = m === "picture" || m === "page";
     const s = settings();
     const n = planFrames(s, [0, 0, 0, 1]).length;
+    if (m === "page") {
+      const l = pageLayout(s.page!, 1);
+      count.textContent = sections.length === 0 ? "Show a cross-section first: a page is made of one." : n === 0 ? "No slices: check the range." : `${n} slice${n === 1 ? "" : "s"}, ${l.width.toLocaleString("en-GB")} pixels wide.`;
+      start.disabled = n === 0 || sections.length === 0;
+      return;
+    }
     count.textContent = m === "picture" ? "" : n === 0 ? "No frames: check the range and step." : `${n} frame${n === 1 ? "" : "s"}, ${(n / s.fps).toFixed(1)} s at ${s.fps} fps.`;
     start.disabled = n === 0;
   };
   const start = h("button", { class: "btn primary", type: "button" }, "Capture") as HTMLButtonElement;
   // Its own close: the folder picker is awaited first.
   let close = () => {};
-  for (const input of [mode, dimension, from, to, step, frames, degrees, fps, format]) input.addEventListener("input", update);
-  mode.addEventListener("change", update);
+  for (const input of [mode, dimension, from, to, step, frames, degrees, fps, format, slices, columns, pageWidth, dpi]) input.addEventListener("input", update);
+  // A page goes through the dimension its section is across.
+  const across = () => {
+    const d = panels.find((p) => String(p.index) === section.value)?.across;
+    if (mode.value === "page" && d !== undefined) dimension.value = String(d);
+    setRange();
+    update();
+  };
+  mode.addEventListener("change", across);
+  section.addEventListener("change", across);
 
   start.addEventListener("click", async () => {
     const s = settings();
     try {
-      localStorage.setItem(KEY, JSON.stringify({ panel: s.panel, scale: s.scale, trim: s.trim, margin: s.margin, frames: s.frames, degrees: s.degrees, fps: s.fps, timeout: s.timeout, format: s.mode === "picture" ? undefined : s.format }));
+      localStorage.setItem(KEY, JSON.stringify({ panel: s.panel, scale: s.scale, trim: s.trim, margin: s.margin, frames: s.frames, degrees: s.degrees, fps: s.fps, timeout: s.timeout, page: s.page, format: s.mode === "picture" || s.mode === "page" ? saved.format : s.format, ...(s.mode === "page" ? { panel: saved.panel } : {}) }));
     } catch {
       // A browser without storage forgets.
     }
@@ -250,6 +298,7 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
         pictureRows,
         trimRow,
         sweepRows,
+        pageRows,
         turnRows,
         movieRows,
         waitRow,
@@ -257,7 +306,7 @@ export function showCaptureSheet(wb: Workbench, initialMode: Mode = "picture"): 
       [count, h("button", { class: "btn", type: "button", onclick: () => closeSheet() }, "Cancel"), start],
     ),
   );
-  update();
+  across();
 }
 
 // ------------------------------------------------------------- running
@@ -283,7 +332,77 @@ export async function runCapture(wb: Workbench, s: CaptureSettings, folder?: Fil
   }
 }
 
+/** A page of slices: the section drawn once to find what of it to keep, then at the size its place on the page has. */
+async function slicePage(wb: Workbench, s: CaptureSettings, page: PageSettings): Promise<void> {
+  const records = await import("./save_record.js");
+  const ctx = records.recordContext(wb);
+  await wb.jobs.run("Page of slices", async (control: JobControl) => {
+    const plan = planFrames(s, [0, 0, 0, 1]);
+    const dim = wb.engine.captureDimensions()[s.dimension];
+    if (plan.length === 0 || dim === undefined) throw new Error("there are no slices in that range");
+    const through = async (scale: number, from: number, each: (grabbed: CapturedFrame) => void) => {
+      const session = wb.engine.beginCapture({ scale, panel: s.panel, timeout: s.timeout * 1000, plain: true });
+      try {
+        for (let i = 0; i < plan.length; ++i) {
+          if (control.cancelled) throw new Error("cancelled");
+          control.progress(from + i / plan.length / 2, `Slice ${i + 1} of ${plan.length}`);
+          session.apply(plan[i]);
+          each(await session.grab(control));
+        }
+      } finally {
+        session.end();
+      }
+    };
+    // What to keep of the view, alike in every slice, as shares of it.
+    let share = { x: 0, y: 0, width: 1, height: 1 };
+    let shown = { width: 0, height: 0 };
+    const boxes: Box[] = [];
+    await through(1, 0, ({ canvas }) => {
+      shown = { width: canvas.width, height: canvas.height };
+      if (s.trim) boxes.push(trimBox(canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height, s.margin));
+    });
+    if (s.trim) {
+      // A slice with nothing in it says nothing of where to trim.
+      const kept = boxes.filter((b) => b.width < shown.width || b.height < shown.height);
+      const box = unionBox(kept);
+      if (box !== undefined) share = { x: box.x / shown.width, y: box.y / shown.height, width: box.width / shown.width, height: box.height / shown.height };
+    }
+    const layout = pageLayout(page, (share.width * shown.width) / (share.height * shown.height), plan.length);
+    const pictures: HTMLCanvasElement[] = [];
+    let incomplete = 0;
+    let mm: number | undefined;
+    let record: ReturnType<typeof records.makeRecord> | undefined;
+    const wanted = layout.cell.width / (share.width * shown.width);
+    await through(Math.max(0.5, Math.min(8, wanted)), 0.5, ({ canvas, complete, mm: per }) => {
+      if (!complete) incomplete++;
+      const cell = document.createElement("canvas");
+      cell.width = layout.cell.width;
+      cell.height = layout.cell.height;
+      const context = cell.getContext("2d")!;
+      context.imageSmoothingQuality = "high";
+      context.drawImage(canvas, share.x * canvas.width, share.y * canvas.height, share.width * canvas.width, share.height * canvas.height, 0, 0, cell.width, cell.height);
+      pictures.push(cell);
+      if (per !== undefined) mm = (per * share.width * canvas.width) / cell.width;
+      record ??= records.makeRecord(ctx, {
+        tool: "Capture: page of slices",
+        settings: { view: wb.engine.capturePanels().find((p) => p.index === s.panel)?.label ?? s.panel, dimension: dim.name, places: plan.map((f) => (f.kind === "position" ? f.value : 0)), columns: page.columns, width_mm: page.width, dots_per_inch: page.dpi, position: wb.engine.navigation() },
+        images: wb.engine.layers().filter((l) => l.visible && l.sources.length > 0).map((l) => ({ layer: l.name, drawn: true })),
+      });
+    });
+    const spacing = plan.length > 1 ? (s.to - s.from) / (plan.length - 1) : 1;
+    const titles = plan.map((f) => placeText(dim.name, f.kind === "position" ? f.value : 0, dim.scale, dim.unit, spacing));
+    const canvas = document.createElement("canvas");
+    // The letters' font, loaded before they are drawn.
+    await document.fonts?.load(`${layout.font}px "Source Sans 3"`).catch(() => undefined);
+    drawPage(canvas, layout, page, titles, (context, i) => context.drawImage(pictures[i], layout.cells[i].x, layout.cells[i].y), mm, physicalText);
+    const png = await pngAtDpi(await canvasPng(canvas), page.dpi);
+    downloadBlob(await records.pngWithRecord(png, await record!), `${captureName()}-slices.png`);
+    wb.log.add(`Saved a page of ${plan.length} slices, ${canvas.width} × ${canvas.height}${incomplete > 0 ? ` (${incomplete} taken before all their data had loaded)` : ""}.`, "ok");
+  });
+}
+
 async function capture(wb: Workbench, s: CaptureSettings, folder?: FileSystemDirectoryHandle): Promise<void> {
+  if (s.mode === "page") return slicePage(wb, s, s.page!);
   const name = captureName();
   const title = s.mode === "picture" ? "Picture of the views" : s.mode === "sweep" ? "Movie: a sweep" : "Movie: a turntable";
   const records = await import("./save_record.js");

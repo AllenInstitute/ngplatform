@@ -84,7 +84,7 @@ export function vectorsRender(scope: Scope, l: SegmentationUserLayer): HTMLEleme
   // The shader's own part: with the colours when it is the person's own, else folded away.
   const shader = el("div", { class: "ins-deferred" }, shaderSection(scope, l, {
     fragmentMain: skeleton.shader,
-    shaderError: ds.shaderError,
+    shaderError: skeleton.shaderError,
     shaderControlState: skeleton.shaderControlState,
     codeVisible: l.codeVisible,
     hideInactive: skeleton.hideInactiveShaderControls,
@@ -171,6 +171,9 @@ function shownSection(scope: Scope, l: SegmentationUserLayer): HTMLElement {
   return section("Shown", what, outside, el("div", { class: "ins-actions" }, find, all), rest);
 }
 
+/** Tracts are drawn as flat lines in 3-D too: Neuroglancer's cylinders are for its own skeletons. */
+const FLAT_LINES = ["LINES", "LINES_AND_POINTS"];
+
 /** What is rarely set, built when it is first opened. */
 function moreSettings(scope: Scope, l: SegmentationUserLayer, shader: HTMLElement, { points, mesh, many, one }: { points: boolean; mesh: boolean; many: string; one: string }): HTMLElement {
   const ds = l.displayState as any;
@@ -196,7 +199,7 @@ function moreSettings(scope: Scope, l: SegmentationUserLayer, shader: HTMLElemen
       section(
         "Drawing",
         points || mesh ? null : row("In the sections", enumSelect(scope, skeleton.params2d.mode), "The lines alone, or with a dot at each point"),
-        points || mesh ? null : row("In 3-D", enumSelect(scope, skeleton.params3d.mode), "The lines alone, or with a dot at each point"),
+        points || mesh ? null : row("In 3-D", enumSelect(scope, skeleton.params3d.mode, FLAT_LINES), "The lines alone, or with a dot at each point"),
         mesh ? silhouette : null,
         checkRow(scope, "Highlight under the pointer", ds.hoverHighlight),
         checkRow(scope, `Show all when no ${one} is picked`, ds.ignoreNullVisibleSet),

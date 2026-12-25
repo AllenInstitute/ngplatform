@@ -21,7 +21,7 @@ from its OME-Zarr store; nothing is converted.
    on, it shows the look at once).
 3. **Take a picture**, at the top of the panel. It is path-traced at the
    size and quality set under **Picture**, with how far it is, about how
-   long is left and **Cancel**; then it is saved as a PNG (clear where
+   long is left and **Stop**; then it is saved as a PNG (clear where
    there is no tissue) and shown in the panel, to save again or copy.
    With Render off, it is switched on first.
 
@@ -367,14 +367,14 @@ takes images with one of each only.
 - **Take a picture**, on a host: the view now, path-traced there at the
   Picture card's size and twice a movie's samples (**Quick** 32 light
   paths a pixel, **Good** 256, **Fine** 1024), as a job: its progress in the
-  panel (with **Cancel**) and in Activity; it downloads when done. Width × height × samples is
+  panel (with **Stop**) and in Activity; it downloads when done. Width × height × samples is
   kept within 8192² × 256.
 - **Movie** (Picture): **Add keyframe** as you move, set each one's time (**Go to**
   moves the view back to a keyframe, **Replace** puts the view now in its
   place, the arrows move it earlier or later), then **Preview movie…**: a small, quick version (about 384 pixels, 8
   samples, 12 frames a second) plays in a window. From there **Render the
   movie** starts the movie itself as a job, its progress under Movie (with
-  **Cancel**) and in Activity; the view stays live while it
+  **Stop**) and in Activity; the view stays live while it
   renders (its passes go to the GPU one at a time beside the view's). Every
   frame is path-traced to the sample count and encoded as an MP4 (H.264)
   on the host, and downloads when done. The camera flies through the keyframes

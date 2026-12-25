@@ -169,7 +169,8 @@ describe("precomputed images", () => {
     expect(precomputedUrl("zarr://https://a.org/x.ome.zarr")).toBeUndefined();
     expect(storeOf("precomputed://s3://bucket/em")).toBe("precomputed:https://bucket.s3.amazonaws.com/em/");
     expect(storeOf("zarr://https://a.org/x.ome.zarr")).toBe("https://a.org/x.ome.zarr/");
-    expect(storeOf("nifti://https://a.org/x.nii")).toBeUndefined();
+    expect(storeOf("nifti://https://a.org/a b/x.nii.gz")).toMatch(/local\/web\/https%3A\/\/a\.org\/a%20b\/x\.nii\.gz\/$/);
+    expect(storeOf("nifti://https://a.org/x.nii?key=1")).toBeUndefined();
   });
 
   it.skipIf(!process.env.NET)("reads a box of MICrONS' electron microscopy (NET=1)", async () => {

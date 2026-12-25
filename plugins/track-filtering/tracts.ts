@@ -96,6 +96,34 @@ export const levelFor = (levels: { size: ArrayLike<number> }[]): number => {
   return i < 0 ? levels.length - 1 : i;
 };
 
+/** The image's values at places in the tractogram's coordinates: linear between voxel centres, NaN outside the image. */
+export async function sample(voxels: Pick<Voxels, "points">, positions: Float32Array, store: string, level: number, size: number[], m: number[], step: (points: number) => void, signal: AbortSignal, unread: Unread): Promise<Float64Array> {
+  const n = positions.length / 3;
+  const out = new Float64Array(n);
+  for (let from = 0; from < n; from += BATCH) {
+    signal.throwIfAborted();
+    const count = Math.min(BATCH, n - from);
+    const at = new Float64Array(3 * count);
+    const outside: number[] = [];
+    for (let i = 0; i < count; ++i) {
+      const p = 3 * (from + i);
+      let inside = true;
+      for (let r = 0; r < 3; ++r) {
+        const v = m[4 * r] * positions[p] + m[4 * r + 1] * positions[p + 1] + m[4 * r + 2] * positions[p + 2] + m[4 * r + 3];
+        at[3 * i + r] = v;
+        if (!(v >= -0.5 && v <= size[r] - 0.5)) inside = false;
+      }
+      if (inside) continue;
+      outside.push(i);
+      at.fill(0, 3 * i, 3 * i + 3);
+    }
+    out.set(await voxels.points(store, level, at, "linear", signal, unread), from);
+    for (const i of outside) out[from + i] = NaN;
+    step(count);
+  }
+  return out;
+}
+
 export class Tracts {
   constructor(
     readonly host: TractHost,
@@ -110,34 +138,6 @@ export class Tracts {
   levels(image: string): Promise<ImageLevel[]> {
     const store = layerStore(this.host.ctx, image);
     return store === undefined ? Promise.reject(new Error(`${image} cannot be read`)) : this.voxels.levels(store);
-  }
-
-  /** The image's values at places in the tractogram's coordinates: linear between voxel centres, NaN outside the image. */
-  private async sample(positions: Float32Array, store: string, level: number, size: number[], m: number[], step: (points: number) => void, signal: AbortSignal, unread: Unread): Promise<Float64Array> {
-    const n = positions.length / 3;
-    const out = new Float64Array(n);
-    for (let from = 0; from < n; from += BATCH) {
-      signal.throwIfAborted();
-      const count = Math.min(BATCH, n - from);
-      const at = new Float64Array(3 * count);
-      const outside: number[] = [];
-      for (let i = 0; i < count; ++i) {
-        const p = 3 * (from + i);
-        let inside = true;
-        for (let r = 0; r < 3; ++r) {
-          const v = m[4 * r] * positions[p] + m[4 * r + 1] * positions[p + 1] + m[4 * r + 2] * positions[p + 2] + m[4 * r + 3];
-          at[3 * i + r] = v;
-          if (!(v >= -0.5 && v <= size[r] - 0.5)) inside = false;
-        }
-        if (inside) continue;
-        outside.push(i);
-        at.fill(0, 3 * i, 3 * i + 3);
-      }
-      out.set(await this.voxels.points(store, level, at, "linear", signal, unread), from);
-      for (const i of outside) out[from + i] = NaN;
-      step(count);
-    }
-    return out;
   }
 
   async values(ask: { bundles: string[]; image: string; level?: number; turned: string[] }, progress: (share: number) => void, signal: AbortSignal): Promise<ValuesResult> {
@@ -160,8 +160,8 @@ export class Tracts {
       const total = (lines.positions.length + rows.length) / 3;
       let done = 0;
       const step = (n: number) => progress((k + (done += n) / total) / ask.bundles.length);
-      const values = await this.sample(lines.positions, store, level, size, m, step, signal, unread);
-      const rowValues = await this.sample(host.fromMm(rows), store, level, size, m, step, signal, unread);
+      const values = await sample(this.voxels, lines.positions, store, level, size, m, step, signal, unread);
+      const rowValues = await sample(this.voxels, host.fromMm(rows), store, level, size, m, step, signal, unread);
       const reached = values.reduce((s, v) => s + (Number.isNaN(v) ? 0 : 1), 0) / Math.max(1, values.length);
       if (reached === 0) throw new Error(`${bundle.name} lies outside ${ask.image}: check that both are in the same space`);
       tracts.push({ ...(await work.measured(mm, values, rows, rowValues)), bundle, names: lines.names, lengths: lines.lengths, values, reached });

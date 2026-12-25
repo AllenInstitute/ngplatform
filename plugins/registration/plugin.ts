@@ -44,13 +44,16 @@ import { mmText, UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { atLevel, makerText, makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
-import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { askUnit } from "@ngplatform/sdk/units";
 import { asJob } from "@ngplatform/sdk/work";
 import { FollowSelection } from "@ngplatform/sdk/follow";
 import { storeOf } from "../volume-view/sources.js";
+import { Fits } from "./fit_panel.js";
+import { SaveClient, type SaveWorker, whyNot } from "./save_client.js";
+export type { SaveWorker };
+import { Warps } from "./warp_panel.js";
 import { neuroglancer } from "../annotations/geometry.js";
-import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
+import { ALIGN_MODELS, type AlignModel, type Placement } from "./align.js";
 import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
 import { apply4, describe, fit, type Fit, identity4, invert4, type Mat4, MINIMUM, type Model, multiply4, type Vec3 } from "./fit.js";
 import { needsGeometry, readTransformFile, type VolumeGeometry, writeItk, writeLta, writePlain } from "./formats.js";
@@ -74,7 +77,6 @@ import { REGISTRATION_PANEL } from "./manifest.js";
 import type { AlignAnswer, AlignRequest, SaveRequest } from "./save_worker.js";
 import { DIRECTIONS, type Direction, straighten } from "./straighten.js";
 import { ENLARGE, type Method, zipFiles } from "./volume_io.js";
-import { withSharedChunks } from "../volume-view/chunk_host.js";
 import { WipeLine } from "./wipe_line.js";
 
 interface Pair {
@@ -104,6 +106,8 @@ export interface Saved {
   lines?: [Direction, Direction];
   /** The image that stays, which the moving one is aligned to and compared with (else the first other image shown). */
   stays?: string;
+  /** A bent image compared with it in place of the one that moves. */
+  look?: string;
   /** What aligning by brightness may change, and whether it searches only near the present placement. */
   allow?: AlignModel;
   near?: boolean;
@@ -136,6 +140,7 @@ export function readSaved(raw: unknown): Saved {
     marks: Array.isArray(s.marks) ? s.marks : undefined,
     lines: Array.isArray(s.lines) && s.lines.length === 2 && s.lines.every((d) => DIRECTIONS.includes(d)) ? s.lines : undefined,
     stays: typeof s.stays === "string" ? s.stays : undefined,
+    look: typeof s.look === "string" ? s.look : undefined,
     allow: ALIGN_MODELS.includes(s.allow as AlignModel) ? s.allow : undefined,
     near: s.near === true ? true : undefined,
     at: Array.isArray(s.at) && s.at.length === 16 && s.at.every(Number.isFinite) ? s.at : undefined,
@@ -223,24 +228,6 @@ function samePlace(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   return true;
 }
 
-/** Why an alignment was not applied, in the panel's words. */
-function whyNot(failure: AlignFailure | undefined, { result }: AlignAnswer): string {
-  switch (failure) {
-    case "blank":
-      return "one of the images has the same value everywhere";
-    case "little-overlap":
-      return `where they match best, only ${Math.round(100 * result.overlap)} % of one lies in the other`;
-    case "unrelated":
-      return "the brightness of one says almost nothing about the other's, wherever it is put";
-    case "unsteady":
-      return `two searches ended ${fmt(result.repeat)} mm apart`;
-    case "ambiguous":
-      return `another place, far from the best, matches ${Math.round(100 * result.rival)} % as well`;
-    default:
-      return "no better place was found than where it is";
-  }
-}
-
 /** Two placements that differ: how far apart they are, why the one applied was, and what the images cannot say. */
 function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: string): string {
   const first = resized ? sized : "Position, angle";
@@ -250,28 +237,6 @@ function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: st
       ? "too little overlaps away from the outlines to say that the size changed"
       : `away from the outlines, the new size ${resized ? "improves" : "does not improve"} the match (${without} without, ${with_} with)`;
   return `“Position, angle” and “${sized}” put the image ${fmt(apart!)} mm apart (root mean square over the box it fills). “${first}” was applied first: ${why}. When the images show different parts, they cannot say which is right: look at both.`;
-}
-
-/** What Registration asks of its worker (a fake one in the tests). */
-export interface SaveWorker {
-  request<T>(message: object, progress?: (what: string, done: number, total: number) => void, signal?: AbortSignal): Promise<T>;
-  dispose(): void;
-}
-
-/** Registration's worker: geometry and saving, as promises with progress and cancel. */
-class SaveClient implements SaveWorker {
-  private readonly rpc = new WorkerRpc(() => withSharedChunks(new Worker(new URL("./save_worker.ts", import.meta.url), { type: "module", name: "registration" })), {
-    stopped: (why) => `the saving worker stopped: ${why}`,
-    restart: true,
-  });
-
-  request<T>(message: object, progress?: (what: string, done: number, total: number) => void, signal?: AbortSignal): Promise<T> {
-    return this.rpc.request<T>(message, { signal, progress: progress && ((msg) => progress(msg.what, msg.done, msg.total)) });
-  }
-
-  dispose(): void {
-    this.rpc.dispose();
-  }
 }
 
 /** A file name from a layer's name. */
@@ -301,6 +266,10 @@ export class Registration {
   /** The shown panel's status lines (progress and errors), by part. */
   private lines: Record<Part, StatusLine> | undefined;
   private client: SaveWorker | undefined;
+  /** Warp files, and the layers bent with them. */
+  private readonly warps: Warps;
+  /** Bending one image onto another with the tools of this computer. */
+  private readonly fits: Fits;
   /** The landmarks' points (global, as written into their annotation layers) by annotation id, to tell a dragged one. */
   private written = new Map<string, number[]>();
   /** The landmarks as point shapes in the views (`f<id>`, `m<id>`), and what each was made from. */
@@ -324,6 +293,15 @@ export class Registration {
   ) {
     this.saved = readSaved(ctx.state.get());
     this.selection = new FollowSelection(ctx, (name) => this.candidates().includes(name), () => this.panelUpdate?.());
+    this.warps = new Warps(ctx);
+    this.fits = new Fits(ctx, this.warps, {
+      layer: () => this.layer(),
+      stays: () => this.stays(),
+      images: () => this.candidates().filter((n) => ctx.viewer.layers().find((l) => l.name === n)?.type === "image"),
+      place: (name) => this.relative(name)?.move,
+      pairs: () => this.pairsInRas(),
+      look: (name) => this.look(name),
+    });
     // The file formats chosen last, in this browser.
     const formats = ctx.settings.get<{ transform?: string; image?: string }>("formats") ?? {};
     if (formats.transform === "lta" || formats.transform === "itk" || formats.transform === "plain") this.transformFormat = formats.transform;
@@ -398,9 +376,11 @@ export class Registration {
   }
 
   /** Layers that can be moved: 3-D ones, not the landmarks themselves. */
-  candidates(): string[] {
+  candidates(bent = false): string[] {
+    // (A bent layer's placement comes before its bending, so it is not one to be moved.)
     return this.ctx.viewer
       .layers()
+      .filter((l) => bent || l.bent !== true)
       .map((l) => l.name)
       .filter((name) => name !== FIXED_LAYER && name !== MOVING_LAYER && this.ctx.viewer.layerTransform(name)?.rank === 3);
   }
@@ -563,7 +543,7 @@ export class Registration {
   private others(): string[] {
     const images = new Set(this.ctx.viewer.layers().filter((l) => l.type === "image").map((l) => l.name));
     const moving = this.layer();
-    return moving === undefined ? [] : this.candidates().filter((n) => n !== moving && images.has(n));
+    return moving === undefined ? [] : this.candidates(true).filter((n) => n !== moving && images.has(n));
   }
 
   /** The image that stays: the one chosen, else the first other image shown. */
@@ -584,6 +564,7 @@ export class Registration {
     if (stays === undefined) return alone;
     if (this.saved.all && this.followers().includes(stays)) return `“${stays}” moves with it: clear “Apply to all visible volumes” (Exact values) to align to it.`;
     const unread = [name, stays].find((n) => this.storeOf(n) === undefined);
+    if (unread !== undefined && this.ctx.viewer.layers().find((l) => l.name === unread)?.bent) return `“${unread}” is bent as it is viewed, so it cannot be aligned to. It can be compared (Check).`;
     return unread === undefined ? undefined : `“${unread}” cannot be read here for aligning: OME-Zarr, NIfTI, N5 and precomputed images can.`;
   }
 
@@ -681,7 +662,43 @@ export class Registration {
     this.panelUpdate?.();
   }
 
+  /** The pairs in use where the views show them, along x, y and z. */
+  private pairsInRas(): { fixed: Vec3; moving: Vec3 }[] {
+    const name = this.layer();
+    const t = name && this.ctx.viewer.layerTransform(name);
+    const p = t ? physical(t) : undefined;
+    if (!t || p === undefined) return [];
+    const order = axisOrder(t.output.names);
+    const along = (v: Vec3) => order.map((k) => v[k]) as Vec3;
+    return this.saved.pairs.flatMap((q) => (q.on && q.fixed !== undefined && q.moving !== undefined ? [{ fixed: along(q.fixed), moving: along(apply4(p, q.moving)) }] : []));
+  }
+
   // ------------------------------------------------ comparing in the views
+
+  /** The bent images, which can be looked at in place of the one that moves. */
+  private bentImages(): string[] {
+    const stays = this.stays();
+    return this.ctx.viewer
+      .layers()
+      .filter((l) => l.type === "image" && l.bent === true && l.name !== stays)
+      .map((l) => l.name);
+  }
+
+  /** The image compared with the one that stays: the one that moves, or a bent one chosen in its place. */
+  private shown(): string | undefined {
+    const { look } = this.saved;
+    return look !== undefined && this.bentImages().includes(look) ? look : this.layer();
+  }
+
+  /** Compares a bent image (or, with the moving layer's own name, that one) with the image that stays, and hides the other. */
+  private look(name: string): void {
+    const mode = this.comparing()?.mode ?? "blend";
+    this.setCompare(undefined);
+    const before = this.shown();
+    this.save({ look: name === this.layer() ? undefined : name });
+    if (before !== undefined && before !== name && before !== this.stays()) this.ctx.viewer.setLayerVisible(before, false);
+    this.setCompare(mode);
+  }
 
   /** How the two images are compared now; a comparison whose shader was replaced (by hand, say) is off. */
   private comparing(): NonNullable<Saved["compare"]> | undefined {
@@ -699,7 +716,7 @@ export class Registration {
     if (c.mode === "blend") {
       // Neuroglancer's own opacity when the link gives none.
       const opacity = spec.opacity ?? 0.5;
-      return c.layer === this.layer() ? opacity : 1 - opacity;
+      return c.layer === this.shown() ? opacity : 1 - opacity;
     }
     const v = spec.shaderControls?.[c.mode === "wipe" ? SPLIT : SQUARE];
     return typeof v === "number" ? v : c.mode === "wipe" ? 0.5 : DEFAULT_SQUARE;
@@ -708,7 +725,7 @@ export class Registration {
   private setCompareAmount(v: number): void {
     const c = this.comparing();
     if (c === undefined) return;
-    const look = c.mode === "blend" ? { opacity: c.layer === this.layer() ? v : 1 - v } : { controls: { [c.mode === "wipe" ? SPLIT : SQUARE]: v } };
+    const look = c.mode === "blend" ? { opacity: c.layer === this.shown() ? v : 1 - v } : { controls: { [c.mode === "wipe" ? SPLIT : SQUARE]: v } };
     // A way of looking, as the view's position is: not an undo step of its own.
     this.ctx.viewer.setImageLook?.(c.layer, look, { quiet: true });
   }
@@ -726,7 +743,7 @@ export class Registration {
       if (spec !== undefined) this.ctx.viewer.setImageLook?.(was.layer, { shader: uncompared(spec.shader), opacity: was.opacity }, options);
     }
     let compare: Saved["compare"];
-    const moving = this.layer();
+    const moving = this.shown();
     const stays = this.stays();
     if (mode !== undefined && moving !== undefined && stays !== undefined) {
       const names = this.ctx.viewer.layers().map((l) => l.name);
@@ -747,7 +764,7 @@ export class Registration {
 
   /** The line over the views, there while the images are compared either side of it. */
   private syncWipe(): void {
-    const moving = this.layer();
+    const moving = this.shown();
     const stays = this.stays();
     if (this.comparing()?.mode !== "wipe" || moving === undefined || stays === undefined) {
       this.wipe?.dispose();
@@ -1580,7 +1597,7 @@ export class Registration {
     const stays = select([], "", (v) => choose({ stays: v }), "Image that stays");
     const layer = select([], "", (v) => {
       this.selection.chosen();
-      choose({ layer: v || undefined, base: undefined, pairs: [], marks: undefined, start: undefined, manual: identityManual(this.saved.manual.around) });
+      choose({ layer: v || undefined, look: undefined, base: undefined, pairs: [], marks: undefined, start: undefined, manual: identityManual(this.saved.manual.around) });
     }, "Moving layer");
     const skipped = region((text: string) => (text ? el("p", { class: "hint" }, `Only 3-D layers can be moved: ${text}.`) : null), { class: "rg-wide" });
 
@@ -1885,6 +1902,8 @@ export class Registration {
       "Sample method",
     );
     const grid = select([], "", (v) => (this.grid = v), "Onto the grid of");
+    const lookAt = select([], "", (v) => this.look(v), "Image compared");
+    const lookRow = field("Look at", lookAt, { info: "The image that moves as it is placed, or as it is bent. The other is hidden." });
     const saveImage = button("Save image…", () => void this.saveImage(), undefined, "btn small");
 
     const part = (title: string, about: string | undefined, ...children: HTMLElement[]) =>
@@ -1909,7 +1928,7 @@ export class Registration {
         whichRow,
         outcome,
       ),
-      part("Check", "Draws the two images together in the sections. Look along edges both show: the brain's outline, the ventricles. Off draws them as before.", modeRow, amounts),
+      part("Check", "Draws the two images together in the sections. Look along edges both show: the brain's outline, the ventricles. Off draws them as before.", lookRow, modeRow, amounts),
       part(
         "By hand",
         "Edit in views: drag the layer's box to move it, its ring to turn it, its corners to scale it. Place pairs: click a feature in the image that stays, then the same one in the image that moves, and so on; the layer is fitted to them.",
@@ -1975,11 +1994,16 @@ export class Registration {
         ),
       ),
     );
-    host.append(empty, main);
+    const warps = this.warps.render();
+    const fits = this.fits.render();
+    // (Where it comes in the task: after Align.)
+    main.insertBefore(fits.element, main.children[2]);
+    host.append(empty, main, warps.element);
 
     /** Brings the panel up to date with the state, the layers and the fit. */
     const sync = () => {
       const { saved } = this;
+      warps.sync();
       const candidates = all();
       const why = notOffered(ctx.viewer.layers().map((l) => ({ name: l.name, type: l.type, rank: ctx.viewer.layerTransform(l.name)?.rank })));
       if (candidates.length === 0) empty.update(why ? `No 3-D layer to move: ${why}.` : "No 3-D layer to move.");
@@ -1987,6 +2011,11 @@ export class Registration {
       main.hidden = candidates.length === 0;
       if (candidates.length === 0) return;
       skipped.update(why);
+      fits.sync();
+      const bent = this.bentImages();
+      const own = this.layer();
+      lookRow.hidden = bent.length === 0;
+      setOptions(lookAt, [...(own === undefined ? [] : [[own, own] as [string, string]]), ...bent.map((n): [string, string] => [n, n])], this.shown() ?? "");
 
       const name = this.layer();
       const has = name !== undefined;
@@ -2113,6 +2142,8 @@ export class Registration {
     return () => {
       if (this.panelUpdate === sync) this.panelUpdate = undefined;
       if (this.lines === lines) this.lines = undefined;
+      this.warps.hide(warps.element);
+      this.fits.hide();
     };
   }
 }
@@ -2153,7 +2184,8 @@ function setOptions(s: Settable<HTMLSelectElement, string>, options: [string, st
 }
 
 const STYLE = `
-.rg { display: grid; gap: var(--sp-6); }
+.rg { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-6); }
+.rg-said { overflow-wrap: anywhere; }
 .rg .section-title { margin: 0; }
 .rg-two { margin: 0; }
 .rg-values { display: flex; flex-wrap: wrap; gap: 0 var(--sp-5); }
