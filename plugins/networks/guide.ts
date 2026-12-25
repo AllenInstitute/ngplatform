@@ -18,7 +18,7 @@ Every point pushes the others away, every link pulls its two ends together, and 
 - **Repulsion**, **Links pull**, **Link length**, **Gravity**: change them while it runs. The same settings suit small networks and large ones. Low repulsion and short links make tight groups.
 - **Groups** draws the points with one value of a column together.
 - **More forces**: **Keep apart** stops points from overlapping, **Length by** gives each link a length of its own from a column, and **Settles after** says how long the forces last.
-- Drag a point to move it. **Hold chosen** keeps points where they are while the rest move.
+- Drag a point to move it. Its neighbours follow and it settles again; while the layout is paused, only that point moves and it stays there. **Hold chosen** keeps points where they are while the rest move.
 - In 2-D, hold the right button to push points away from the mouse.
 
 Up to 1,024 points, every pair is counted. Beyond that, repulsion is worked out from groups of points: 0.3 to 2 % off where they are spread out, and about 6 % where they are heaped up. The picture is a way to see structure: distances in it are not measurements.

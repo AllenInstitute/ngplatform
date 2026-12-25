@@ -435,9 +435,9 @@ export class NetworkView {
     } else if (drag.kind === "point") {
       drag.where = under(s, ...at, drag.where!);
       sim.place(drag.point!, drag.where, true);
-      // Its neighbours follow.
+      // Its neighbours follow, unless the layout is paused: then it stays where it is put.
       if (this.running) this.heat = Math.max(this.heat, 0.3);
-      else if (this.heat > 0) this.start(0.3);
+      else if (this.heat > 0 && this.heat <= HEAT_END) this.start(0.3);
     } else if (drag.kind === "area") drag.path.push(at);
     drag.at = at;
     this.redraw();
