@@ -14,7 +14,9 @@ who made it, and can be undone.
 ## Using it
 
 1. The edits are kept by a small service beside the store, from
-   zarr-vectors-tools. To try it on made-up data:
+   zarr-vectors-tools. It needs a version newer than 0.3.0, which is not on
+   PyPI yet: until then, install it from the zarr-vectors-tools repository. To
+   try it on made-up data:
 
     ```bash
     pip install "zarr-vectors-tools[proofread]"

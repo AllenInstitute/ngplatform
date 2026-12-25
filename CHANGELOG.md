@@ -68,6 +68,10 @@ The production polish: the work of an audit of every panel and plugin
   image whose file does not store its voxels along x, y and z (a sagittal
   scan, say): the image was put in the wrong place. Mended. Transforms saved
   as LTA now give such a volume's geometry as its file has it.
+- **Align** compares more points, so it finds the right place between two
+  people's heads more closely. It refused about half of such pairs as
+  uncertain; it now looks again before it does.
+- **Export as…** writes tracts, surfaces and points moved by a warp.
 
 ### Tools other people made
 
@@ -173,6 +177,11 @@ The production polish: the work of an audit of every panel and plugin
   region, smooth, space points evenly, drop strays or short ones, keep the
   largest group. Each step can be undone, the file is not changed, and
   **Save .trk** writes what is shown.
+- **Track filtering** missed streamlines, a few in a hundred for a small
+  region: those with a single point in one of the file's cells, and those that
+  pass a region between two cells. It now finds every one.
+- Undo works through several edits of a bundle in turn, and the bundle's row
+  says how many streamlines are left after them.
 - **Tract values**: an image's values along each bundle and for each
   streamline, saved as pyAFQ's table; tables of other people opened beside
   them, by group or by person. Bundles sorted into clusters, and two bundles
@@ -257,6 +266,8 @@ The production polish: the work of an audit of every panel and plugin
   labels (whole numbers, coarser levels picked rather than averaged).
   Labels kept as floats are read too, and TIFF and NumPy labels no longer
   show made-up numbers at coarser levels.
+- An image whose type is found out as it opens (one opened through the runner,
+  say) is drawn over the others. Two scans no longer add up to white.
 - An image from a Zarr ends where its finest level ends. Its coarser levels
   no longer show as large blocks past its edge.
 - Slabs, the filters' previews and the small map are right for images whose

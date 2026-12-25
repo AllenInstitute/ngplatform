@@ -386,15 +386,15 @@ describe("skeletons", () => {
     expect(skeletons.synapse).toBeUndefined();
   });
 
-  it("offers no synapses where the service keeps none", async () => {
+  it("offers no tracing, synapses or files where the service is from before them, and says so", async () => {
     const offered = async (older: boolean) => {
       const { host, skeletons } = await open("skeletons", { older });
       await skeletons.open("1", 3);
       await settle();
-      return ["Synapse", "Add SWC files…", "Save as SWC"].map((t) => [...host.querySelectorAll("button")].some((b) => b.textContent === t));
+      return [...["Trace", "Synapse", "Add SWC files…", "Save as SWC"].map((t) => [...host.querySelectorAll("button")].some((b) => b.textContent === t)), host.textContent!.includes("older than the app")];
     };
-    expect(await offered(false)).toEqual([true, true, true]);
-    expect(await offered(true)).toEqual([false, false, false]);
+    expect(await offered(false)).toEqual([true, true, true, true, false]);
+    expect(await offered(true)).toEqual([false, false, false, false, true]);
   });
 
   it("lists what is odd, goes there, and lists it no more once it is said to be right", async () => {

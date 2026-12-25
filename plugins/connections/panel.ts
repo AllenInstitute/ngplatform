@@ -123,7 +123,7 @@ export function renderPanel(ctx: PlatformContext, connecting: Connecting, model:
     const labels = connecting.regionLayers();
     const lines = connecting.trackLayers();
     const times = connecting.seriesLayers();
-    const missing = labels.length === 0 && from !== "file" ? "Open a map of regions first: a segmentation of the brain's areas." : from === "tracks" && lines.length === 0 ? "Open streamlines first." : from === "series" && times.length === 0 ? "Open an image with a time axis first." : undefined;
+    const missing = labels.length === 0 && from !== "file" ? "Open a map of regions first: a segmentation of the brain's areas. If yours opened as an image, choose “Show as labels” in its menu under Layers." : from === "tracks" && lines.length === 0 ? "Open streamlines first." : from === "series" && times.length === 0 ? "Open an image with a time axis first." : undefined;
     const told = series === undefined ? undefined : steps.get(series);
     if (from === "series" && series !== undefined) readStep(series);
     const go = button(from === "file" ? "Choose a file…" : "Make the matrix", start, undefined, "btn primary small");

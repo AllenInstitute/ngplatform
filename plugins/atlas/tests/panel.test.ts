@@ -283,7 +283,7 @@ describe("the Atlas panel", () => {
 
   it("says only what is missing, with its action, when there is no segmentation", async () => {
     await open();
-    expect(dom.text(host)).toBe("No segmentation in this scene. Open data…");
+    expect(dom.text(host)).toBe("No segmentation in this scene. If a map of regions opened as an image, choose “Show as labels” in its menu under Layers. Open data…");
     dom.find(host, "button", "Open data…").click();
     expect(world.raw.commands.invoke).toHaveBeenCalledWith("dataset.add");
     world.add("seg");

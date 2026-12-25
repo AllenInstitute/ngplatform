@@ -14,10 +14,9 @@ import { placedOver } from "../core/voxel_size.js";
 import type { Steps } from "../virtual/out/read_level.js";
 import { JobCancelled } from "../platform/jobs.js";
 import type { DatasetRecord } from "../core/workspace.js";
-import { pipelineCode } from "../virtual/computed.js";
-import { type ExportFormat, exportKind, exportKindOf } from "../virtual/out/kinds.js";
+import { type ExportFormat, type exportKind, exportKindOf } from "../virtual/out/kinds.js";
 import { zipFiles } from "../virtual/out/volume.js";
-import { safeFileName } from "../sdk/dom.js";
+import { chosenOf, computedUrl, dicomUrl, layerOf, sourceOf } from "./exportable.js";
 import { formDialog, toast } from "./overlays.js";
 import type { Workbench } from "./workbench.js";
 
@@ -117,33 +116,6 @@ function sizeTextOf(bytes: number): string {
 }
 const sizeText = sizeTextOf;
 
-const sourceOf = (dataset: DatasetRecord) => (typeof dataset.source === "string" ? dataset.source : String((dataset.source as { url?: string } | undefined)?.url ?? ""));
-
-/** The file name a local dataset's source reads ("brain.nii.gz", "tracts.trk"). */
-function fileNameOf(wb: Workbench, dataset: DatasetRecord): string | undefined {
-  const at = wb.localData.parse(sourceOf(dataset).replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""));
-  return at?.path.replace(/\/$/, "").split("/").pop();
-}
-
-/** The http(s) URL of a computed view (a filtered image), if the dataset is one. */
-function computedUrl(dataset: DatasetRecord): string | undefined {
-  const source = sourceOf(dataset);
-  if (pipelineCode(source) === undefined) return undefined;
-  return source.replace(/\|.*$/, "").replace(/^(zarr3?|zarr2|ome-zarr):\/\//, "");
-}
-
-/** The URL of a DICOM scan on this computer: its many files are read as the store the app makes of them. */
-function dicomUrl(wb: Workbench, dataset: DatasetRecord): string | undefined {
-  return /\.dicom$/i.test(fileNameOf(wb, dataset) ?? "") ? sourceOf(dataset).replace(/\|.*$/, "").replace(/^[a-z0-9+-]+:\/\/(?=https?:)/, "") : undefined;
-}
-
-/** The dataset's layer in the scene: the selected one, where it has several. */
-function layerOf(wb: Workbench, dataset: DatasetRecord): string | undefined {
-  const layers = wb.store.sceneDatasets().find((d) => d.dataset.id === dataset.id)?.layers ?? [];
-  const selected = wb.engine.selectedLayer();
-  return selected !== undefined && layers.includes(selected) ? selected : layers[0];
-}
-
 /** The step (0 for the first) shown along an axis besides x, y and z: the layer's own channel, or the scene's time point. */
 export function stepShown(spec: Record<string, unknown> | undefined, nav: { names: readonly string[]; position: ArrayLike<number> }, axis: { name: string; size: number }): number {
   const local = Object.keys((spec?.localDimensions as object | undefined) ?? {}).findIndex((n) => n.replace(/['^]$/, "") === axis.name);
@@ -151,14 +123,8 @@ export function stepShown(spec: Record<string, unknown> | undefined, nav: { name
   return Math.max(0, Math.min(axis.size - 1, Math.floor(at ?? 0)));
 }
 
-/** Whether a dataset can be exported: an image, tractogram, mesh or point table read from a file on this computer, or a computed image. */
-export function canExport(wb: Workbench, dataset: DatasetRecord): boolean {
-  if (computedUrl(dataset) !== undefined || dicomUrl(wb, dataset) !== undefined) return true;
-  const name = fileNameOf(wb, dataset);
-  return name !== undefined && exportKind(name) !== undefined;
-}
-
-export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Promise<void> {
+export async function exportDataset(wb: Workbench, given: DatasetRecord): Promise<void> {
+  const dataset = chosenOf(wb, given);
   const url = computedUrl(dataset) ?? dicomUrl(wb, dataset);
   const found = url !== undefined ? undefined : await wb.localData.sourceFile(sourceOf(dataset));
   if (url === undefined && found === undefined) {
@@ -373,20 +339,4 @@ async function save(files: Map<string, Uint8Array>, name: string, folder: boolea
   a.download = folder ? `${name}.zip` : name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-}
-
-/**
- * The longest workspace link offered as a link (characters).  Browsers take
- * far longer ones, but chat tools and mail clients cut or refuse links
- * beyond a few thousand characters, and a link cut short opens nothing.
- */
-export const SHARE_LINK_LIMIT = 8000;
-
-/** Whether a link is too long to share as one (SHARE_LINK_LIMIT). */
-export const linkTooLong = (link: string): boolean => link.length > SHARE_LINK_LIMIT;
-
-/** The workspace as a file to share: its JSON, named after the scene shown ("Scene 1.workspace.json"). */
-export function workspaceFile(json: string, sceneName: string): { blob: Blob; name: string } {
-  const name = `${safeFileName(sceneName, "workspace")}.workspace.json`;
-  return { blob: new Blob([json], { type: "application/json" }), name };
 }

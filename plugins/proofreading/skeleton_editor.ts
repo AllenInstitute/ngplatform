@@ -327,6 +327,7 @@ export class SkeletonEditor {
 
   /** Finds the way to the mouse; one shown before is kept first. */
   async traceOn(xyz: Vec3): Promise<void> {
+    if (this.session.older !== undefined) return this.session.ctx.ui.toast(this.session.older);
     if (this.trail?.found !== undefined) await this.keep();
     await this.trace(xyz);
   }

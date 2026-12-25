@@ -27,7 +27,7 @@ import { promptDialog, showMenu } from "../overlays.js";
 import type { Workbench } from "../workbench.js";
 import { sourceName } from "./format.js";
 import { datasetBody } from "./layer.js";
-import { canExport, exportDataset } from "../export.js";
+import { canExport } from "../exportable.js";
 import { buildOverview, clearOverview, overviewUrl } from "../overview.js";
 
 /** A tick box that shows or hides a dataset or a view, drawn as Neuroglancer's eye; a click on it does not select its row. */
@@ -256,7 +256,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
       { label: "Add another view of it", run: () => store.addLayerView(id, entries[index].layers[0]) },
       // Always listed, so that nobody looks for it elsewhere.
       canExport(wb, dataset)
-        ? { label: "Export as…", run: () => void exportDataset(wb, dataset) }
+        ? { label: "Export as…", run: () => void import("../export.js").then((m) => m.exportDataset(wb, dataset)) }
         : { label: "Export as…", disabled: true, detail: "only data on this computer", run: () => {} },
       ...(entries[index].layers.some((l) => wb.engine.layers().some((e) => e.name === l && (e.type === "image" || e.type === "segmentation") && !/zarr-vectors/.test(e.sources[0] ?? "")))
         ? [...asOther(entries[index].layers[0]), { label: "Voxel size…", run: () => void import("../voxel_size.js").then((m) => m.changeVoxelSize(wb, entries[index].layers[0])) }]

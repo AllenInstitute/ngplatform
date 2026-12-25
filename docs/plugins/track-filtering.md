@@ -23,7 +23,8 @@ here.
    moves it and the knobs on its edge size it (a box: its corners and face
    centres); Alt+wheel over it scales it; the arrow keys move it a millimetre
    (Shift: ten) while the mouse is over a view. The card over the view, while
-   it is selected, has its exact place and size. ++escape++, or a click on an
+   it is selected, has its exact place and size, in the view's steps (it says
+   how many millimetres one is). ++escape++, or a click on an
    empty part of a view, lets it go. A drag is one undo step.
 3. If nothing passes, the panel says so, with **Make it larger**.
 

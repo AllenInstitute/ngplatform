@@ -2,7 +2,7 @@
 export const GUIDE = `Corrects a reconstruction, alone or with other people. Every edit is saved as it is made, with who made it, and can be undone.
 
 ## The service
-Edits are kept by a small service, \`zvtools proofread\`, from zarr-vectors-tools. It is the only writer of the store. To try it:
+Edits are kept by a small service, \`zvtools proofread\`, from zarr-vectors-tools. It is the only writer of the store. To try it, with a zarr-vectors-tools newer than 0.3.0 (the first to have the service; not on PyPI yet, so from its repository until then):
 
 \`\`\`
 pip install "zarr-vectors-tools[proofread]"

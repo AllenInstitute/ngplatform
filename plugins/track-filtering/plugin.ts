@@ -1586,6 +1586,7 @@ export class TrackGroups {
       count,
       role,
       el("div", { class: "view-card-grid" }, ...values),
+      ...[this.unitNote()].filter((n) => n !== null),
       el(
         "div",
         { class: "row" },
@@ -3851,6 +3852,16 @@ export class TrackGroups {
     return [el("span", { class: "muted" }, label), s];
   }
 
+  /** What the numbers of a region count: steps of the view's axes, which are millimetres only where those are. */
+  private unitNote(): HTMLElement | null {
+    const dims = this.dims();
+    const steps = (this.info?.axisNames ?? []).slice(0, 3).map((n) => dims?.[n]);
+    if (steps.length < 3 || steps.some((d) => d === undefined || d[1] !== "m")) return null;
+    const mm = steps.map((d) => Number((d![0] * 1000).toPrecision(4)));
+    const each = mm.every((v) => v === mm[0]) ? mmText(mm[0]) : mm.map((v) => mmText(v)).join(" × ");
+    return el("div", { class: "hint" }, mm.every((v) => v === 1) ? "In millimetres." : `In the view's steps: 1 is ${each}.`);
+  }
+
   private roiControl(group: Group, roi: Roi, index: number, on: (update: () => void) => void): HTMLElement {
     const current = () => this.saved.groups.find((g) => g.id === group.id)?.rois.find((r) => r.id === roi.id) ?? roi;
     const name = regionName(roi, index);
@@ -3933,6 +3944,7 @@ export class TrackGroups {
       box,
       head,
       el("div", { class: "tf-values" }, ...values),
+      this.unitNote(),
       el("div", { class: "row" }, button("Move to the views' centre", () => this.updateRoi(group, roi.id, { center: this.viewCentre() }))),
       status,
     );

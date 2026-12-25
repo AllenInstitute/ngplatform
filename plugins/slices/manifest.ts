@@ -20,7 +20,7 @@ export const SLICES_MANIFEST: Manifest = {
   activation: ["onStartup"],
   contributes: {
     panels: [
-      { id: SLAB_PANEL, title: "Slab", slot: "left", group: "Images", order: 45 },
+      { id: SLAB_PANEL, title: "Slabs and curves", slot: "left", group: "Images", order: 45 },
       { id: CURVE_PANEL, title: "Straightened", slot: "bottom", order: 20, minSize: 260 },
     ],
     commands: [

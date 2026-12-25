@@ -30,7 +30,7 @@ import { visitStorage } from "../sdk/visit_storage.js";
 import { type PieceNotes, PIECES_MESSAGE } from "../sdk/pieces.js";
 import { readAt } from "../engine/kept.js";
 import { UnreadPieces } from "./unread.js";
-import { linkTooLong, workspaceFile } from "./export.js";
+import { linkTooLong, workspaceFile } from "./exportable.js";
 import { ComputedImages } from "../virtual/computed.js";
 import { collectDropped, LocalData } from "../virtual/local_data.js";
 import { LocalPlugins } from "../platform/local_plugins.js";

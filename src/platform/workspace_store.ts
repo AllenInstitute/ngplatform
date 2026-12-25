@@ -67,6 +67,8 @@ export interface EngineLike {
   fitWhenLoaded?(name: string): void;
   /** Takes an image layer's contrast from its source's channel metadata once loaded. */
   contrastWhenLoaded?(name: string): void;
+  /** A layer whose type the engine finds out: an image of one channel drawn over the others, not added to them. */
+  overWhenLoaded?(name: string): void;
   /** Draws a new layer's bounding box in the views' outline grey once loaded (src/core/view_defaults.ts). */
   outlineWhenLoaded?(name: string): void;
 }
@@ -537,6 +539,7 @@ export class WorkspaceStore {
     // The first data in a scene sets its coordinate space; the view then fits it.
     if (layersOf(ng).length === 0) this.engine.fitWhenLoaded?.(name);
     this.engine.contrastWhenLoaded?.(name);
+    if (spec.type === "auto") this.engine.overWhenLoaded?.(name);
     this.engine.outlineWhenLoaded?.(name);
     this.amend = options.quiet === true;
     this.settle();

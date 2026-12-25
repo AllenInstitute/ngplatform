@@ -23,6 +23,7 @@
 import { type Mat4, multiply4 } from "../../core/mat4.js";
 import { unitMm } from "../../sdk/units.js";
 import { openImage } from "../images/open.js";
+import { BENT_FILE, openBent } from "../vectors/bent.js";
 import { parseMeshFile } from "../vectors/mesh_files.js";
 import { featherPoints } from "../vectors/feather.js";
 import { parseEdgeList, parseGraphml, splitEdgeList } from "../vectors/graphs.js";
@@ -83,16 +84,24 @@ async function readCurves(file: Blob & { name: string }): Promise<Curves> {
 }
 
 /** A geometry file written in another format. */
-async function exportGeometry(file: Blob & { name: string }, format: GeometryFormat): Promise<Uint8Array> {
+async function exportGeometry(given: Blob & { name: string }, format: GeometryFormat): Promise<Uint8Array> {
+  // Moved by a warp: its own file, with every point where the warp puts it.
+  const bent = BENT_FILE.test(given.name) ? await openBent(given) : undefined;
+  const file = bent?.file ?? given;
+  const moved = <T extends Float32Array | Float64Array>(positions: T): T => (bent?.move(positions), positions);
   const kind = await exportKindOf(file);
   if (kind === "streamlines") {
     const curves = await readCurves(file);
+    moved(curves.positions as Float32Array);
     if (format === "trk") return trkFile(curves);
     if (format === "trx") return trxFile(curves);
     if (format === "tck") return tckFile(curves);
   }
   if (kind === "mesh") {
     const mesh = await parseMeshFile(new Uint8Array(await file.arrayBuffer()), file.name);
+    moved(mesh.positions);
+    const t = mesh.triangles;
+    if (bent?.mirrored) for (let i = 0; i + 2 < t.length; i += 3) [t[i], t[i + 1]] = [t[i + 1], t[i]];
     if (format === "obj") return objFile(mesh);
     if (format === "stl") return stlFile(mesh);
     if (format === "ply") return plyFile(mesh);
@@ -101,6 +110,7 @@ async function exportGeometry(file: Blob & { name: string }, format: GeometryFor
   if (kind === "graph") {
     const text = await file.text();
     const graph = /\.graphml$/i.test(file.name) ? parseGraphml(text) : (({ edges, nodes }) => parseEdgeList(edges, nodes))(splitEdgeList(text));
+    moved(graph.positions);
     if (format === "graphml") return graphmlFile(graph.positions, graph.edges, graph.columns);
     if (format === "csv") return csvFile(graph.positions, graph.columns);
   }
@@ -109,7 +119,7 @@ async function exportGeometry(file: Blob & { name: string }, format: GeometryFor
       const nodes = parseSwc(await file.text());
       const positions = new Float64Array(nodes.length * 3);
       nodes.forEach((n, i) => positions.set(n.position, 3 * i));
-      return csvFile(positions, [
+      return csvFile(moved(positions), [
         { name: "id", values: nodes.map((n) => n.id) },
         { name: "type", values: nodes.map((n) => n.type) },
         { name: "radius", values: nodes.map((n) => n.radius) },
@@ -122,7 +132,7 @@ async function exportGeometry(file: Blob & { name: string }, format: GeometryFor
       ? parseLas(lazToLas(new Uint8Array(await file.arrayBuffer()), await lazPerf()))
       : /\.las$/i.test(file.name)
         ? parseLas(new Uint8Array(await file.arrayBuffer())) : /\.parquet$/i.test(file.name) ? await parsePointParquet(file) : parsePointTable(await file.text());
-    return csvFile(table.positions, table.columns);
+    return csvFile(moved(table.positions), table.columns);
   }
   throw new Error(`a ${kind ?? "file"} cannot be written as ${format}`);
 }

@@ -38,6 +38,15 @@ Click a title to sort by it, or a row to choose that region.
 - **Group**: regions more linked to one another than to the rest (Louvain's method, the best of 20 tries)
 - **Spread**: how evenly its links are spread over the groups
 
+Above them, of the whole network:
+- **Density**: the share of the links there could be
+- **Transitivity**: how often two regions linked to a third are linked to each other, weighted
+- **Efficiency**: the mean, over every two regions, of 1 / the shortest way between them; 1 would be every two linked as strongly as the strongest
+- **Mean way**: the mean shortest way between two regions that are joined at all
+- **Modularity**: how much more weight lies within the groups than chance would put there; 0 is no more
+
+The length of a link is the strongest link's weight over its own, so the strongest is 1 long.
+
 A strong link is a short way. All of them depend on which links you keep, so compare networks kept to the same share.
 
 ## In the 3-D view

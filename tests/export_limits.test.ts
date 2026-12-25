@@ -6,7 +6,8 @@
  * shared as a file instead.
  */
 import { describe, expect, it } from "vitest";
-import { DOWNLOAD_BYTES, levelLimit, linkTooLong, SHARE_LINK_LIMIT, tooLargeToDownload, workspaceFile } from "../src/ui/export.js";
+import { DOWNLOAD_BYTES, levelLimit, tooLargeToDownload } from "../src/ui/export.js";
+import { linkTooLong, SHARE_LINK_LIMIT, workspaceFile } from "../src/ui/exportable.js";
 
 describe("exports in browsers that can only download", () => {
   it("offer levels up to DOWNLOAD_BYTES, and up to 2 GB with Chrome's or Edge's save dialogs", () => {

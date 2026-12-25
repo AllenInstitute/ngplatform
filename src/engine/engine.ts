@@ -1054,6 +1054,38 @@ export class Engine {
   }
 
   /**
+   * Neuroglancer sets an image whose type it finds out up as one channel of
+   * several: at full opacity, added to what lies under it, so that two scans
+   * add up to white.  One with a single channel is drawn over the others
+   * instead, as one opened by its type is.
+   */
+  overWhenLoaded(name: string): void {
+    const managed = this.managed(name);
+    if (managed === undefined) return;
+    const { display, layerManager } = this.viewer;
+    const off = display.multiChannelSetupFinished.add(() => {
+      // (Said before the last of the setting up: after it.)
+      setTimeout(() => {
+        const { layer } = managed;
+        if (done || !(layer instanceof ImageUserLayer)) return;
+        finish();
+        const url = layer.dataSources[0]?.spec.url;
+        const channels = layerManager.managedLayers.filter((l) => l.layer instanceof ImageUserLayer && l.layer.dataSources[0]?.spec.url === url && l.name.startsWith(name));
+        if (channels.length !== 1 || layer.blendMode.toJSON() !== "additive") return;
+        layer.blendMode.reset();
+        layer.opacity.reset();
+      }, 0);
+    });
+    let done = false;
+    const timer = setTimeout(() => finish(), 120_000);
+    const finish = () => {
+      done = true;
+      clearTimeout(timer);
+      off();
+    };
+  }
+
+  /**
    * Draws a new image or segmentation layer's bounding box in the view's
    * outline grey (--view-outline) once it has loaded and its type is known,
    * unless its annotation colour is set.  For layers the platform adds, not

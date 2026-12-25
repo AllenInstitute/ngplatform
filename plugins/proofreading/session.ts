@@ -84,9 +84,15 @@ export class Session {
     return this.info !== undefined && this.info.role === "edit" && !this.info.read_only;
   }
 
-  /** Whether the service is one that keeps synapses and takes files. */
+  /** Whether the service is one that keeps synapses, takes files, and takes a traced way as one edit. */
   get keepsSynapses(): boolean {
     return this.info?.synapses !== undefined;
+  }
+
+  /** A project of skeletons in a service from before all that: what it lacks, and what to do. */
+  get older(): string | undefined {
+    if (this.info === undefined || this.info.kind !== "skeletons" || this.keepsSynapses) return undefined;
+    return "This service is older than the app: tracing, synapses and SWC files need a newer zarr-vectors-tools where it runs. The rest works.";
   }
 
   // ------------------------------------------------------- connecting

@@ -830,7 +830,7 @@ export class AtlasPanel {
 
   /** The panel's parts, made once per showing. */
   private build() {
-    const empty = emptyState("No segmentation in this scene.", { label: "Open data…", run: () => void this.ctx.commands.invoke("dataset.add") });
+    const empty = emptyState("No segmentation in this scene. If a map of regions opened as an image, choose “Show as labels” in its menu under Layers.", { label: "Open data…", run: () => void this.ctx.commands.invoke("dataset.add") });
 
     const layer = el("select", { class: "text-input", "aria-label": "Segmentation layer" });
     layer.addEventListener("change", () => this.choose(layer.value));
