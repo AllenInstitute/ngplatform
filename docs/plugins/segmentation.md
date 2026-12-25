@@ -397,6 +397,11 @@ in its row.
   or more, and the cut is where scikit-image's `watershed` puts it. A smaller
   distance cuts more. Each piece is done whole, so nothing is cut at a
   chunk's border; the box round one piece can hold at most 33 million voxels.
+- A segmentation too large for the page has the same four as jobs of the
+  block runner, in Python: `br.number_parts`, `br.leave_out_small`,
+  `br.fill_holes` and `br.split_touching`, each with the files to read and
+  write. The first three give SciPy's and scikit-image's answer at any size;
+  splitting does where no clump is larger than the margin given.
 - **+ Overlapping**, under the list, makes a segment that may hold voxels
   the others hold too. A label volume has one number in each voxel, so the
   new segment is in a layer of its own over this one, on the same grid;
