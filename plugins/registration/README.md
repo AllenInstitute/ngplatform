@@ -29,6 +29,7 @@ Balbastre (transform files, moving-to-fixed RAS mm).
 | `save_worker.ts` | Off the main thread: reads two layers' stores and aligns them (`align`), or reads one and writes it moved |
 | `warps.ts` | Warp files of ANTs, FSL, SPM and FreeSurfer into one form (`src/virtual/warp_field.ts`): linear maps with a small displacement field between |
 | `warp_layers.ts` | A warp applied to the scene's layers: bent as viewed, or copied with their points moved |
+| `fit_panel.ts` | Bending with the tools installed on this computer (`runner` jobs `fit` and `template`; settings and cards from `../tools/{form,controls}.ts`): where a fit begins, and the warp shown where the two images are |
 | `warp_panel.ts`, `warp_worker.ts` | The panel's part for warp files; reading them, and whole remote stores of lines, off the main thread |
 | `tests/` | `npm test` runs them: the maths and formats, and the Registration class and its panel against a fake context and worker (`panel.test.ts`) |
 

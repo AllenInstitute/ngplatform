@@ -606,6 +606,15 @@ export class RunnerService {
     return served;
   }
 
+  /** A file under the runner's folders, which it serves as it is (a NIfTI), read whole. */
+  async read(path: string, signal?: AbortSignal): Promise<File> {
+    const { url, name, mode } = await this.serve(path, signal);
+    if (mode !== "file") throw new RunnerError(`${name} is not a file that can be read as it is`, 0);
+    const got = await fetch(url, { signal });
+    if (!got.ok) throw new RunnerError(`${name} could not be read (${got.status})`, got.status);
+    return new File([await got.blob()], name);
+  }
+
   /** The path on this computer a layer source reads, when this runner serves it. */
   async pathOf(source: string): Promise<string | undefined> {
     const client = this.clientValue;

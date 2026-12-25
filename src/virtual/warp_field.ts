@@ -36,13 +36,22 @@ export interface WarpField {
 
 /** What a field does, for the reader of it. */
 export interface WarpSummary {
-  /** The bending beyond the linear part, mm in the image that moves: half of the samples by less, and the most. */
+  /** The bending beyond the linear part, mm in the image that moves: half of the samples by less, 99 in 100 by less, and the most (often in the empty space round an image). */
   half: number;
+  nearly: number;
   most: number;
   /** Cells of the grid turned inside out, where the bending folds. */
   folded: number;
   /** Samples the file gives no place for (the linear part is used there). */
   without: number;
+}
+
+/**
+ * The field between two images where the views show them: `fixed` and `moving`
+ * take each image's places in its own file (RAS mm) to its places in the views.
+ */
+export function placedWarp(field: WarpField, { fixed, moving }: { fixed: Mat4; moving: Mat4 }): WarpField {
+  return { ...field, toGrid: multiply4(field.toGrid, invert4(fixed)), fromGrid: multiply4(moving, field.fromGrid) };
 }
 
 const determinant = (m: ArrayLike<number>) => m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
@@ -134,7 +143,8 @@ export function warpFromPlaces(size: Vec3, gridToRas: Mat4, places: Float32Array
   if (without === n) throw new Error("the warp gives no place for any of its samples");
   sizes.sort();
   const field = { size, spacing, toGrid: invert4(axes), fromGrid, displacements };
-  return { field, summary: { half: sizes[without + Math.floor((n - without) / 2)], most, folded: foldedCells(field), without } };
+  const least = (share: number) => sizes[without + Math.min(n - without - 1, Math.floor((n - without) * share))];
+  return { field, summary: { half: least(0.5), nearly: least(0.99), most, folded: foldedCells(field), without } };
 }
 
 /** Cells whose corner at the lowest sample is turned inside out by the displacements. */

@@ -1,5 +1,5 @@
 /** The Registration plugin's user guide, in Markdown: read when "About" is opened, so apart from the manifest, which loads with the page. */
-export const GUIDE = `Registration places one layer, the one that **moves**, onto another, which **stays**: automatically by their brightness, by hand, from pairs of landmarks, or from a transform file. Compare the two in the views, then save the transform, or the moved image.
+export const GUIDE = `Registration places one layer, the one that **moves**, onto another, which **stays**: automatically by their brightness, by hand, from pairs of landmarks, or from a transform file. Then a tool on your own computer can bend one onto the other. Compare the two in the views, and save the transform, or the moved image.
 
 Only 3-D layers can be moved: a 2-D section, an image with channels or a time series is not offered, and the panel says which layers it leaves out and why.
 
@@ -11,6 +11,15 @@ Only 3-D layers can be moved: a 2-D section, an image with channels or a time se
 - **Match** says how well one image's brightness predicts the other's, from 0 (not at all) to 1 (fully). It gives no error in mm, and a better match is not proof of the right place: compare the images in the views. **Two searches** says how far apart a second search, from another start, ended.
 - When the images overlap too little, have nothing to do with one another, or match about as well in another place, the layer stays where it was and the panel says why. Place it roughly by hand or from a few pairs, then align again near where it is.
 - Images only: labels are placed by hand, from pairs, or by following their image (**Apply to all visible volumes**).
+
+## Bend
+- After **Align**, bends the image that moves onto the one that stays, place by place. A tool installed on this computer does it, through the runner: ANTs, or chunkreg, which works piece by piece and suits large images. Add one at a terminal: \`python -m ngplatform_runner tools add ants-fit\`.
+- It begins where the views show the two images, so place them first (Align, by hand, or pairs). **Bend it onto the one that stays…** asks where the warp goes, and shows its progress; **Cancel** stops it. It goes on if the panel or the page is closed.
+- You get a bent layer beside the image, compared with the one that stays; the images themselves are not changed. **Look at**, under Check, goes between the image as it was placed and as it is bent. **Take off again** removes the layer; the warp file stays.
+- Pairs marked before are not used by the fit, so they judge it: the panel says how far apart they were and are. A few pairs on small features inside, not on the outline, say more than how alike the images look: a fit can make two images alike by bending tissue where it does not belong. Look also at how far it bends and whether it folds, under Warp file.
+- To take labels, tracts or points along, or the atlas's labels back (**The other way round**), use **Warp file** below: it holds the new warp.
+- **Template from several images** makes the average of several images, each bent onto it: the common shape of a group. The images begin where the views show them. **Show each image bent** then adds each one bent onto the template.
+- The two images must be on this computer, as NIfTI or OME-Zarr with one channel. elastix is not offered.
 
 ## Check
 - **Blend** shows both at once, **Squares** alternates them as a checkerboard, and **Wipe** has the image that moves left of a line and the one that stays right of it: drag the line in a view, or move it with the arrow keys. Edges both images show should run on across the squares or the line. **Off**, or turning the plugin off, draws them as before.

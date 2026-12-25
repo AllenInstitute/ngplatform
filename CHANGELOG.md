@@ -41,6 +41,10 @@ The production polish: the work of an audit of every panel and plugin
   them; tracts, surfaces, neurons, points and drawn annotations as copies with
   every point moved. It works both ways, and with an OME-Zarr transformation
   at an address.
+- **Registration** bends one image onto another, and makes a template from
+  several, with a tool you installed on your own computer: ANTs, or chunkreg
+  for large images. It begins where the views show the two, and says how far
+  apart your landmark pairs are after a fit that did not use them.
 - FSL's `.mat` and FreeSurfer's `register.dat` were read wrongly against an
   image whose file does not store its voxels along x, y and z (a sagittal
   scan, say): the image was put in the wrong place. Mended. Transforms saved

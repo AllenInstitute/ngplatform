@@ -3,6 +3,9 @@
 **Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Outside tools** panel ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/tools)
 
+Tools that bend one image onto another (`ants-fit`, `chunkreg-fit`, `ants-template`) are added the same way and used in the
+[Registration](registration.md#bending-one-image-onto-another) panel.
+
 Runs a program somebody else made on an image, on your own computer, and adds the result as a layer. The page sends the
 tool's name and your settings, never a command, and only tools you installed at a terminal are offered.
 
@@ -42,7 +45,9 @@ tool's name and your settings, never a command, and only tools you installed at 
    need first: in the **Layers** panel, the row's **⋯ → Export as…**, and choose the channel.
 3. If the panel asks which way the image points, say it. A NIfTI scan states this itself; most OME-Zarr images do not. A tool that takes left
    for right gives labels that look sound and are on the wrong side.
-4. Press **Run…** and choose where the result goes. The run is also in the **Activity** dock with its log, and carries on if you close the page.
+4. For a tool that can use a graphics card, choose where it **Runs on**. The memory in use is given with each card: on a shared computer,
+   leave a card to whoever is using it.
+5. Press **Run…** and choose where the result goes. The run is also in the **Activity** dock with its log, and carries on if you close the page.
 
 ## Microscope makers' files
 

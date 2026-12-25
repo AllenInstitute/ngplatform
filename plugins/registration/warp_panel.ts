@@ -7,6 +7,7 @@ import { button, checkbox, el, field, info, region, type StatusLine, select, sta
 import { mmText } from "@ngplatform/sdk/format";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { askUnit } from "@ngplatform/sdk/units";
+import type { Mat4 } from "@ngplatform/sdk/mat4";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { withSharedChunks } from "../volume-view/chunk_host.js";
 import { storeOf } from "../volume-view/sources.js";
@@ -27,6 +28,12 @@ function startWorker(): WarpWorker {
   return { ask: (message, progress) => rpc.request(message, { progress: progress && ((m) => progress(m.what, m.done, m.total)) }), dispose: () => rpc.dispose() };
 }
 
+/** Where the views show a warp's two images: each file's places (RAS mm) to the views'. */
+export interface WarpPlace {
+  moving: Mat4;
+  fixed: Mat4;
+}
+
 type Read = Exclude<WarpAnswer, { needs: unknown }>;
 
 const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
@@ -34,7 +41,7 @@ const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString(
 /** What a warp read is, in the panel's words. */
 export function described({ what, size, spacing, summary }: Read): string[] {
   const samples = new Set(spacing.map((s) => mmText(s))).size === 1 ? mmText(spacing[0]) : spacing.map((s) => mmText(s)).join(" × ");
-  const lines = [`${what}: ${size.join(" × ")} samples, ${samples} apart. Beyond its linear part it bends by up to ${mmText(summary.most)}, half of it by less than ${mmText(summary.half)}.`];
+  const lines = [`${what}: ${size.join(" × ")} samples, ${samples} apart. Beyond its linear part it bends 99 in 100 places by less than ${mmText(summary.nearly)}, half of them by less than ${mmText(summary.half)}. The most is ${mmText(summary.most)}, which may lie in the empty space round the image.`];
   if (summary.folded > 0) lines.push(`It folds in ${count(summary.folded, "place")}: tissue there is turned inside out, so do not trust it there.`);
   if (summary.without > 0) lines.push(`${count(summary.without, "sample")} of the file say nothing; the linear part is used there.`);
   return lines;
@@ -46,6 +53,8 @@ export class Warps {
   private read: (Read & { url: string }) | undefined;
   /** The images the files are relative to, once a file has asked for one. */
   private needs = false;
+  /** Where the views show the two images of a warp made between their files. */
+  private place: WarpPlace | undefined;
   private moving = "";
   private fixed = "";
   private address = "";
@@ -87,8 +96,40 @@ export class Warps {
     return storeOf(layerSourceUrl(spec), spec);
   }
 
+  /** Reads a warp and serves it to the views. */
+  private async load(files: NamedFile[], stores: { moving?: string; fixed?: string }, place?: WarpPlace): Promise<(Read & { url: string }) | { needs: string }> {
+    const got = await this.worker.ask<WarpAnswer>({ type: "read", files, stores, place: place && { moving: Array.from(place.moving), fixed: Array.from(place.fixed) } });
+    if ("needs" in got) return got;
+    const [found] = await this.ctx.workspace.local.open(new File([got.warp], `${(files.find((f) => !AFFINE_FILE.test(f.name)) ?? files[0]).name.replace(/[^\w.-]+/g, "_")}.vwarp`), { derived: true });
+    if (found === undefined) throw new Error("it could not be opened");
+    return { ...got, url: found.source };
+  }
+
+  /** Bends one layer with a warp a tool made between two images' files, shown where `place` says; the new layer's name. */
+  async bendBy(file: NamedFile, place: WarpPlace, name: string, options: { keep?: boolean; quiet?: boolean } = {}): Promise<{ name: string; warp: Blob }> {
+    const read = await this.load([file], {}, place);
+    if ("needs" in read) throw new Error(`${file.name} does not say where it lies`);
+    const got = await bendLayer(this.ctx, this.worker.ask, name, { url: read.url, warp: read.warp, inverse: false }, { quiet: options.quiet });
+    this.without.add(got.name);
+    if (options.keep) {
+      // It is now the warp of this part, for the other layers that go with the image.
+      [this.files, this.read, this.place, this.needs, this.address, this.inverse] = [[file], read, place, false, "", false];
+      // (Which of them do is for the person to say.)
+      for (const l of this.layers()) this.without.add(l.name);
+      this.line?.clear();
+    }
+    this.update?.();
+    return { name: got.name, warp: read.warp };
+  }
+
+  /** Points of the image that stays (RAS mm, x y z after each other), where the warp puts them in the one that moves. */
+  async moved(warp: Blob, points: Float64Array): Promise<Float64Array> {
+    return (await this.worker.ask<{ points: Float64Array }>({ type: "points", warp, way: "toMoving", points })).points;
+  }
+
   async choose(files: NamedFile[]): Promise<void> {
     this.files = files;
+    this.place = undefined;
     this.read = undefined;
     this.needs = false;
     this.address = "";
@@ -104,14 +145,12 @@ export class Warps {
     this.update?.();
     try {
       const stores = { moving: this.moving === "" ? undefined : this.store(this.moving), fixed: this.fixed === "" ? undefined : this.store(this.fixed) };
-      const got = await this.worker.ask<WarpAnswer>({ type: "read", files: this.files, stores: this.needs ? stores : {} });
+      const got = await this.load(this.files, this.needs ? stores : {}, this.place);
       if ("needs" in got) {
         this.needs = true;
         this.line?.progress(got.needs === "moving" ? "FSL's warps are along the voxels of the image that was moved: choose it below." : "This file does not say where the image that stays lies: choose it below.");
       } else {
-        const [found] = await this.ctx.workspace.local.open(new File([got.warp], `${(this.files.find((f) => !AFFINE_FILE.test(f.name)) ?? this.files[0]).name.replace(/[^\w.-]+/g, "_")}.vwarp`), { derived: true });
-        if (found === undefined) throw new Error("it could not be opened");
-        this.read = { ...got, url: found.source };
+        this.read = got;
         this.line?.clear();
       }
     } catch (e) {
@@ -190,7 +229,7 @@ export class Warps {
       }),
       { class: "stack" },
     );
-    const bend = button("Add warped layers", () => void this.bend(), undefined, "btn small");
+    const bend = button("Add warped layers", () => void this.bend());
     const chosen = el("div", { class: "stack" }, inverse, field("Layers", rows, { info: "Each gets a warped layer beside it. Images and labels are bent as you view them. Tracts, surfaces and points are copied with their points moved." }), el("div", { class: "row" }, bend));
     const element = el(
       "section",
@@ -218,6 +257,7 @@ export class Warps {
       about.update(this.read === undefined ? [] : described(this.read));
       const how = this.transformation();
       chosen.hidden = how === undefined;
+      inverse.input.checked = this.inverse;
       const shown = layers.map((l) => ({ name: l.name, can: l.viewed || how?.warp !== undefined, on: !this.without.has(l.name) }));
       rows.update(shown);
       bend.disabled = this.busy || !shown.some((l) => l.can && l.on);

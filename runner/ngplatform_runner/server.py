@@ -680,17 +680,19 @@ class Handler(BaseHTTPRequestHandler):
             args = body.get("args") or {}
             if not isinstance(args, dict):
                 raise BadRequest("args must be an object")
-            if "input" in args and isinstance(args["input"], str):
-                served = s.resolve_url(args["input"])
-                if served is not None:
-                    args["input"] = served
-            if kind == "tool":
+            for key in ("input", "moving", "fixed"):
+                if isinstance(args.get(key), str):
+                    args[key] = s.resolve_url(args[key]) or args[key]
+            if kind in ("tool", "fit", "template"):
                 # Known by name only: what it runs is in the card installed at a terminal.
                 tool = s.toolbox.get(args.get("tool"))
                 if tool is None:
                     raise BadRequest(f"{str(args.get('tool'))[:60]!r} is not installed on this computer. At a terminal: python -m ngplatform_runner tools add NAME")
                 if tool.get("problem"):
                     raise BadRequest(str(tool["problem"]))
+                how = tool.get("how") if tool.get("how") in ("fit", "template") else "tool"
+                if how != kind:
+                    raise BadRequest(f"{tool.get('title')} does not do that: it is started as a job of the kind {how!r}")
                 args = {**args, "_title": tool.get("title"), "_result": (tool.get("results") or {}).get("result"), "_takes": tool.get("takes")}
             self._json(201, m.start(kind, args))
         elif len(parts) == 2 and parts[0] == "jobs" and method == "GET":

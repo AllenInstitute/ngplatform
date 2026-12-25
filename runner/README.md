@@ -131,6 +131,8 @@ list is `<state-dir>/state.json`.
 | `filter` | `input` (a tractogram or a Zarr Vectors store), `filter` (a zvf-predicate document), and one or more of `trk`, `store` (with `levels`), `density` (with `voxel`, mm); `name`, `overwrite` | The streamlines that pass, as a `.trk`, a store, a density map (NIfTI) |
 | `density` | `input`, `filter`, `output` (.nii or .nii.gz), `voxel` | A density map |
 | `tool` | `tool` (an installed tool's name), `input` (a NIfTI or OME-Zarr image; for a tool that converts, a file with one of its endings), `output` (`.nii.gz` for a NIfTI, `.ome.zarr` for a store), `settings`, `orientation` (what z, y and x point to, such as `SPR`, when the image does not say), `cards` | What the tool makes: an image, labels or a mask (see [Outside tools](#outside-tools)) |
+| `fit` | `tool` (an installed tool that bends), `moving` and `fixed` (NIfTI or OME-Zarr images), `output` (`.nii.gz`), `start` (where it begins: 16 numbers, row after row, from places of the fixed image to places of the moving one, RAS mm; default: as their files lie), `settings`, `cards` | A warp: a displacement field as ANTs writes them |
+| `template` | `tool`, `images` (2 to 200 paths), `output` (`.nii.gz`), `starts` (one placement for each image, as `start`), `settings`, `cards` | The average image, and a warp for each image in `NAME_warps/` beside it |
 
 A `filter` document is zarr-vectors-tools' filter tree
 (`zarr_vectors_tools.filtering.predicates`): regions (sphere, box, slab,

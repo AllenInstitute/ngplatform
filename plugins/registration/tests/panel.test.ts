@@ -115,6 +115,7 @@ function fakeContext() {
       invoke: async (id: string) => void invoked.push(id),
     },
     log: { info: vi.fn(), error: vi.fn() },
+    runner: { available: () => false, onChanged: () => () => {} },
     workspace: { computed: { url: vi.fn(async () => "computed://warped") }, addDataset: vi.fn() },
     subscriptions,
   };
@@ -255,6 +256,7 @@ describe("the Registration panel", () => {
     f.add("brain");
     const { host } = await open(f);
     expect(Array.from(host.querySelectorAll("details"), (d) => d.getAttribute("data-card"))).toEqual([
+      "registration.template",
       "registration.transform",
       "registration.landmarks",
       "registration.straighten",
@@ -263,7 +265,7 @@ describe("the Registration panel", () => {
     // In the order of the task: the two images, align, check, by hand (the sliders closed, for exact entry), save.
     expect(card(host, "registration.transform").open).toBe(false);
     expect(dom.text(host.querySelector(".rg-lead")!)).toMatch(/^Moves .*Stays/);
-    expect(Array.from(host.querySelectorAll(".section-title"), (h) => h.childNodes[0].textContent)).toEqual(["Align", "Check", "By hand", "Save", "Warp file"]);
+    expect(Array.from(host.querySelectorAll(".section-title"), (h) => h.childNodes[0].textContent)).toEqual(["Align", "Bend", "Check", "By hand", "Save", "Warp file"]);
     // No private number boxes, radios or headings; every select in the shared field style; every on/off control the SDK's.
     expect(host.querySelectorAll(".rg-num, input[type=radio]")).toEqual([]);
     expect(Array.from(host.querySelectorAll("select"), (s) => s.className).every((c) => c === "text-input")).toBe(true);

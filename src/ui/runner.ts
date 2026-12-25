@@ -729,6 +729,7 @@ export function runnerApi(wb: () => Workbench, runner: RunnerService): RunnerApi
     pathOf: (source) => runner.pathOf(source),
     choose: (options) => choosePath(runner, options),
     open: (path, options) => openRunnerPath(wb(), runner, path, options?.name, options),
+    read: (path) => runner.read(path),
     tools: (fresh) => runner.tools(fresh),
   };
 }

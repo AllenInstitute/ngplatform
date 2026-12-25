@@ -2,7 +2,8 @@
  * Reads warp files (./warps.ts), and whole stores of lines and points to be
  * moved by them, off the main thread.
  *
- * In:  { id, type: "read", files, stores: { moving?, fixed? } } (the stores of the images a file may need)
+ * In:  { id, type: "read", files, stores: { moving?, fixed? }, place?: { moving, fixed } } (the stores of the images a file
+ *        may need; where the views show the two images, for a warp between their files)
  *      { id, type: "points", warp, way, points } (RAS mm, x y z after each other)
  *      { id, type: "store", store, unitMm } (a Zarr Vectors store's address)
  *      { type: "cancel", id }
@@ -13,7 +14,7 @@ import { httpAccess, ObjectReader, openZarrVectorsStore, readObjectTable } from 
 import { setAsyncComputationWorkerFactory } from "neuroglancer/unstable/worker_factories.js";
 import { graphmlFile } from "@ngplatform/sdk/graph_out";
 import { trxFile } from "@ngplatform/sdk/tract_out";
-import { PointMover, readWarpBlob, warpBlob } from "@ngplatform/sdk/warps";
+import { placedWarp, PointMover, readWarpBlob, warpBlob } from "@ngplatform/sdk/warps";
 import { asyncComputationWorker } from "@ngplatform/sdk/workers";
 import { asStored, VolumeReader } from "../volume-view/volume_reader.js";
 import { identity4 } from "./fit.js";
@@ -33,9 +34,10 @@ async function placed(store: string | undefined, signal: AbortSignal): Promise<P
   return asStored((await new VolumeReader().open([store], undefined, signal)).levels[0]);
 }
 
-async function read(files: NamedFile[], stores: { moving?: string; fixed?: string }, signal: AbortSignal): Promise<WarpAnswer> {
+async function read(files: NamedFile[], stores: { moving?: string; fixed?: string }, place: { moving: number[]; fixed: number[] } | undefined, signal: AbortSignal): Promise<WarpAnswer> {
   try {
-    const { program, what, field, summary } = await readWarp(files, { moving: await placed(stores.moving, signal), fixed: await placed(stores.fixed, signal) });
+    const { program, what, field: own, summary } = await readWarp(files, { moving: await placed(stores.moving, signal), fixed: await placed(stores.fixed, signal) });
+    const field = place === undefined ? own : placedWarp(own, { moving: Float64Array.from(place.moving), fixed: Float64Array.from(place.fixed) });
     return { program, what, summary, size: field.size, spacing: field.spacing, warp: warpBlob(field) };
   } catch (e) {
     if (e instanceof NeedsImage) return { needs: e.which };
@@ -100,7 +102,7 @@ self.onmessage = async ({ data }: MessageEvent) => {
   const stop = new AbortController();
   running.set(id, stop);
   try {
-    if (type === "read") postMessage({ id, type: "answer", ...(await read(data.files, data.stores, stop.signal)) });
+    if (type === "read") postMessage({ id, type: "answer", ...(await read(data.files, data.stores, data.place, stop.signal)) });
     else if (type === "points") {
       const points = Float64Array.from(data.points);
       new PointMover(await readWarpBlob(data.warp)).moveAll(points, data.way, identity4(), identity4());

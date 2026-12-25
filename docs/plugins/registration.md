@@ -8,8 +8,8 @@
 
 Places one layer onto another: automatically, by their brightness; by hand,
 as Freeview's Transform Volume tool; from landmark pairs; or from a
-transform file. Bends layers with a warp file from ANTs, FSL, SPM or
-FreeSurfer. Compares the two in the views, then saves the transform, or
+transform file. Bends one image onto another with a tool on your computer,
+and layers with a warp file from ANTs, FSL, SPM or FreeSurfer. Compares the two in the views, then saves the transform, or
 the moved image.
 
 Only 3-D layers can be moved. A 2-D section, an image with channels or a
@@ -120,6 +120,50 @@ have no such known answer: look at them.
 
 Checked against FreeSurfer 7: `lta_convert` reads the transforms, and
 `mri_vol2vol` resamples to the same image.
+
+## Bending one image onto another
+
+A placement moves an image as a whole. Two brains differ from place to place, so one has to be bent. The **Bend** part does
+that with a tool installed on your own computer.
+
+1. Start the [runner](../guide/local-jobs.md) and pair it, then add a tool at a terminal:
+
+    ```
+    python -m ngplatform_runner tools add ants-fit
+    ```
+
+    | Tool | For |
+    |---|---|
+    | `ants-fit` | One image onto another, with [ANTs](https://github.com/ANTsX/ANTsPy). Works on copies of up to 2, 8 or 40 million voxels (**Detail**) |
+    | `chunkreg-fit` | Large images, piece by piece, with chunkreg. The image that stays needs voxels as long as they are wide |
+    | `ants-template` | The average of several images, each bent onto it |
+
+2. Place the two images roughly on one another: **Align**, by hand or from pairs. The fit begins there.
+3. Press **Bend it onto the one that stays…** and choose where the warp goes. The run goes on if you close the panel.
+4. Look. The bent image is a new layer, compared with the one that stays. **Look at**, under Check, goes between the image as
+   placed and as bent.
+
+Neither image is changed. The warp is one NIfTI file, a displacement field as ANTs writes them, holding the whole way from one
+file to the other; `NAME.made.json` beside it says what made it and the command that makes it again.
+
+**Is it right?** Two images can be made alike by bending tissue where it does not belong, so how alike they look proves little.
+Mark a few pairs on small features inside the brain before bending. The fit does not use them, and the panel says how far
+apart they were before and are after. The panel also says how far the warp bends, and whether it folds.
+
+The new warp is also the one of the **Warp file** part below: use it to take labels, tracts and points along, or, the other way
+round, to bring an atlas's labels onto your image.
+
+**Template from several images** makes the common shape of a group: the average of the images ticked, each bent onto it, over
+several rounds. A warp for each image goes into a folder beside it, and **Show each image bent** adds them all.
+
+Checked on two heads, a person's scan and the MNI template: 31 brain regions found separately in each (by SynthSeg, which neither
+tool saw) lay 3.6 mm apart after **Align**, and 1.1 mm after bending, with ANTs and with chunkreg alike (medians). On a mouse brain
+bent by a known amount and turned, chunkreg came within 49 µm of the truth in half of the places and ANTs' *quick* setting within
+55 µm, from 268 µm. chunkreg was run on the processor only, comparing by brightness: its learned features and graphics cards were not
+tried here. A template of six public heads came out as near to each of them as the one ANTs' own `build_template` makes (mean
+correlation 0.955 and 0.953) and as sharp, while the heads bend a little farther to it (3.4 mm and 3.1 mm).
+
+Not offered: elastix. Images must be on your computer, as NIfTI or OME-Zarr with one channel.
 
 ## Warp files
 

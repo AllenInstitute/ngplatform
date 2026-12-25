@@ -932,6 +932,10 @@ export interface InstalledTool {
   at?: string | null;
   /** For a tool that converts a file nothing here reads into an OME-Zarr image: the endings it takes (".czi"). */
   takes?: string[] | null;
+  /** What it does with its images: "fit" bends one onto another (`start("fit", …)`), "template" makes the average of several (`start("template", …)`); others give an image for an image. */
+  how?: string;
+  /** Whether it is quicker with a graphics card, and does without. */
+  can_use_card?: boolean;
   /** Whether it needs a graphics card, and to know which way the image points. */
   needs_card?: boolean;
   needs_orientation?: boolean;
@@ -943,7 +947,7 @@ export interface InstalledTool {
 export interface InstalledTools {
   tools: InstalledTool[];
   /** Tools it has a card for that its owner could add. */
-  offered: Pick<InstalledTool, "name" | "title" | "about" | "made_for" | "group">[];
+  offered: Pick<InstalledTool, "name" | "title" | "about" | "made_for" | "group" | "how">[];
   /** Why there can be none (no block runner there), or null. */
   why: string | null;
 }
@@ -985,7 +989,7 @@ export interface RunnerApi {
   jobs(): RunnerJob[];
   /**
    * Starts a job of a kind the runner knows ("convert", "filter",
-   * "density", "tool"); resolves with it as started (queued or running).  Fails
+   * "density", "tool", "fit", "template"); resolves with it as started (queued or running).  Fails
    * when the runner refuses the arguments (a path outside its folders, an
    * output that exists).
    */
@@ -1009,6 +1013,8 @@ export interface RunnerApi {
    * names them, as in a tool's output.
    */
   open(path: string, options?: { name?: string } & Pick<RunnerOutput, "show" | "names">): Promise<string>;
+  /** A NIfTI file under the runner's folders, read whole: a warp a tool wrote, say. */
+  read(path: string): Promise<File>;
   /**
    * The outside tools installed on that computer, for `start("tool", …)`.
    * `fresh` asks again rather than taking a list some seconds old.
