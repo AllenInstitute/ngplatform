@@ -51,6 +51,7 @@ export const WAYS: Record<string, { short: string; hint: string; only?: string }
   medsam2: { short: "Section by section", only: "Research and education only", hint: "Drag a box round it in one section, then press Follow to carry it through the sections each way." },
   sammed3d: { short: "In 3-D at once", hint: "Drag a box round it on a section through its middle, or click there: all of it is found at once, in a 19 cm cube. Click again to add, Shift+click to take away." },
   mobilesam: { short: "One section", hint: "Drag a box round it, or click it: its outline in that section. Click again to add, Shift+click to take away." },
+  edge: { short: "To its edge", hint: "Click it: it is grown in 3-D to where the brightness steps, up to 80 voxels each way. Click again to add, Shift+click to cut a part off. For what stands out clearly, such as ventricles or vessels; no model is needed." },
   threshold: { short: "By brightness", hint: "Drag a box round it, or click it: what is about as bright is taken. No model is needed." },
 };
 

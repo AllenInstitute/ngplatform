@@ -44,6 +44,7 @@ import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
 import { cut, type Drawn, type Point } from "./cut.js";
+import { EdgeSelect } from "./edge_method.js";
 import { follow, type Run, Runs } from "./pieces.js";
 import { Splitter } from "./split_client.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
@@ -296,7 +297,10 @@ export class Editor implements LabelVolumes {
         return { mask: boxes ? undefined : p?.mask, faint: organ !== undefined, boxes, placement, colour: this.current!.colour(this.value), points: q && { axis: q.axis, index: q.index, points: q.points } };
       },
     });
+    const edge = new EdgeSelect();
     this.offs.push(
+      this.quickSelect.register(edge),
+      () => edge.dispose(),
       ctx.services.provide("segmentation.quickSelect", this.quickSelect),
       ctx.services.provide("segmentation.labelVolumes", this as LabelVolumes),
       this.quickSelect.onChanged(() => this.changed()),
@@ -2112,6 +2116,7 @@ export class Editor implements LabelVolumes {
       this.ctx.ui.toast("Quick select found nothing there.");
       return;
     }
+    if (mask.note !== undefined) this.ctx.ui.toast(mask.note);
     if (this.quickMode === "paint" || decided === "accept") {
       this.quickPrompts = undefined;
       await this.paintMask(session, mask);

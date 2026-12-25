@@ -87,7 +87,7 @@ export function seedsOf(depth: Float64Array, clump: Uint8Array, n: Vec3, neck: n
 }
 
 /** A heap of voxels, the smallest value first, then the one put in first; at most `most` of them. */
-class Queue {
+export class Queue {
   size = 0;
   private readonly value: Float64Array;
   private readonly age: Int32Array;

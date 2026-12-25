@@ -187,6 +187,7 @@ Choose **How** in the panel or on the tool bar:
 | **Section by section** (first) | Drag a box round the structure in one section, then **Follow** carries it through the sections each way until it ends | MedSAM2, 86 MB. **Research and education only** |
 | **In 3-D at once** | Drag a box round it on a section through its middle, or click there | SAM-Med3D, 202 MB |
 | **One section** | A box or clicks, in that section | MobileSAM, 44.7 MB |
+| **To its edge** | A click: the structure in 3-D, up to where its brightness steps; click again to add, Shift+click to cut a part off | none |
 | **By brightness** | A box or a click: what is about as bright | none |
 
 The models run in this page with ONNX Runtime Web; each is downloaded on first
@@ -202,6 +203,23 @@ FreeSurfer's labels (Dice, 1 is the same; following 15 sections each way):
 **In 3-D at once** does better on the organs of the trunk in CT (a mean Dice of
 0.65 over 15 organs of one scan). One scan each: try another way when the first does badly, and check what is
 found before you accept it.
+
+**To its edge** suits what stands out clearly from everything round it: a
+ventricle, a vessel, a cavity, a stained cell.
+
+- **Click** in it, in any 2-D view. It is grown in 3-D, up to 80 voxels
+  each way, first by brightness and then as an outline that moves until
+  what is just inside and just outside differ most. It takes about two
+  seconds. ++enter++ paints it.
+- **Click** again to add another part. ++shift++ + click a part that is not
+  wanted: it is cut off where the shape is narrow or the brightness steps.
+- One click in a lateral ventricle, on three T1 brains at 1 mm (18 clicks
+  in all), agreed with labels made by software (FreeSurfer, SynthSeg) with a
+  Dice of 0.89 to 0.93. It has not been measured against outlines drawn by
+  hand. In two of the three, averages of many brains, the wall between the
+  ventricles is blurred away, and a click in one found both.
+- It does badly where the edge is faint: the thalamus, putamen and brain
+  stem on the same scans were not found. Use a model for those.
 
 **In 3-D at once** uses
 [SAM-Med3D](https://github.com/uni-medical/SAM-Med3D)-turbo (Apache-2.0),

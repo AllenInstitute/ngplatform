@@ -60,6 +60,8 @@ export interface Mask {
   lo: Vec3;
   size: Vec3;
   data: Uint8Array;
+  /** Something to say of it. */
+  note?: string;
 }
 
 export interface QuickSelectMethod {
