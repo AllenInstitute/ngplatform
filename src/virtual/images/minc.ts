@@ -6,7 +6,7 @@
  * https://en.wikibooks.org/wiki/MINC/Reference/MINC1_File_Format_Reference
  * MINC 2 says the same in an HDF5 file, its voxels in chunks.
  */
-import { numbersOf } from "../../sdk/examine.js";
+import { numbersOf } from "../../sdk/numbers.js";
 import { Hdf5 } from "../hdf5.js";
 import { flatSource } from "./hdf_images.js";
 import type { DType } from "./nifti.js";

@@ -222,6 +222,33 @@ function labelsOrVectors(scope: Scope, l: SegmentationUserLayer): HTMLElement {
   return host;
 }
 
+/** Each segment's colour and opacity from code that can read the segments' properties: folded away until it is used. */
+function segmentShader(scope: Scope, l: SegmentationUserLayer): HTMLElement {
+  const ds = l.displayState as any;
+  const body = el("div", { class: "ins-deferred" });
+  const root = el("details", { class: "ins-details ins-more" }, el("summary", {}, "Colour by code"), body);
+  const fill = () => {
+    if (body.childElementCount > 0) return;
+    body.append(
+      note("The code is given a segment's colour and returns the one to draw, in the sections and in 3-D. With #uicontrol lines it can read the segments' properties."),
+      shaderSection(scope, l, {
+        title: "Segment colours",
+        fragmentMain: ds.fragmentSegmentColor,
+        shaderError: ds.shaderError,
+        shaderControlState: ds.segmentColorShaderControlState,
+        help: `${DOCS}/layer/segmentation/rendering.md`,
+      }),
+    );
+  };
+  root.addEventListener("toggle", () => root.open && fill());
+  const code = ds.fragmentSegmentColor as Watch<string> & { defaultValue: string };
+  if (code.value !== code.defaultValue) {
+    root.open = true;
+    fill();
+  }
+  return root;
+}
+
 function segmentationRender(scope: Scope, l: SegmentationUserLayer): HTMLElement[] {
   const ds = l.displayState as any;
   const fixed = ds.segmentDefaultColor as Watch<Float32Array | undefined>;
@@ -254,7 +281,7 @@ function segmentationRender(scope: Scope, l: SegmentationUserLayer): HTMLElement
     skeletonShader.append(
       shaderSection(shaderScope, l, {
         fragmentMain: skeleton.shader,
-        shaderError: ds.shaderError,
+        shaderError: skeleton.shaderError,
         shaderControlState: skeleton.shaderControlState,
         codeVisible: l.codeVisible,
         hideInactive: skeleton.hideInactiveShaderControls,
@@ -299,6 +326,7 @@ function segmentationRender(scope: Scope, l: SegmentationUserLayer): HTMLElement
       ),
       has3d,
     ),
+    segmentShader(scope, l),
     surfaceSection(scope, l),
     colourBySection(scope, l, "Vertex colour"),
     section(

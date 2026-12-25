@@ -327,6 +327,24 @@ link, a table from your computer included. **None** takes them off again.
 Where each table comes from, and its licence:
 [`data/lookup-tables/`](https://github.com/AllenInstitute/ngplatform/tree/main/data/lookup-tables).
 
+### Colour by code
+
+A segmentation layer's **Rendering → Colour by code** sets each segment's
+colour with a few lines of GLSL, in the sections, on meshes and on skeletons.
+The code is given the colour the segment would have and returns the one to draw:
+
+```glsl
+#uicontrol property big(type="number")
+vec4 segmentColor(vec4 color, bool hasProperties, bool isStated) {
+  return big > 500.0 ? color : vec4(color.rgb, 0.2);
+}
+```
+
+A `vec4` sets the opacity too. The control picks one of the segments'
+properties. **Docs** has the rest, and a mistake in the code is told under it.
+Outlines keep the segments' own colours. Tracts, points and surfaces from Zarr
+Vectors stores have **Colour by** instead.
+
 ### Outlines
 
 A segmentation layer's **Display → 2-D views → Draw** shows its segments

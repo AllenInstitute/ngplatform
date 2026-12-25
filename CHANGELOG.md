@@ -182,6 +182,18 @@ The production polish: the work of an audit of every panel and plugin
 - **Synapses** can be placed and linked to skeletons, and SWC files read and
   written. The service copies whole CATMAID projects.
 
+### A newer Neuroglancer
+
+- Neuroglancer of 21 December 2026, with the Allen Institute's branch that
+  bends images, meshes and points in the browser.
+- **Colour by code**, in a segmentation's Rendering tab: a few lines of code
+  that set each segment's colour and opacity, and can read its properties.
+- Skeletons can be drawn in 3-D as **cylinders**, with or without spheres, lit
+  like solid things.
+- The plain Neuroglancer page can paint into images on a server that lets it.
+  The AWS sign-in stays for reading only.
+- The first download is 173 KiB larger for it (60 KiB compressed).
+
 ### The views
 
 - The values under the mouse are shown beside its position.

@@ -8,7 +8,7 @@
  * other, one bit a voxel, a scale of its own for each slice, and voxels in
  * several files.
  */
-import { numbersOf } from "../../sdk/examine.js";
+import { numbersOf } from "../../sdk/numbers.js";
 import { cacheKeyOf, type DType, type NiftiHeader, NiftiStore, packedColours, stopIfShort } from "./nifti.js";
 import { type ByteSource, blobSource, gunzipSource, Lru } from "./store.js";
 

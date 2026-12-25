@@ -9,14 +9,18 @@
 // 2,088 KiB, 636 KiB gzipped; largest file 932 KiB, Neuroglancer's
 // default_provider chunk).  Raise one deliberately, in the commit that
 // needs it, saying why.
+//
+// 2026-12-25: 200 KiB more for Neuroglancer of 21 December and the bending
+// branch.  Its layers import voxel editing, bending and the cylinder shaders
+// at once (173 KiB, 60 KiB gzipped).
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 const KiB = 1024;
 const LIMITS = {
-  startupRaw: 2200 * KiB,
-  startupGzip: 670 * KiB,
+  startupRaw: 2400 * KiB,
+  startupGzip: 745 * KiB,
   largestChunk: 980 * KiB,
 };
 

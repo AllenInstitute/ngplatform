@@ -41,7 +41,9 @@ CI and the deploy make. Settings › About shows the commit a build used.
 Move the pin deliberately, in `package.json` and `FORK_SHA` together, with
 the e2e smoke test passing; [the casts into Neuroglancer's
 internals](dev/neuroglancer-casts.md) are where a new Neuroglancer breaks
-things the type checker cannot see.
+things the type checker cannot see. [Bringing Neuroglancer up to
+date](dev/neuroglancer-update.md) has the steps; look once a month with
+`node scripts/neuroglancer_behind.mjs`.
 
 The other dependencies are pinned to exact versions, and `package-lock.json`
 is committed.

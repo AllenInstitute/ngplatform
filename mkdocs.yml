@@ -88,4 +88,5 @@ nav:
       - "Anatomical rendering: the remaining features": dev/cinematic-roadmap.md
       - "Security: what the app protects, and what it allows": dev/security.md
       - "Casts into Neuroglancer's internals": dev/neuroglancer-casts.md
+      - "Bringing Neuroglancer up to date": dev/neuroglancer-update.md
       - "Patches for the Neuroglancer fork": fork-patches/README.md

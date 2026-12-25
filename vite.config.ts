@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as esbuild } from "esbuild";
@@ -48,13 +48,16 @@ function commitOf(): string {
 function codeEditorLater(): Plugin {
   const here = fileURLToPath(new URL("./src/engine/code_editor/", import.meta.url));
   const user = fileURLToPath(new URL("./node_modules/neuroglancer/src/widget/shader_code_widget.ts", import.meta.url));
+  // Where the link leads, whatever the checkout's folder is called.
+  const fork = fileURLToPath(new URL("./node_modules/neuroglancer/", import.meta.url));
+  const sources = existsSync(fork) ? `${realpathSync(fork)}/src/` : "/neuroglancer/src/";
   return {
     name: "ngplatform-code-editor-later",
     enforce: "pre",
     resolveId(source, importer) {
       if (source.startsWith("codemirror-itself/")) return this.resolve(source.replace("-itself", ""), realpathSync(user), { skipSelf: true });
       // (Only the fork's own files: CodeMirror's addons ask for it by a path.)
-      if (importer === undefined || !/\/neuroglancer\/src\//.test(importer)) return null;
+      if (importer === undefined || !(importer.startsWith(sources) || importer.includes("/neuroglancer/src/"))) return null;
       if (source === "codemirror") return `${here}stand_in.ts`;
       return /^codemirror\/(mode|addon)\/.*\.js$/.test(source) ? `${here}nothing.ts` : null;
     },

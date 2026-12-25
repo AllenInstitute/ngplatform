@@ -5,7 +5,7 @@
  * any size opens at once.  An image without such levels is served by the
  * NIfTI store, which makes them.
  */
-import { numbersOf } from "../../sdk/examine.js";
+import { numbersOf } from "../../sdk/numbers.js";
 import type { DType } from "./nifti.js";
 import type { Row } from "./raster.js";
 import { jsonBytes, type VirtualStore } from "./store.js";

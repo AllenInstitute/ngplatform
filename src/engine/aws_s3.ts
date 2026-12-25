@@ -17,7 +17,7 @@
 import type { CredentialsProvider, CredentialsWithGeneration } from "neuroglancer/unstable/credentials_provider/index.js";
 import type { BaseKvStoreProvider } from "neuroglancer/unstable/kvstore/context.js";
 import { frontendBackendIsomorphicKvStoreProviderRegistry, type SharedKvStoreContextBase } from "neuroglancer/unstable/kvstore/register.js";
-import { ReadableS3KvStore } from "neuroglancer/unstable/kvstore/s3/common.js";
+import { S3KvStoreBase } from "neuroglancer/unstable/kvstore/s3/common.js";
 import type { DriverListOptions, ListResponse } from "neuroglancer/unstable/kvstore/index.js";
 import { type FetchOk, fetchOk, HttpError } from "neuroglancer/unstable/util/http_request.js";
 import { type AwsKeys, presign, signingTime, unsigned } from "./aws_sigv4.js";
@@ -123,7 +123,16 @@ const MAX_LIST_PAGES = 100;
  * Neuroglancer's S3 store with a listing that works in workers too (no
  * DOMParser: ./s3_listing.ts) and reads every page of a long one.
  */
-export class AwsS3KvStore extends ReadableS3KvStore<SharedKvStoreContextBase> {
+export class AwsS3KvStore extends S3KvStoreBase<SharedKvStoreContextBase> {
+  /** This sign-in reads: nothing is ever written or deleted with it, whatever its keys allow. */
+  async write(key: string): Promise<void> {
+    throw new Error(`${this.getUrl(key)} cannot be written: the AWS sign-in is for reading only.`);
+  }
+
+  async delete(key: string): Promise<void> {
+    throw new Error(`${this.getUrl(key)} cannot be deleted: the AWS sign-in is for reading only.`);
+  }
+
   async list(prefix: string, options: DriverListOptions): Promise<ListResponse> {
     const directories: string[] = [];
     const entries: { key: string }[] = [];

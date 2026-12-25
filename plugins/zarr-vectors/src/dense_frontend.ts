@@ -103,7 +103,7 @@ import type { SegmentationDisplayState3D } from "neuroglancer/unstable/segmentat
 import { registerRedrawWhenSegmentationDisplayState3DChanged } from "neuroglancer/unstable/segmentation_display_state/frontend.js";
 import { SharedWatchableValue } from "neuroglancer/unstable/shared_watchable_value.js";
 import type { SkeletonRenderingOptions } from "neuroglancer/unstable/skeleton/frontend.js";
-import { SkeletonRenderMode } from "neuroglancer/unstable/skeleton/frontend.js";
+import { SkeletonRenderMode3d } from "neuroglancer/unstable/skeleton/frontend.js";
 import { forEachVisibleVolumetricChunk } from "neuroglancer/unstable/sliceview/base.js";
 import type {
   FrontendTransformedSource,
@@ -143,7 +143,6 @@ import {
 } from "neuroglancer/unstable/webgl/circles.js";
 import { glsl_COLORMAPS } from "neuroglancer/unstable/webgl/colormaps.js";
 import type { GL } from "neuroglancer/unstable/webgl/context.js";
-import type { WatchableShaderError } from "neuroglancer/unstable/webgl/dynamic_shader.js";
 import {
   parameterizedEmitterDependentShaderGetter,
   shaderCodeWithLineDirective,
@@ -549,7 +548,6 @@ export interface ZarrVectorsDenseDisplayState
     "selectedAlpha" | "notSelectedAlpha"
   > {
   skeletonRenderingOptions: SkeletonRenderingOptions;
-  shaderError: WatchableShaderError;
   selectedAlpha: WatchableValueInterface<number>;
   notSelectedAlpha: WatchableValueInterface<number>;
   ignoreNullVisibleSet: WatchableValueInterface<boolean>;
@@ -627,8 +625,10 @@ class DenseRenderHelper extends RefCounted {
       fallbackParameters,
       parameters:
         displayState.skeletonRenderingOptions.shaderControlState.builderState,
-      shaderError: displayState.shaderError,
     };
+    // Kept apart, as Neuroglancer's own are: one that compiles does not hide what is wrong with the other.
+    const { edgeShaderError, nodeShaderError } =
+      displayState.skeletonRenderingOptions;
     this.edgeShaderGetter = parameterizedEmitterDependentShaderGetter(
       this,
       gl,
@@ -639,6 +639,7 @@ class DenseRenderHelper extends RefCounted {
           slice: targetIsSliceView,
         },
         ...common,
+        shaderError: edgeShaderError,
         defineShader: (
           builder: ShaderBuilder,
           state: ShaderControlsBuilderState,
@@ -655,6 +656,7 @@ class DenseRenderHelper extends RefCounted {
           slice: targetIsSliceView,
         },
         ...common,
+        shaderError: nodeShaderError,
         defineShader: (
           builder: ShaderBuilder,
           state: ShaderControlsBuilderState,
@@ -671,6 +673,7 @@ class DenseRenderHelper extends RefCounted {
           slice: targetIsSliceView,
         },
         ...common,
+        shaderError: nodeShaderError,
         defineShader: (
           builder: ShaderBuilder,
           state: ShaderControlsBuilderState,
@@ -688,6 +691,7 @@ class DenseRenderHelper extends RefCounted {
           slice: targetIsSliceView,
         },
         ...common,
+        shaderError: edgeShaderError,
         defineShader: (
           builder: ShaderBuilder,
           state: ShaderControlsBuilderState,
@@ -1156,7 +1160,7 @@ zvUserMain();
     const { gl } = this;
     const bind = (symbol: symbol, texture: WebGLTexture | null) => {
       gl.activeTexture(
-        WebGL2RenderingContext.TEXTURE0 + shader.textureUnit(symbol),
+        WebGL2RenderingContext.TEXTURE0 + shader.textureUnit(symbol)!,
       );
       gl.bindTexture(WebGL2RenderingContext.TEXTURE_2D, texture);
     };
@@ -1435,7 +1439,8 @@ function DenseRenderLayer<
       }
       this.registerDisposer(
         options3d.shader.changed.add(() => {
-          displayState.shaderError.value = undefined;
+          options3d.edgeShaderError.value = undefined;
+          options3d.nodeShaderError.value = undefined;
         }),
       );
     }
@@ -1798,7 +1803,7 @@ function DenseRenderLayer<
       const pointDiameter =
         helper.primitive === "points"
           ? (5 * lineWidth) / (targetIsSliceView ? 2 : 1)
-          : renderOptions.mode.value === SkeletonRenderMode.LINES_AND_POINTS
+          : renderOptions.mode.value === SkeletonRenderMode3d.LINES_AND_POINTS
             ? Math.max(5, lineWidth * 2)
             : lineWidth;
       const mvp = mat4.multiply(
@@ -1882,7 +1887,7 @@ function DenseRenderLayer<
         helper.primitive !== "lines" ||
         linesDrawVertexDiscs({
           linesAndPoints:
-            renderOptions.mode.value === SkeletonRenderMode.LINES_AND_POINTS,
+            renderOptions.mode.value === SkeletonRenderMode3d.LINES_AND_POINTS,
           targetIsSliceView,
           transparent: this.isTransparent,
         });
