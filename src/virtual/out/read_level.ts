@@ -31,6 +31,13 @@ export interface LevelInfo {
   voxelToRas: Mat4;
 }
 
+/** An axis besides x, y and z that has more than one step, of which one is written: its channels' names where they have some. */
+export interface Steps {
+  name: string;
+  size: number;
+  labels?: string[];
+}
+
 /** A dataset's transform (scale, translation, or a sequence of them) as a 4 × 4 on the spatial axes. */
 function levelMatrix(transforms: any[] | undefined, spatial: number[]): Mat4 {
   let m: Mat4 = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -55,7 +62,7 @@ function levelMatrix(transforms: any[] | undefined, spatial: number[]): Mat4 {
 const mmOf = (axis: any): number => (axis?.unit ? unitMm(String(axis.unit), `the ${axis.name} axis`) : 1);
 
 /** The store's levels, finest first, with their sizes and placements. */
-export async function storeLevels(store: VirtualStore): Promise<{ levels: LevelInfo[]; extra: number; label: boolean }> {
+export async function storeLevels(store: VirtualStore): Promise<{ levels: LevelInfo[]; extra: number; label: boolean; steps: Steps[] }> {
   const group = await json(store, "zarr.json");
   const ms = group.attributes?.ome?.multiscales?.[0] ?? group.attributes?.multiscales?.[0];
   if (ms === undefined) throw new Error("the store has no multiscales");
@@ -97,14 +104,24 @@ export async function storeLevels(store: VirtualStore): Promise<{ levels: LevelI
   }
   // Label images are downsampled by picking, not averaging.
   const label = ms.type === "nearest";
-  return { levels, extra: names.length - 3, label };
+  const first = ms.datasets?.[0] && (await json(store, `${ms.datasets[0].path}/zarr.json`));
+  const named = (group.attributes?.ome?.omero ?? group.attributes?.omero)?.channels as { label?: string }[] | undefined;
+  const steps = names.flatMap((name, a): Steps[] => {
+    const size = first?.shape[a] ?? 1;
+    if (spatial.includes(a) || size === 1) return [];
+    const labels = name === "c" && named !== undefined && named.length === size ? named.map((c, i) => String(c.label ?? `channel ${i + 1}`)) : undefined;
+    return [{ name, size, ...(labels ? { labels } : {}) }];
+  });
+  return { levels, extra: names.length - 3, label, steps };
 }
 
 /**
  * Reads one level whole, or the box `region` of it (voxel indices, `hi`
- * exclusive), x fastest; the first time point or component of a 4-D image.
+ * exclusive), x fastest.  Of a time series or an image of channels, the step
+ * `at` says along each axis that has several (as `storeLevels` lists them),
+ * else the first.
  */
-export async function readLevel(store: VirtualStore, level: LevelInfo, onProgress?: (done: number, total: number) => void, region?: { lo: number[]; hi: number[] }): Promise<Volume> {
+export async function readLevel(store: VirtualStore, level: LevelInfo, onProgress?: (done: number, total: number) => void, region?: { lo: number[]; hi: number[] }, at: readonly number[] = []): Promise<Volume> {
   const meta = await json(store, `${level.path}/zarr.json`);
   const shape: number[] = meta.shape;
   const chunk: number[] = meta.chunk_grid.configuration.chunk_shape;
@@ -119,9 +136,11 @@ export async function readLevel(store: VirtualStore, level: LevelInfo, onProgres
   if (Array_ === undefined) throw new Error(`${level.type} images cannot be written yet`);
   const out = new Array_(size[0] * size[1] * size[2]);
   // The chunks the box touches, along each axis.
-  const first = shape.map((_, d) => (!spatial.includes(d) ? 0 : Math.floor(lo[spatial.indexOf(d)] / chunk[d])));
-  const grid = shape.map((n, d) => (!spatial.includes(d) ? 1 : Math.max(0, Math.ceil(hi[spatial.indexOf(d)] / chunk[d]) - first[d])));
   const others = shape.map((_, d) => d).filter((d) => !spatial.includes(d));
+  const many = others.filter((d) => shape[d] > 1);
+  const step = shape.map((n, d) => Math.max(0, Math.min(n - 1, at[many.indexOf(d)] ?? 0)));
+  const first = shape.map((_, d) => (!spatial.includes(d) ? Math.floor(step[d] / chunk[d]) : Math.floor(lo[spatial.indexOf(d)] / chunk[d])));
+  const grid = shape.map((n, d) => (!spatial.includes(d) ? 1 : Math.max(0, Math.ceil(hi[spatial.indexOf(d)] / chunk[d]) - first[d])));
   const total = grid.reduce((a, b) => a * b, 1);
   let done = 0;
   const index = shape.map(() => 0);
@@ -137,7 +156,7 @@ export async function readLevel(store: VirtualStore, level: LevelInfo, onProgres
       const local = chunk.map(() => 0);
       for (let flat = 0; flat < data.length; ++flat) {
         const g = spatial.map((d, k) => index[d] * chunk[d] + local[d] - lo[k]);
-        if (others.every((d) => local[d] === 0) && g.every((v, k) => v >= 0 && v < size[k])) {
+        if (others.every((d) => local[d] === step[d] % chunk[d]) && g.every((v, k) => v >= 0 && v < size[k])) {
           out[g[0] + ni * (g[1] + nj * g[2])] = data[flat];
         }
         // The next element in stored order: the last stored axis fastest.

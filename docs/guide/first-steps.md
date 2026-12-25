@@ -43,7 +43,8 @@ is at that address, or it is not a dataset.
    type *measure* and choose it). Its panel opens beside the layers.
 2. Choose **Line**, then click the two ends in a view. The length appears on
    the line and in the panel.
-3. **Save CSV** saves every measurement as a table, in millimetres.
+3. **Save CSV** saves every measurement as a table: sizes in millimetres, and
+   the places of the points in voxels, as the views count them.
 
 ## 4. Save a picture
 

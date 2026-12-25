@@ -352,6 +352,9 @@ export class LabelVolume {
       if (cx < 0 || cy < 0 || cz < 0 || cx >= this.grid[0] || cy >= this.grid[1] || cz >= this.grid[2]) return undefined;
       return this.chunks.get(this.key(cx, cy, cz));
     }
+    // Outside the level nothing is made: under the last chunks of a slide, one voxel thick, there would be millions of places to look.
+    const { size } = this.levels[level];
+    if (cx < 0 || cy < 0 || cz < 0 || cx * CHUNK >= size[0] || cy * CHUNK >= size[1] || cz * CHUNK >= size[2]) return undefined;
     const key = `${cx}/${cy}/${cz}`;
     const cache = this.coarse[level];
     const known = cache.get(key);

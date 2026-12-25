@@ -8,16 +8,20 @@
  * labels).
  *
  * In:  { type: "levels", id, file }
- *      { type: "export", id, file, format, level, region?: { centre (RAS mm), size (voxels) }, maker?, attributes? }:
+ *      { type: "export", id, file, format, level, at?, placed?, region?: { centre (RAS mm), size (voxels) }, maker?, attributes? }:
+ *        `at` the channel or time point written, along each axis `levels` lists in `steps`; `placed` a 4 × 4 (mm) that takes
+ *        the image from where its file puts it to where the scene shows it;
  *        `maker` is a NIfTI's description, `attributes` go into an OME-Zarr's group (its record, src/sdk/record.ts)
- *      { type: "write-pyramid", id, file, dir (a folder handle), name, attributes? }: every level
+ *      { type: "write-pyramid", id, file, dir (a folder handle), name, placed?, attributes? }: every level
  *        as an OME-Zarr folder `name` in `dir`, written here chunk by chunk in one
  *        pass over the file (the store's `eachChunk`); { type: "cancel", id } stops it
- * Out: { type: "levels", id, levels: { size, type, bytes, voxelSize (mm) }[], label }
+ * Out: { type: "levels", id, levels: { size, type, bytes, voxelSize (mm) }[], label, steps }
  *      { type: "progress", id, what, done, total }
  *      { type: "done", id, files: [path, bytes][] }
  *      { type: "error", id, message }
  */
+import { type Mat4, multiply4 } from "../../core/mat4.js";
+import { unitMm } from "../../sdk/units.js";
 import { openImage } from "../images/open.js";
 import { parseMeshFile } from "../vectors/mesh_files.js";
 import { featherPoints } from "../vectors/feather.js";
@@ -132,16 +136,30 @@ export function urlStore(url: string, name: string): VirtualStore & { name: stri
   };
 }
 
+/** Puts a multiscale where the scene shows it: its affine to the world, changed by `placed` (mm). */
+function place(ms: any, placed: Mat4): void {
+  const affine: number[][] | undefined = (ms?.coordinateTransformations ?? []).find((t: any) => t.type === "affine")?.affine;
+  const world = (ms?.coordinateSystems ?? []).find((c: any) => c.name !== "array");
+  const rows = ["x", "y", "z"].map((w) => (world?.axes ?? []).findIndex((a: any) => a.name === w));
+  if (affine === undefined || rows.includes(-1)) throw new Error("every level can be written only as the file places it: write one level instead");
+  const before = rows.map((r) => [...affine[r]]);
+  const mm = rows.map((r) => (world.axes[r].unit ? unitMm(String(world.axes[r].unit), "an axis") : 1));
+  rows.forEach((r, k) => {
+    affine[r] = affine[r].map((_, c) => [0, 1, 2].reduce((sum, j) => sum + (placed[4 * k + j] * before[j][c] * mm[j]) / mm[k], c === affine[r].length - 1 ? placed[4 * k + 3] / mm[k] : 0));
+  });
+}
+
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value, null, 2));
 
 /**
  * Every level of the image as an OME-Zarr folder: the store's metadata as
  * it serves it (each array gzip-compressed), and each array's chunk grid.
  */
-async function pyramid(store: Awaited<ReturnType<typeof openImage>>, attributes?: object) {
+async function pyramid(store: Awaited<ReturnType<typeof openImage>>, attributes?: object, placed?: Mat4) {
   const group = JSON.parse(new TextDecoder().decode((await store.get("zarr.json"))!));
   const ome = group.attributes?.ome;
   if (ome !== undefined) ome.description ??= `${store.name}, exported by ngplatform`;
+  if (placed !== undefined) place(ome?.multiscales?.[0], placed);
   group.attributes = { ...group.attributes, ...attributes };
   const files: [string, Uint8Array][] = [["zarr.json", encode(group)]];
   const arrays: { path: string; grid: number[]; separator: string }[] = [];
@@ -188,9 +206,9 @@ function folderWriter(root: FileSystemDirectoryHandle) {
  * pass over the file (`eachChunk`); others are asked chunk by chunk.  A few
  * writes are in flight at once.
  */
-async function writePyramid(store: Awaited<ReturnType<typeof openImage>>, parent: FileSystemDirectoryHandle, name: string, id: number, post: (m: object) => void, attributes?: object): Promise<void> {
+async function writePyramid(store: Awaited<ReturnType<typeof openImage>>, parent: FileSystemDirectoryHandle, name: string, id: number, post: (m: object) => void, attributes?: object, placed?: Mat4): Promise<void> {
   const write = folderWriter(await parent.getDirectoryHandle(name, { create: true }));
-  const { files, arrays } = await pyramid(store, attributes);
+  const { files, arrays } = await pyramid(store, attributes, placed);
   for (const [path, bytes] of files) await write(path, bytes);
   const pending = new Set<Promise<void>>();
   let failure: Error | undefined;
@@ -256,23 +274,24 @@ self.onmessage = async (event: MessageEvent) => {
     }
     const store = await storeOf(msg);
     if (msg.type === "write-pyramid") {
-      await writePyramid(store, msg.dir, msg.name, msg.id, post, msg.attributes);
+      await writePyramid(store, msg.dir, msg.name, msg.id, post, msg.attributes, msg.placed);
       post({ type: "done", files: [], cancelled: cancelled.has(msg.id) });
       cancelled.delete(msg.id);
       return;
     }
     const found = await storeLevels(store);
     const { levels } = found;
+    if (msg.placed !== undefined) for (const l of levels) l.voxelToRas = multiply4(msg.placed, l.voxelToRas);
     const label = found.label || msg.label === true;
     if (msg.type === "levels") {
-      post({ type: "levels", levels: levels.map(({ size, type, bytes, voxelToRas: m }) => ({ size, type, bytes, voxelSize: [0, 1, 2].map((k) => Number(Math.hypot(m[k], m[4 + k], m[8 + k]).toPrecision(6))) })), label });
+      post({ type: "levels", levels: levels.map(({ size, type, bytes, voxelToRas: m }) => ({ size, type, bytes, voxelSize: [0, 1, 2].map((k) => Number(Math.hypot(m[k], m[4 + k], m[8 + k]).toPrecision(6))) })), label, steps: found.steps });
       return;
     }
     const level = levels[msg.level];
     if (level === undefined) throw new Error(`no level ${msg.level}`);
     // A box around a point (RAS mm), or the whole level.
     const region = msg.region === undefined ? undefined : regionAround(level, msg.region.centre, msg.region.size);
-    const volume = await readLevel(store, level, (done, total) => post({ type: "progress", what: "Reading", done, total }), region);
+    const volume = await readLevel(store, level, (done, total) => post({ type: "progress", what: "Reading", done, total }), region, msg.at);
     post({ type: "progress", what: "Writing", done: 0, total: 1 });
     const description = `${store.name}, exported by ngplatform`;
     const format = msg.format as ImageFormat;

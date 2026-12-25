@@ -537,7 +537,7 @@ export class Editor implements LabelVolumes {
     this.starting = true;
     this.changed();
     try {
-      const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(layer)), true)) ?? layerStore(this.ctx, layer);
+      const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(layer)), true), this.ctx.viewer.layerSpec(layer)) ?? layerStore(this.ctx, layer);
       if (store === undefined) throw new Error("this page cannot read it");
       const levels = await this.voxels.levels(store);
       const labels = this.ctx.viewer.layers().find((l) => l.name === layer)?.type === "segmentation";
@@ -1172,7 +1172,7 @@ export class Editor implements LabelVolumes {
       this.ctx.ui.toast(`Not made: a label image needs the size of its voxels, and “${spec.layer}” has no unit. Give it under the layer's data source.`, "error");
       return false;
     }
-    const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), true)) ?? layerStore(this.ctx, spec.layer);
+    const store = storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), true), this.ctx.viewer.layerSpec(spec.layer)) ?? layerStore(this.ctx, spec.layer);
     if (store === undefined) return false;
     try {
       if (spec.inPlace) return await this.editInPlace(spec, store);
@@ -1356,7 +1356,7 @@ export class Editor implements LabelVolumes {
   /** Uses an image's values to limit the tools: its level with voxels nearest in size to the label volume's. */
   async chooseReference(session: Session, image: string | undefined): Promise<void> {
     // Of an image shown through a mask, the image itself.
-    const store = image && (storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(image)), true)) ?? layerStore(this.ctx, image));
+    const store = image && (storeOf(originalSource(layerSourceUrl(this.ctx.viewer.layerSpec(image)), true), this.ctx.viewer.layerSpec(image)) ?? layerStore(this.ctx, image));
     if (!image || store === undefined) {
       session.setReference(undefined);
       return;
@@ -2656,8 +2656,9 @@ export class Editor implements LabelVolumes {
   private async saveSession(session: Session): Promise<void> {
     const volume = session.volume;
     if (volume instanceof CowVolume) return this.saveEdited(session, volume);
-    if (this.saveFormat === "dicom" || this.saveFormat === "outlines") return this.saveDicom(session, this.saveFormat);
-    const zarr = this.saveFormat === "zarr";
+    const format = this.formatFor(session);
+    if (format === "dicom" || format === "outlines") return this.saveDicom(session, format);
+    const zarr = format === "zarr";
     // Those that overlap go together, if the format holds them and none is edited in place (its original is not read whole here).
     const set = this.overlapping(session);
     const together = zarr && set.every((s) => !(s.volume instanceof CowVolume)) ? set : [session];
@@ -2743,6 +2744,11 @@ export class Editor implements LabelVolumes {
   /** Whether the image the labels are drawn on is a DICOM scan opened from this computer (its labels can then be saved as DICOM). */
   onDicom(session: Session): boolean {
     return session.reference !== undefined && /\/(@\w+\.dicom|[^/]+\.(dcm|dicom|ima))\/?$/i.test(session.reference.store.replace(/[|?#].*$/, ""));
+  }
+
+  /** The format chosen, or NIfTI where it is a DICOM one and the labels are drawn on something else. */
+  formatFor(session: Session): SaveFormat {
+    return (this.saveFormat === "dicom" || this.saveFormat === "outlines") && !this.onDicom(session) ? "nii.gz" : this.saveFormat;
   }
 
   /** Saves labels drawn on a DICOM scan, and those that overlap them, as a DICOM segmentation or outlines. */

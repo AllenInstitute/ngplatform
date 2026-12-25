@@ -483,13 +483,14 @@ export class Panel {
             : `Not saved to a file yet; ${here}`;
     const pending = volume.chunkCount > 0 && (to === undefined || n > 0);
     const big = !inPlace && niftiBytes(volume) > MAX_NIFTI;
-    const dicom = e.saveFormat === "dicom" || e.saveFormat === "outlines";
+    const format = e.formatFor(session);
+    const dicom = format === "dicom" || format === "outlines";
     const how = inPlace
       ? select([["edits", "Edits only (OME-Zarr)"], ["whole", "The whole volume (OME-Zarr)"]], e.saveInPlace, (v) => {
           e.saveInPlace = v as "edits" | "whole";
           e.changed();
         }, "Save as")
-      : select([["nii.gz", "NIfTI (.nii.gz)"], ["zarr", "OME-Zarr folder"], ...(e.onDicom(session) || dicom ? ([["dicom", "DICOM segmentation (.dcm)"], ["outlines", "DICOM outlines (RT structure set)"]] as [string, string][]) : [])], e.saveFormat, (v) => {
+      : select([["nii.gz", "NIfTI (.nii.gz)"], ["zarr", "OME-Zarr folder"], ...(e.onDicom(session) ? ([["dicom", "DICOM segmentation (.dcm)"], ["outlines", "DICOM outlines (RT structure set)"]] as [string, string][]) : [])], format, (v) => {
           e.saveFormat = v as SaveFormat;
           e.changed();
         }, "Save as");
@@ -508,7 +509,7 @@ export class Panel {
             save,
             inPlace ? info(`Edits only: the edited chunks, in an OME-Zarr that names ${volume.original.layer}; Open saved… puts them back over it. The whole volume: every chunk, into a folder, as a job in Activity (edits made while it runs may or may not be in it).`, "About saving") : null,
           ),
-      !inPlace && e.saveFormat === "dicom" && volume.chunkCount > 0
+      !inPlace && format === "dicom" && volume.chunkCount > 0
         ? checkbox("With a report of the measures", e.saveReport, (v) => {
             e.saveReport = v;
             e.changed();
@@ -521,7 +522,7 @@ export class Panel {
             e.saveCrop = v;
             e.changed();
           }, { info: "Saves the smallest box that holds everything painted, in its place, instead of the whole grid." }),
-      big && e.saveFormat === "nii.gz" && !e.saveCrop && volume.chunkCount > 0 ? el("p", { class: "hint error" }, "Too large for one NIfTI: tick Only the painted box, or save as OME-Zarr.") : null,
+      big && format === "nii.gz" && !e.saveCrop && volume.chunkCount > 0 ? el("p", { class: "hint error" }, "Too large for one NIfTI: tick Only the painted box, or save as OME-Zarr.") : null,
     );
   }
 

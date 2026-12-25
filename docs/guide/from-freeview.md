@@ -23,7 +23,7 @@ there yet.
 | Lookup table (FreeSurferColorLUT) | the layer's **Display → Colour → Lookup table**: FreeSurfer's and other atlases' tables, or a file |
 | Show as outline (label volumes) | the layer's **Display → 2-D views → Draw: Outlines** |
 | Viewport layouts 1×1, 2×2, 1&3 | the layout buttons, or the command palette's *Set the layout* |
-| Coordinates / Info panel | the position at the top left of the views; each layer's value under the mouse |
+| Coordinates / Info panel | the position at the top left of the views; beside it, the position under the mouse and the values there of up to three layers, the selected one first |
 | Tools → Transform Volume | the **Registration** plugin (same controls, plus landmark fitting) |
 | File → Save Screenshot (`-ss`, magnification, auto-trim) | the camera icon → **Picture…**: magnification and trim |
 | File → Save Movie Frames, Save GIF | the camera icon → **Movie: sweep slices or time…** or **Movie: turn the 3-D view…**: a slice or time sweep, or a 3-D turn, as GIF, WebM, MP4 or PNG frames |

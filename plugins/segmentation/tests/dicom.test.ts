@@ -113,15 +113,11 @@ describe("labels drawn on a DICOM scan", () => {
     expect((await readAll([["a.dcm", file.blob]])).volumes.flatMap((v) => v.labels!.map((l) => l.name))).toEqual(["vessel", "Segment 2"]);
   });
 
-  it("drawn on another image are not saved as DICOM, and nothing is said to be saved", async () => {
-    const { e, first, toast } = await ready(source, "https://data.example/brain.ome.zarr");
+  it("drawn on another image are saved as NIfTI, whatever was chosen for a DICOM scan before", async () => {
+    const { e } = await ready(source, "https://data.example/brain.ome.zarr");
     e.saveFormat = "dicom";
+    expect(e.formatFor(e.current!)).toBe("nii.gz");
     await e.save();
-    expect(toast.mock.calls.at(-1)?.[0]).toContain("choose a DICOM scan");
-    const gone = await ready(undefined);
-    gone.e.saveFormat = "dicom";
-    await gone.e.save();
-    expect(gone.e.saveStatus).toMatchObject({ kind: "error" });
-    expect([files.length, first.unsaved > 0, gone.first.unsaved > 0]).toEqual([0, true, true]);
+    expect(files.filter((f) => !f.name.endsWith(".json")).map((f) => f.name.replace(/^.*?\./, ""))).toEqual(["nii.gz"]);
   });
 });

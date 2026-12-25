@@ -526,7 +526,7 @@ export function choosePath(runner: RunnerService, options: Parameters<RunnerApi[
 }
 
 async function openDialog(wb: Workbench, runner: RunnerService, where = "this computer"): Promise<void> {
-  const path = await choosePath(runner, { title: `Open a file on ${where}`, mode: "open", note: "A Zarr Vectors store, a tractogram, mesh, SWC or point table (served as a store: the file is read whole first), or a NIfTI image. The runner serves it to the viewer." });
+  const path = await choosePath(runner, { title: `Open a file on ${where}`, mode: "open", note: "An OME-Zarr or Zarr Vectors store, a tractogram, mesh, SWC or point table (served as a store: the file is read whole first), or a NIfTI image. The runner serves it to the viewer." });
   if (path !== undefined) await openOutput(wb, runner, { path, type: "file" });
 }
 

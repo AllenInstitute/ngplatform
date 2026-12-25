@@ -591,7 +591,11 @@ export function tiffSpacing(stack: Stack): { size: [number, number, number]; uni
   const res = stack.resolution;
   const xy = res !== undefined && res[0] > 0 && res[1] > 0 ? [1 / res[0], 1 / res[1]] : [1, 1];
   if (imagej) {
-    const scale = unit === "nm" ? 1e-3 : unit === "mm" ? 1e3 : 1;
+    // ImageJ leaves its unit out when the tags say centimetres (3).
+    const cm = unit === "cm" || (unit === undefined && res?.[2] === 3 && xy[0] !== 1);
+    const scale = unit === "nm" ? 1e-3 : unit === "mm" ? 1e3 : cm ? 1e4 : unit === "inch" ? 25400 : 1;
+    // Sections of no said distance: as far apart as pixels, where those have a size.
+    if (cm && !Number.isFinite(spacing)) return { size: [xy[0] * scale, xy[1] * scale, xy[0] * scale], unit: "um" };
     return { size: [xy[0] * scale, xy[1] * scale, (Number.isFinite(spacing) ? spacing : 1) * scale], unit: "um" };
   }
   // Plain resolution tags: pixels per cm (3) or inch (2), as micrometres.
@@ -624,6 +628,27 @@ export function tiffLayout(stack: Stack): { z: number; c: number; t: number; ord
     if (z * c * t === n) return { z, c, t, order: "XYCZT" };
   }
   return { z: n, c: 1, t: 1, order: "XYZCT" };
+}
+
+/** The channels' names and colours (six hexadecimal digits), as OME-XML gives them; "channel 1" where it does not. */
+export function tiffChannels(description: string, count: number): { label: string; color?: string }[] {
+  const text = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  const given = [...description.matchAll(/<Channel\b[^>]*>/g)].map(([tag]) => {
+    const color = Number(/\sColor="(-?\d+)"/.exec(tag)?.[1] ?? NaN);
+    return { name: /\sName="([^"]*)"/.exec(tag)?.[1], color: Number.isInteger(color) ? (color >>> 8).toString(16).padStart(6, "0").toUpperCase() : undefined };
+  });
+  return Array.from({ length: count }, (_, i) => ({ label: text(given[i]?.name || `channel ${i + 1}`), ...(given[i]?.color ? { color: given[i].color } : {}) }));
+}
+
+/** How many channels a TIFF's first page says it has (1 for a colour picture): what opening it whole would find, without its other pages. */
+export async function channelsOf(file: Blob): Promise<number> {
+  const v = new DataView((await bytesAt(file, 0, 16)).buffer);
+  const little = v.getUint16(0) === 0x4949;
+  const big = v.getUint16(2, little) === 43;
+  const ifd = await readIfd(file, big ? Number(v.getBigUint64(8, little)) : v.getUint32(4, little), little, big);
+  if ((await ifd.one(277, 1)) !== 1) return 1;
+  const d = (await ifd.text(270)) ?? "";
+  return Number(/<Pixels\b[^>]*\sSizeC="(\d+)"/.exec(d)?.[1] ?? (/ImageJ=/.test(d) ? /channels=(\d+)/.exec(d)?.[1] : undefined) ?? 1);
 }
 
 const NIFTI_TYPE: Record<string, number> = { "1/8": 2, "2/8": 256, "1/16": 512, "2/16": 4, "1/32": 768, "2/32": 8, "3/32": 16, "3/64": 64, "1/64": 1280, "2/64": 1024 };
@@ -681,7 +706,7 @@ export async function openTiff(file: Blob, name: string): Promise<NiftiStore> {
     const factor = [first.width / pages[0].width, first.height / pages[0].height, 1].map(nominal);
     return { size: [pages[0].width, pages[0].height, layout.z], factor, read: () => Promise.resolve(level) };
   });
-  return new NiftiStore(header, () => Promise.resolve(source), name, { rgb, levels, cacheKey: cacheKeyOf(file) });
+  return new NiftiStore(header, () => Promise.resolve(source), name, { rgb, levels, ...(layout.c > 1 ? { channels: tiffChannels(stack.description, layout.c) } : {}), cacheKey: cacheKeyOf(file) });
 }
 
 /** A level's scale: the power of two it is within 5 % of (1023 → 512 pixels is 2), else the ratio itself. */

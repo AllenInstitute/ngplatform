@@ -7,8 +7,8 @@ code. The **Plugins** panel (left column) lists them by what they do, each with 
 description, a switch and an *About* guide.
 
 Zarr Vectors, the View aids and the Scale navigator are on by default. The others stay out of the way until
-you need them: open data one works with and it is offered (below), or turn
-it on in the Plugins panel.
+you need them: turn one on in the Plugins panel, or find it by what it does in
+**Commands**. The app does not recommend any for the data you open.
 
 ## Two kinds
 
@@ -23,7 +23,7 @@ it on in the Plugins panel.
 
 ## The plugins
 
-| Plugin | Kind | Offered when you open | What it does |
+| Plugin | Kind | For | What it does |
 |---|---|---|---|
 | [Zarr Vectors](zarr-vectors.md) | data type | (on by default) | Points, streamlines, skeletons, graphs and meshes from Zarr Vectors stores, and local tractograms, meshes, neurons and point tables as virtual stores. |
 | [View aids](view-aids.md) | tool | (on by default) | In the 3-D view: a cube to turn it, views kept as pictures and played as a tour, labels with leader lines for point annotations, and one switch for a clean view. |

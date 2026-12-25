@@ -3,7 +3,7 @@
 Each plugin is a folder here. The app ships what [`index.ts`](index.ts)
 lists, and the **Plugins** panel (left column) switches each on or off. Zarr
 Vectors, the view aids and the scale navigator are on by default; the others
-are offered when data they work with is opened (below).
+are turned on in the Plugins panel.
 
 ```
 plugins/
@@ -120,14 +120,10 @@ The choice is kept in this browser.
   off also turns off the plugins that require it. The confirmation says
   which.
 - A plugin whose requirement is off is off, and the Plugins panel says why.
-- **Offers.** When data a tool plugin works with is opened while it is
-  off, the Layers panel lists it under *Tools for this data*, with a button
-  to turn it on and one for "Not now"; some offers also show once in a
-  toast. Each entry in [`index.ts`](index.ts) has an `offer`
-  ([`offers.ts`](offers.ts)): a few words on what it does, whether it is
-  worth a toast, and `applies(scene)`, which looks at the scene's layers
-  (and, at most once per URL, a store's metadata). Settings › View → *Offer
-  tools that are off when the data suits them* turns them all off.
+- **Offers.** The app does not recommend tools for the data that is open.
+  Each entry in [`index.ts`](index.ts) may still have an `offer`
+  ([`offers.ts`](offers.ts)), which says what data it serves; nothing in the
+  page shows it now.
 - A workspace that holds state of a plugin that is off (a link with track
   groups, say) says "This workspace uses Track filtering, which is off",
   with **Turn on**. The state stays in the workspace either way.

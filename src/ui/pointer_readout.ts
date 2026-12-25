@@ -5,7 +5,8 @@
  * with its dimension's unit after a 1 px line, the units read from the
  * position bar's own scale fields beside it ("mm", "4nm", as it shows them
  * in brackets).  Additive: Neuroglancer's element is left as it is (hidden
- * by the stylesheet) and this one follows it.
+ * by the stylesheet) and this one follows it.  After it, what the layers hold
+ * there: the selected layer first, three at most.
  */
 import { el, readout } from "../sdk/dom.js";
 
@@ -20,8 +21,27 @@ export function parsePointerText(text: string): { name: string; value: string }[
   return out;
 }
 
+/** A layer's value as Neuroglancer tells it, as a short text; undefined where it has none. */
+export function valueText(value: unknown, colour = false): string | undefined {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const { key, value: inner, label } = value as { key?: unknown; value?: unknown; label?: unknown };
+    const id = valueText(key ?? inner, colour);
+    return typeof label === "string" && label !== "" ? `${id === undefined ? "" : `${id} `}${label}` : id;
+  }
+  if (Array.isArray(value)) return value.length === 0 ? undefined : value.length === 1 ? valueText(value[0], colour) : value.slice(0, 4).map((v) => valueText(v) ?? "–").join(" ");
+  if (typeof value === "number") return colour ? [0, 8, 16].map((s) => (value >>> s) & 255).join(" ") : Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(5)));
+  if (typeof value === "string" || typeof value === "bigint") return String(value) || undefined;
+  return undefined;
+}
+
+export interface UnderPointer {
+  /** Each layer's name and value there, the most wanted first. */
+  values(): { name: string; text: string }[];
+  onChanged(callback: () => void): () => void;
+}
+
 /** Follows Neuroglancer's pointer position under `host` (the views); returns a function that stops. */
-export function pointerReadout(host: HTMLElement): () => void {
+export function pointerReadout(host: HTMLElement, under?: UnderPointer): () => void {
   const out = el("div", { class: "pointer-readout", "aria-hidden": "true" });
   let widget: Element | null = null;
   let follow: MutationObserver | undefined;
@@ -42,6 +62,7 @@ export function pointerReadout(host: HTMLElement): () => void {
     const unitOf = units();
     out.replaceChildren(
       ...parts.map(({ name, value }) => el("span", { class: "pointer-dim" }, el("span", { class: "pointer-name" }, name), " ", readout(value, unitOf.get(name) || undefined))),
+      ...(parts.length === 0 ? [] : (under?.values() ?? []).slice(0, 3)).map(({ name, text }) => el("span", { class: "pointer-dim pointer-value", title: name }, el("span", { class: "pointer-name" }, name), " ", readout(text))),
     );
   };
 
@@ -56,6 +77,8 @@ export function pointerReadout(host: HTMLElement): () => void {
     render();
   };
 
+  const off = under?.onChanged(render);
+
   // The viewer's DOM is built (and may be built again) after the shell: found when it appears.
   const watch = new MutationObserver(attach);
   watch.observe(host, { childList: true, subtree: true });
@@ -63,6 +86,7 @@ export function pointerReadout(host: HTMLElement): () => void {
   return () => {
     watch.disconnect();
     follow?.disconnect();
+    off?.();
     out.remove();
   };
 }

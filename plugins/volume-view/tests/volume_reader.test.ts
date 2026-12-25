@@ -10,7 +10,8 @@ import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TRIES } from "@ngplatform/sdk/pieces";
 import { apply, parseOmeLevels } from "../ome.js";
-import { concurrencyFor, fillOf, MAX_CONCURRENT, STALL_MS, storeRead, VolumeReader } from "../volume_reader.js";
+import { storeOf, withoutStep } from "../sources.js";
+import { brightness, concurrencyFor, fillOf, MAX_CONCURRENT, STALL_MS, storeRead, VolumeReader } from "../volume_reader.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -432,12 +433,51 @@ describe("units", () => {
   });
 });
 
+describe("an image of several channels", () => {
+  it("is read as the channel its layer shows, whether a chunk holds one or all of them", async () => {
+    const spec = { type: "image", localDimensions: { "c'": [1, ""] }, localPosition: [1] };
+    expect(storeOf(`zarr3://${BASE}`, spec)).toBe(`${BASE}#c=1`);
+    expect(storeOf(`zarr3://${BASE}`, { ...spec, type: "segmentation" })).toBe(BASE);
+    expect(withoutStep(`${BASE}#c=1#mm=1,2,3`)).toEqual({ store: BASE, channel: 1, step: [1, 2, 3] });
+    const axes = [{ name: "c", type: "channel" }, ...["z", "y", "x"].map((name) => ({ name, type: "space", unit: "millimeter" }))];
+    for (const together of [1, 2]) {
+      const files = new Map<string, Uint8Array>();
+      files.set(".zattrs", json({ multiscales: [{ version: "0.4", axes, datasets: [{ path: "0", coordinateTransformations: [{ type: "scale", scale: [1, 1, 1, 1] }] }] }] }));
+      files.set("0/.zarray", json({ zarr_format: 2, shape: [2, 2, 2, 2], chunks: [together, 2, 2, 2], dtype: "|u1", compressor: null, fill_value: 0, order: "C", filters: null, dimension_separator: "." }));
+      const [a, b] = [1, 2].map((c) => Array.from({ length: 8 }, (_, i) => 10 * c + i));
+      if (together === 2) files.set("0/0.0.0.0", Uint8Array.from([...a, ...b]));
+      else [a, b].forEach((v, c) => files.set(`0/${c}.0.0.0`, Uint8Array.from(v)));
+      serve(files);
+      for (const [c, want] of [a, b].entries()) {
+        const reader = new VolumeReader();
+        await reader.open([`${BASE}#c=${c}`], undefined);
+        expect(Array.from((await reader.rawVolume(0, new AbortController().signal)).data)).toEqual(want);
+      }
+      await expect(new VolumeReader().open([BASE], undefined)).rejects.toThrow("2 channels");
+      await expect(new VolumeReader().open([`${BASE}#c=5`], undefined)).rejects.toThrow("2 channels");
+    }
+  });
+});
+
+describe("a colour image", () => {
+  it("is read as its brightness, which the tools work on", async () => {
+    const files = v2Store(ZYX, [2, 2, 2], [2, 2, 2], () => 1);
+    expect(brightness(Uint8Array.from([255, 255, 255, 0, 255, 0, 0, 0, 0, 255, 0, 9]))).toEqual(Uint8Array.from([255, 76, 150]));
+    files.set(".zattrs", json({ ...JSON.parse(new TextDecoder().decode(files.get(".zattrs"))), ngplatform: { rendering: "rgb" } }));
+    files.set("0/.zarray", json({ ...JSON.parse(new TextDecoder().decode(files.get("0/.zarray"))), dtype: "<u4", compressor: null }));
+    files.set("0/0.0.0", new Uint8Array(new Uint32Array(8).fill(0x0000ff).buffer));
+    serve(files);
+    const { levels } = await new VolumeReader().open([BASE], undefined);
+    expect(levels[0].type).toBe("uint8");
+  });
+});
+
 describe("errors", () => {
   it("names the reader's limits, not a removed tool", async () => {
     const files = v2Store(ZYX, [2, 2, 2], [2, 2, 2], () => 1);
     files.set(".zattrs", json({ ...JSON.parse(new TextDecoder().decode(files.get(".zattrs"))), ngplatform: { rendering: "rgb" } }));
     serve(files);
-    await expect(new VolumeReader().open([BASE], undefined)).rejects.toThrow(`${BASE}: a colour (RGB) image; the image reader reads one value per voxel`);
+    await expect(new VolumeReader().open([BASE], undefined, undefined, true)).rejects.toThrow(`${BASE}: a colour (RGB) image, which has no densities to render`);
     serve(new Map());
     await expect(new VolumeReader().open([BASE], undefined)).rejects.toThrow("no zarr.json or .zattrs");
   });

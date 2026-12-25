@@ -747,6 +747,19 @@ export class LocalData {
 
   /** The datasets in an entry: itself, or (for a folder of them) its sub-folders, a level down. */
   async detect(id: string): Promise<FoundDataset[]> {
+    const found = await this.detectAll(id);
+    // A TIFF of a few channels opens as a layer for each, as Neuroglancer does for a source whose type it is left to find.
+    return Promise.all(
+      found.map(async (d) => {
+        if (d.kind !== "image" || !/\.p?tiff?$/i.test(d.path)) return d;
+        const file = await this.file(id, d.path).catch(() => undefined);
+        const n = file === undefined ? 1 : await import("./images/tiff.js").then((m) => m.channelsOf(file)).catch(() => 1);
+        return n > 1 && n <= 8 ? { ...d, kind: "auto" } : d;
+      }),
+    );
+  }
+
+  private async detectAll(id: string): Promise<FoundDataset[]> {
     const entry = this.entries.get(id);
     if (entry === undefined) return [];
     if (entry.kind === "file") {

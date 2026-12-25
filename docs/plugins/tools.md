@@ -19,10 +19,17 @@ tool's name and your settings, never a command, and only tools you installed at 
     It shows what the tool is for, its licence and its terms, asks whether you accept them, and looks for the program. It does not
     install the program itself: it says where to get it.
 
+    To see that a tool works on this computer, run it on a small made picture whose answer is known:
+
+    ```
+    python -m ngplatform_runner tools test stardist-nuclei
+    ```
+
 | Tool | What it does | You need |
 |---|---|---|
 | `synthseg` | Labels the regions of a whole brain in a head scan of any contrast | FreeSurfer 7.4 or later, and its licence |
 | `synthstrip` | Finds the brain in a head scan | FreeSurfer 7.3 or later, and its licence |
+| `stardist-nuclei` | Labels nuclei, one section at a time | Nothing: it makes a Python environment of its own (about 2 GB) after you say yes |
 | `microscope-files` | Converts Zeiss `.czi`, Nikon `.nd2`, Leica `.lif` and Imaris `.ims` files to OME-Zarr | Nothing: it makes a Python environment of its own (0.5 GB) after you say yes |
 | `bio-formats` | Converts Olympus `.oir` and `.vsi` and many other formats to OME-Zarr | [Bio-Formats' command line tools](https://github.com/ome/bioformats/releases) (`bftools.zip`) on the `PATH`, and Java |
 
@@ -31,6 +38,8 @@ tool's name and your settings, never a command, and only tools you installed at 
 1. Choose the tool. Read what it is **made for** and **not for**: most tools answer on any image, and do not say when the answer is wrong.
 2. Choose the image. One opened in the browser from a file has to be found once under the runner's folders, since the browser does not say
    where a file is. One read from the web must be saved to this computer first.
+   Tools read NIfTI and OME-Zarr images of one channel. For a TIFF, a DICOM scan or an image of several channels, write what you
+   need first: in the **Layers** panel, the row's **⋯ → Export as…**, and choose the channel.
 3. If the panel asks which way the image points, say it. A NIfTI scan states this itself; most OME-Zarr images do not. A tool that takes left
    for right gives labels that look sound and are on the wrong side.
 4. Press **Run…** and choose where the result goes. The run is also in the **Activity** dock with its log, and carries on if you close the page.

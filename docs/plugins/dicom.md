@@ -1,6 +1,6 @@
 # DICOM
 
-**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · in **Tools**, under **Image** ·
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **DICOM** panel in the Tools section ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/dicom)
 
 Search an archive of scans, open a series from it, send files back, and read DICOM reports. DICOM files on this computer need no plugin: **Open → Folder…** reads them ([DICOM scans](../guide/data.md#dicom-scans)).

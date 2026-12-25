@@ -62,9 +62,15 @@ export function measuredTable(name: string, ids: BigUint64Array, columns: [strin
   }
   // Where it is cut off, in voxels of the level read, says little in a table.
   const kept = [...all].filter(([n]) => !/^[xyz]_(min|max)$/.test(n));
+  // Structures of a cubic millimetre and more are told in millimetres.
+  const large = (all.get("size_um3") ?? all.get("size_um2"))?.some((v) => v >= (all.has("size_um3") ? 1e9 : 1e6)) === true;
+  const told = (n: string, values: Float64Array): [string, Float64Array] => {
+    const power = large ? /_um([23]?)$/.exec(n) : null;
+    return power === null ? [titleOf(n), values] : [titleOf(n).replace("µm", "mm"), values.map((v) => v / 1000 ** Number(power[1] || 1))];
+  };
   const table: TableColumn[] = [
     { key: "id", title: "Id", kind: "id", values: ids },
-    ...kept.map(([n, values]): NumberColumn => ({ key: `measured:${n}`, title: titleOf(n), kind: "number", values, ...(tipOf(n) ? { description: tipOf(n) } : {}) })),
+    ...kept.map(([n, own]): NumberColumn => (([title, values]) => ({ key: `measured:${n}`, title, kind: "number" as const, values, ...(tipOf(n) ? { description: tipOf(n) } : {}) }))(told(n, own))),
   ];
   return new ObjectTable(name, ids.length, table, "id", { x: "measured:x", y: "measured:y", ...(all.has("z") ? { z: "measured:z" } : {}), unit: "voxel" });
 }

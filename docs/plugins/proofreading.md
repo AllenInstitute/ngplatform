@@ -2,8 +2,7 @@
 
 ![Previewing a split: two places clicked, red and blue, and the side each supervoxel would fall on](../images/plugins/proofreading.png)
 
-**Kind:** tool · **Off by default** (offered when you open a store that is set up for proofreading, or a graphene
-segmentation; or turn it on in the Plugins panel) · the **Proofreading** panel in the Tools section ·
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Proofreading** panel in the Tools section ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/proofreading)
 
 Corrects a reconstruction in a Zarr Vectors store, alone or with other

@@ -238,6 +238,26 @@ CARD = re.compile(r"^(\d{1,2}|GPU-[0-9a-f-]{36})$")
 DIRECTION = re.compile(r"^[RLAPSI]{3}$")
 
 
+def channels_of(store: Path) -> int:
+    """How many channels an OME-Zarr image says it has; 1 when it does not say."""
+    try:
+        for group, array in (("zarr.json", "zarr.json"), (".zattrs", ".zarray")):
+            if not (store / group).is_file():
+                continue
+            about = json.loads((store / group).read_text())
+            about = about.get("attributes", about)
+            scales = (about.get("ome") or about)["multiscales"][0]
+            systems = scales.get("coordinateSystems") or []
+            axes = scales.get("axes") or next((s["axes"] for s in systems if s.get("name") == "array"), systems[0]["axes"] if systems else [])
+            at = next((i for i, a in enumerate(axes) if isinstance(a, dict) and (a.get("type") == "channel" or a.get("name") == "c")), None)
+            if at is None:
+                return 1
+            return int(json.loads((store / str(scales["datasets"][0]["path"]) / array).read_text())["shape"][at])
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass
+    return 1
+
+
 def plan_tool(roots: Roots, args: dict) -> Plan:
     """An installed outside tool (toolbox.py) on an image: its name and settings, never a command."""
     known = {"tool", "input", "output", "settings", "orientation", "cards"}
@@ -258,6 +278,8 @@ def plan_tool(roots: Roots, args: dict) -> Plan:
     elif not (source.name.lower().endswith(NIFTI) if source.is_file() else is_store(source)):
         raise BadRequest(f"{path}: the input must be a NIfTI image or an OME-Zarr image")
     nifti = source.is_file() and not takes
+    if not nifti and not takes and (n := channels_of(source)) > 1:
+        raise BadRequest(f"{path}: this image has {n} channels, and a tool takes one: save that channel as an image of its own first")
     # A NIfTI scan gives a NIfTI, which keeps its position and direction; a store gives a store.
     output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if nifti else (".ome.zarr",))
     settings = args.get("settings") or {}

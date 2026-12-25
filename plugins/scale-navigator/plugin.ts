@@ -374,7 +374,8 @@ class ScaleNavigator {
     const scale = scaleOf(this.chain.length > 0 ? this.chain : [whole], space, this.viewSide());
     if (scale === undefined) return hide();
     this.shown = { section, space, scale };
-    const store = storeOf(layerSourceUrl(this.ctx.viewer.layerSpec(whole.name)));
+    const spec = this.ctx.viewer.layerSpec(whole.name);
+    const store = storeOf(layerSourceUrl(spec), spec);
     const copy = store !== undefined && this.saved.map ? this.copyOf(store) : undefined;
     const transform = copy && this.ctx.viewer.layerTransform(whole.name);
     const voxel = transform && voxelAt(transform, copy.size, names, space);

@@ -75,6 +75,7 @@ function fakeEditor(session?: Partial<Session>) {
     low: 0,
     high: 1,
     saveFormat: "nii.gz",
+    formatFor: () => "nii.gz",
     saveCrop: false,
     saveInPlace: "edits",
     saveStatus: undefined as { kind: "progress" | "error"; text: string } | undefined,

@@ -37,6 +37,10 @@ export interface VolumeLevel {
   axes: string[];
   /** The unit taken for x, y or z when the store names none for it: the sizes are then a guess. */
   unitAssumed?: string;
+  /** Each voxel is a colour, packed in a uint32 (this app's slides, RGB TIFF and NIfTI): read as its brightness, 0 to 255. */
+  colour?: boolean;
+  /** Which channel is read, of an image that has several. */
+  channel?: number;
 }
 
 export interface Pyramid {

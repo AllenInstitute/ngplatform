@@ -6,7 +6,7 @@
  */
 import type { Disposer, InstalledTool, InstalledTools, PlatformContext, PluginModule, RunnerJob, ToolSetting } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
-import { asksDirection, defaults, DIRECTIONS, type Input, inputsOf, jobArgs, limits, needsText, numberFor, orientation, size, suggested, takes, type Value, type Values } from "./form.js";
+import { asksDirection, defaults, DIRECTIONS, type Input, inputsOf, jobArgs, limits, needsText, numberFor, orientation, size, suggested, takes, unreadBy, type Value, type Values } from "./form.js";
 import { TOOLS_PANEL } from "./manifest.js";
 
 const ANOTHER = "another";
@@ -204,11 +204,25 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
     if (input === undefined) return tool.takes ? `Choose a file: ${tool.takes.join(", ")}.` : "Choose an image.";
     const local = input.path !== undefined || ctx.workspace.local.locate(input.source!) !== undefined || served(input.source!);
     if (!local) return "This image is read from the web, and tools run on images on this computer. Save it here first: in the Layers panel, its row's ⋯, Export as…";
+    if (input.source !== undefined && !tool.takes) {
+      const ending = unreadBy(input.source);
+      if (ending !== undefined) return `Tools read NIfTI and OME-Zarr, not ${ending}. Write it as one first: in the Layers panel, its row's ⋯, Export as….`;
+      const n = channels(input.source);
+      if (n > 1) return `This image has ${n} channels, and a tool takes one. Write that one first: select its layer, then in the Layers panel, its row's ⋯, Export as….`;
+    }
     if (asksDirection(tool, input)) {
       const o = orientation(session.direction);
       if ("wrong" in o) return o.wrong;
     }
     return [...wrong.values()][0];
+  };
+
+  /** How many channels an image of the scene has: its layers' own dimension. */
+  const channels = (source: string): number => {
+    const layer = ctx.viewer.layers().find((l) => l.sources[0] === source);
+    const input = layer && ctx.viewer.layerTransform(layer.name)?.input;
+    const at = input?.names.findIndex((n) => /^c['^]?$/.test(n)) ?? -1;
+    return at === -1 || input?.bounds === undefined ? 1 : Math.round(input.bounds.upper[at] - input.bounds.lower[at]);
   };
 
   const sync = () => {

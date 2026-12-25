@@ -121,7 +121,7 @@ export class Toolbar {
     const undo = (this.undoButton = iconButton("undo", "Undo (Ctrl+Z)", () => e.undo(false)));
     const redo = (this.redoButton = iconButton("redo", "Redo (Ctrl+Y)", () => e.undo(true)));
     this.drawUndo();
-    const save = iconButton("save", `Save ${session.layer} (${{ zarr: "OME-Zarr", "nii.gz": "NIfTI", dicom: "DICOM", outlines: "DICOM outlines" }[e.saveFormat]}; the format is in the Segmentation panel)${session.unsaved ? `: ${session.unsaved} change${session.unsaved === 1 ? "" : "s"} not saved` : ""}`, () => void e.save());
+    const save = iconButton("save", `Save ${session.layer} (${{ zarr: "OME-Zarr", "nii.gz": "NIfTI", dicom: "DICOM", outlines: "DICOM outlines" }[e.formatFor(session)]}; the format is in the Segmentation panel)${session.unsaved ? `: ${session.unsaved} change${session.unsaved === 1 ? "" : "s"} not saved` : ""}`, () => void e.save());
     save.classList.toggle("sg-unsaved", session.unsaved > 0);
 
     this.bar.replaceChildren(

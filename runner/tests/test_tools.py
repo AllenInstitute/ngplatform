@@ -141,6 +141,23 @@ class ToolsTest(unittest.TestCase):
         # What a page says of the endings is not taken.
         self.assertEqual(self.start(input=str(root / "a.czi"), output=str(root / "a.ome.zarr"), _takes=[".czi"])[0], 400)
 
+    def test_an_image_of_several_channels_is_not_mixed(self):
+        import json
+
+        from ngplatform_runner.kinds import channels_of
+
+        for name, n in (("two.ome.zarr", 2), ("one.ome.zarr", 1)):
+            store = self.runner.root / name
+            (store / "0").mkdir(parents=True)
+            axes = [{"name": "c", "type": "channel"}, *({"name": a, "type": "space", "unit": "micrometer"} for a in "zyx")]
+            (store / "zarr.json").write_text(json.dumps({"zarr_format": 3, "node_type": "group", "attributes": {"ome": {"version": "0.5", "multiscales": [{"axes": axes, "datasets": [{"path": "0"}]}]}}}))
+            (store / "0" / "zarr.json").write_text(json.dumps({"zarr_format": 3, "node_type": "array", "shape": [n, 4, 4, 4]}))
+            self.assertEqual(channels_of(store), n)
+        self.assertEqual(channels_of(self.runner.root / "none.ome.zarr"), 1)
+        status, *said = self.start(input=str(self.runner.root / "two.ome.zarr"), output=str(self.runner.root / "out.ome.zarr"))
+        self.assertEqual(status, 400)
+        self.assertIn("2 channels", str(said))
+
     def test_only_installed_tools_by_name(self):
         for name in ("synthseg", "../adder", "adder; ls", "/bin/sh", "", None, 3, ["adder"], {"command": "ls"}):
             status, _, body = self.start(tool=name)

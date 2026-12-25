@@ -2,7 +2,7 @@
 
 ![S-21-46 (HiP-CT, 100 µm) path-traced on a workstation's GPU and drawn in the 3-D view](../images/plugins/anatomical-rendering.png)
 
-**Kind:** tool · **Off by default** (offered when you open an OME-Zarr or N5 image; or turn it on in the Plugins panel) · a
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · a
 **Render** switch in the 3-D view's **View** menu, and the **Anatomical** panel in the Tools section ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/anatomical-rendering)
 

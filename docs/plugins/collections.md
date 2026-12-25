@@ -1,6 +1,6 @@
 # OME Collections
 
-**Kind:** tool · **Off by default** (offered when you open an image inside an OME collection; or turn it on in the Plugins panel) · the
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the
 **Add collection +** tab ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/collections)
 

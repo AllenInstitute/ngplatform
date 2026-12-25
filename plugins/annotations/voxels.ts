@@ -23,7 +23,8 @@ export interface ImageLevel {
 
 /** The store an image (or segmentation) layer reads, as the volume reader opens it; undefined for formats it does not read. */
 export function layerStore(ctx: PlatformContext, layer: string): string | undefined {
-  return storeOf(layerSourceUrl(ctx.viewer.layerSpec(layer)));
+  const spec = ctx.viewer.layerSpec(layer);
+  return storeOf(layerSourceUrl(spec), spec);
 }
 
 /** Image layers in the scene whose voxels can be read. */

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstalledTool, InstalledTools, LayerInfo, PlatformContext, RunnerJob } from "@ngplatform/sdk";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
-import { asksDirection, defaults, inputsOf, isNifti, jobArgs, limits, needsText, numberFor, orientation, size, suggested, takes } from "../form.js";
+import { asksDirection, defaults, inputsOf, isNifti, jobArgs, limits, needsText, numberFor, orientation, size, suggested, takes, unreadBy } from "../form.js";
 import { plugin } from "../plugin.js";
 import { TOOLS_PANEL } from "../manifest.js";
 
@@ -120,7 +120,7 @@ function world(options: { tools?: InstalledTools; paired?: boolean; layers?: Pic
   const layers = options.layers ?? [{ name: "t1", type: "image", sources: ["nifti://http://127.0.0.1:8765/stores/abc/t1.nii.gz"] }];
   const ctx = {
     runner,
-    viewer: { layers: () => layers, onLayersChanged: (f: () => void) => (layerListeners.add(f), () => layerListeners.delete(f)) },
+    viewer: { layers: () => layers, layerTransform: () => undefined, onLayersChanged: (f: () => void) => (layerListeners.add(f), () => layerListeners.delete(f)) },
     workspace: { local: { locate: (u: string) => (u.includes("/local/") ? { writable: false } : undefined), sourceFile: async (u: string) => (u.includes("/local/") ? { name: "mine.nii.gz", size: 7 } : undefined) } },
     commands: { invoke: vi.fn(async () => undefined) },
     ui: { panel: (id: string, render: (host: HTMLElement) => (() => void) | void) => (panels.set(id, render), () => panels.delete(id)), toast: vi.fn() },
@@ -243,6 +243,17 @@ describe("the panel", () => {
     expect(w.runner.start).toHaveBeenCalledWith("tool", expect.objectContaining({ orientation: "SPR" }));
   });
 
+  it("does not run a tool on a file it cannot read, or on several channels at once, and says what to do", async () => {
+    const p = await show(world({ layers: [{ name: "c", type: "image", sources: ["zarr3://http://h/local/a88/cells3d.tif/"] }] }));
+    expect(p.button("Run…")!.disabled).toBe(true);
+    expect(p.text()).toContain("not .tif");
+    const w = world({ layers: [{ name: "b", type: "image", sources: ["zarr3://http://127.0.0.1:8765/stores/abc/b.ome.zarr"] }] });
+    (w.ctx.viewer as { layerTransform: unknown }).layerTransform = () => ({ input: { names: ["c'", "z", "y", "x"], bounds: { lower: [0, 0, 0, 0], upper: [2, 9, 9, 9] } } });
+    const q = await show(w);
+    expect(q.button("Run…")!.disabled).toBe(true);
+    expect(q.text()).toContain("has 2 channels");
+  });
+
   it("does not run a tool that is out of order or with a wrong number", async () => {
     const p = await show(world({ tools: { tools: [{ ...TOOL, problem: "The program is no longer there" }], offered: [], why: null } }));
     expect(p.button("Run…")!.disabled).toBe(true);
@@ -277,4 +288,11 @@ describe("the panel", () => {
     await settle();
     expect(w.runner.open).toHaveBeenCalled();
   });
+});
+
+it("knows an image here that tools do not read by its ending", () => {
+  expect(unreadBy("zarr3://http://127.0.0.1:4931/local/a88/cells3d.tif/")).toBe(".tif");
+  expect(unreadBy("zarr3://http://h/local/a88/@1f.dicom/")).toBe(".dicom");
+  expect(unreadBy("zarr3://http://h/local/a88/brain.nii.gz/")).toBeUndefined();
+  expect(unreadBy("zarr3://http://h/local/a88/a.tif.ome.zarr/")).toBeUndefined();
 });

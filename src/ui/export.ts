@@ -10,6 +10,8 @@
  * saved where the system's save dialog says, or downloaded, with a record
  * of the image it is from (src/sdk/record.ts).
  */
+import { placedOver } from "../core/voxel_size.js";
+import type { Steps } from "../virtual/out/read_level.js";
 import { JobCancelled } from "../platform/jobs.js";
 import type { DatasetRecord } from "../core/workspace.js";
 import { pipelineCode } from "../virtual/computed.js";
@@ -127,15 +129,34 @@ function computedUrl(dataset: DatasetRecord): string | undefined {
   return source.replace(/\|.*$/, "").replace(/^(zarr3?|zarr2|ome-zarr):\/\//, "");
 }
 
+/** The URL of a DICOM scan on this computer: its many files are read as the store the app makes of them. */
+function dicomUrl(wb: Workbench, dataset: DatasetRecord): string | undefined {
+  return /\.dicom$/i.test(fileNameOf(wb, dataset) ?? "") ? sourceOf(dataset).replace(/\|.*$/, "").replace(/^[a-z0-9+-]+:\/\/(?=https?:)/, "") : undefined;
+}
+
+/** The dataset's layer in the scene: the selected one, where it has several. */
+function layerOf(wb: Workbench, dataset: DatasetRecord): string | undefined {
+  const layers = wb.store.sceneDatasets().find((d) => d.dataset.id === dataset.id)?.layers ?? [];
+  const selected = wb.engine.selectedLayer();
+  return selected !== undefined && layers.includes(selected) ? selected : layers[0];
+}
+
+/** The step (0 for the first) shown along an axis besides x, y and z: the layer's own channel, or the scene's time point. */
+export function stepShown(spec: Record<string, unknown> | undefined, nav: { names: readonly string[]; position: ArrayLike<number> }, axis: { name: string; size: number }): number {
+  const local = Object.keys((spec?.localDimensions as object | undefined) ?? {}).findIndex((n) => n.replace(/['^]$/, "") === axis.name);
+  const at = local === -1 ? nav.position[nav.names.indexOf(axis.name)] : (spec?.localPosition as number[] | undefined)?.[local];
+  return Math.max(0, Math.min(axis.size - 1, Math.floor(at ?? 0)));
+}
+
 /** Whether a dataset can be exported: an image, tractogram, mesh or point table read from a file on this computer, or a computed image. */
 export function canExport(wb: Workbench, dataset: DatasetRecord): boolean {
-  if (computedUrl(dataset) !== undefined) return true;
+  if (computedUrl(dataset) !== undefined || dicomUrl(wb, dataset) !== undefined) return true;
   const name = fileNameOf(wb, dataset);
   return name !== undefined && exportKind(name) !== undefined;
 }
 
 export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Promise<void> {
-  const url = computedUrl(dataset);
+  const url = computedUrl(dataset) ?? dicomUrl(wb, dataset);
   const found = url !== undefined ? undefined : await wb.localData.sourceFile(sourceOf(dataset));
   if (url === undefined && found === undefined) {
     toast(`${dataset.name} is not a file on this computer that can be exported.`, "error");
@@ -179,7 +200,12 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       toast(`Exported ${dataset.name} as ${dataset.name}${chosen.suffix}.`);
       return;
     }
-    const info = await request(worker, { type: "levels", ...input });
+    const layer = layerOf(wb, dataset);
+    // As it is sized and placed in the scene, where that is not as its file says.
+    const space = layer === undefined ? undefined : wb.engine.sourceSpaces(layer)[0];
+    const placed = space && placedOver(space);
+    const info = await request(worker, { type: "levels", ...input, placed });
+    const steps = (info.steps as Steps[] | undefined) ?? [];
     const all = (info.levels as { size: number[]; bytes: number; type: string; voxelSize: number[] }[]).map((l, i) => ({ ...l, index: i }));
     const levelLabel = (l: { index: number; size: number[]; bytes: number }) => `${l.index === 0 ? "Full resolution" : `Level ${l.index}`}: ${l.size.join(" × ")} (${sizeText(l.bytes)})`;
     // A box around the position, for images too large to save whole: any level, the box within the limit.
@@ -200,15 +226,20 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       ...((window as unknown as Pickers).showDirectoryPicker ? [{ label: PYRAMID, level: 0, box: false }] : []),
     ];
     if (choices.length === 0) throw new Error(`every level is larger than ${sizeText(limit)}. Use Chrome or Edge to write it into a folder level by level`);
-    const answer = await formDialog<{ format: string; what: string }>(
+    const spec = layer === undefined ? undefined : (wb.engine.layerSpec(layer) as Record<string, unknown> | undefined);
+    const stepLabel = (s: Steps, i: number) => `${i + 1}${s.labels ? `: ${s.labels[i]}` : ""}`;
+    const stepTitle = (s: Steps) => ({ c: "Channel", t: "Time point" })[s.name] ?? s.name;
+    const several = steps.map((s) => ({ s, labels: Array.from({ length: s.size }, (_, i) => stepLabel(s, i)), shown: stepShown(spec, wb.engine.navigation(), s) }));
+    const answer = await formDialog<{ format: string; what: string; [step: string]: string }>(
       `Export ${dataset.name}`,
       {
         type: "object",
         properties: {
           format: { type: "string", title: "Format", enum: formats.map((f) => f.label), default: formats[0].label },
-          what: { type: "string", title: "What", enum: choices.map((c) => c.label), default: choices[0].label, ...(leftOut ? { description: DOWNLOAD_NOTE } : {}) },
+          what: { type: "string", title: "What", enum: choices.map((c) => c.label), default: choices[0].label, ...(leftOut || placed ? { description: [placed ? "Sized and placed as in the scene, not as its file says." : "", leftOut ? DOWNLOAD_NOTE : ""].filter(Boolean).join(" ") } : {}) },
+          ...Object.fromEntries(several.map(({ s, labels, shown }, k) => [`step${k}`, { type: "string", title: stepTitle(s), enum: labels, default: labels[shown], description: `The file holds one of ${s.size}. (Every level into a folder keeps them all.)` }])),
         },
-        required: ["format", "what"],
+        required: ["format", "what", ...several.map((_, k) => `step${k}`)],
       },
       {},
       "Export",
@@ -216,6 +247,8 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
     if (answer === undefined) return;
     const chosen = formats.find((f) => f.label === answer.format)!;
     const choice = choices.find((c) => c.label === answer.what)!;
+    const at = several.map(({ labels }, k) => labels.indexOf(answer[`step${k}`]));
+    const written = Object.fromEntries(steps.map((s, k) => [stepTitle(s).toLowerCase(), stepLabel(s, at[k])]));
     if (choice.label === PYRAMID) {
       const target = await chooseTarget(true, dataset.name);
       if (target === null) return;
@@ -223,7 +256,7 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       const name = `${dataset.name}.ome.zarr`;
       const done = await wb.jobs.run(`Export ${dataset.name}`, async (control) => {
         const record = await recorded({ format: "zarr", levels: "every level" }, { level: 0, voxelSize: all[0].voxelSize });
-        return writePyramid(worker, { ...input, attributes: record?.attributes }, target, name, control);
+        return writePyramid(worker, { ...input, placed, attributes: record?.attributes }, target, name, control);
       });
       if (done) toast(`Exported every level of ${dataset.name} into ${name}.`);
       return;
@@ -236,12 +269,13 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       return i === -1 ? 0 : nav.position[i] * nav.scales[i] * (nav.units[i] === "m" ? 1000 : 1);
     });
     const region = choice.box ? { centre, size: BOX } : undefined;
-    const base = `${dataset.name}${level.index > 0 ? `_level${level.index}` : ""}${choice.box ? "_box" : ""}`;
+    const one = steps.map((s, k) => `_${(s.labels?.[at[k]] ?? `${s.name}${at[k] + 1}`).replace(/[^\w.-]+/g, "-")}`).join("");
+    const base = `${dataset.name}${one}${level.index > 0 ? `_level${level.index}` : ""}${choice.box ? "_box" : ""}`;
     const target = await chooseTarget(chosen.format === "zarr", base + chosen.suffix);
     if (target === null) return;
     await wb.jobs.run(`Export ${dataset.name}`, async (control) => {
-      const record = await recorded({ format: chosen.format, ...(region ? { box: { centre_ras_mm: centre, voxels: BOX } } : {}) }, { level: level.index, voxelSize: level.voxelSize });
-      const done = await unlessCancelled(worker, control, request(worker, { type: "export", ...input, format: chosen.format, level: level.index, region, maker: record?.maker, attributes: record?.attributes }, (what, n, total) => control.progress(n / Math.max(1, total), what)));
+      const record = await recorded({ format: chosen.format, ...written, ...(placed ? { placed_as_in_the_scene_mm: Array.from(placed) } : {}), ...(region ? { box: { centre_ras_mm: centre, voxels: BOX } } : {}) }, { level: level.index, voxelSize: level.voxelSize });
+      const done = await unlessCancelled(worker, control, request(worker, { type: "export", ...input, format: chosen.format, level: level.index, at, placed, region, maker: record?.maker, attributes: record?.attributes }, (what, n, total) => control.progress(n / Math.max(1, total), what)));
       await save(new Map<string, Uint8Array>(done.files), base + chosen.suffix, chosen.format === "zarr", target);
       // An OME-Zarr has its record inside.
       if (chosen.format !== "zarr") await record?.saveBeside(target?.name ?? base + chosen.suffix);

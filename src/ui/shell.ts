@@ -68,7 +68,7 @@ import { renderJobsPanel, renderPluginsPanel } from "./panels/misc.js";
 import { CONVENTION_LABELS, type PanelConvention } from "../engine/anatomical.js";
 import { offerOverviews } from "./overview.js";
 import { offerRunnerForLarge, offerSampledTractograms, pairFromLink, runnerApi } from "./runner.js";
-import { pointerReadout } from "./pointer_readout.js";
+import { pointerReadout, valueText } from "./pointer_readout.js";
 import { pageTheme, THEME_CHOICES, type ThemeChoice } from "./theme.js";
 import { openDroppedItems, SETTINGS_SECTIONS, type SettingsSection, showAddDatasetSheet, showEditStateSheet, showLocalSheet, showOpenSheet, showSettingsSheet, showShortcutsSheet } from "./sheets.js";
 import type { Workbench } from "./workbench.js";
@@ -220,8 +220,6 @@ export class Shell {
       ),
     );
     const engine = h("section", { class: "engine", "aria-label": "Viewer" }, this.engineHost, this.viewSplit, this.viewArea);
-    // The pointer's position after the position bar, with units.
-    pointerReadout(engine);
     this.viewSplit.addEventListener("pointerdown", (e) => this.dragViewSplit(e, engine));
     this.viewSplit.addEventListener("keydown", (e) => this.stepViewSplit(e));
     const centre = h("div", { class: "centre" }, engine, this.statusStrip);
@@ -297,6 +295,23 @@ export class Shell {
           ? "Data from Google Cloud Storage waits for a Google sign-in (Settings → Sign-in)."
           : `Data from Google Cloud Storage waits for ${accountLabel(account)} to sign in (Settings → Sign-in).`,
       );
+    });
+    // The pointer's position after the position bar, with units.
+    // …and what the layers hold there, the selected one's first.
+    pointerReadout(this.engineHost.parentElement!, {
+      values: () => {
+        const { values } = engine.cursor();
+        const selected = engine.selectedLayer();
+        return engine
+          .layers()
+          .filter((l) => l.visible && (l.type === "image" || l.type === "segmentation"))
+          .sort((a, b) => Number(b.name === selected) - Number(a.name === selected))
+          .flatMap(({ name }) => {
+            const text = valueText(values[name], engine.isColour(name));
+            return text === undefined ? [] : [{ name, text }];
+          });
+      },
+      onChanged: (callback) => engine.onCursorChanged(callback),
     });
     const store = new WorkspaceStore(engine, {
       framed,
@@ -724,6 +739,19 @@ export class Shell {
         const image = selected !== undefined && images.includes(selected) ? selected : (wb.units.missing()[0] ?? images[0]);
         if (image === undefined) toast("Every image here states its unit.");
         else await wb.units.change(image);
+      },
+    });
+    add({
+      id: "image.voxel-size",
+      title: "Voxel size of an image…",
+      group: "View",
+      hint: "For an image whose file states a wrong size",
+      run: async () => {
+        const images = engine.layers().filter((l) => l.type === "image" || l.type === "segmentation").map((l) => l.name);
+        const selected = engine.selectedLayer();
+        const image = selected !== undefined && images.includes(selected) ? selected : images[0];
+        if (image === undefined) toast("There is no image here.");
+        else await (await import("./voxel_size.js")).changeVoxelSize(wb, image);
       },
     });
     add({ id: "help.shortcuts", title: "Keyboard and mouse reference", group: "Help", run: () => showShortcutsSheet(wb) });

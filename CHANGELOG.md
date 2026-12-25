@@ -34,6 +34,66 @@ The production polish: the work of an audit of every panel and plugin
   other users of the computer can list, and the runner's job folders and
   list of served files can be read by its own account only.
 
+### Tools other people made
+
+- **Outside tools**, a new plugin, runs a program made elsewhere on an image,
+  on your own computer, and adds the result as a layer. Only tools you
+  installed at a terminal are offered (`python -m ngplatform_runner tools add
+  NAME`); the page sends a tool's name and checked settings, never a command.
+  Described so far: SynthSeg, SynthStrip, StarDist for nuclei, and two
+  converters of microscope makers' files.
+- A tool is not run on an image it would misread, such as one of several
+  channels: the panel says what to export first.
+
+### A table of every object
+
+- **Object table**, a new plugin, lists the objects of a segmentation: find,
+  sort, colour, plot, save as CSV, with a table of your own beside them. It
+  measures size, shape and brightness, in the page for small images and as a
+  job for large ones.
+- Large structures are told in millimetres, and a search may leave a column's
+  unit out (`size>200`).
+
+### Files that open
+
+- DICOM: a folder of scans or a single file, compressed ones too. The
+  **DICOM** plugin searches an archive, reads outlines and reports, and
+  Segmentation reads and writes DICOM segmentations.
+- Pathology slides (Aperio, Hamamatsu, Philips, tiled TIFF) are read a tile at
+  a time, in colour. TIFF files compressed with JPEG or JPEG 2000 open.
+- CZI, ND2, LIF and IMS files, and by Bio-Formats OIR, VSI and others, are
+  converted to OME-Zarr by an outside tool on your computer.
+- AnnData and SpatialData open from this computer, and point tables keep their
+  text columns, such as gene names and cell types.
+- A local TIFF of several channels opens as a layer for each, and one whose
+  pixel size is in centimetres or inches opens at its true size.
+- **Voxel size…**, in a dataset's ⋯ menu, corrects a size the file states wrongly.
+- **Export as…** writes the channel and time point you choose, at the size and
+  place shown in the scene. It wrote the first channel without saying so.
+- DICOM scans opened from this computer can be exported too.
+- A single plane with pixels under 50 µm is shown as it was taken, not turned
+  as a body scan is.
+- An image of several channels keeps the first channel's colour and contrast.
+  Both could be lost while it loaded.
+
+### Segmentation
+
+- A segment's holes are filled, stray pieces removed, and pieces made segments
+  of their own. **Split touching** parts objects drawn as one; **Cut** parts one
+  by hand along a line or an outline.
+- One channel of an image that has several can be painted on, measured and shown
+  in the corner map; before, the tools refused the whole image.
+- Slides and other colour images can be painted on and measured; the tools read
+  their brightness. Strokes on a very large slide show at once.
+- The brush's ring follows the zoom while the mouse is still.
+- A segment can be locked, so that no tool changes it. Segments may overlap.
+- **To its edge** grows a structure in 3-D from a click, without a model, and
+  the brush can paint patches that follow the image's edges.
+
+### The views
+
+- The values under the mouse are shown beside its position.
+
 ### A smaller start
 
 - The page downloads about 200 KB less before it starts: the shader's code

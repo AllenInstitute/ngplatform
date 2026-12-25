@@ -3,7 +3,7 @@ import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, downloadBlob, el, emptyState, field, icon, region, safeFileName, select, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { COLOUR_BY_COLORMAPS } from "@ngplatform/sdk/colour_by";
 import { incomplete } from "@ngplatform/sdk/pieces";
-import { cellText, find, type ObjectTable, summary, type TableColumn } from "@ngplatform/sdk/table";
+import { cellText, find, type ObjectTable, parseQuery, summary, type TableColumn, unknownColumn } from "@ngplatform/sdk/table";
 import { readTable, TABLE_FILES } from "@ngplatform/sdk/table_files";
 import { mapSteps, nameColours, NONE, spanOf } from "./colours.js";
 import { type Ask, levelFor, type Measuring, MOST_VOXELS } from "./measuring.js";
@@ -141,7 +141,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
   };
 
   // ------------------------------------------------------------- toolbar
-  const search = el("input", { class: "text-input ob-search", type: "search", placeholder: "Find: text, or volume>200, type=basket, -word", "aria-label": "Find objects", value: model.look.query ?? "" }) as HTMLInputElement;
+  const search = el("input", { class: "text-input ob-search", type: "search", placeholder: "Find: text, or size>200, type=basket, -word", "aria-label": "Find objects", value: model.look.query ?? "" }) as HTMLInputElement;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   /** Asks for what is typed: a moment after the last key, or at once when the box is left. */
   const ask = () => {
@@ -257,9 +257,14 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     rowsHost.scrollTop = scrollFor(rows.length, next, rowsHost.scrollTop || 0, rowsHost.clientHeight || 400);
     go(rows[next]);
   });
+  const noColumn = () => {
+    const table = model.table();
+    const name = table && unknownColumn(table, parseQuery(model.look.query ?? ""));
+    return name === undefined ? "" : ` There is no column called ${name}: use a title above the table, without its unit.`;
+  };
   const rowsRegion = region((state: string) => {
     if (state === "rows") return [grid];
-    if (state === "none") return emptyState("No object matches.", { label: "Clear", run: () => model.set({ query: undefined, ranges: undefined, picks: undefined }) });
+    if (state === "none") return emptyState(`No object matches.${noColumn()}`, { label: "Clear", run: () => model.set({ query: undefined, ranges: undefined, picks: undefined }) });
     if (state.startsWith("measured:")) {
       const { layer, measured } = JSON.parse(state.slice(9)) as { layer: string; measured: NonNullable<Look["measured"]> };
       return emptyState(`This view was made with measurements of the objects of ${layer}. They are not in the link: measure them again to see the rows.`, { label: "Measure", run: () => void measureAgain(layer, measured) });

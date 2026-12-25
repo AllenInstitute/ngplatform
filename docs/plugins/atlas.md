@@ -2,7 +2,7 @@
 
 ![FreeSurfer's aparc+aseg in the Atlas panel](../images/plugins/atlas.png)
 
-**Kind:** tool · **Off by default** (offered when you open a segmentation with a lookup table; or turn it on in the Plugins panel) · the
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the
 **Atlas** panel in the Tools section, under *Labels* ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/atlas)
 

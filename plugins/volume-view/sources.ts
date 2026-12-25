@@ -12,10 +12,28 @@ export const N5 = "n5:";
 /** After a store's address, one step of its file in mm along x, y and z, for one that states no unit and was given one. */
 const STEP = "#mm=";
 
-/** A store's address and the step given with it (`storeOf`), apart. */
-export function withoutStep(store: string): { store: string; step?: [number, number, number] } {
+/** After a store's address (before the step), which of its image's channels is meant, for a layer that shows one of several. */
+const CHANNEL = "#c=";
+
+/** A store's address, and the channel and step given with it (`storeOf`), apart. */
+export function withoutStep(store: string): { store: string; step?: [number, number, number]; channel?: number } {
   const at = store.lastIndexOf(STEP);
-  return at === -1 ? { store } : { store: store.slice(0, at), step: store.slice(at + STEP.length).split(",").map(Number) as [number, number, number] };
+  const rest = at === -1 ? store : store.slice(0, at);
+  const c = rest.lastIndexOf(CHANNEL);
+  return {
+    store: c === -1 ? rest : rest.slice(0, c),
+    ...(at !== -1 && { step: store.slice(at + STEP.length).split(",").map(Number) as [number, number, number] }),
+    ...(c !== -1 && { channel: Number(rest.slice(c + CHANNEL.length)) }),
+  };
+}
+
+/** The channel an image layer shows, as its state says (Neuroglancer makes a layer for each); undefined where it has none of its own. */
+export function channelOf(spec: unknown): number | undefined {
+  const { type, localDimensions, localPosition } = (spec ?? {}) as { type?: string; localDimensions?: object; localPosition?: number[] };
+  if (type === "segmentation") return undefined;
+  const at = Object.keys(localDimensions ?? {}).findIndex((n) => /^c['^]?$/.test(n));
+  const position = at === -1 ? undefined : localPosition?.[at];
+  return position !== undefined && position >= 0 ? Math.floor(position) : undefined;
 }
 
 /** A store's address with the step its layer's image was given, if its file states no unit. */
@@ -48,16 +66,19 @@ export function storeHttpUrl(address: string): string | undefined {
  * The store the reader opens for an image layer: an OME-Zarr URL or `precomputed:<url>`; undefined for formats it does
  * not read.  A private one is given at the address the app reads it at, its sign-in noted for the reads (./signed_reads.ts).
  * One whose file states no unit has the step the user gave after it, so what is kept by store is read again for another
- * (`withoutStep`; the volume reader takes it off).
+ * (`withoutStep`; the volume reader takes it off).  With `spec`, the layer's state, the store of an OME-Zarr image has
+ * the layer's own channel after it, which is then the one read.
  */
-export function storeOf(source: string | undefined): string | undefined {
+export function storeOf(source: string | undefined, spec?: unknown): string | undefined {
   const m = /^((?:zarr[23]?|n5|precomputed):\/\/)?(.+)$/i.exec(source?.trim() ?? "");
   if (m === null) return undefined;
   const { address, signIn } = signedAddress(m[2]);
   const store = storeAt(`${m[1] ?? ""}${address}`);
   if (store === undefined) return undefined;
   if (signIn !== undefined) needSignIn(signIn);
-  return store.startsWith(PRECOMPUTED) ? store : withStepOf(store, source);
+  if (store.startsWith(PRECOMPUTED)) return store;
+  const channel = store.startsWith(N5) ? undefined : channelOf(spec);
+  return withStepOf(channel === undefined ? store : `${store}${CHANNEL}${channel}`, source);
 }
 
 function storeAt(source: string): string | undefined {

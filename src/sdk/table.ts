@@ -122,6 +122,23 @@ export interface QueryTerm {
 /** A column's name in a query: its title without spaces, underscores or case. */
 export const queryName = (title: string) => title.toLowerCase().replace(/[\s_-]+/g, "");
 
+/** Columns by their names in a query: the title, or the title without its unit ("size" for "size (µm³)"). */
+function namedColumns(table: ObjectTable): Map<string, TableColumn> {
+  const out = new Map<string, TableColumn>();
+  for (const short of [false, true])
+    for (const c of table.columns) {
+      const name = queryName(short ? c.title.replace(/\s*\([^()]*\)$/, "") : c.title);
+      if (name !== "" && !out.has(name)) out.set(name, c);
+    }
+  return out;
+}
+
+/** The first name in a query that is compared with a number and is no column. */
+export function unknownColumn(table: ObjectTable, terms: QueryTerm[]): string | undefined {
+  const names = namedColumns(table);
+  return terms.find((t) => t.column !== undefined && /[<>]/.test(t.op) && !names.has(queryName(t.column)))?.column;
+}
+
 /** Splits a query into its terms (see the module's comment). */
 export function parseQuery(query: string): QueryTerm[] {
   const out: QueryTerm[] = [];
@@ -151,8 +168,7 @@ export interface Wanted {
 /** The rows that match, in the table's order. */
 export function find(table: ObjectTable, wanted: Wanted): Uint32Array {
   const keep = new Uint8Array(table.rows).fill(1);
-  const byName = new Map<string, TableColumn>();
-  for (const c of table.columns) if (!byName.has(queryName(c.title))) byName.set(queryName(c.title), c);
+  const byName = namedColumns(table);
   for (const t of wanted.terms) {
     const c = t.column === undefined ? undefined : byName.get(queryName(t.column));
     if (c !== undefined) {

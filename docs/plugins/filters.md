@@ -2,7 +2,7 @@
 
 ![Gaussian smoothing and Frangi vesselness of a T1, computed as viewed](../images/plugins/filters.png)
 
-**Kind:** tool · **Off by default** (offered when you open an image; or turn it on in the Plugins panel) · the
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the
 **Filters** panel ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/filters)
 

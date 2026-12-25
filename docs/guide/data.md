@@ -50,6 +50,13 @@ a voxel if the file has none.
 - With the unit, the views may turn to anatomy's way up, as for any image of
   that size (Settings › View › **Orientation of the views…**).
 
+### When a file states the wrong size
+
+Some files state a voxel size that is not theirs. In the **Layers** panel, the
+dataset's **⋯ → Voxel size…** (or *Voxel size of an image…* in **Commands**)
+changes it for this scene: the views, the measurements and what you export use
+the size you give. The file is not changed.
+
 ## Data on your computer
 
 **Open → Open a file…** or **Folder…**, **+ → Local file or folder…** in
@@ -65,7 +72,7 @@ is never loaded whole and coarser levels appear first.
 |---|---|---|
 | NIfTI (`.nii`, `.nii.gz`), Analyze (`.hdr` + `.img`), FreeSurfer (`.mgz`, `.mgh`) | a virtual OME-Zarr image, with a pyramid | Placed by the sform (else qform). A `.nii.gz` is decompressed once and kept in the browser's private storage for later visits. Colour (RGB) NIfTI shows in colour. |
 | DICOM scans: a folder, however its files are named and laid out, or one file (`.dcm`, `.ima`, or no extension) | each series a virtual OME-Zarr image, with a pyramid | See [DICOM scans](#dicom-scans). |
-| TIFF stacks (`.tif`, `.tiff`), OME-TIFF, ImageJ hyperstacks | a virtual OME-Zarr image, with a pyramid (the file's own, where it has one) | Classic and BigTIFF; LZW, deflate and PackBits, with either predictor; JPEG and JPEG 2000; channels and time points from OME and ImageJ metadata; RGB(A) of 8 or 16 bits a sample shown in colour (16-bit by its top 8 bits). |
+| TIFF stacks (`.tif`, `.tiff`), OME-TIFF, ImageJ hyperstacks | a virtual OME-Zarr image, with a pyramid (the file's own, where it has one) | Classic and BigTIFF; LZW, deflate and PackBits, with either predictor; JPEG and JPEG 2000; channels and time points from OME and ImageJ metadata, with a layer for each channel (up to eight); pixel sizes in micrometres, centimetres or inches; RGB(A) of 8 or 16 bits a sample shown in colour (16-bit by its top 8 bits). |
 | Pathology slides: Aperio (`.svs`), Hamamatsu (`.ndpi`), Philips and other tiled TIFF (`.tif`, `.tiff`) | a virtual OME-Zarr image in colour, with the slide's own levels | Read tile by tile, so a slide of any size opens at once. See [Pathology slides](#pathology-slides). |
 | Microscope makers' files: `.czi`, `.nd2`, `.lif`, `.ims`, `.oir`, `.vsi` and others | an OME-Zarr image written on this computer | Converted first by a tool you install: see [Outside tools](../plugins/tools.md#microscope-makers-files) |
 | refkv vzip archives (`.vzip`), opened with the files they reference (the folder that holds both, or both dropped together) | the archive's own Zarr hierarchy | A Zarr hierarchy whose chunks reference byte ranges of other files (TIFF, CZI, ND2, HDF5 … zarrified by [refkv](https://github.com/d-v-b/refkv)). References to local files are found beside the archive by name; http(s) ones are read with range requests. Codecs Neuroglancer does not read (refkv's TIFF deflate and LZW, the TIFF predictor) are decoded on the fly; JPEG and JPEG 2000 chunks are not read yet. Format version 0, as refkv 0.2.0 writes it. |
@@ -97,6 +104,8 @@ patient's name is not shown or put in a link.
   Philips files also hold a private "precise" scaling, which dcm2niix uses
   unless told not to: it is not used here, so those values differ from
   dcm2niix's by that factor.
+- **Contrast** starts at the window the file suggests for CT only; for other
+  scans it is fitted to the values.
 - **Place** is where the files say each slice is, in scanner RAS. A CT taken
   with a tilted gantry is shown sheared, as it was taken.
 - **A series that is not whole** opens, and a message says what was done. A
@@ -115,7 +124,7 @@ patient's name is not shown or put in a link.
 
 ### Pathology slides
 
-**Open → File…** and choose the slide. Only the tiles in view are read, at the
+**Open → Open a file…** and choose the slide. Only the tiles in view are read, at the
 level that fits the zoom, and nothing is copied or converted.
 
 - **Scale.** The pixel size comes from the file, so rulers and scale bars are in

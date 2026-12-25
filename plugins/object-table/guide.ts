@@ -7,7 +7,7 @@ export const GUIDE = `A row for each object: segments, regions, cells, streamlin
 
 ## Measuring
 **Measure…** makes a table of every object of a segmentation, painted ones too, with an image's brightness in each if you choose one.
-- **Size, surface, roundness, three axes, thickness.** Surfaces of balls read about 1 % large and those of boxes about 2 % small (small boxes more). Roundness is 1 for a ball and 0.81 for a cube. Thickness is the largest ball that fits, to one or two voxels.
+- **Size, surface, roundness, three axes, thickness.** Surfaces of balls read about 1 % large and those of boxes about 2 % small (small boxes more). Roundness is 1 for a ball and 0.81 for a cube. Thickness is the largest ball that fits, to one or two voxels; it is measured when you choose **Thickness up to**, and objects thicker than that have none.
 - **Mean, SD, smallest, largest, range, sum** of the image's values, as FreeSurfer's \`mri_segstats\` gives them. The image's nearest voxel is taken where the two differ in size.
 - **at edge** is 1 where an object reaches the image's edge and may go on beyond it.
 
@@ -24,12 +24,12 @@ Both give the same numbers. A link holds how the objects were measured, not the 
 ## Finding
 Type in the box: any word, or a column's name with a condition. Every word has to hold.
 - \`basket\`: the word anywhere in the row's text
-- \`volume>200\`, \`volume<=1e3\`: numbers
+- \`size>200\`, \`size<=1e3\`: numbers
 - \`type=basket\`, \`type:bask\`: the text is this, or holds this. \`type=\` finds the rows without one
 - \`-basket\`: rows that do not match
 - \`"layer 4"\`: words with a space between them
 
-Names of columns are written without spaces and in any case. Click a column's title to sort by it.
+Names of columns are written without spaces and in any case, and their unit can be left out. Click a column's title to sort by it.
 
 ## In the views
 - **Click a row** to light its object up and go to it. The table needs x, y and z columns for that, or the layer a mesh. If the table does not say what its positions count, say it at the right.
@@ -38,7 +38,7 @@ Names of columns are written without spaces and in any case. Click a column's ti
 - The object under the mouse is named at the right of the bar.
 
 ## Plots
-At the right: one column's spread, two columns against each other, or a column for each name of another. Drag across a plot to keep a range, or click a name to keep it. What is kept is listed above the plot; click it to let go.
+At the right: one column's spread, two columns against each other, or a column for each name of another (for this the table needs a column of text, such as a type). Drag across a plot to keep a range, or click a name to keep it. What is kept is listed above the plot; click it to let go.
 
 The summary under a plot is of the objects found. Its middle half runs from the first to the third quarter of them.
 

@@ -21,7 +21,9 @@
  *
  * OME-Zarr is read in Zarr v3 or v2 (0.4, through ./zarr2.ts), and as one
  * 3-D image: size-1 t and c axes (bioformats2raw's tczyx) are read at index
- * 0, and a real time series or several channels are refused.
+ * 0; of several channels the one the store's address names is read
+ * (./sources.ts), and a real time series, or channels with none named, are
+ * refused.
  */
 import { joinBaseUrlAndPath } from "neuroglancer/unstable/kvstore/url.js";
 import { openZarrArray, ShardIndexCache, type ZarrArrayRead, ZarrArrayReader } from "neuroglancer-zarr-vectors/reader";
@@ -317,19 +319,20 @@ function swapped(bytes: Uint8Array, width: number): Uint8Array {
 
 /**
  * The x, y, z block of a chunk of `shape` (C order, `width` bytes an
- * element) at index 0 along its other axes; `kept` are the three spatial
+ * element) at index `at` along its other axes; `kept` are the three spatial
  * dimensions, in order.
  */
-function spatialBlock(bytes: Uint8Array, shape: number[], kept: number[], width: number): Uint8Array {
+function spatialBlock(bytes: Uint8Array, shape: number[], kept: number[], width: number, at: number[]): Uint8Array {
   const strides = new Array<number>(shape.length);
   for (let d = shape.length - 1, s = width; d >= 0; s *= shape[d--]) strides[d] = s;
   const [a, b, c] = kept.map((d) => shape[d]);
   const [sa, sb, sc] = kept.map((d) => strides[d]);
+  const first = at.reduce((sum, i, d) => sum + (kept.includes(d) ? 0 : i * strides[d]), 0);
   const out = new Uint8Array(a * b * c * width);
   let o = 0;
   for (let i = 0; i < a; ++i) {
     for (let j = 0; j < b; ++j) {
-      const base = i * sa + j * sb;
+      const base = first + i * sa + j * sb;
       if (sc === width) {
         out.set(bytes.subarray(base, base + c * width), o);
         o += c * width;
@@ -576,6 +579,13 @@ export type StoreAccess = { read: ZarrArrayRead; shardIndexes: ShardIndexCache }
  * {@link mergeLevels}): its array's metadata, and how its chunks are read.
  * `accesses` holds one read per store, opened as needed.
  */
+/** Colours (R, G, B and one byte more a voxel) as their brightness, by the weights of the eye (Rec. 601). */
+export function brightness(rgba: Uint8Array): Uint8Array {
+  const out = new Uint8Array(rgba.length >> 2);
+  for (let i = 0, o = 0; i < out.length; ++i, o += 4) out[i] = (299 * rgba[o] + 587 * rgba[o + 1] + 114 * rgba[o + 2] + 500) / 1000;
+  return out;
+}
+
 export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number, numbers?: LabelNumbers): Promise<RawLevel> {
   let store = accesses.get(level.url);
   if (store === undefined) accesses.set(level.url, (store = { read: storeRead(level.url, gap), shardIndexes: new ShardIndexCache() }));
@@ -594,41 +604,46 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
   const rank = array.shape.length;
   if (rank !== axesOfArray.length) throw new Error(`${where}: a ${rank}-D array, but the image names ${axesOfArray.length} axes (${axesOfArray.join(", ")})`);
   // x, y and z, in the array's order.  Other axes (t, c) are read at
-  // index 0: only when they are size 1, as bioformats2raw's tczyx is.
+  // index 0, only when they are size 1, as bioformats2raw's tczyx is; but
+  // the channel the level names is read of several.
   const kept = axesOfArray.flatMap((a, d) => (["x", "y", "z"].includes(a) ? [d] : []));
-  const series = axesOfArray.findIndex((a, d) => !kept.includes(d) && array.shape[d] !== 1);
+  const index = axesOfArray.map((a, d) => (a === "c" && !kept.includes(d) && level.channel !== undefined && level.channel < array.shape[d] ? level.channel : 0));
+  const series = axesOfArray.findIndex((a, d) => !kept.includes(d) && array.shape[d] !== 1 && !(a === "c" && level.channel !== undefined && level.channel < array.shape[d]));
   if (series !== -1) throw new Error(`${where} has ${stepsOf(axesOfArray[series], array.shape[series])}; a single 3-D image (one time point, one channel) is needed`);
   const axes = kept.map((d) => axesOfArray[d]);
   const shape = kept.map((d) => array.shape[d]);
   const chunkShape = kept.map((d) => array.readChunkShape[d]);
   const dimOf = [0, 1, 2].map((k) => axes.indexOf("xyz"[k])) as [number, number, number];
-  const type = (wide === undefined ? array.elementType : NARROWED[wide]) as keyof typeof NUMERIC;
+  const colour = level.colour === true && array.elementType === "uint32";
+  const type = (colour ? "uint8" : wide === undefined ? array.elementType : NARROWED[wide]) as keyof typeof NUMERIC;
   const info: LevelInfo = { ...level, axes, shape, chunk: chunkShape, size: [shape[dimOf[0]], shape[dimOf[1]], shape[dimOf[2]]], type };
   const reader = new ZarrArrayReader(array, read, shardIndexes);
   const numbered = wide !== undefined && numbers !== undefined;
   const fill = numbered ? numbers.of(BigInt((array.fillValue as number | undefined) ?? 0)) : fillOf(array.fillValue, type);
   if (wide !== undefined && !numbered && fill !== Number(array.fillValue ?? 0)) throw new Error(`${where}: a fill value of ${array.fillValue} is past what 32 bits hold`);
-  // A chunk's index and bytes with the size-1 axes put back and taken out again.
+  // A chunk's index and bytes with the other axes put back and taken out again.
+  const chunkAt = index.map((i, d) => Math.floor(i / array.readChunkShape[d]));
+  const within = index.map((i, d) => i % array.readChunkShape[d]);
   const whole = (index: number[]) => {
-    const full = new Array<number>(rank).fill(0);
+    const full = [...chunkAt];
     kept.forEach((d, i) => (full[d] = index[i]));
     return full;
   };
-  // A chunk thicker than 1 along a size-1 axis (chunks may pass the array's edge) holds padding there.
+  // A chunk thicker than 1 along such an axis holds the other channels, or padding past the array's edge.
   const thick = array.readChunkShape.some((s, d) => !kept.includes(d) && s !== 1);
   const raw = orRefused(async (index: number[]) => {
     let bytes = await reader.readChunk(whole(index));
     if (bytes === undefined) return undefined;
-    if (thick) bytes = spatialBlock(bytes, array.readChunkShape, kept, array.elementBytes);
+    if (thick) bytes = spatialBlock(bytes, array.readChunkShape, kept, array.elementBytes, within);
     if (array.bigEndian && array.elementBytes > 1) bytes = swapped(bytes, array.elementBytes);
-    return wide === undefined ? bytes : narrow(bytes, wide, numbers);
+    return colour ? brightness(bytes) : wide === undefined ? bytes : narrow(bytes, wide, numbers);
   });
   return {
     info,
     ref: {
       kind: "ome",
       level,
-      stamp: JSON.stringify([array.shape, array.storedChunkShape, array.readChunkShape, array.elementType, array.bigEndian, array.fillValue, array.codecs, stored === undefined]),
+      stamp: JSON.stringify([array.shape, array.storedChunkShape, array.readChunkShape, array.elementType, array.bigEndian, array.fillValue, array.codecs, stored === undefined, ...(level.channel === undefined ? [] : [level.channel])]),
     },
     raw,
     type,
@@ -845,16 +860,17 @@ export class VolumeReader {
     let masked: MaskedInfo | undefined;
     const pyramids = await Promise.all(
       stores.map(async (given) => {
-        const { store, step } = withoutStep(given);
+        const { store, step, channel } = withoutStep(given);
         const url = store.endsWith("/") ? store : `${store}/`;
         // Zarr v3's zarr.json, or a v2 group's .zattrs (OME-Zarr 0.4).
         const group = (await httpJson(`${url}zarr.json`, signal)) ?? (await httpJson(`${url}.zattrs`, signal));
         if (group === undefined) throw new Error(`${url}: no zarr.json or .zattrs`);
-        // Colour voxels packed in a uint32 (this app's RGB TIFF and NIfTI): not intensities to window.
-        if ((group.attributes ?? group)?.ngplatform?.rendering === "rgb") throw new Error(`${url}: a colour (RGB) image; the image reader reads one value per voxel`);
+        // Colour voxels packed in a uint32 (this app's slides, RGB TIFF and NIfTI): not densities to render; the tools read their brightness.
+        const colour = (group.attributes ?? group)?.ngplatform?.rendering === "rgb";
+        if (colour && full) throw new Error(`${url}: a colour (RGB) image, which has no densities to render`);
         masked ??= maskedInfo(group.attributes ?? group);
         const pyramid = parseOmeLevels(url, group, space);
-        return { ...pyramid, levels: pyramid.levels.map((level) => withStep(level, step)) };
+        return { ...pyramid, levels: pyramid.levels.map((level) => withStep({ ...level, ...(colour && { colour }), ...(channel !== undefined && { channel }) }, step)) };
       }),
     );
     const merged = mergeLevels(pyramids);

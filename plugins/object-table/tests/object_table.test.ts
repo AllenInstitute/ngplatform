@@ -1,7 +1,7 @@
 /** The object table: tables from layers, places, colours, what it gives the views, and the panel. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform, PlatformContext, SegmentProperties } from "@ngplatform/sdk";
-import { cellText, joined, parseTable, tableOf } from "@ngplatform/sdk/table";
+import { cellText, find, joined, parseQuery, parseTable, tableOf, unknownColumn } from "@ngplatform/sdk/table";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import { colouring, NONE, spanOf } from "../colours.js";
 import { measuredTable } from "../measuring.js";
@@ -344,5 +344,20 @@ describe("the panel", () => {
         off();
       }
     }
+  });
+});
+
+describe("measurements of large structures", () => {
+  it("are told in millimetres, and found by a title without its unit", () => {
+    const ids = BigUint64Array.of(1n, 2n);
+    const of = (size: number[]) => measuredTable("m", ids, [["size_um3", Float64Array.from(size)], ["surface_um2", Float64Array.of(5e6, 1e6)], ["x", Float64Array.of(1, 2)], ["y", Float64Array.of(1, 2)]]);
+    const large = of([10.345e12, 9.212e12]);
+    expect(large.columns.map((c) => c.title)).toEqual(["Id", "size (mm³)", "surface (mm²)", "x", "y"]);
+    expect(cellText(large.columns[1], 0, 5)).toBe("10345");
+    expect(cellText(large.columns[2], 0, 5)).toBe("5");
+    expect(of([1640.9, 200]).columns[1].title).toBe("size (µm³)");
+    expect(Array.from(find(large, { terms: parseQuery("size>10000") }))).toEqual([0]);
+    expect(unknownColumn(large, parseQuery("volume>200"))).toBe("volume");
+    expect(unknownColumn(large, parseQuery("size>200 thalamus x:3"))).toBeUndefined();
   });
 });

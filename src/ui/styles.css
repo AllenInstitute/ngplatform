@@ -1803,8 +1803,10 @@ textarea.state-input.tall { min-height: 50vh; }
 .engine .neuroglancer-mouse-position-widget { display: none; }
 .engine .pointer-readout { display: flex; align-items: center; gap: var(--sp-5); margin-left: var(--sp-5); padding-left: var(--sp-5); border-left: 1px solid var(--line-strong); font: var(--fs-body)/1.7 var(--mono); font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .engine .pointer-readout:empty { display: none; }
+.engine .pointer-value { display: inline-flex; gap: 0.6ch; }
+.engine .pointer-value .pointer-name { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; }
 .engine .pointer-name { color: var(--faint); }
-.engine .pointer-readout .readout-unit { color: var(--faint); }
+.engine .pointer-readout .readout-unit { color: var(--faint); margin-left: 0.5ch; }
 .engine .neuroglancer-dimension-dropdown-coordinate-entry:hover { background: var(--hover); }
 
 /* A layer's data source, compact (src/engine/inspector/source.ts): the store's name, under it

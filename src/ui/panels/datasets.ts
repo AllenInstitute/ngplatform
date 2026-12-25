@@ -232,6 +232,9 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
       canExport(wb, dataset)
         ? { label: "Export as…", run: () => void exportDataset(wb, dataset) }
         : { label: "Export as…", disabled: true, detail: "only data on this computer", run: () => {} },
+      ...(entries[index].layers.some((l) => wb.engine.layers().some((e) => e.name === l && (e.type === "image" || e.type === "segmentation") && !/zarr-vectors/.test(e.sources[0] ?? "")))
+        ? [{ label: "Voxel size…", run: () => void import("../voxel_size.js").then((m) => m.changeVoxelSize(wb, entries[index].layers[0])) }]
+        : []),
       ...pluginActions(entries[index]),
       ...(url === undefined
         ? []

@@ -56,3 +56,16 @@ describe("a segment's pieces and holes", () => {
     expect([held, most, runs.count, runs.pieces().sizes]).toEqual([0, 4, 70, [14000]]);
   });
 });
+
+describe("labels on a slide, one voxel thick", () => {
+  it("have their coarsest level at once, looking nowhere outside the slide", () => {
+    const v = new LabelVolume([23021, 23162, 1], "uint8", Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), "slide");
+    const chunk = new Uint8Array(64 ** 3).fill(3, 0, 64 * 64);
+    v.putChunk(v.key(100, 200, 0), chunk);
+    const top = v.levels.length - 1;
+    expect(v.levelChunk(top, 0, 0, 0)![(100 >> top) + 0]).toBeDefined();
+    expect(v.levelChunk(top, 0, 0, 0)!.some((x) => x === 3)).toBe(true);
+    const looked = (v as unknown as { coarse: Map<string, unknown>[] }).coarse;
+    looked.forEach((level, k) => expect(level.size).toBeLessThanOrEqual(k === 0 ? 0 : v.levels[k].size.reduce((n, s) => n * Math.ceil(s / 64), 1)));
+  });
+});

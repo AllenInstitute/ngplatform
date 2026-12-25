@@ -610,7 +610,7 @@ export class RunnerService {
   async pathOf(source: string): Promise<string | undefined> {
     const client = this.clientValue;
     if (client === undefined) return undefined;
-    const bare = source.replace(/^[a-z+]+:\/\/(?=https?:)/, "").replace(/\|.*$/, "");
+    const bare = source.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, "").replace(/\|.*$/, "");
     if (!bare.startsWith(`${client.address}/stores/`)) return undefined;
     return client.resolve(bare);
   }

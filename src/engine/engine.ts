@@ -855,6 +855,12 @@ export class Engine {
     };
   }
 
+  /** Whether a layer's voxels are colours packed in one number (its shader unpacks them). */
+  isColour(name: string): boolean {
+    const layer = this.managed(name)?.layer;
+    return layer instanceof ImageUserLayer && layer.fragmentMain.value === RGB_SHADER;
+  }
+
   onCursorChanged(callback: () => void): Disposer {
     return this.viewer.mouseState.changed.add(deferred(callback));
   }

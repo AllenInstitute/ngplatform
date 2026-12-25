@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { splitVirtual, TIFF_FORMAT } from "../src/virtual/local_data.js";
-import { lzwDecode, openTiff, packBitsDecode, readTiffStack, tiffLayout, tiffSpacing } from "../src/virtual/images/tiff.js";
+import { readLevel, storeLevels } from "../src/virtual/out/read_level.js";
+import { channelsOf, lzwDecode, openTiff, packBitsDecode, readTiffStack, tiffChannels, tiffLayout, tiffSpacing } from "../src/virtual/images/tiff.js";
 
 const DIR = new URL("./testdata/tiff/", import.meta.url);
 const expected: Record<string, { dim: number[]; size: number[]; sha256: string }> = JSON.parse(readFileSync(new URL("expected.json", DIR), "utf8"));
@@ -90,5 +91,28 @@ describe("TIFF stacks", () => {
 
   it("splits a path under a TIFF file into the file and a key", () => {
     expect(splitVirtual("scans/stack.ome.tif/0/c/0/0/0", [TIFF_FORMAT])).toMatchObject({ file: "scans/stack.ome.tif", key: "0/c/0/0/0" });
+  });
+});
+
+describe("a TIFF of channels", () => {
+  it("in centimetres without a unit in ImageJ's words is read in micrometres, its sections as far apart as its pixels", () => {
+    const stack = (description: string, resolution?: [number, number, number]) => ({ littleEndian: true, pages: [], levels: [], description, resolution });
+    const { size } = tiffSpacing(stack("ImageJ=1.11a\nimages=120\nchannels=2\nslices=60", [500000 / 13, 500000 / 13, 3]));
+    size.forEach((v) => expect(v).toBeCloseTo(0.26, 9));
+    expect(tiffSpacing(stack("ImageJ=1.53\nunit=um\nspacing=0.5", [4, 4, 1])).size).toEqual([0.25, 0.25, 0.5]);
+    expect(tiffSpacing(stack("ImageJ=1.53\nspacing=0.5", [4, 4, 1])).size).toEqual([0.25, 0.25, 0.5]);
+  });
+
+  it("says how many it has from its first page, their names and colours, and one is written out", async () => {
+    expect(await channelsOf(blob("imagej_channels.tif"))).toBeGreaterThan(1);
+    expect(tiffChannels('<Channel ID="1" Name="A &amp; B" Color="16711935"/><Channel ID="2"/>', 2)).toEqual([{ label: "A & B", color: "00FF00" }, { label: "channel 2" }]);
+    const store = await openTiff(blob("imagej_channels.tif"), "hyper");
+    const { levels, steps } = await storeLevels(store);
+    expect(steps).toEqual([{ name: "c", size: await channelsOf(blob("imagej_channels.tif")), labels: expect.arrayContaining(["channel 1", "channel 2"]) }]);
+    const [first, second] = [await readLevel(store, levels[0]), await readLevel(store, levels[0], undefined, undefined, [1])];
+    expect(Array.from(second.data)).not.toEqual(Array.from(first.data));
+    // As tifffile reads the second channel.
+    const values = Array.from(second.data);
+    expect([values.slice(0, 6), values.slice(-3), values.reduce((a, b) => a + b, 0)]).toEqual([[19939, 27858, 5766, 13685, 21604, 29523], [5844, 13763, 21682], 5391010]);
   });
 });

@@ -2,7 +2,7 @@
 
 ![Three segments drawn on SRB 2026a, the tool bar over the views and the segment list](../images/plugins/segmentation.png)
 
-**Kind:** tool · **Off by default** (offered when you open a segmentation, and listed under *Tools for this data* for an image; or turn it on in the Plugins panel) · the **Segmentation** panel in the
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Segmentation** panel in the
 Tools section and a tool bar over the views ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/segmentation)
 
@@ -142,6 +142,7 @@ The keys work whichever is chosen, and go to their tool's job.
 | **Erase** | ++e++ | Paints 0: any segment, or only the active one |
 | **Lasso** | ++l++ | Hold the left button and draw round a structure in a 2-D view: when you let go, the outline closes and its inside is painted with the active segment in that section (as **Paint over** says, and within the image's range when that is on). **Erase** on the bar erases inside it instead |
 | **Fill** | ++f++, ++shift+f++ | Fills the region clicked with the active segment: **2-D** in its section (++f++), or **3-D** in a box round the click (++shift+f++) |
+| **Cut** | ++x++ | Takes the active segment apart: **Line**, dragged across it, or **Outline**, drawn round a part. It goes all the way through along the line of sight |
 | **Pick segment** | ++i++ | The segment clicked becomes the active one. ++alt++ + click does the same with any painting tool |
 | **Quick select** | ++q++ | Drag a box round a structure in a 2-D view, or click it: Otsu's threshold inside the box, or values near the one clicked. The mask shows first, tinted with its outline: ++enter++ (or ✓ on the bar) paints it with the active segment, ++escape++ (or ×) drops it; pressed while it is still being worked out, they apply as soon as it is |
 | **AI segment** | ++a++ | Pick out a structure with a model run in the page ([see below](#pick-out-a-structure)). A box or clicks in a 2-D view; ++shift++ + click or ++alt++ + click marks what is not wanted. The mask shows first, as with Quick select (see below) |
@@ -420,9 +421,9 @@ in its row.
 - The **Cut** tool (`X`, under Paint) cuts the active segment by hand, in
   any view: **Line**, dragged across it, cuts it in two (the line goes on
   past its ends); **Outline** cuts out what is drawn round. The cut goes all
-  the way through along the line of sight, so in the 3-D view turn the
-  segment first until the cut is seen edge-on (hold **Space** to turn it
-  while the tool is on). The smaller side, or what is inside, becomes a new
+  the way through along the line of sight: choose the 2-D view in which the
+  join is seen from its side. (A segment painted here has no body in the 3-D
+  view, only its sections.) The smaller side, or what is inside, becomes a new
   segment, and one undo puts it back.
 - A long list (a copied segmentation can have 100,000 segments) draws only
   the rows in view as it scrolls. A layer opened with more than 1,000
@@ -472,7 +473,11 @@ placed where it was. OME-Zarr writes only the painted chunks, so it suits
 large grids, and carries the segments' names and colours (past 1,000
 segments, or edited in place, only the colours given by hand: Neuroglancer
 gives the rest again, and 100,000 of them would make its metadata
-megabytes); NIfTI holds every voxel.
+megabytes); NIfTI holds every voxel, without the segments' names and colours.
+
+A **colour image** (a pathology slide, an RGB photograph) is read as its
+brightness by the tools that look at the image: fills, patches, quick select
+and the models.
 
 Labels drawn on a **DICOM scan** (one opened from this computer) can also be
 saved as DICOM, for other viewers and for an archive:

@@ -122,6 +122,20 @@ export class Painter {
     listen(window, "keyup", (e) => {
       if (e.key === " ") this.space = false;
     });
+    // The view zoomed or moved under a still pointer: the ring is drawn at its new size.
+    let frame = 0;
+    this.offs.push(
+      ctx.viewer.onStateChanged(() => {
+        if (frame !== 0 || !this.on || this.ringElement.hidden || this.dragging !== undefined) return;
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          if (!this.ringElement.hidden) this.refresh();
+        });
+      }),
+      () => {
+        if (frame !== 0) cancelAnimationFrame(frame);
+      },
+    );
     this.hide();
   }
 

@@ -457,6 +457,8 @@ export class NiftiStore implements VirtualStore {
       label?: boolean;
       /** Coarser levels the file holds itself (a TIFF's reduced pages), finest first. */
       levels?: FileLevel[];
+      /** The channels' names and colours, for an image that has some. */
+      channels?: { label: string; color?: string }[];
       /** The file, for keeping its overview between visits; none for a file made in the page. */
       cacheKey?: CacheKey;
       /** A slab larger than this many bytes is cut along i (256 MB). */
@@ -693,7 +695,7 @@ export class NiftiStore implements VirtualStore {
             ? {}
             : {
                 omero: {
-                  channels: windows.map((window, c) => ({ label: windows.length > 1 ? `${this.name} ${c}` : this.name, active: true, window })),
+                  channels: windows.map((window, c) => ({ ...(this.options.channels?.[c] ?? { label: windows.length > 1 ? `${this.name} ${c}` : this.name }), active: true, window })),
                 },
               }),
         },
