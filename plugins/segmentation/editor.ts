@@ -43,6 +43,7 @@ import { storeOf, withoutStep } from "../volume-view/sources.js";
 import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
+import { follow, type Run, Runs } from "./pieces.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
 import { ballReach, ballShape, dabsBetween, fillOutline, floodFill, type ImageBlock, inRange, interpolate, type Paint, paintBall, relabel, sameLabel, type Vec3, voxelIndex } from "./kernels.js";
 import { discard, type KeptInfo, kept, restore, restoreInto, storageUse } from "./keep.js";
@@ -61,7 +62,7 @@ import { SamMed3dModel, sammed3dMethod } from "./sammed3d_model.js";
 import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, pruneStore, readEdits, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
 import { SaveWorker } from "./save_client.js";
 import { addGroup, assign, editGroup, groupOf, members, readGroups, removeGroup, type SegmentationSaved, type VolumeGroups } from "./segment_groups.js";
-import { LIST_MAX, nextSegment, type SegmentRow, segmentRows, type SegmentsState, visibility, withVisibility } from "./segments.js";
+import { LIST_MAX, nextSegment, nextSegments, type SegmentRow, segmentRows, type SegmentsState, visibility, withVisibility } from "./segments.js";
 import { PALETTE_SEGMENTS, type Reference, Session } from "./session.js";
 import { brushes, cycle, draws, type Job, jobOf, selects, stepRadius, type Tool, TOOLS, WAYS } from "./tools.js";
 
@@ -79,6 +80,13 @@ export const MAX_COPY = 512 * 2 ** 20;
 const COPY_BLOCK: Vec3 = [256, 256, 64];
 /** Edited in place, a tool reads at most this many bytes of chunks before it runs (256 chunks of 64³ at 32 bits). */
 export const MAX_REACH_BYTES = 256 * 2 ** 20;
+
+/** Edited in place, a segment is followed through at most this many chunks to find its pieces (read a row at a time). */
+const MAX_FOLLOWED = 2048;
+/** The most pieces of a segment made segments of their own at once. */
+const MAX_PARTS = 1000;
+
+const plural = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
 
 /** The chunks a tool may read at once in a volume edited in place. */
 export function reachChunks(volume: LabelVolume): number {
@@ -206,6 +214,8 @@ export class Editor implements LabelVolumes {
   /** Grow, Shrink and Smooth: by this much (mm; σ for Smooth), in 3-D or in the section in view. */
   morphAmount = 1;
   morphScope: "3d" | "section" = "3d";
+  /** Pieces of fewer voxels than this are small ones. */
+  smallPiece = 100;
   saveFormat: "nii.gz" | "zarr" = "nii.gz";
   saveCrop = false;
   /** Edited in place: save the edits only, or the whole volume (a job). */
@@ -306,6 +316,10 @@ export class Editor implements LabelVolumes {
     c.register("segmentation.grow", () => this.morph("grow"));
     c.register("segmentation.shrink", () => this.morph("shrink"));
     c.register("segmentation.smooth", () => this.morph("smooth"));
+    c.register("segmentation.separateParts", () => this.tidyPieces("separate"));
+    c.register("segmentation.keepLargest", () => this.tidyPieces("largest"));
+    c.register("segmentation.removeSmall", () => this.tidyPieces("small"));
+    c.register("segmentation.fillHoles", () => this.tidyPieces("holes"));
     c.register("segmentation.stopEditing", () => this.setEditing(false));
     c.register("segmentation.acceptPreview", () => this.acceptPreview());
     c.register("segmentation.cancelPreview", () => this.cancelPreview());
@@ -1525,6 +1539,95 @@ export class Editor implements LabelVolumes {
           ? `${verb} segment ${value} by ${amount} mm ${where}: ${added.toLocaleString()} voxels in, ${removed.toLocaleString()} out (${((performance.now() - t0) / 1000).toFixed(1)} s).`
           : `Segment ${value} is unchanged by ${amount} mm ${where}${op === "grow" && only === 0 ? " (Paint over: empty voxels only)" : ""}.`,
       );
+      this.commit(stroke, session, value);
+    });
+  }
+
+  /**
+   * The active segment's pieces (pieces.ts), in 3-D or in the section in view: each a segment of its own, the
+   * largest kept as it is (`separate`); all but the largest taken away (`largest`), or those under `smallPiece`
+   * voxels (`small`); or what it closes in painted (`holes`), over what Paint over allows. One undoable stroke.
+   */
+  tidyPieces(what: "separate" | "largest" | "small" | "holes"): void {
+    const session = this.current;
+    if (session === undefined) return;
+    const { value, smallPiece: least } = this;
+    const only = this.overwrite === "empty" ? 0 : undefined;
+    const axis = this.morphScope === "section" ? this.axis : undefined;
+    const placed = session.placement();
+    const position = (this.ctx.viewer.getState() as { position?: number[] }).position ?? [];
+    const here = placed && toVoxel(placed, position).map(voxelIndex);
+    if (axis !== undefined && here === undefined) return;
+    this.enqueue(async () => {
+      const v = session.volume;
+      const say = (text: string) => this.ctx.ui.toast(text);
+      const section = axis === undefined ? undefined : { axis, index: here![axis] };
+      const inPlace = v instanceof CowVolume;
+      const ready = inPlace ? (keys: number[]) => v.prepareKeys(keys) : undefined;
+      let keys: number[] | undefined = v.keys();
+      if (inPlace) {
+        // The original is not read whole: the segment is followed from where it was edited, and from the middle of the views.
+        const from = v.keysWith(value);
+        if (here !== undefined && v.inside(here[0], here[1], here[2])) from.push(v.key(here[0] >> 6, here[1] >> 6, here[2] >> 6));
+        keys = await follow(v, value, from, ready!, MAX_FOLLOWED, section);
+        if (keys === undefined) return say(`Segment ${value} goes on past ${MAX_FOLLOWED.toLocaleString()} chunks of 64³ voxels, more than is followed in a volume edited in place.${axis === undefined ? " Choose This section to do one section." : ""}`);
+      }
+      const runs = await Runs.read(v, value, keys, section, ready);
+      const where = section === undefined ? "" : ` in section ${"xyz"[section.axis]} = ${section.index}`;
+      if (runs.count === 0) return say(inPlace ? `Segment ${value} is not in the middle of the views, and not edited${where}: go to it first.` : `Segment ${value} is not drawn${where || " yet"}.`);
+      const stroke = new Stroke(v);
+      let done: string;
+      /** Names and colours the new segments. */
+      let give: (() => void) | undefined;
+      if (what === "holes") {
+        const holes = runs.holes();
+        if (holes.count === 0) return say(`Segment ${value} closes in no hole${where}.`);
+        await runs.paint(v, holes.runs, (x, y, z) => (only === undefined || v.get(x, y, z) === only) && stroke.set(x, y, z, value), ready);
+        done = `Filled ${plural(holes.count, "hole")} of segment ${value}${where}: ${plural(stroke.changes, "voxel")}${only === 0 ? " (empty ones only)" : ""}.`;
+      } else {
+        const { sizes, of } = runs.pieces();
+        if (sizes.length === 1 && what !== "small") return say(`Segment ${value} is in one piece${where}.`);
+        // What each piece becomes: undefined, as it is.
+        const to: (number | undefined)[] = [];
+        if (what === "separate") {
+          if (sizes.length > MAX_PARTS) return say(`Segment ${value} is in ${sizes.length.toLocaleString()} pieces${where}: remove the small ones first (at most ${MAX_PARTS.toLocaleString()} become segments).`);
+          const numbers = nextSegments([...v.counts().keys(), ...session.labels.keys(), value, ...(inPlace ? [v.largestSeen] : [])], LABEL_MAX[v.type], sizes.length - 1);
+          if (numbers === undefined) return say(`A ${v.type} label volume has no numbers left for ${plural(sizes.length - 1, "more segment")}: remove small pieces first.`);
+          const name = session.labels.get(value)?.name ?? "";
+          const added = new Map<number, { name: string; colour: string }>();
+          numbers.forEach((next, i) => {
+            to[i + 1] = next;
+            added.set(next, { name: name && `${name} ${i + 2}`, colour: session.colour(next) });
+          });
+          give = () => {
+            for (const [n, label] of added) session.labels.set(n, label);
+            session.changed([]);
+            session.applyColours([...added.keys()]);
+          };
+          stroke.onRedo = give;
+          stroke.onUndo = () => {
+            for (const n of added.keys()) session.labels.delete(n);
+            session.changed([]);
+          };
+        } else for (let i = 0; i < sizes.length; ++i) if (what === "largest" ? i > 0 : sizes[i] < least) to[i] = 0;
+        const gone = to.reduce<number>((n, t) => n + (t === undefined ? 0 : 1), 0);
+        if (gone === 0) return say(`Segment ${value} has no piece under ${plural(least, "voxel")}${where}.`);
+        const moved: Run[] = [];
+        const becomes: number[] = [];
+        for (let i = 0; i < runs.count; ++i) {
+          const t = to[of[i]];
+          if (t === undefined) continue;
+          moved.push(runs.run(i));
+          becomes.push(t);
+        }
+        await runs.paint(v, moved, (x, y, z, i) => stroke.set(x, y, z, becomes[i]), ready);
+        give?.();
+        done =
+          what === "separate"
+            ? `Segment ${value} is ${sizes.length} segments now${where}: it keeps the largest piece, ${plural(sizes[0], "voxel")}.`
+            : `Removed ${plural(gone, "piece")} of segment ${value}${where}: ${plural(stroke.changes, "voxel")}. ${gone < sizes.length ? `${plural(sizes.length - gone, "piece")} left.` : "Nothing of it is left."}`;
+      }
+      say(done);
       this.commit(stroke, session, value);
     });
   }

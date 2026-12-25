@@ -79,6 +79,7 @@ with WebKnossos.
 | `organ_model.ts`, `organ_flow.ts` | MobileSAM run over those sections, by several workers without a GPU; its states for the editor (running, to check, boxes, failed), stopping and trying again |
 | `masks.ts`, `mask_grid.ts`, `mask_worker.ts` | Use as a mask: an image served from the page with what is outside hidden |
 | `morphology.ts` | Grow, Shrink and Smooth (pure): an exact anisotropic distance transform, a Gaussian blur, tiles with halos so a segment of any size is done in bounded memory |
+| `pieces.ts` | A segment's pieces and holes (pure): read as runs along rows across the chunks, joined where they touch; followed chunk by chunk in a volume edited in place |
 | `sammed3d.ts` | SAM-Med3D's cube, image, points and mask back on the label grid (pure) |
 | `sammed3d_worker.ts` | SAM-Med3D's worker: its files, the cubes' embeddings, the decoder with the last mask fed back |
 | `sammed3d_model.ts` | The AI 3-D (SAM-Med3D) method: where the prompts put the cube (`cubePrompts`), a 3-D mask from them |

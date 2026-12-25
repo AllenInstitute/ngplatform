@@ -37,15 +37,21 @@ export interface SegmentsState {
  * value is used.
  */
 export function nextSegment(used: Iterable<number>, max: number): number {
+  return nextSegments(used, max, 1)?.[0] ?? 0;
+}
+
+/** As `nextSegment`, `n` ids at once; undefined when there are not so many left. */
+export function nextSegments(used: Iterable<number>, max: number, n: number): number[] | undefined {
   let top = 0;
   const seen = new Set<number>();
   for (const v of used) {
     seen.add(v);
     if (v > top) top = v;
   }
-  if (top < max) return top + 1;
-  for (let v = 1; v <= max; ++v) if (!seen.has(v)) return v;
-  return 0;
+  const out: number[] = [];
+  while (out.length < n && top < max) out.push(++top);
+  for (let v = 1; out.length < n && v < (out[0] ?? max + 1); ++v) if (!seen.has(v)) out.push(v);
+  return out.length === n ? out : undefined;
 }
 
 /** Whether a layer in this state shows a segment. */

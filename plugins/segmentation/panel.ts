@@ -136,7 +136,7 @@ export class Panel {
         workBody.update(this.workKey(s, rows.find((r) => r.value === e.value)));
         // A hash of the rows, not the rows: with 100k segments their text alone is megabytes.
         segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type]);
-        tidyBody.update([s.fileName, e.value, e.morphAmount, e.morphScope]);
+        tidyBody.update([s.fileName, e.value, e.morphAmount, e.morphScope, e.smallPiece]);
         valuesBody.update([s.fileName, s.reference?.layer, s.reference?.level, readableImages(this.ctx), e.limit, e.low, e.high]);
       }
       keptCard.hidden = e.keptHere.length === 0;
@@ -657,7 +657,7 @@ export class Panel {
     );
   }
 
-  /** The active segment filled between sections, grown, shrunk or smoothed. */
+  /** The active segment filled between sections, grown, shrunk or smoothed; its pieces and holes. */
   private tidy(session: Session): HTMLElement {
     const e = this.editor;
     const voxel = Math.min(...voxelEdges(session.volume.voxelToRas));
@@ -690,9 +690,29 @@ export class Panel {
           select([["3d", "3-D"], ["section", "This section"]], e.morphScope, (v) => {
             e.morphScope = v as "3d" | "section";
             e.changed();
-          }, "Grow, shrink or smooth in 3-D, or in the section in view only"),
+          }, "In 3-D, or in the section in view only"),
         ),
         el("span", { class: "faint" }, `${+(e.morphAmount / voxel).toFixed(1)} voxels`),
+      ),
+      el(
+        "div",
+        { class: "row" },
+        button("Fill holes", () => e.tidyPieces("holes"), `Paint what segment ${e.value} closes in on every side, ${where}; paints over what Paint over allows`),
+        button("Keep largest", () => e.tidyPieces("largest"), `Remove every piece of segment ${e.value} but the largest, ${where}`),
+        button("Separate", () => e.tidyPieces("separate"), `Make each piece of segment ${e.value} a segment of its own, ${where}; the largest keeps its number. Voxels hang together through their faces`),
+      ),
+      el(
+        "div",
+        { class: "row" },
+        button("Remove small", () => e.tidyPieces("small"), `Remove the pieces of segment ${e.value} with fewer voxels than this, ${where}`),
+        field(
+          "Under (voxels)",
+          numberInput(e.smallPiece, (v) => {
+            if (!(v >= 1)) return;
+            e.smallPiece = Math.round(v);
+            e.changed();
+          }, { min: 1, step: 1, "aria-label": "Remove pieces of fewer voxels than" }),
+        ),
       ),
     );
   }
