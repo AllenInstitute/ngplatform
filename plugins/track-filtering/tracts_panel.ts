@@ -1,6 +1,7 @@
 /** The Tract values panel: what to work out at the left, what came of it at the right. ./tracts.ts reads and works out. */
 import { button, checkbox, clear, el, emptyState, field, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
 import { incomplete } from "@ngplatform/sdk/pieces";
+import { asJob } from "@ngplatform/sdk/work";
 import type { ImageLevel } from "../annotations/voxels.js";
 import { fmt, Plot, type PlotSeries, swatch } from "../time-series/plot.js";
 import { type GroupProfile, type PersonProfile, readProfiles, together } from "./profiles.js";
@@ -70,13 +71,14 @@ export function renderTracts(tracts: Tracts, host: HTMLElement): () => void {
   };
 
   /** Runs one thing at a time, with its progress and what went wrong. */
-  const run = async (what: string, work: (signal: AbortSignal) => Promise<void>) => {
+  const run = async (what: string, work: (signal: AbortSignal, progress: (share: number, text: string) => void) => Promise<void>) => {
     if (running !== undefined) return;
     const control = (running = new AbortController());
-    status.progress(`${what}…`);
+    const say = (text: string) => !gone && status.progress(text, () => control.abort());
+    say(`${what}…`);
     draw();
     try {
-      await work(control.signal);
+      await asJob(ctx, what, control, (tell) => work(control.signal, (share, text) => (tell(share, 1), say(text))));
       if (!gone && !control.signal.aborted) status.clear();
     } catch (e) {
       if (gone) return;
@@ -88,8 +90,8 @@ export function renderTracts(tracts: Tracts, host: HTMLElement): () => void {
     }
   };
 
-  const measure_ = () => run("Reading the streamlines", async (signal) => {
-    const r = await tracts.values({ bundles: chosen().map((b) => b.id), image: image!, level, turned: [...turned] }, (share) => !gone && status.progress(`Reading ${image}: ${Math.floor(100 * share)} %`), signal);
+  const measure_ = () => run("Reading the streamlines", async (signal, progress) => {
+    const r = await tracts.values({ bundles: chosen().map((b) => b.id), image: image!, level, turned: [...turned] }, (share) => progress(share, `Reading ${image}: ${Math.floor(100 * share)} %`), signal);
     measured = r;
     const missing = incomplete(r.unread);
     if (missing) queueMicrotask(() => !gone && status.error(missing));
@@ -137,7 +139,7 @@ export function renderTracts(tracts: Tracts, host: HTMLElement): () => void {
   const start = (label: string, work: () => void, can: boolean) => {
     const b = button(label, work, undefined, "btn primary small");
     b.disabled = !can;
-    return el("div", { class: "row" }, running !== undefined ? button("Stop", () => running?.abort()) : b);
+    return el("div", { class: "row" }, running === undefined ? b : null);
   };
 
   const ask = region(() => {

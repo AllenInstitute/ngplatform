@@ -75,7 +75,7 @@ so objects can be searched, shown, hidden and coloured like any segments.
 | SpatialData sets | the set's `.zarr` folder | images, labels, points, outlines | A dataset per part, each where its transform puts it. |
 | Arrow | Feather / Arrow IPC `.feather`, `.arrow` | points | As a point table: uncompressed, LZ4 or ZSTD. |
 | LAS point clouds | `.las`, compressed `.laz` | points | Large clouds get coarse levels. |
-| EM meshes | Neuroglancer precomputed segment meshes (legacy or multi-resolution) | meshes | Read as a Zarr Vectors mesh store for [Luxar rendering](luxar.md), the chosen segments only, with the meshes' own levels of detail. |
+| EM meshes | Neuroglancer precomputed segment meshes (legacy or multi-resolution) | meshes | Read as a Zarr Vectors mesh store for [Luxar](luxar.md), the chosen segments only, with the meshes' own levels of detail. |
 
 The data on this computer, and how large files are handled, is in
 [Loading and exporting data](../guide/data.md#data-on-your-computer).

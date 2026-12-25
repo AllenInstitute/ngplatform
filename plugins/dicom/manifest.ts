@@ -14,7 +14,6 @@ export const DICOM_MANIFEST: Manifest = {
   links: [{ title: "DICOMweb", url: "https://www.dicomstandard.org/using/dicomweb" }],
   activation: ["onStartup"],
   contributes: {
-    panels: [{ id: DICOM_PANEL, title: "DICOM", slot: "left", group: "Image", order: 60 }],
-    commands: [{ id: "dicom.show", title: "Show DICOM: search an archive, read reports", group: "DICOM" }],
+    panels: [{ id: DICOM_PANEL, title: "DICOM", slot: "left", group: "Images", order: 60 }],
   },
 };

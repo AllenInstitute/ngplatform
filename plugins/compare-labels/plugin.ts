@@ -12,7 +12,6 @@ export const plugin: PluginModule = {
     document.head.append(style);
     const comparing = new Comparing(ctx);
     ctx.ui.panel(COMPARE_PANEL, (host) => renderPanel(ctx, comparing, host));
-    ctx.commands.register("compare-labels.show", () => ctx.ui.showPanel(COMPARE_PANEL));
     ctx.subscriptions.push(() => {
       comparing.dispose();
       style.remove();

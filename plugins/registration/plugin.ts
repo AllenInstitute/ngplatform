@@ -46,6 +46,7 @@ import { atLevel, makerText, makeRecord, saveRecord } from "@ngplatform/sdk/reco
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { askUnit } from "@ngplatform/sdk/units";
+import { asJob } from "@ngplatform/sdk/work";
 import { storeOf } from "../volume-view/sources.js";
 import { neuroglancer } from "../annotations/geometry.js";
 import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
@@ -366,7 +367,8 @@ export class Registration {
 
   /** Reports progress in a part of the panel (when shown). */
   private progress(part: Part, text: string): void {
-    this.lines?.[part].progress(text);
+    const running = part === "align" ? this.aligning : part === "image" ? this.saving : undefined;
+    this.lines?.[part].progress(text, running && (() => running.abort()));
   }
 
   /** Reports a failure in a part of the panel; as a toast when the panel is not shown. */
@@ -597,10 +599,15 @@ export class Registration {
       near: this.saved.near === true,
     };
     try {
-      const answer = await this.worker().request<AlignAnswer>(
-        { type: "align", ...request },
-        (what, done, total) => this.progress("align", `${what}: ${Math.round((100 * done) / total)} %`),
-        controller.signal,
+      const answer = await asJob(this.ctx, `Aligning ${name} to ${stays}`, controller, (progress) =>
+        this.worker().request<AlignAnswer>(
+          { type: "align", ...request },
+          (what, done, total) => {
+            progress(done, total, what);
+            if (this.aligning === controller) this.progress("align", `${what}: ${Math.round((100 * done) / total)} %`);
+          },
+          controller.signal,
+        ),
       );
       // Stopped (or another two images chosen) as the answer came.
       if (controller.signal.aborted) return this.settle("align");
@@ -1053,10 +1060,15 @@ export class Registration {
       this.progress("image", "Reading…");
       const inside = format === "zarr" ? { record: await made } : {};
       controller.signal.throwIfAborted();
-      const saved = await this.worker().request<{ files: [string, Uint8Array][]; level: number; voxelSize: number; size: number[]; written?: boolean; unread?: boolean }>(
-        { type: "save", ...request, ...inside },
-        (what, done, total) => this.progress("image", total > 1 ? `${what}: ${Math.round((100 * done) / total)}%` : `${what}…`),
-        controller.signal,
+      const saved = await asJob(this.ctx, `Saving ${r.name} moved`, controller, (progress) =>
+        this.worker().request<{ files: [string, Uint8Array][]; level: number; voxelSize: number; size: number[]; written?: boolean; unread?: boolean }>(
+          { type: "save", ...request, ...inside },
+          (what, done, total) => {
+            progress(done, total, what);
+            this.progress("image", total > 1 ? `${what}: ${Math.round((100 * done) / total)}%` : `${what}…`);
+          },
+          controller.signal,
+        ),
       );
       let where: string;
       if (saved.written) {
@@ -1578,7 +1590,6 @@ export class Registration {
       "Search",
     );
     const align = button("Align", () => void this.align(), undefined, "btn primary small");
-    const stopAlign = button("Cancel", () => this.aligning?.abort());
     const cannot = el("p", { class: "hint" });
     const which = (["before", "plain", "sized"] as const).map((w) => el("button", { type: "button", "data-shows": w, onclick: () => this.showAligned(w) }));
     const whichRow = el("div", { class: "segmented", role: "group", "aria-label": "Show the layer before or after aligning" }, ...which);
@@ -1860,7 +1871,6 @@ export class Registration {
     );
     const grid = select([], "", (v) => (this.grid = v), "Onto the grid of");
     const saveImage = button("Save image…", () => void this.saveImage(), undefined, "btn small");
-    const cancel = button("Cancel", () => this.saving?.abort());
 
     const part = (title: string, about: string | undefined, ...children: HTMLElement[]) =>
       el("section", { class: "stack" }, el("h3", { class: "section-title" }, title, about === undefined ? null : info(about, `About ${title}`)), ...children);
@@ -1878,7 +1888,7 @@ export class Registration {
           field("May change", allow, { info: "Position and angle for two scans of one head. Size too for another scanner, or tissue that shrank. When the images show different parts, size and shear can stretch one wrongly." }),
           field("Search", near, { info: "Every way round finds an image lying in any direction. Near where it is trusts the present placement, for an image that shows only a part, or is alike from several sides." }),
         ),
-        el("div", { class: "row" }, align, stopAlign),
+        el("div", { class: "row" }, align),
         cannot,
         lines.align,
         whichRow,
@@ -1945,7 +1955,7 @@ export class Registration {
             field("Sample method", method, { info: "Labels are always resampled nearest neighbour." }),
             field("Onto the grid of", grid),
           ),
-          el("div", { class: "row" }, saveImage, cancel),
+          el("div", { class: "row" }, saveImage),
           lines.image,
         ),
       ),
@@ -1981,7 +1991,6 @@ export class Registration {
       cannot.hidden = cannotSay === undefined;
       align.disabled = running || cannotSay !== undefined;
       allow.disabled = near.disabled = running;
-      stopAlign.hidden = !running;
       const done = this.alignment();
       const after = done?.aligned.after ?? [];
       const sized = done?.aligned.sized ?? "";
@@ -2083,7 +2092,6 @@ export class Registration {
       setOptions(grid, [["", "Its own (cropped to it)"], [ENLARGE, "Its own, enlarged to hold it all"], ...grids.map((g): [string, string] => [g, g])], this.grid);
       grid.disabled = this.headerOnly;
       saveImage.disabled = !has || this.saving !== undefined;
-      cancel.hidden = this.saving === undefined;
     };
     this.panelUpdate = sync;
     sync();

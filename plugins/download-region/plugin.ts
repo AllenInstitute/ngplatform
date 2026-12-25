@@ -17,6 +17,7 @@ import { incomplete } from "@ngplatform/sdk/pieces";
 import { makerText, makeRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
+import { asJob } from "@ngplatform/sdk/work";
 import { globalSpace, mmOf, placement } from "../annotations/geometry.js";
 import { axisOrder, eulerOf, rotationOf } from "../registration/manual.js";
 import { sectionOf } from "../scale-navigator/locator.js";
@@ -142,6 +143,11 @@ function choice(name: string, value: string, chosen: (value: string) => void, ..
 
 export class DownloadRegion {
   private saved: Saved;
+  /**
+   * The box put where the views are as the panel is first opened: shown, but
+   * not in the workspace (nor its link) until the person changes something.
+   */
+  private proposed: Partial<Saved> | undefined;
   /** The box as it is dragged, before it is let go. */
   private dragged: Box | undefined;
   private frame: { handle: ViewShapeHandle; key: string } | undefined;
@@ -171,8 +177,11 @@ export class DownloadRegion {
     ctx.subscriptions.push(
       ctx.state.onChanged(() => {
         this.saved = readSaved(ctx.state.get());
+        if (this.saved.box === undefined) this.saved = { ...this.saved, ...this.proposed };
         this.changed();
       }),
+      // The box is the panel's: in the views only while that is on screen.
+      ctx.ui.onPanelShown(DOWNLOAD_REGION_PANEL, () => this.changed()),
       ctx.viewer.onLayersChanged(() => this.changed()),
       ctx.views.onSelect(() => this.panel?.sync()),
       () => {
@@ -192,6 +201,7 @@ export class DownloadRegion {
   }
 
   private save(change: Partial<Saved>): void {
+    this.proposed = undefined;
     this.saved = { ...this.saved, ...change };
     this.ctx.state.set(this.saved);
     this.changed();
@@ -280,14 +290,16 @@ export class DownloadRegion {
   }
 
   /** Puts the box where a section is (the last used); false, and said, when it does not show the image. */
-  lineUp(panel = this.lastSection()): boolean {
+  lineUp(panel = this.lastSection(), asked = true): boolean {
     const image = this.source();
     const levels = typeof image === "object" ? this.levels(image) : undefined;
     if (typeof image !== "object" || levels === undefined) return false;
     const seen = panel && this.sectionIn(panel, image);
     let box = seen && lineUp(seen.section, levels[0]);
     if (seen === undefined || box === undefined) {
-      this.problem(panel === undefined ? "No section is on screen to line the box up with. Show one from the layout menu." : "The section does not show this image. Move to the image, then line the box up.");
+      const why = panel === undefined ? "No section is on screen to line the box up with. Show one from the layout menu." : "The section does not show this image. Move to the image, then line the box up.";
+      if (asked) this.problem(why);
+      else this.panel?.status.error(why);
       return false;
     }
     // Along the image's axes but for the view's rounding: exactly along them.
@@ -295,7 +307,13 @@ export class DownloadRegion {
     const along = straight.axes.every((a, k) => a.reduce((s, v, i) => s + v * box!.axes[k][i], 0) > 1 - 1e-9);
     if (along || this.saved.values === "upright") box = straight;
     this.panel?.status.clear();
-    this.save({ layer: image.name, box, pixel: seen.pixel, level: undefined });
+    const place = { layer: image.name, box, pixel: seen.pixel, level: undefined };
+    if (asked) this.save(place);
+    else {
+      this.proposed = place;
+      this.saved = { ...this.saved, ...place };
+      this.changed();
+    }
     return true;
   }
 
@@ -303,11 +321,11 @@ export class DownloadRegion {
     return this.dragged ?? this.saved.box;
   }
 
-  /** The box in the views while the panel is open. */
+  /** The box in the views while the panel is on screen. */
   private syncFrame(): void {
     const image = this.source();
     const box = this.box();
-    if (this.panel === undefined || box === undefined || typeof image !== "object") {
+    if (this.panel === undefined || !this.ctx.ui.panelShown(DOWNLOAD_REGION_PANEL) || box === undefined || typeof image !== "object") {
       this.frame?.handle.dispose();
       this.frame = undefined;
       return;
@@ -443,8 +461,8 @@ export class DownloadRegion {
   // ------------------------------------------------------------- the save
 
   private problem(text: string, action?: { label: string; run: () => void }): void {
-    if (this.panel) this.panel.status.error(text, action);
-    else this.ctx.ui.toast(text, "error");
+    this.panel?.status.clear();
+    this.ctx.ui.toast(text, "error", action);
   }
 
   private async download(): Promise<void> {
@@ -471,7 +489,8 @@ export class DownloadRegion {
       return;
     }
     const saving = (this.saving = { controller: new AbortController(), done: 0, total: 0 });
-    this.panel?.status.progress("Reading…");
+    const reading = (text: string) => this.panel?.status.progress(text, () => saving.controller.abort());
+    reading("Reading…");
     this.panel?.sync();
     const opened = this.image!.opened!;
     const own = opened.levels[level];
@@ -489,13 +508,16 @@ export class DownloadRegion {
     });
     const request: SaveRequest = { store: image.store, level, grid, nearest: values === "upright", format, name: image.name, voxel, window: opened.window, maker: makerText("Download region"), file };
     try {
-      const { unread, bytes } = await this.worker().request<{ unread: boolean; bytes?: Uint8Array }>(
-        { type: "save", ...request },
-        (done, total) => {
-          Object.assign(saving, { done, total });
-          this.panel?.status.progress(`Reading: ${Math.floor((100 * done) / total)}%`);
-        },
-        saving.controller.signal,
+      const { unread, bytes } = await asJob(this.ctx, `Saving a region of ${image.name}`, saving.controller, (progress) =>
+        this.worker().request<{ unread: boolean; bytes?: Uint8Array }>(
+          { type: "save", ...request },
+          (done, total) => {
+            Object.assign(saving, { done, total });
+            progress(done, total);
+            reading(`Reading: ${Math.floor((100 * done) / total)}%`);
+          },
+          saving.controller.signal,
+        ),
       );
       if (bytes !== undefined) downloadBlob(new Blob([bytes as BlobPart], { type: FORMATS[format].mime }), name);
       const where = file?.name ?? name;
@@ -611,7 +633,6 @@ export class DownloadRegion {
         key && el("div", { class: "stack" }, el("p", { class: "empty error", role: "alert" }, key.text), key.use === undefined ? null : button(`Use ${key.label}`, () => this.save({ level: key.use }))),
     );
     const go = button("Download…", () => void this.download(), undefined, "btn primary");
-    const cancel = button("Cancel", () => this.saving?.controller.abort(), undefined, "btn outline");
     const body = el(
       "div",
       { class: "dr-body" },
@@ -635,7 +656,7 @@ export class DownloadRegion {
       field("Save as", format),
       notes,
       large,
-      el("div", { class: "row" }, go, cancel),
+      el("div", { class: "row" }, go),
     );
     const image = field("Image", layer);
     host.append(el("div", { class: "dr" }, empty, image, cannot, body, status));
@@ -714,17 +735,17 @@ export class DownloadRegion {
       );
       // The sizes are shown before anything can start.
       go.disabled = this.saving !== undefined || cost === undefined || offer.reason !== undefined || outside === 1;
-      cancel.hidden = this.saving === undefined;
     };
     /** The first box, once the image is read and a section shows it: tried once an image. */
     let tried: string | undefined;
     const first = () => {
       if (this.saved.box !== undefined || this.image?.opened === undefined || this.image.store === tried || this.sections().length === 0) return;
       tried = this.image.store;
-      this.lineUp();
+      this.lineUp(undefined, false);
     };
     this.panel = { sync: () => (first(), sync()), status };
-    if (this.saving !== undefined && this.saving.total > 0) status.progress(`Reading: ${Math.floor((100 * this.saving.done) / this.saving.total)}%`);
+    const { saving } = this;
+    if (saving !== undefined && saving.total > 0) status.progress(`Reading: ${Math.floor((100 * saving.done) / saving.total)}%`, () => saving.controller.abort());
     this.changed();
     // The views change place with the layout, and an image is placed once it has loaded.
     let seen = "";

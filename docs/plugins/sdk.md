@@ -49,12 +49,18 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `toggle`, `checkbox` | A switch turns a feature on; a checkbox picks items or options. |
 | `info` | An explanation behind a small (i) that keyboard and touch reach. |
 | `emptyState` | One line and its action, for a panel with nothing to show. |
-| `statusLine` | Progress and errors, an error with its action (Retry, say). |
+| `statusLine` | Progress, with a Stop button, and errors, each with its action (Retry, say). |
 | `readout` | A value shown, not edited (a size, a count, a coordinate): in Source Code Pro with tabular digits, its unit quiet after a thin space; `set()` shows another. |
 | `region` | Part of a panel drawn again only when what it shows changes. |
 | `roving` | Arrow keys, Home, End (and a letter, in menus) within a group of items: a list of tabs, a menu, a picker. |
 | `icon` | One of the app's icons by name (`IconName`): one set of line drawings at 16 px. |
 | `downloadBlob`, `safeFileName` | Save a file the browser downloads; a file name made safe. |
+
+## `@ngplatform/sdk/work`
+
+| Export | What |
+|---|---|
+| `asJob` | Runs a panel's long work as a job in Activity, stopped there or by the panel's own Stop. |
 
 ## `@ngplatform/sdk/testing`
 
@@ -63,6 +69,8 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `fakeDocument` | A stand-in document for panel tests in Node: build a panel, read its text, click and type as a person would. |
 | `FakeElement`, `FakeEvent`, `FakeDom` | Its parts and type. |
 | `fakeViewTools`, `FakeViewTools` | A stand-in for `ctx.views`: the shapes a plugin added, dragged (`drag(id, value, done)`) and clicked (`click(at)`, for a picker) as a person would. |
+| `fakePanel` | A stand-in for `ui.panelShown` and `ui.onPanelShown`: `show(false)` puts another tool in its place. |
+| `fakeJobs` | A stand-in for `ctx.jobs`: the jobs run, each with the Stop that Activity has. |
 
 ## `@ngplatform/sdk/workers`, `/worker_rpc` and `/virtual`
 

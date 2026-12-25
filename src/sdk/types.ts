@@ -863,8 +863,10 @@ export interface SegmentProperties {
 
 export interface JobControl {
   progress(fraction: number | undefined, message?: string): void;
-  /** Becomes true when the user cancels; check it between steps. */
+  /** Becomes true when the user stops it; check it between steps. */
   readonly cancelled: boolean;
+  /** Aborted when the user stops it, in Activity or by the `signal` the job was run with: for a fetch, a worker. */
+  readonly signal: AbortSignal;
 }
 
 // ------------------------------------------------------------------ runner
@@ -1090,12 +1092,27 @@ export interface PlatformContext {
     panel(id: string, render: (host: HTMLElement) => Disposer | void): Disposer;
     showPanel(id: string): void;
     /**
+     * Whether a panel is on screen: its tab chosen and its dock open.  A
+     * panel stays rendered while another tab is shown, so what it draws over
+     * the views (a box to drag) and what it does for the pointer goes by
+     * this, not by whether it was rendered.
+     */
+    panelShown(id: string): boolean;
+    /** Called when a panel comes on screen or leaves it, until the disposer is called. */
+    onPanelShown(id: string, callback: (shown: boolean) => void): Disposer;
+    /**
      * Shows a view beside Neuroglancer's (where its 3-D panel would be),
      * until the disposer is called.  One view at a time: a new one replaces
      * the last.
      */
     view(render: (host: HTMLElement) => Disposer | void): Disposer;
-    toast(message: string, kind?: "info" | "error"): void;
+    /**
+     * A message.  An error is shown at the top of the plugin's own panel
+     * while one is on screen, where the person is working, until they close
+     * it or press something in the panel; else (a key, a command, a panel
+     * since left) it is a toast.  `action` is what to do about it.
+     */
+    toast(message: string, kind?: "info" | "error", action?: { label: string; run(): void }): void;
     /**
      * A switch in the 3-D panel's View menu, beside "Sections" (or, the only
      * one, in the row itself), for something the plugin draws there; until
@@ -1155,7 +1172,12 @@ export interface PlatformContext {
     set(key: string, value: unknown): void;
   };
   context: { set(key: string, value: unknown): void };
-  jobs: { run<T>(title: string, work: (control: JobControl) => Promise<T>): Promise<T> };
+  /**
+   * Long work, listed in Activity with its progress and Stop.  Anything a
+   * person waits for goes through this.  `signal` is the panel's own Stop:
+   * aborting it stops the job as Activity's does.
+   */
+  jobs: { run<T>(title: string, work: (control: JobControl) => Promise<T>, options?: { signal?: AbortSignal }): Promise<T> };
   /** Jobs on this computer, through the runner the app is paired with (see RunnerApi). */
   runner: RunnerApi;
   /** Every computer with a paired runner, This computer and others over SSH, for their services (see HostsApi). */

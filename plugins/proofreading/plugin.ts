@@ -62,7 +62,6 @@ export function start(ctx: PlatformContext, storage: Pick<Storage, "getItem" | "
   };
   const as = (mode: "add" | "insert" | "select" | "join") => here((at) => skeletons.act(mode, at, "2d"));
   const commands: Record<string, () => unknown> = {
-    show: () => ctx.ui.showPanel(PROOFREADING_PANEL),
     undo: () => session.undo(),
     redo: () => session.redo(),
     nextTask: async () => {

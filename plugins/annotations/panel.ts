@@ -9,6 +9,7 @@ import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { askUnit } from "@ngplatform/sdk/units";
+import { asJob } from "@ngplatform/sdk/work";
 import type { Annotate, Selected } from "./annotate.js";
 import type { AnnotatePanel } from "./annotate_panel.js";
 import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
@@ -124,7 +125,6 @@ export class MainPanel {
       any ? button("Save CSV", () => void this.saveAll(), "Every annotation with its coordinates, size, values and comments") : null,
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
       shapes > 0 && image && !saving ? button("Save statistics", () => void this.saveStatistics(), `${image}'s mean, SD, range and median inside every box and ellipsoid (${shapes}), as CSV`) : null,
-      saving ? button("Stop", () => this.saving?.control.abort(), "Stop reading; nothing is saved") : null,
     ], { class: "row" });
     const savingLine = statusLine();
     const drawn = el("div", { class: "stack", role: "region", "aria-label": "Drawn" }, find, list, foot, savingLine, file);
@@ -180,7 +180,7 @@ export class MainPanel {
       list.hidden = view.sections.length === 0 && this.query === "";
       const images = this.images();
       foot.update({ any: all.length > 0, shapes: images.length ? readableShapes(this.ctx).length : 0, image: this.image, saving: this.saving !== undefined });
-      if (this.saving) savingLine.progress(this.saving.text);
+      if (this.saving) savingLine.progress(this.saving.text, () => this.saving?.control.abort());
       else savingLine.clear();
       // The one selected.
       const at = this.selected();
@@ -682,12 +682,15 @@ export class MainPanel {
     const saving = (this.saving = { control: new AbortController(), text: `Reading ${this.image}…` });
     this.redraw?.();
     try {
-      await saveStatistics(this.ctx, this.parts.voxels, this.image, (done, total) => {
-        saving.text = `Reading ${this.image}: ${done} of ${total} shapes`;
-        this.redraw?.();
-      }, saving.control.signal);
+      await asJob(this.ctx, `Statistics of ${this.image} in every shape`, saving.control, (tell) =>
+        saveStatistics(this.ctx, this.parts.voxels, this.image, (done, total) => {
+          tell(done, total);
+          saving.text = `Reading ${this.image}: ${done} of ${total} shapes`;
+          this.redraw?.();
+        }, saving.control.signal),
+      );
     } catch (e) {
-      if (!saving.control.signal.aborted) this.ctx.ui.toast(`Could not save the statistics: ${(e as Error).message}`, "error");
+      if (!saving.control.signal.aborted) this.ctx.ui.toast(`Could not save the statistics: ${(e as Error).message}`, "error", { label: "Retry", run: () => void this.saveStatistics() });
     } finally {
       this.saving = undefined;
       this.redraw?.();

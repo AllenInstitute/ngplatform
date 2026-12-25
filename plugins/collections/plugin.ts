@@ -1,5 +1,5 @@
 /**
- * The OME Collections plugin: a tab per collection (a scene of the plugin's
+ * The Collections plugin: a tab per collection (a scene of the plugin's
  * own kind) whose viewer shows only its images, each placed by its
  * transforms in the space (coordinate system) chosen, label images as
  * segmentations.  This file is what a tab does: reading a collection,

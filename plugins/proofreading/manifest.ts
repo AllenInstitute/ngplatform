@@ -41,7 +41,6 @@ export const PROOFREADING_MANIFEST: Manifest = {
     contextKeys: [EDITING, SKELETONS],
     appState: { key: "proofreading", version: 1 },
     commands: [
-      { id: "proofreading.show", title: "Show Proofreading", group: "Proofreading" },
       { id: "proofreading.undo", title: "Undo your last proofreading edit", group: "Proofreading", when: EDITING },
       { id: "proofreading.redo", title: "Redo the proofreading edit you undid", group: "Proofreading", when: EDITING },
       { id: "proofreading.nextTask", title: "Next proofreading task", group: "Proofreading", when: EDITING },

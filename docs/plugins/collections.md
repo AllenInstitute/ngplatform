@@ -1,4 +1,4 @@
-# OME Collections
+# Collections
 
 **Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the
 **Add collection +** tab ·

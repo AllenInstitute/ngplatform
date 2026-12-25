@@ -1,4 +1,4 @@
-/** The OME Collections plugin's user guide, in Markdown: read when "About" is opened, so apart from the manifest, which loads with the page. */
+/** The Collections plugin's user guide, in Markdown: read when "About" is opened, so apart from the manifest, which loads with the page. */
 export const GUIDE = `A collection keeps images and labels together with where each one lies, as one small file to save, share and open again. It holds names, addresses, spaces and links; the images stay where they are.
 
 ## Make one

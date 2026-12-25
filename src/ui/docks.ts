@@ -69,6 +69,8 @@ interface Mounted {
   host: HTMLElement;
   rendered: boolean;
   dispose?: Disposer;
+  /** An error of the panel's, shown at its top until it is closed or something in the panel is pressed. */
+  problem?: { message: string; action?: { label: string; run(): void } };
   /** Counts the renders, so a slow render that a later one overtook disposes of itself. */
   renders: number;
 }
@@ -147,6 +149,56 @@ class CardsBar {
     this.update();
   }
 }
+
+/**
+ * The line at the top of a dock's body with what went wrong in the panel
+ * shown, what to do about it, and Close.  Pressing anything in the panel
+ * takes it away: the person has gone on, and what they do next says how it
+ * went itself.
+ */
+class ProblemBar {
+  readonly el = h("div", { class: "problem-bar", role: "alert", hidden: true });
+  private shown: Mounted | undefined;
+
+  constructor(body: HTMLElement) {
+    body.append(this.el);
+    // On its way down, so an error the press itself gives stays.
+    body.addEventListener(
+      "click",
+      (e) => {
+        const target = e.target as Element | null;
+        if (this.shown?.problem !== undefined && target !== null && !this.el.contains(target) && target.closest?.("button, a, summary, input, select") != null) this.close();
+      },
+      true,
+    );
+  }
+
+  show(mounted: Mounted | undefined): void {
+    this.shown = mounted;
+    const problem = mounted?.problem;
+    this.el.hidden = problem === undefined;
+    this.el.replaceChildren(
+      ...(problem === undefined
+        ? []
+        : [
+            h("span", { class: "problem-text" }, problem.message),
+            problem.action === undefined
+              ? ""
+              : h("button", { class: "btn outline small", type: "button", onclick: () => (this.close(), problem.action!.run()) }, problem.action.label),
+            h("button", { class: "btn icon small", type: "button", "aria-label": "Close the message", onclick: () => this.close() }, icon("close")),
+          ]),
+    );
+  }
+
+  private close(): void {
+    if (this.shown === undefined) return;
+    this.shown.problem = undefined;
+    this.show(this.shown);
+  }
+}
+
+/** Fewer tools than this need no headings: their names are read at a glance. */
+const HEADINGS_FROM = 6;
 
 /** What a panel that failed shows: what went wrong, and Retry. */
 export function failedPanel(message: string, retry: () => void): HTMLElement {
@@ -242,6 +294,8 @@ class Dock {
   selected: string | undefined;
   /** Collapse all, over the pane shown. */
   readonly cards: CardsBar;
+  /** What went wrong in the pane shown. */
+  readonly problems: ProblemBar;
 
   constructor(
     readonly slot: DockPlace,
@@ -275,6 +329,7 @@ class Dock {
     else this.head.append(this.tabsEl, rail, toggle);
     this.el.append(this.head, this.body);
     this.cards = new CardsBar(this.body);
+    this.problems = new ProblemBar(this.body);
   }
 
   /** The tabs in their order; the Tools column's grouped by kind first (the groups in the order their first tool came). */
@@ -285,10 +340,36 @@ class Dock {
     return byOrder.sort((a, b) => groups.indexOf(a.tab.group ?? "Other") - groups.indexOf(b.tab.group ?? "Other"));
   }
 
+  /**
+   * The tabs in the dock's head: a row, or in the Tools column with many
+   * tools on, a row for each kind under its name.
+   */
   layoutTabs(): void {
-    this.tabsEl.replaceChildren(...this.ordered().map((m) => m.button));
+    const shown = this.visibleTabs();
+    const groups = [...new Set(shown.map((m) => m.tab.group ?? "Other"))];
+    const headed = this.slot === "tools" && shown.length >= HEADINGS_FROM && groups.length > 1;
+    // Laid out afresh only when that changes it: moving a button would take the focus from it.
+    const layout = JSON.stringify([headed, this.ordered().map((m) => [m.tab.id, headed && m.button.hidden])]);
+    if (layout !== this.layout) {
+      this.layout = layout;
+      this.tabsEl.classList.toggle("grouped", headed);
+      this.tabsEl.replaceChildren(
+        ...(headed
+          ? groups.map((g) =>
+              h(
+                "div",
+                { class: "tab-group", role: "presentation" },
+                h("span", { class: "tab-group-name", "aria-hidden": "true" }, g),
+                h("div", { class: "tab-group-tabs", role: "presentation" }, ...shown.filter((m) => (m.tab.group ?? "Other") === g).map((m) => m.button)),
+              ),
+            )
+          : this.ordered().map((m) => m.button)),
+      );
+    }
     this.keys.sync();
   }
+
+  private layout = "";
 
   visibleTabs(): Mounted[] {
     return this.ordered().filter((m) => !m.button.hidden);
@@ -299,6 +380,8 @@ export class DockManager {
   private readonly docks: Record<DockPlace, Dock>;
   private readonly bySlotOf = new Map<string, DockPlace>();
   private readonly listeners = new Set<(id: string) => void>();
+  /** Who is told when a tab comes on screen or leaves it, and what each was last told. */
+  private readonly watchers = new Set<{ id: string; shown: boolean; callback: (shown: boolean) => void }>();
   /** Tabs that moved (Datasets into Layers, Auth into Settings): what showing one does now. */
   private readonly redirects = new Map<string, () => void>();
 
@@ -379,10 +462,12 @@ export class DockManager {
     if (dock.selected === id) {
       dock.selected = undefined;
       dock.cards.show(undefined);
+      dock.problems.show(undefined);
       const next = dock.visibleTabs()[0];
       if (next !== undefined) this.select(slot, next.tab.id);
     }
     this.applyEmpty();
+    this.tellShown();
   }
 
   private unrender(mounted: Mounted): void {
@@ -437,9 +522,37 @@ export class DockManager {
     dock.keys.sync();
     mounted.host.hidden = false;
     dock.cards.show(mounted.host);
+    dock.problems.show(mounted);
     if (this.isOpen(slot)) this.render(mounted);
     if (chosen) prefs.set(`${slot}.tab`, id);
     for (const listener of this.listeners) listener(id);
+    this.tellShown();
+  }
+
+  /** Tells those who asked which tabs came on screen or left it. */
+  private tellShown(): void {
+    for (const w of [...this.watchers]) {
+      const shown = this.isShowing(w.id);
+      if (shown === w.shown || !this.watchers.has(w)) continue;
+      w.shown = shown;
+      w.callback(shown);
+    }
+  }
+
+  /** Calls `callback` when a tab comes on screen (its tab chosen, its dock open) or leaves it. */
+  onShowing(id: string, callback: (shown: boolean) => void): Disposer {
+    const watcher = { id, shown: this.isShowing(id), callback };
+    this.watchers.add(watcher);
+    return () => this.watchers.delete(watcher);
+  }
+
+  /** Shows what went wrong at the top of a tab's panel. */
+  problem(id: string, message: string, action?: { label: string; run(): void }): void {
+    const slot = this.bySlotOf.get(this.alias(id));
+    const mounted = slot === undefined ? undefined : this.docks[slot].tabs.get(this.alias(id));
+    if (slot === undefined || mounted === undefined) return;
+    mounted.problem = { message, action };
+    if (this.docks[slot].selected === mounted.tab.id) this.docks[slot].problems.show(mounted);
   }
 
   /**
@@ -493,7 +606,7 @@ export class DockManager {
   private applyWhen(): void {
     for (const dock of Object.values(this.docks)) {
       for (const m of dock.tabs.values()) m.button.hidden = !this.context.matches(m.tab.when);
-      dock.keys.sync();
+      dock.layoutTabs();
       const remembered = prefs.get(`${dock.slot}.tab`);
       const back = remembered !== null ? dock.tabs.get(remembered) : undefined;
       if (back !== undefined && !back.button.hidden && dock.selected !== remembered) this.select(dock.slot, remembered!);
@@ -503,6 +616,7 @@ export class DockManager {
       }
     }
     this.applyEmpty();
+    this.tellShown();
   }
 
   // ------------------------------------------------------------- sizing
@@ -520,6 +634,7 @@ export class DockManager {
     this.applyOpen(slot);
     // The Tools column comes out of the layers: it opens and shuts with them.
     if (slot === "left") this.applyOpen("tools");
+    this.tellShown();
   }
 
   /**

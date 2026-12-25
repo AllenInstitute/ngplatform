@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakePanel, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
 import { MAX_DOWNLOAD } from "../cost.js";
 import { DownloadRegion, type RegionWorker, type Saved, sectionNames } from "../plugin.js";
 import type { CostRequest, Opened, SaveRequest } from "../region_worker.js";
@@ -49,6 +49,7 @@ async function open(options: { download?: (level: number) => number; save?: (r: 
   const panels = [view([1, 0, 0], [0, 1, 0], 0, position), view([1, 0, 0], [0, 0, 1], 400, position)].slice(0, options.views ?? 1);
   const settings = new Map<string, unknown>();
   const toast = vi.fn();
+  const panel = fakePanel();
   const names = ["x", "y", "z"];
   const space = { names, scales: [MM, MM, MM], units: ["m", "m", "m"] };
   const transform = { rank: 3, input: space, output: space, matrix: Float64Array.from(ONE), defaultMatrix: Float64Array.from(ONE) } as unknown as LayerTransform;
@@ -68,9 +69,10 @@ async function open(options: { download?: (level: number) => number; save?: (r: 
     state: { get: () => state, set: (v: unknown) => ((state = JSON.parse(JSON.stringify(v))), heard.forEach((f) => f())), onChanged: (f: () => void) => (heard.add(f), () => heard.delete(f)) },
     settings: { get: (k: string) => settings.get(k), set: (k: string, v: unknown) => settings.set(k, v) },
     workspace: { local: { locate: () => (options.local ? { writable: false } : undefined) }, computed: { pipelineOf: () => undefined } },
-    ui: { toast, showPanel: vi.fn() },
+    ui: { toast, showPanel: vi.fn(), ...panel.ui },
     commands: { invoke: vi.fn() },
     log: { info: vi.fn(), error: vi.fn() },
+    jobs: fakeJobs().jobs,
     subscriptions: [] as (() => void)[],
   };
   const worker: RegionWorker = {
@@ -97,13 +99,15 @@ async function open(options: { download?: (level: number) => number; save?: (r: 
     dom.find(host, "button", text).click();
     await settle();
   };
-  return { tool, host, close, ctx, toast, asked, views, settle, radios, pick, press, saved: () => state as Saved, text: () => dom.text(host), chosen: () => radios().find((r) => r.checked)!.value, go: () => dom.find(host, "button", "Download…") as unknown as HTMLButtonElement };
+  return { tool, host, close, ctx, panel, toast, asked, views, settle, radios, pick, press, saved: () => state as Saved, text: () => dom.text(host), chosen: () => radios().find((r) => r.checked)!.value, go: () => dom.find(host, "button", "Download…") as unknown as HTMLButtonElement };
 }
 
 describe("the panel", () => {
   it("lines a box up with the section, and shows both sizes before anything can start", async () => {
     const p = await open();
-    const { box } = p.saved();
+    // Shown, though not in the workspace yet: opening the panel changes nothing there.
+    expect(p.saved()).toBeUndefined();
+    const { box } = p.tool["saved"];
     // The view shows 20 x 15 mm, more than the image across (16) and less than nine tenths of it down.
     expect(box!.size.map((v) => Number(v.toFixed(6)))).toEqual([16, 13.5, 1.35]);
     expect(box!.axes).toEqual([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
@@ -113,6 +117,20 @@ describe("the panel", () => {
     expect(p.text()).toContain("400 × 338 × 33 voxels");
     expect(p.go().disabled).toBe(false);
     expect(p.asked.filter((r) => r.type === "cost").map((r) => r.level)).toEqual([1, 0, 2]);
+    p.close();
+  });
+
+  it("keeps its box in the views only while it is the tool on screen, and in the workspace once it is changed", async () => {
+    const p = await open();
+    expect(p.views.shapes.size).toBe(1);
+    p.panel.show(false);
+    expect(p.views.shapes.size).toBe(0);
+    p.panel.show(true);
+    expect(p.views.shapes.size).toBe(1);
+    expect(p.saved()).toBeUndefined();
+    await p.pick("2");
+    expect(p.saved().box).toBeDefined();
+    expect(p.saved().level).toBe(2);
     p.close();
   });
 
@@ -201,20 +219,19 @@ describe("a save", () => {
     holed.close();
   });
 
-  it("can be cancelled, and says so when the connection is lost", async () => {
+  it("can be stopped, and says so when the connection is lost", async () => {
     const p = await open({
       save: (_r, signal) => new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")))),
     });
     await p.press("Download…");
     expect(p.go().disabled).toBe(true);
-    await p.press("Cancel");
+    await p.press("Stop");
     expect(p.toast).not.toHaveBeenCalled();
     expect(p.go().disabled).toBe(false);
     p.close();
     const q = await open({ save: async () => Promise.reject(new Error("the connection was lost")) });
     await q.press("Download…");
-    expect(q.text()).toContain("Nothing was saved: the connection was lost");
-    expect(dom.find(q.host, "button", "Retry")).toBeDefined();
+    expect(q.toast).toHaveBeenCalledWith("Nothing was saved: the connection was lost", "error", expect.objectContaining({ label: "Retry" }));
     q.close();
   });
 });

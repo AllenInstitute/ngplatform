@@ -159,7 +159,7 @@ to cut.
 
 ### 8. Luxar (3, unchanged)
 
-Drop the `.trk` · **Luxar rendering** under *Tools for this data* (its tab
+Drop the `.trk` · **Luxar** under *Tools for this data* (its tab
 opens) · tick the layer.
 
 ### 9. Filter an image (4, unchanged)

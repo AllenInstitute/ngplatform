@@ -84,7 +84,7 @@ void main() {
 
 const MICRONS = "precomputed://gs://iarpa_microns/minnie/minnie65";
 
-/** A tractogram on the SRB 2026a template, with three track groups set up in Filtering. */
+/** A tractogram on the SRB 2026a template, with three track groups set up in Track filtering. */
 const onTemplate = (store: string, name: string) => () => ({
   ng: {
     dimensions: { x: [0.001, "m"], y: [0.001, "m"], z: [0.001, "m"] },
@@ -127,7 +127,7 @@ export const EXAMPLES: ExampleSpec[] = [
     id: "s2146-mni",
     title: "S-21-46 HiP-CT tractogram on the SRB 2026a template",
     description:
-      "3.3 million streamlines (zarr-vectors) from a whole brain imaged at 50 µm by HiP-CT, anatomically constrained (FibreGraph) and registered to MNI space, on SRB 2026a, with three track groups set up in Filtering.",
+      "3.3 million streamlines (zarr-vectors) from a whole brain imaged at 50 µm by HiP-CT, anatomically constrained (FibreGraph) and registered to MNI space, on SRB 2026a, with three track groups set up in Track filtering.",
     remote: true,
     listed: false,
     plugins: [TRACK_FILTERING],
@@ -136,7 +136,7 @@ export const EXAMPLES: ExampleSpec[] = [
   {
     id: "mni-hcp1065",
     title: "HCP-1065 tractogram on the SRB 2026a template",
-    description: "503,085 streamlines (zarr-vectors) of the HCP-1065 population tractogram on SRB 2026a, with three track groups set up in Filtering.",
+    description: "503,085 streamlines (zarr-vectors) of the HCP-1065 population tractogram on SRB 2026a, with three track groups set up in Track filtering.",
     remote: true,
     listed: false,
     plugins: [TRACK_FILTERING],

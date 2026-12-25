@@ -5,6 +5,7 @@ import { COLOUR_BY_COLORMAPS } from "@ngplatform/sdk/colour_by";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { cellText, find, type ObjectTable, parseQuery, summary, type TableColumn, unknownColumn } from "@ngplatform/sdk/table";
 import { readTable, TABLE_FILES } from "@ngplatform/sdk/table_files";
+import { asJob } from "@ngplatform/sdk/work";
 import { GIVEN, learnable, MOST_CLASSES } from "./classes.js";
 import { classColour, mapSteps, nameColours, NONE, spanOf } from "./colours.js";
 import { type Ask, levelFor, type Measuring, MOST_VOXELS } from "./measuring.js";
@@ -87,9 +88,16 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     if (measuring === undefined || running !== undefined) return;
     const control = (running = new AbortController());
     drawForm();
-    status.progress(`Measuring the objects of ${what.layer}…`);
+    const title = `Measuring the objects of ${what.layer}`;
+    const stop = () => control.abort();
+    status.progress(`${title}…`, stop);
     try {
-      const r = await measuring.measure(what, (done, total) => status.progress(`Measuring the objects of ${what.layer}: ${Math.floor((100 * done) / total)} %`), control.signal);
+      const r = await asJob(ctx, title, control, (tell) =>
+        measuring.measure(what, (done, total) => {
+          tell(done, total);
+          status.progress(`${title}: ${Math.floor((100 * done) / total)} %`, stop);
+        }, control.signal),
+      );
       if (gone) return;
       if (r.table.rows === 0) throw new Error("it has no objects at this level");
       status.clear();
@@ -99,7 +107,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
       model.add(r.table, { layer: what.layer, measured: { ...(what.image !== undefined ? { image: what.image } : {}), level: r.level, ...(r.imageLevel !== undefined ? { imageLevel: r.imageLevel } : {}), thickness: what.thickness } });
     } catch (e) {
       if (control.signal.aborted) status.clear();
-      else status.error(`Could not measure ${what.layer}: ${(e as Error).message}`);
+      else status.error(`Could not measure ${what.layer}: ${(e as Error).message}`, { label: "Retry", run: () => void measure(what) });
     } finally {
       running = undefined;
       if (!gone) drawForm();
@@ -127,7 +135,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
       can.length > 0 ? field("Level", select(can, String(level ?? auto), (v) => change({ level: Number(v) }), "The level read"), { info: "0 is the finest. A coarser one is quicker, and loses small objects." }) : null,
       field("Thickness up to", select([["0", "not measured"], ["8", "16 voxels"], ["16", "32 voxels"], ["32", "64 voxels"]], String(thickness), (v) => change({ thickness: Number(v) }), "The thickest object whose thickness is measured"), { info: "The largest ball that fits in the object. Following it deeper takes longer; thicker objects have none in the table." }),
       why ? el("p", { class: "hint" }, why) : null,
-      el("div", { class: "row" }, running !== undefined ? button("Stop", () => running?.abort()) : button("Measure", () => void measure(asking!), undefined, "btn primary small"), running === undefined ? button("Close", () => { asking = undefined; drawForm(); }) : null),
+      el("div", { class: "row" }, running !== undefined ? null : button("Measure", () => void measure(asking!), undefined, "btn primary small"), running === undefined ? button("Close", () => { asking = undefined; drawForm(); }) : null),
     );
   });
   const drawForm = () => form.update(asking === undefined ? "" : JSON.stringify([asking, running !== undefined, measuring?.layers(), measuring?.images(), levels.get(asking.layer)]));

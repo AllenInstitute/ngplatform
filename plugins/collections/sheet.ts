@@ -1,5 +1,5 @@
 /**
- * What the Collection panel and the Add collection sheet share: the scene's
+ * What the Collections panel and the Add collection sheet share: the scene's
  * images as a collection of them would hold them, with the button that makes
  * it; and the sheet itself, which also opens a collection (one found for
  * the workspace's images, by address, from a file, or the example).

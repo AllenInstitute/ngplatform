@@ -1,5 +1,5 @@
 /**
- * The Filtering panel, drawn into the SDK's stand-in document: its cards
+ * The Track filtering panel, drawn into the SDK's stand-in document: its cards
  * and shared controls, its empty state, choosing a group without an undo
  * step, + Sphere with no group as one change, updating in place, tags kept
  * or left out, and letting go when disposed.
@@ -17,7 +17,7 @@ const all = <E extends HTMLElement = HTMLElement>(root: Element, selector: strin
 /** The button that opens the first region's exact place and size. */
 const exact = (host: Element) => all<HTMLButtonElement>(host.querySelector(".tf-roi")!, "button").find((b) => b.getAttribute("aria-label") === "Exact place and size of Sphere A")!;
 
-describe("the Filtering panel", () => {
+describe("the Track filtering panel", () => {
   let dom: FakeDom;
   beforeEach(() => {
     vi.useFakeTimers();

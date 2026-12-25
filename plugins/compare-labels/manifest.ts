@@ -18,6 +18,5 @@ export const COMPARE_LABELS_MANIFEST: Manifest = {
   activation: ["onStartup"],
   contributes: {
     panels: [{ id: COMPARE_PANEL, title: "Compare labels", slot: "bottom", order: 17, minSize: 300 }],
-    commands: [{ id: "compare-labels.show", title: "Compare labels: scores and agreement", group: "Objects" }],
   },
 };

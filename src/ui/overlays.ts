@@ -535,11 +535,14 @@ function dismissAfter(el: HTMLElement, ms: number): void {
 }
 
 /** A passing message; an error is an alert, read out at once, and stays longer. */
-export function toast(message: string, kind: "info" | "error" = "info"): void {
+export function toast(message: string, kind: "info" | "error" = "info", action?: { label: string; run(): void }): void {
   const error = kind === "error";
-  const el = h("div", { class: error ? "toast error" : "toast", role: error ? "alert" : "status" }, message);
+  const el = h("div", { class: `toast${error ? " error" : ""}${action ? " offer" : ""}`, role: error ? "alert" : "status" }, message);
+  if (action !== undefined) {
+    el.append(h("div", { class: "row-actions" }, h("button", { class: "btn outline small", type: "button", onclick: () => (el.remove(), action.run()) }, action.label)));
+  }
   toastHost().append(el);
-  dismissAfter(el, error ? 7000 : 3200);
+  dismissAfter(el, action ? 15000 : error ? 7000 : 3200);
 }
 
 /** A toast asking a question, with a button for each answer; gone after a choice, or after `timeout` ms. */

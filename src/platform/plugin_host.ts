@@ -118,13 +118,21 @@ export interface HostServices {
   commands: CommandRegistry;
   keybindings: KeybindingTable;
   context: ContextKeys;
-  docks: { addTab(tab: DockTabSpec): Disposer; show(id: string): void };
+  docks: {
+    addTab(tab: DockTabSpec): Disposer;
+    show(id: string): void;
+    /** Whether a tab is on screen, and when that changes; none (tests): never. */
+    isShowing?(id: string): boolean;
+    onShowing?(id: string, callback: (shown: boolean) => void): Disposer;
+    /** Shows an error at the top of a tab that is on screen. */
+    problem?(id: string, message: string, action?: { label: string; run(): void }): void;
+  };
   /** The view beside Neuroglancer's. */
   views: { mount(render: (host: HTMLElement) => Disposer | void, owner: string): Disposer };
   examples: { add(example: ExampleSpec): Disposer };
   open: { addHandler(handler: OpenHandlerSpec): Disposer };
   ui: {
-    toast(message: string, kind?: "info" | "error"): void;
+    toast(message: string, kind?: "info" | "error", action?: { label: string; run(): void }): void;
     confirm(message: string): Promise<boolean>;
     viewToggle(spec: { label: string; title?: string; value: boolean; order?: number; onChange(value: boolean): void }): { set(value: boolean): void; dispose(): void };
     overlay(): { element: HTMLElement; dispose(): void };
@@ -144,7 +152,7 @@ export interface HostServices {
     onChanged(callback: () => void): Disposer;
   };
   settings: { get(key: string): unknown; set(key: string, value: unknown): void };
-  jobs: { run<T>(title: string, work: (control: JobControl) => Promise<T>, owner?: string): Promise<T> };
+  jobs: { run<T>(title: string, work: (control: JobControl) => Promise<T>, owner?: string, options?: { signal?: AbortSignal }): Promise<T> };
   /** The runner on this computer; none (tests): a runner that is never available. */
   runner?: RunnerApi;
   /** The computers with paired runners (This computer and others over SSH); none (tests): no computers. */
@@ -282,7 +290,9 @@ export class PluginHost {
     }
     for (const binding of c.keybindings ?? []) entry.declared.push(s.keybindings.add({ ...binding, owner }));
     for (const panel of c.panels ?? []) {
+      // Every panel is found by its name in the command search, none by a command of its own.
       entry.declared.push(
+        s.commands.register({ id: `panel.${panel.id}`, title: `Show ${panel.title}`, group: "Panels", owner, run: () => s.docks.show(panel.id) }),
         s.docks.addTab({
           ...panel,
           owner,
@@ -502,8 +512,14 @@ export class PluginHost {
           return own(() => entry.panels.delete(id));
         },
         showPanel: (id) => s.docks.show(id),
+        panelShown: (id) => s.docks.isShowing?.(id) ?? false,
+        onPanelShown: (id, callback) => own(s.docks.onShowing?.(id, callback) ?? (() => {})),
         view: (render) => own(s.views.mount(render, owner)),
-        toast: (message, kind) => s.ui.toast(message, kind),
+        toast: (message, kind, action) => {
+          const shown = kind === "error" && s.docks.problem !== undefined ? [...panelIds].find((id) => s.docks.isShowing?.(id)) : undefined;
+          if (shown === undefined) s.ui.toast(message, kind, action);
+          else s.docks.problem!(shown, message, action);
+        },
         // Handles whose disposal (by the plugin, or when it deactivates) also forgets them,
         // so a plugin that makes many over its life does not keep the old ones' closures.
         viewToggle: (spec) => {
@@ -548,7 +564,7 @@ export class PluginHost {
         set: (key, value) => s.settings.set(settingKey(key), value),
       },
       context: { set: (key, value) => s.context.set(key, value) },
-      jobs: { run: (title, work) => s.jobs.run(title, work, owner) },
+      jobs: { run: (title, work, options) => s.jobs.run(title, work, owner, options) },
       runner: s.runner === undefined ? NO_RUNNER : { ...s.runner, onChanged: (callback) => own(s.runner!.onChanged(callback)) },
       hosts: s.hosts === undefined ? NO_HOSTS : { ...s.hosts, onChanged: (callback) => own(s.hosts!.onChanged(callback)) },
       services: {

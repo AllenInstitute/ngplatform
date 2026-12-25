@@ -155,6 +155,13 @@ describe("tool panels", () => {
 });
 
 describe("PluginHost", () => {
+  it("gives every tool a command that shows it, found by its name", async () => {
+    const { s } = services();
+    const host = new PluginHost(s);
+    host.register(manifest, counterPlugin({ n: 0 }));
+    expect(s.commands.get("panel.counter.panel")?.title).toMatch(/^Show /);
+  });
+
   it("lists a switched-off plugin without declaring anything or loading it", async () => {
     const { s, tabs } = services();
     const host = new PluginHost(s);

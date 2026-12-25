@@ -17,6 +17,6 @@ export const TOOLS_MANIFEST: Manifest = {
   license: "Apache-2.0",
   activation: ["onStartup"],
   contributes: {
-    panels: [{ id: TOOLS_PANEL, title: "Outside tools", slot: "left", group: "Image", order: 95 }],
+    panels: [{ id: TOOLS_PANEL, title: "Outside tools", slot: "left", group: "Images", order: 95 }],
   },
 };

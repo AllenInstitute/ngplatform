@@ -1,5 +1,5 @@
 /**
- * The Anatomical panel, drawn into the SDK's stand-in document against a
+ * The Anatomical rendering panel, drawn into the SDK's stand-in document against a
  * context with a stand-in render service: its empty state, its cards and
  * controls (all made with the SDK's parts), updated in place, the image's
  * axes checked first, and the jobs (stills, movies, splats) kept across a
@@ -308,7 +308,7 @@ describe("the Anatomical panel", () => {
     g.services.get("workstation")!.jobs.set("stills-1", { id: "stills-1", status: "running", progress: 0.5, message: "", error: null });
     const again = await open(dom, g);
     await vi.waitFor(() => expect(dom.text(cardOf(dom, again.host, "Picture"))).toContain("50%"));
-    dom.find(cardOf(dom, again.host, "Picture"), "button", "Cancel").click();
+    dom.find(cardOf(dom, again.host, "Picture"), "button", "Stop").click();
     await vi.waitFor(() => expect(dom.text(cardOf(dom, again.host, "Picture"))).toContain("cancelled"));
     expect(g.services.get("workstation")!.asked("DELETE", /^render\/stills\/stills-1$/)).toHaveLength(1);
   });

@@ -470,8 +470,8 @@ export function emptyState(text: string, action?: Action): HTMLElement {
 
 /** A status line (see `statusLine()`). */
 export type StatusLine = HTMLElement & {
-  /** Work under way: "Reading level 2 of 5…". */
-  progress(text: string): void;
+  /** Work under way: "Reading level 2 of 5…"; with `stop`, a Stop button that ends it. */
+  progress(text: string, stop?: () => void): void;
   /** Something failed: what, and an action that may mend it (Retry). */
   error(text: string, action?: Action): void;
   /** Nothing to report: the line is hidden. */
@@ -484,20 +484,26 @@ export type StatusLine = HTMLElement & {
  * shows): when the work is done, `clear()` it.
  *
  *     const status = statusLine();
- *     status.progress("Reading…");
- *     try { await read(); status.clear(); } catch (e) { status.error(`Could not read it: ${e.message}`, { label: "Retry", run: read }); }
+ *     status.progress("Reading…", () => control.abort());
+ *     try { await read(control.signal); status.clear(); } catch (e) { status.error(`Could not read it: ${e.message}`, { label: "Retry", run: read }); }
  */
 export function statusLine(): StatusLine {
   const text = el("span", { class: "status-text" });
   const e = el("div", { class: "status-line", role: "status", hidden: true }, text) as HTMLElement as StatusLine;
-  const show = (message: string, kind: "progress" | "error", action?: Action) => {
+  const show = (message: string, kind: "progress" | "error", pressed?: HTMLButtonElement) => {
     e.className = `status-line ${kind}`;
     text.textContent = message;
-    e.replaceChildren(text, ...(action ? [button(action.label, action.run, undefined, "btn outline small")] : []));
+    // Stop stays the same button while the words beside it count up: one drawn afresh would lose a press begun on it.
+    if (e.children[1] !== pressed) e.replaceChildren(text, ...(pressed ? [pressed] : []));
     e.hidden = false;
   };
-  e.progress = (message) => show(message, "progress");
-  e.error = (message, action) => show(message, "error", action);
+  let stopping: (() => void) | undefined;
+  const stopButton = button("Stop", () => stopping?.(), undefined, "btn outline small");
+  e.progress = (message, stop) => {
+    stopping = stop;
+    show(message, "progress", stop ? stopButton : undefined);
+  };
+  e.error = (message, action) => show(message, "error", action ? button(action.label, action.run, undefined, "btn outline small") : undefined);
   e.clear = () => {
     e.hidden = true;
     e.className = "status-line";

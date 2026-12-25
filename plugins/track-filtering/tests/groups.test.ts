@@ -299,24 +299,22 @@ describe("saving a group's streamlines", () => {
     }
   });
 
-  it("stops a density map when it is cancelled, and stops reading", async () => {
+  it("stops a density map when Stop is pressed, and stops reading", async () => {
     const { w, groups, reader } = await exact();
     const host = dom.host();
     const dispose = groups.render(host);
     const mapping = groups.densityMap(undefined, 0, 2);
     await settle();
     const read = reader.reads.at(-1)!;
-    const cancel = dom.find<HTMLButtonElement>(host, "button", "Cancel");
-    expect(cancel.hidden).toBe(false);
     expect(dom.text(host)).toContain("Counting streamlines: 0 of 3…");
-    cancel.click();
+    dom.find(host, "button", "Stop").click();
     await mapping;
     expect(read.signal?.aborted).toBe(true);
     expect(w.datasets).toEqual([]);
     expect(w.toasts).toEqual([]);
     expect(groups["saving"]).toBeUndefined();
-    expect(cancel.hidden).toBe(true);
-    expect(dom.text(host)).toContain("Density map cancelled.");
+    expect(() => dom.find(host, "button", "Stop")).toThrow();
+    expect(dom.text(host)).toContain("Density map stopped.");
     // Another can start: nothing is left running.
     const again = groups.densityMap(undefined, 0, 2);
     await settle();

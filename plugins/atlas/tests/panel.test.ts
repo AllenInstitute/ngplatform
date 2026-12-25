@@ -465,7 +465,7 @@ describe("the Atlas panel", () => {
     world.jobs[0].cancelled = true;
     counter.counts[0].progress!(1, 4);
     await settle();
-    expect(dom.text(card("atlas.regions"))).toContain("Counting cancelled.");
+    expect(dom.text(card("atlas.regions"))).toContain("Counting stopped.");
     // Nothing starts it by itself.
     world.raw.viewer.patchState(() => undefined);
     await settle();
@@ -483,7 +483,7 @@ describe("the Atlas panel", () => {
     expect(dom.text(card("atlas.regions"))).toContain("Going to root…");
   });
 
-  it("goes to the region clicked with progress; Cancel, or another click, stops the move under way", async () => {
+  it("goes to the region clicked with progress; Stop, or another click, stops the move under way", async () => {
     world.add("seg", { table: ALLEN });
     await open();
     counter.counts[0].answer.resolve(countedOf(counter.counts[0].store));
@@ -491,13 +491,13 @@ describe("the Atlas panel", () => {
     const region = card("atlas.regions");
     const go = () => row("root").querySelector<HTMLElement>(".at-node")!.click();
     const chosen = region.querySelector(".at-chosen")!;
-    // Hidden until a move is under way.
-    const cancel = [...chosen.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
-    expect(cancel.hidden).toBe(true);
+    // There only while a move is under way.
+    const stop = () => [...chosen.querySelectorAll("button")].find((b) => b.textContent === "Stop");
+    expect(stop()).toBeUndefined();
     go();
     await settle();
     expect(counter.centres).toHaveLength(1);
-    expect(cancel.hidden).toBe(false);
+    expect(stop()).toBeDefined();
     counter.centres[0].progress!(1, 2);
     expect(dom.text(region)).toContain("Going to root… 50%");
     // A second click stops the first.
@@ -506,10 +506,10 @@ describe("the Atlas panel", () => {
     expect(counter.centres[0].signal!.aborted).toBe(true);
     expect(counter.centres).toHaveLength(2);
     expect(dom.text(region)).toContain("Going to root…");
-    cancel.click();
+    stop()!.click();
     await settle();
     expect(counter.centres[1].signal!.aborted).toBe(true);
-    expect(cancel.hidden).toBe(true);
+    expect(stop()).toBeUndefined();
     expect(chosen.querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
     expect(world.raw.viewer.setPosition).not.toHaveBeenCalled();
     // One that finishes moves the views to the voxel (1 mm voxels at the origin: voxel 3, 4, 5 is at 3, 4, 5).
@@ -775,7 +775,7 @@ describe("the Atlas panel", () => {
       // A finer count follows by itself: level 0 fits the time budget at the first count's rate.
       expect(pyramidCounter.requests.map((r) => r.level)).toEqual([undefined, 0]);
       expect(dom.text(card("atlas.regions"))).toContain("Counting at level 0 (the finest)…");
-      expect(dom.find(card("atlas.regions"), "button", "Cancel").hidden).toBe(false);
+      expect(dom.find(card("atlas.regions"), "button", "Stop")).toBeDefined();
       pyramidCounter.requests[1].go();
       await settle();
       expect(dom.text(card("atlas.regions"))).toContain("Measured at level 0, the finest: 32 × 32 × 32 voxels of 1 mm.");
@@ -791,7 +791,7 @@ describe("the Atlas panel", () => {
       await openPyramid();
       pyramidCounter.requests[0].go();
       await settle();
-      dom.find(card("atlas.regions"), "button", "Cancel").click();
+      dom.find(card("atlas.regions"), "button", "Stop").click();
       await settle();
       expect(pyramidCounter.requests[1].signal!.aborted).toBe(true);
       // The coarse counts stay, no error, and what they may miss is said, with the count that would not.

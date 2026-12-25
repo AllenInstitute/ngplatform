@@ -408,6 +408,9 @@ export class Shell {
       docks: {
         addTab: (tab) => this.docks.addTab(asTool(tab)),
         show: (id) => this.docks.show(id),
+        isShowing: (id) => this.docks.isShowing(id),
+        onShowing: (id, callback) => this.docks.onShowing(id, callback),
+        problem: (id, message, action) => this.docks.problem(id, message, action),
       },
       views: { mount: (render, owner) => this.mountView(render, owner) },
       examples,

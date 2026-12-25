@@ -182,7 +182,7 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
         el("p", { class: state === "failed" ? "error" : "note" }, state === "queued" ? "Waiting for another job to end" : message || state),
         state === "failed" || state === "cancelled"
           ? button("Take off", () => (session.jobs.delete(id), session.notify()))
-          : button("Cancel", () => void ctx.runner.cancel(id).catch((e) => status.error((e as Error).message))),
+          : button("Stop", () => void ctx.runner.cancel(id).catch((e) => status.error((e as Error).message))),
       ),
     );
   });

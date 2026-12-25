@@ -1,5 +1,5 @@
 /**
- * Luxar rendering: chosen Zarr Vectors layers drawn the way the Luxar
+ * Luxar: chosen Zarr Vectors layers drawn the way the Luxar
  * viewer draws lines and points, inside Neuroglancer's own views.
  *
  * Each layer with it on gets a LayerView (./layer_view.ts): its own reading
@@ -658,6 +658,5 @@ export const plugin: PluginModule = {
       }
       own.toggle(layer.name);
     });
-    ctx.commands.register("luxar.show", () => ctx.ui.showPanel(LUXAR_PANEL));
   },
 };

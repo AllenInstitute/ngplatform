@@ -190,6 +190,51 @@ describe("the Tools section", () => {
     expect(tools()[0].getAttribute("aria-selected")).toBe("false");
   });
 
+  it("names the kinds once there are six tools of two or more", () => {
+    const names = () => [...docks.element("tools").querySelectorAll(".tab-group-name")].map((n) => n.textContent);
+    for (const [i, id] of ["atlas", "filters", "tracks", "luxar", "movies"].entries()) docks.addTab(tab(id, "tools", { group: i < 2 ? "Images" : "Vectors" }).spec);
+    expect(names()).toEqual([]);
+    const remove = docks.addTab(tab("contrast", "tools", { group: "Images" }).spec);
+    expect(names()).toEqual(["Images", "Vectors"]);
+    expect(tools().map((b) => b.textContent)).toEqual(["Atlas", "Filters", "Contrast", "Tracks", "Luxar", "Movies"]);
+    tools()[3].click();
+    expect(docks.isShowing("tracks")).toBe(true);
+    remove();
+    expect(names()).toEqual([]);
+    expect(docks.isShowing("tracks")).toBe(true);
+  });
+
+  it("tells which tool is on screen, and that another took its place", () => {
+    const heard: string[] = [];
+    docks.addTab(tab("region", "tools").spec);
+    docks.addTab(tab("filters", "tools").spec);
+    const off = docks.onShowing("region", (on) => heard.push(`region ${on}`));
+    docks.show("filters");
+    expect([docks.isShowing("region"), docks.isShowing("filters")]).toEqual([false, true]);
+    docks.show("region");
+    off();
+    docks.show("filters");
+    expect(heard).toEqual(["region false", "region true"]);
+  });
+
+  it("puts a tool's error at the top of its panel, with what to do, until something in the panel is pressed", () => {
+    docks.addTab(tab("region", "tools").spec);
+    docks.addTab(tab("filters", "tools").spec);
+    const bar = () => docks.element("tools").querySelector<HTMLElement>(".problem-bar")!;
+    const run = vi.fn();
+    docks.problem("region", "The connection was lost.", { label: "Retry", run });
+    expect(bar().hidden).toBe(false);
+    expect(bar().textContent).toContain("The connection was lost.");
+    // Another tool's panel does not show it; it is there again with its own.
+    docks.show("filters");
+    expect(bar().hidden).toBe(true);
+    docks.show("region");
+    expect(bar().hidden).toBe(false);
+    [...bar().querySelectorAll("button")].find((b) => b.textContent === "Retry")!.click();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(bar().hidden).toBe(true);
+  });
+
   it("is a column of its own beside the layers, with a handle at its right edge", () => {
     const workspace = docks.element("left").parentElement!.parentElement!;
     expect([...workspace.children].map((e) => e.className)).toEqual(["side", "resizer resizer-left", "side side-tools", "resizer resizer-tools"]);

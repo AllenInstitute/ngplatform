@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
 import { Annotate } from "../annotate.js";
 import { AnnotatePanel } from "../annotate_panel.js";
 import type { Summary } from "../statistics.js";
@@ -66,6 +66,7 @@ function fakeContext() {
     views,
     ui: { overlay, screenshotOverlay: () => () => {}, toast: vi.fn(), confirm: vi.fn(async () => true), showPanel: vi.fn() },
     commands: { register: () => () => {}, invoke: vi.fn(async () => undefined) },
+    jobs: fakeJobs().jobs,
   };
   return {
     ctx: ctx as unknown as PlatformContext,
@@ -353,10 +354,10 @@ describe("An image inside a label", () => {
     new Statistics(f.ctx, voxels).render(host);
     const status = dom.find(host, "div.status-line");
     dom.find(host, "button", "Compute").click();
-    expect(dom.text(status)).toBe("Reading…");
-    dom.find(host, "button", "Cancel").click();
+    expect(dom.text(status)).toBe("Reading… Stop");
+    dom.find(host, "button", "Stop").click();
     expect(status.hidden).toBe(true);
-    expect(() => dom.find(host, "button", "Cancel")).toThrow();
+    expect(() => dom.find(host, "button", "Stop")).toThrow();
     // What it was reading comes later: nothing is said or added.
     waiting.shift()!([]);
     await Promise.resolve();
@@ -367,7 +368,7 @@ describe("An image inside a label", () => {
     dom.find(host, "button", "Compute").click();
     waiting.shift()!([]);
     await vi.waitFor(() => expect(waiting.length).toBe(1));
-    expect(dom.text(status)).toBe("Reading…");
+    expect(dom.text(status)).toBe("Reading… Stop");
     waiting.shift()!([]);
     await vi.waitFor(() => expect(status.className).toContain("error"));
     expect(dom.text(status)).toContain("Could not compute: img is not placed in 3-D here");

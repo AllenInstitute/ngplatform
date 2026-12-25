@@ -48,7 +48,6 @@ export const ANNOTATIONS_MANIFEST: Manifest = {
       { id: "annotations.takeBack", title: "Take back the last click of the shape being drawn", group: "Annotations", when: DRAFTING },
       { id: "annotations.exportMeasurements", title: "Save measurements as CSV", group: "Annotations" },
       { id: "annotations.exportStatistics", title: "Save an image's statistics inside every box and ellipsoid as CSV", group: "Annotations" },
-      { id: "annotations.showTable", title: "Show the annotation table", group: "Annotations" },
     ],
     // While the panel is in sight. The line's and the box's keys are Segmentation's while it paints.
     keybindings: [

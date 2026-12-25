@@ -6,7 +6,7 @@
  */
 import { vi } from "vitest";
 import type { Json, LayerInfo, PlatformContext, RunnerJob, SegmentProperties } from "@ngplatform/sdk";
-import { type FakeViewTools, fakeViewTools } from "@ngplatform/sdk/testing";
+import { type FakeViewTools, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
 import type { LabelsEngine } from "../labels_client.js";
 import type { Engines, Saved } from "../plugin.js";
 import type { RoiGeometry } from "../roi.js";
@@ -326,6 +326,7 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
       form: async (_title: string, _schema: unknown, initial: unknown) => initial,
     },
     log: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
+    jobs: fakeJobs().jobs,
     commands: { invoke: vi.fn(async () => {}) },
   };
   return {

@@ -83,6 +83,8 @@ export class TablePanel {
     const layerSlot = el("span", {});
     const count = el("span", { class: "faint an-count" });
     const file = csvChooser((f) => void openCsv(this.ctx, this.model, f, this.layer || undefined));
+    const save = button("Save CSV", () => void this.save(), "The rows found, as CSV: values, sizes, comments and coordinates");
+    const remove = button("Delete found…", () => void this.deleteFound(), "Delete every annotation the query finds");
     const toolbar = el(
       "div",
       { class: "row an-toolbar" },
@@ -90,9 +92,9 @@ export class TablePanel {
       layerSlot,
       count,
       el("span", { class: "spacer" }),
-      button("Save CSV", () => void this.save(), "The rows found, as CSV: values, sizes, comments and coordinates"),
+      save,
       button("Open CSV…", () => file.click(), "Add or update annotations from a CSV table (as saved here, or a spreadsheet's)"),
-      button("Delete found…", () => void this.deleteFound(), "Delete every annotation the query finds"),
+      remove,
       file,
     );
     const tableWrap = el("div", { class: "an-table-scroll" });
@@ -112,6 +114,7 @@ export class TablePanel {
       const key = JSON.stringify([v.rows.map((r) => [r.layer, r.id, r.description, r.groupPath, r.values, r.size?.value, r.comments.length]), v.columns.map((c) => c.key), this.sort, v.all, this.model.layers().map((l) => l.spec.name), this.layer]);
       if (key !== shown || force) {
         shown = key;
+        save.disabled = remove.disabled = v.rows.length === 0;
         this.drawTable(tableWrap, v, layerSlot, count, () => draw(true));
       }
       // The selected row, and its editor.
@@ -237,7 +240,7 @@ export class TablePanel {
       ),
     );
     if (l.managed) {
-      parts.push(el("p", { class: "hint" }, "A region of track filtering: its name and shape are set in the Filtering tab. Comments are kept here."));
+      parts.push(el("p", { class: "hint" }, "A region of track filtering: its name and shape are set in Track filtering. Comments are kept here."));
     } else {
       const description = el("input", { class: "text-input", value: a.description ?? "", placeholder: "Not named", "aria-label": "Name" }) as HTMLInputElement;
       description.addEventListener("change", () => this.model.rename(selected, description.value));

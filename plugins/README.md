@@ -252,12 +252,13 @@ export const MANIFEST: Manifest = {
   `onDatasetKind:<kind>`, `onOpen:<regex>`) load it earlier.
 - **Panels** (`contributes.panels`): a panel in a dock, in `order`. A tool's
   panel (`left`, or `right` as before) goes to the Tools section, in the left
-  column below the layers, listed under its `group`: `Image`, `Labels`,
-  `Space`, `Vectors`, or `Other` when it names none, and only while its
+  column below the layers, listed under its `group`: `Images`, `Vectors`,
+  `Labels`, or `Other` when it names none, and only while its
   `when` holds (`when: "selectedLayerType == image"` lists it while an image
   is selected); `bottom` keeps it in the Activity dock at the bottom; `minSize` (pixels) grows the dock to at least that
   while the panel is shown (the annotation table asks for 300), without
-  changing the size the person set.
+  changing the size the person set. Give a tool's panel the plugin's own name. The command that shows a panel is made for it
+  (`panel.<id>`, "Show …" in the command search): don't declare one.
 - **Dataset actions** (`contributes.datasetActions: [{command, title, when}]`):
   an entry in a dataset's **⋯** menu in Layers while the plugin is on and
   `when` holds for that dataset. The command is given `{dataset, layer}`.
@@ -266,7 +267,7 @@ export const MANIFEST: Manifest = {
   on. Before one exists its scene tab (dashed) makes it; switching to it shows
   `panel`. The plugin sees the active scene's `kind` in
   `workspace.scenes()` and makes one with `workspace.newScene({kind})`; its
-  state slice is that scene's, as in any scene. OME Collections' scenes are one.
+  state slice is that scene's, as in any scene. Collections' scenes are one.
 - **`when` clauses** read context keys: the platform's own (`hasLayers`,
   `sceneIsEmpty`, `sceneCount`, `selectedLayer`, `selectedLayerType`,
   `datasetKind`, `sourceFormat`, `canUndo`, `canRedo`, `framed`) and any the
@@ -304,18 +305,19 @@ it is deactivated. Subscriptions a plugin makes itself go in
 |---|---|
 | `commands.register / invoke` | Supply declared commands; call any command with arguments (validated against the declared schema, defaults filled in). |
 | `ui.panel / showPanel` | Render declared panels; return a disposer for cleanup. A panel declared in the `left` slot is a tool: it shows in the Tools section of the left column, below the layers, under its `group` (`bottom` panels stay in the Activity dock). Build it from the SDK's parts: see [Building a panel](#building-a-panel). |
+| `ui.panelShown / onPanelShown` | Whether one of the plugin's panels is on screen, and when that changes: what a panel draws in the views goes when another tool is chosen. |
 | `ui.view` | Show a view beside Neuroglancer's, where its 3-D panel would be; one at a time, with a draggable divider. |
 | `ui.viewToggle` | A switch beside "Sections" in the 3-D panel (volume rendering's "Volume"); `order` (lower first, 100 when not given) keeps one plugin's switches together. On a 3-D panel narrower than 560 px they fold into one View menu before Sections. |
 | `ui.overlay / screenshotOverlay` | An element over the views, and painting into Neuroglancer's screenshots (labels use both). |
 | `ui.statusItem` | An element on the right of the status line below the views (also while the Activity dock is collapsed), `{ order, label }`, until its disposer is called or the plugin stops: a short value kept up to date in place, such as a scale breadcrumb or the level on screen. Drawn in the mono face (a child with the class `status-label` in the interface's), lower `order` further left, and shortened with … when the line is full. |
 | `views` | Shapes with handles in the 2-D and 3-D views (points, spheres, boxes, planes, frames), dragged in place, and a floating card while one is selected; a picker for clicks in the views. See [In-view tools](#in-view-tools). |
-| `ui.toast / confirm / form / sheet` | Messages, confirmation, a dialog generated from a schema, and a sheet whose body the plugin draws. |
+| `ui.toast / confirm / form / sheet` | Messages (an error is put at the top of the plugin's panel while that is on screen, else shown as a toast; give it the action that may mend it), confirmation, a dialog generated from a schema, and a sheet whose body the plugin draws. |
 | `workspace` | Scenes, datasets, layers and the selection; add datasets and derived layers, remove layers. `undoSteps` gives the change the workspace's undo and redo would take, with when it was made (Segmentation undoes strokes and workspace changes as one history with it). |
 | `viewer` | The active scene's Neuroglancer state as JSON (`patchState` applies only what changed, as one undo step), layers, the pointer, the position, a segmentation layer's segment properties, and a temporary set of visible segments (not saved in the link). `draw3d` draws in the 3-D view with a layer (raw WebGL2, Neuroglancer's camera and depth; volume rendering uses it); `panels` and `onRendered` place things over the views; `layerTransform` and `setLayerTransform` read and set a layer's transform (registration); `wipeLayer` draws a layer only right of a line in the sections, for a before and after (Filters); `setImageLook` changes an image's shader, opacity and shader controls in place, without the layer being made afresh as `patchState` does; `thumbnail(w, h, "3d")` a small picture of the 3-D view once loaded (bookmarks); `layerBounds` gives a layer's box in global coordinates, its finest voxel and its pyramid's levels, and `renderedLevel` the level Neuroglancer drew in the sections in its last frame (the scale navigator); `reloadData` has Neuroglancer read again what it holds from a URL (data a plugin serves and changed: Segmentation's label volumes). `lookupTables` lists the lookup tables that come with the app, reads one, and reads or sets a segmentation layer's (Atlas). |
 | `workspace.local` | Files of data opened from this computer: whether a URL is one, writing into it (track filtering saves groups this way), and opening a file the plugin made in the page as data (track filtering's density maps). |
 | `state` | The plugin's slice of the workspace state: in the link, undoable, versioned. |
 | `settings` | Per-user settings kept in this browser, never in the link. |
-| `jobs.run` | Long work with progress and cancel, shown in the Activity dock. |
+| `jobs.run` | Long work with progress and Stop, listed in the Activity dock. From a panel use `asJob()` (`@ngplatform/sdk/work`): Stop in the panel and in Activity then do the same. |
 | `runner` | Jobs on the user's own computer, through the runner they paired in Settings → Compute (see below). |
 | `services.provide / get` | Share an API with other plugins (`get` waits for the provider). |
 | `open.handler` | Handle pasted text matching a declared pattern. |
@@ -439,7 +441,7 @@ element to append; the controls also have `set(value)`.
 | `button(label, onclick, title, cls)`, `iconButton(name, label, onclick)`, `icon(name)` | Buttons (`btn` with `primary`, `outline` or none, and `small`), and the app's icons by name. |
 | `info(text, label)` | An explanation behind a small (i): shown on click, Enter or Space and on hover, read by screen readers. Use it rather than `title`, which keyboard and touch cannot reach. |
 | `emptyState(text, {label, run})` | What a panel shows with nothing to work on: one line and the action that supplies it ("Open data…"). |
-| `statusLine()` | `progress(text)`, `error(text, {label, run})` and `clear()`: progress and errors only, hidden otherwise. |
+| `statusLine()` | `progress(text, stop)` (with a Stop button that calls `stop`), `error(text, {label, run})` and `clear()`: progress and errors only, hidden otherwise. |
 | `readout(value, unit, attrs)` | A value shown, not edited (a size, a count, a coordinate, a status line item): Source Code Pro with tabular digits, the unit in the muted grey after a thin space. `set(value)` or `set({value, unit})` shows another. |
 | `region(render, attrs)` | A part drawn again only when its key changes: `update(key)`. |
 
@@ -465,6 +467,8 @@ The rules the parts keep:
 - An empty state is one line plus its action.
 - A status line reports progress and errors only: no "Ready", nothing the panel already shows.
 - At most one primary button per panel.
+- Work that takes more than a moment is a job (`asJob()`), with **Stop** in the status line. Stop ends work under way; Cancel only leaves a dialog.
+- What a panel draws in the views goes when the panel is no longer on screen (`ui.onPanelShown`), and opening a panel changes nothing in the workspace.
 
 **Update in place.** Draw the panel once, and on a change of state bring
 it up to date rather than drawing it again: drawing again closes an open

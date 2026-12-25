@@ -18,7 +18,6 @@ export const plugin: PluginModule = {
     document.head.append(style);
     const session = new ArchiveSession(ctx);
     ctx.ui.panel(DICOM_PANEL, (host) => renderPanel(ctx, session, host));
-    ctx.commands.register("dicom.show", () => ctx.ui.showPanel(DICOM_PANEL));
     ctx.subscriptions.push(() => {
       session.stop();
       style.remove();

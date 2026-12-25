@@ -13,6 +13,7 @@
 import type { Json, LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import { type PageServer, servePageStore } from "@ngplatform/sdk/page_store";
 import { jsonBytes, type VirtualStore } from "@ngplatform/sdk/virtual";
+import { asJob } from "@ngplatform/sdk/work";
 import type { SeriesClient } from "./client.js";
 import type { LevelCurves } from "./correlate.js";
 import type { SeriesInfo } from "./reader.js";
@@ -228,6 +229,8 @@ export class CurveMap {
     private readonly changed: () => void,
     /** Called just before the map's layer is added, to make the undo step the layer is part of. */
     private readonly adding: () => void,
+    /** The reading was stopped from outside the panel (Activity's Stop). */
+    private readonly halted: () => void,
     private readonly serve: (store: VirtualStore) => PageServer = servePageStore,
   ) {}
 
@@ -269,6 +272,11 @@ export class CurveMap {
       } catch (e) {
         // Stopped, or a newer one is wanted.
         if (this.wanted !== w) continue;
+        if (this.controller?.signal.aborted) {
+          // Stopped in Activity.
+          this.halted();
+          break;
+        }
         this.error = (e as Error).message;
       }
       done = w;
@@ -286,13 +294,16 @@ export class CurveMap {
     this.reading = 0;
     this.changed();
     try {
-      const counts = await this.client.curves(w.url, { level: w.level, at: w.at, line: w.line }, {
-        signal: controller.signal,
-        progress: (done, total) => {
-          this.reading = done / total;
-          this.changed();
-        },
-      });
+      const counts = await asJob(this.ctx, `Correlation map of ${w.layer}`, controller, (tell) =>
+        this.client.curves(w.url, { level: w.level, at: w.at, line: w.line }, {
+          signal: controller.signal,
+          progress: (done, total) => {
+            tell(done, total);
+            this.reading = done / total;
+            this.changed();
+          },
+        }),
+      );
       this.held = { key, counts };
       return counts;
     } finally {

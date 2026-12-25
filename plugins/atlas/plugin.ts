@@ -626,14 +626,14 @@ export class AtlasPanel {
     const status = this.parts?.goStatus;
     const report = (fn: () => void) => void (mine() && fn());
     const retry = { label: "Retry", run: () => void this.goTo(region) };
-    this.drawGoing();
-    report(() => status?.progress(`Going to ${region.name}…`));
+    const stop = () => controller.abort();
+    report(() => status?.progress(`Going to ${region.name}…`, stop));
     try {
       const counted = this.counted ?? (await abortable(this.count(), signal));
       if (this.layer !== layer || this.atlas !== atlas) return report(() => status?.clear());
       if (counted === undefined) return report(() => status?.error(`Could not go to ${region.name}: the label image is not counted.`, this.countState.kind === "large" ? undefined : retry));
       const voxel = await this.client.centre(counted, this.values(region), signal, (done, total) =>
-        report(() => status?.progress(`Going to ${region.name}… ${Math.round((100 * done) / total)}%`)),
+        report(() => status?.progress(`Going to ${region.name}… ${Math.round((100 * done) / total)}%`, stop)),
       );
       if (!mine()) return;
       if (this.layer !== layer) return status?.clear();
@@ -651,7 +651,6 @@ export class AtlasPanel {
       report(() => (isAbort(e) ? status?.clear() : status?.error(`Could not go to ${region.name}: ${(e as Error).message}`, retry)));
     } finally {
       if (mine()) this.going = undefined;
-      this.drawGoing();
     }
   }
 
@@ -813,7 +812,6 @@ export class AtlasPanel {
     );
 
     const matchStatus = statusLine();
-    const cancelLook = button("Cancel", () => this.lookAbort?.abort());
     const finding = el("p", { class: "at-finding" });
     const fits = el("div", { class: "stack" });
     const matchBadge = el("span");
@@ -846,7 +844,6 @@ export class AtlasPanel {
       el("button", { type: "button", onclick: () => this.setSide(s), "data-side": s }, s === "both" ? "Both" : s === "left" ? "Left" : "Right"),
     );
     const sides = el("div", { class: "segmented", role: "group", "aria-label": "Side" }, ...sideButtons);
-    const cancelGo = button("Cancel", () => this.going?.abort());
     const goStatus = statusLine();
     const chosen = el(
       "div",
@@ -859,7 +856,7 @@ export class AtlasPanel {
         button("Show only", act((r) => this.show(r, "only")), "Hides every other region of this layer"),
         button("Also show", act((r) => this.show(r, "add")), "Shows this region with those shown already"),
       ),
-      el("div", { class: "row" }, goStatus, cancelGo),
+      goStatus,
     );
 
     const grid = el("p", { class: "hint at-grow" });
@@ -867,7 +864,6 @@ export class AtlasPanel {
     const countStatus = statusLine();
     const largeText = el("span", { class: "hint at-grow" });
     const large = el("div", { class: "row" }, largeText, button("Count them all", () => void (this.countState.kind === "large" && this.count(this.countState.level))));
-    const cancelCount = button("Cancel", () => this.countAbort?.abort(), "Stop counting (the counts already made stay)");
     const fullCount = button("Measure at the finest level", () => void (this.counted && this.refine(this.counted, 0)));
     const browse = el(
       "div",
@@ -882,15 +878,15 @@ export class AtlasPanel {
     );
 
     const cards = {
-      match: card("atlas.match", "Which atlas is this?", { open: true, badge: matchBadge }, el("div", { class: "row" }, matchStatus, cancelLook), finding, fits),
-      regions: card("atlas.regions", "Regions", { open: true, badge: regionsBadge, info: REGION_INFO }, el("div", { class: "row" }, countStatus, cancelCount), large, browse),
+      match: card("atlas.match", "Which atlas is this?", { open: true, badge: matchBadge }, matchStatus, finding, fits),
+      regions: card("atlas.regions", "Regions", { open: true, badge: regionsBadge, info: REGION_INFO }, countStatus, large, browse),
     };
     // Image layers of labels: offered as segmentations (the Atlas reads segmentation layers).
     const asLabels = el("div", { class: "stack at-as-labels" });
     const top = el("div", { class: "stack at-top" }, head, tableStatus, misfit);
     return {
-      ...{ asLabels, empty, top, head, layer, layerField, own, table, tableStatus, misfit, misfitText, matchStatus, cancelLook, finding, fits, matchBadge, cursor, browse, search, only, shown, shownText, cols, tree, regionsBadge },
-      ...{ noChoice, chosen, chosenName, chosenPath, chosenVolume, sides, sideButtons, cancelGo, goStatus, grid, saveCsv, large, largeText, countStatus, cancelCount, fullCount, cards },
+      ...{ asLabels, empty, top, head, layer, layerField, own, table, tableStatus, misfit, misfitText, matchStatus, finding, fits, matchBadge, cursor, browse, search, only, shown, shownText, cols, tree, regionsBadge },
+      ...{ noChoice, chosen, chosenName, chosenPath, chosenVolume, sides, sideButtons, goStatus, grid, saveCsv, large, largeText, countStatus, fullCount, cards },
       rows: new Map<Region, HTMLElement>(),
       items: new Map<HTMLElement, Region>(),
       /** What each table offered calls the value named in it. */
@@ -949,7 +945,6 @@ export class AtlasPanel {
     this.drawShown();
     this.drawChosen();
     this.drawVolumes();
-    this.drawGoing();
     if (this.chosen !== undefined) this.drawBoxes();
   }
 
@@ -1025,11 +1020,10 @@ export class AtlasPanel {
     const s = this.matchState;
     p.cards.match.hidden = this.layer === "" || s.kind === "idle" || (this.table !== undefined && !this.rematching);
     if (p.cards.match.hidden) return;
-    if (s.kind === "reading") p.matchStatus.progress(`Reading which values the image has…${s.percent === undefined ? "" : ` ${s.percent}%`}`);
-    else if (s.kind === "cancelled") p.matchStatus.error("Cancelled.", { label: "Look again", run: () => void this.identify() });
+    if (s.kind === "reading") p.matchStatus.progress(`Reading which values the image has…${s.percent === undefined ? "" : ` ${s.percent}%`}`, () => this.lookAbort?.abort());
+    else if (s.kind === "cancelled") p.matchStatus.error("Stopped.", { label: "Look again", run: () => void this.identify() });
     else if (s.kind === "failed") p.matchStatus.error(`Could not compare the tables: ${s.message}`, { label: "Retry", run: () => void this.identify() });
     else p.matchStatus.clear();
-    p.cancelLook.hidden = s.kind !== "reading";
     p.finding.hidden = p.fits.hidden = s.kind !== "done";
     p.matchBadge.textContent = s.kind === "done" ? badgeText(s.match.fits) : "";
     p.samples = [];
@@ -1413,20 +1407,16 @@ export class AtlasPanel {
       : `${size(n)}${inVoxels}.`;
   }
 
-  private drawGoing(): void {
-    const p = this.parts;
-    if (p === undefined) return;
-    p.cancelGo.hidden = this.going === undefined;
-  }
-
   private drawVolumes(): void {
     const p = this.parts;
     if (p === undefined) return;
     const s = this.countState;
     const again = { label: s.kind === "cancelled" ? "Count again" : "Retry", run: () => void this.count() };
-    if (s.kind === "counting") p.countStatus.progress(`Counting the voxels…${s.percent === undefined ? "" : ` ${s.percent}%`}`);
-    else if (s.kind === "refining") p.countStatus.progress(`Counting at level ${s.level}${s.level === 0 ? " (the finest)" : ""}…${s.percent === undefined ? "" : ` ${s.percent}%`}`);
-    else if (s.kind === "cancelled") p.countStatus.error("Counting cancelled.", again);
+    // Stopping keeps the counts already made.
+    const stop = () => this.countAbort?.abort();
+    if (s.kind === "counting") p.countStatus.progress(`Counting the voxels…${s.percent === undefined ? "" : ` ${s.percent}%`}`, stop);
+    else if (s.kind === "refining") p.countStatus.progress(`Counting at level ${s.level}${s.level === 0 ? " (the finest)" : ""}…${s.percent === undefined ? "" : ` ${s.percent}%`}`, stop);
+    else if (s.kind === "cancelled") p.countStatus.error("Counting stopped.", again);
     else if (s.kind === "failed") p.countStatus.error(`Could not count the voxels: ${s.message}`, again);
     else if (s.kind === "unreadable") p.countStatus.error("Volumes, and going to a region, need an OME-Zarr, N5, NIfTI, MGH or precomputed label image.");
     else p.countStatus.clear();
@@ -1436,7 +1426,6 @@ export class AtlasPanel {
     const finest = c?.sizes && voxelsOf(c.sizes[0]);
     p.grid.textContent = c ? `Measured at level ${c.level}${c.level === 0 ? ", the finest" : ", not the finest"}: ${c.size.join(" × ")} voxels${this.unit.name === "voxels" ? "" : ` of ${physicalText(Math.cbrt(c.voxelVolume))}`}. ${incomplete(c.unread)}`.trimEnd() : "";
     p.saveCsv.disabled = c === undefined || this.totals === undefined;
-    p.cancelCount.hidden = s.kind !== "counting" && s.kind !== "refining";
     p.fullCount.hidden = c === undefined || c.level === 0;
     p.fullCount.disabled = s.kind === "refining" || s.kind === "counting";
     if (finest !== undefined && c !== undefined) p.fullCount.title = `Reads all ${millions(finest)} voxels of level 0${c.seconds ? `: about ${durationText((c.seconds * finest) / voxelsOf(c.size))} at the speed of the last count` : ""}`;

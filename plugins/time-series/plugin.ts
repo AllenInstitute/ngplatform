@@ -315,6 +315,7 @@ export class TimeSeries {
         this.mapAsked = false;
         this.save({ map: { ...this.mapChoice(), layer: this.layer() } });
       },
+      () => this.stopMap(),
       serve,
     );
     this.offs.push(
@@ -1543,7 +1544,6 @@ export class TimeSeries {
     const detail = select([], "", (v) => this.chooseMap({ level: Number(v) }), "Voxels");
     const drift = checkbox("Take off drift", true, (on) => this.chooseMap({ line: on }), { info: "A straight line fitted to each curve is taken off first, so that curves are not alike only because the scanner drifted. Slower waves of other shapes stay." });
     const show = button("Show the map", () => this.showMap(), undefined, "btn primary");
-    const stop = button("Stop", () => this.stopMap());
     const remove = button("Remove the map", () => this.removeMap());
     const go = button("Go to the strongest", () => this.goToStrongest());
     const cutoff = slider(CUTOFF, { min: 0.05, max: 0.95, step: 0.05, label: "Hide r within plus or minus", oninput: (v) => this.setCutoff(v) });
@@ -1561,7 +1561,7 @@ export class TimeSeries {
         info("A map of r, how closely each voxel's curve follows the chosen one: 1, they rise and fall together; 0, unrelated; −1, one rises as the other falls. It measures likeness and is not a statistical test: among many voxels some pass any cut-off by chance, neighbouring time points resemble one another, and nothing here corrects for either. Nothing is smoothed.", "About the map"),
       ),
       compare,
-      el("div", { class: "row" }, show, stop, remove, go),
+      el("div", { class: "row" }, show, remove, go),
       mapStatus,
       bar,
       cutoffRow,
@@ -1623,7 +1623,6 @@ export class TimeSeries {
       show.hidden = shown || reading || impossible;
       show.textContent = waits ? "Make the map again" : "Show the map";
       show.disabled = typeof wanted !== "object";
-      stop.hidden = !reading;
       remove.hidden = !this.mapShown() || reading;
       go.hidden = !shown || reading || choice.compare === "here" || made.made?.strongest === undefined;
       const strongest = made.made?.strongest;
@@ -1645,7 +1644,7 @@ export class TimeSeries {
       shownMapStatus = text;
       if (!text) mapStatus.clear();
       else if (made.error !== undefined) mapStatus.error(text, shown && made.unread ? { label: "Retry", run: () => this.showMap() } : undefined);
-      else mapStatus.progress(text);
+      else mapStatus.progress(text, () => this.stopMap());
     };
 
     let shownStatus = "";

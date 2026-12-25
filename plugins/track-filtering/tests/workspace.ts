@@ -4,7 +4,7 @@
  * along x, 1 mm voxels.
  */
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { fakeViewTools } from "@ngplatform/sdk/testing";
+import { fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
 import { WorkspaceStore } from "../../../src/platform/workspace_store.js";
 import { FakeEngine } from "../../../tests/fake_engine.js";
 import { FILTERING_STATE_KEY } from "../manifest.js";
@@ -67,6 +67,7 @@ export function workspace() {
     runner: { onChanged: none, available: () => false },
     ui: { toast: () => {}, showPanel: () => {} },
     log: { info: () => {}, error: () => {} },
+    jobs: fakeJobs().jobs,
   };
   return { engine, store, ctx: ctx as unknown as PlatformContext };
 }

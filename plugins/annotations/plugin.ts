@@ -46,7 +46,6 @@ export const plugin: PluginModule = {
       drawing.set(tool);
     });
     ctx.commands.register("annotations.takeBack", () => drawing.takeBack());
-    ctx.commands.register("annotations.showTable", () => ctx.ui.showPanel(TABLE_PANEL));
     ctx.commands.register("annotations.exportMeasurements", () => saveMeasurements(ctx));
     ctx.commands.register("annotations.exportStatistics", () => panel.saveStatistics());
   },

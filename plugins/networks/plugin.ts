@@ -32,7 +32,6 @@ export const plugin: PluginModule = {
     model.again();
 
     ctx.ui.panel(NETWORKS_PANEL, (host) => renderPanel(ctx, model, host));
-    ctx.commands.register("networks.show", () => ctx.ui.showPanel(NETWORKS_PANEL));
     ctx.commands.register("networks.fit", () => model.view.fit());
     ctx.commands.register("networks.run", () => model.view.toggle());
     const offs = [model.onChanged(follow), ctx.viewer.onLayersChanged(() => model.again()), ctx.state.onChanged(() => model.restore()), drop];

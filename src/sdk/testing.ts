@@ -13,7 +13,7 @@
  *     dom.find(host, "button", "Add one").click();
  */
 
-import type { ViewShape, ViewToolsApi } from "./types.js";
+import type { PlatformContext, ViewShape, ViewToolsApi } from "./types.js";
 
 type Listener = (e: FakeEvent) => void;
 
@@ -507,4 +507,39 @@ export function fakeViewTools(options: { centre?: () => number[] } = {}): FakeVi
     },
   };
   return fake;
+}
+
+/**
+ * The part of `ctx.ui` that says whether a panel is on screen, for a panel
+ * that is (`show(false)` chooses another tab): spread `ui` into the test's.
+ */
+export function fakePanel(on = true): { ui: { panelShown(id: string): boolean; onPanelShown(id: string, callback: (shown: boolean) => void): () => void }; show(shown: boolean): void } {
+  const heard = new Set<(shown: boolean) => void>();
+  return {
+    ui: {
+      panelShown: () => on,
+      onPanelShown: (_id, callback) => (heard.add(callback), () => heard.delete(callback)),
+    },
+    show(shown) {
+      if (shown === on) return;
+      on = shown;
+      heard.forEach((f) => f(on));
+    },
+  };
+}
+
+/** `ctx.jobs` as the platform has it, with the jobs run kept: their titles, and `stop()` as Activity's Stop is. */
+export function fakeJobs(): { jobs: PlatformContext["jobs"]; run: { title: string; stop(): void }[] } {
+  const run: { title: string; stop(): void }[] = [];
+  return {
+    run,
+    jobs: {
+      run: async (title, work, options) => {
+        const stop = new AbortController();
+        options?.signal?.addEventListener("abort", () => stop.abort(), { once: true });
+        run.push({ title, stop: () => stop.abort() });
+        return work({ progress: () => {}, signal: stop.signal, get cancelled() { return stop.signal.aborted; } });
+      },
+    },
+  };
 }

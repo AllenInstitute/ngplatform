@@ -31,6 +31,7 @@ import { mmText } from "@ngplatform/sdk/format";
 import { type ImageUse, makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
+import { asJob } from "@ngplatform/sdk/work";
 import { annotationGeometry, annotationMeets } from "./annotation_regions.js";
 import { addDensity, defaultVoxel, densityGrid, displayMax, niftiFile } from "./density.js";
 import type { NmRegion } from "./labels.js";
@@ -2624,13 +2625,17 @@ export class TrackGroups {
       let tracks = 0;
       let points = 0;
       let bytes = 1000;
-      for await (const { curves } of this.batches(group, ids, level, saving)) {
-        const body = trkBody(curves, space);
-        await stream.write(body);
-        tracks += curves.offsets.length - 1;
-        points += curves.positions.length / 3;
-        bytes += body.byteLength;
-      }
+      const out = stream;
+      await asJob(this.ctx, `Saving ${group.name}`, controller, async (tell) => {
+        for await (const { curves } of this.batches(group, ids, level, saving)) {
+          const body = trkBody(curves, space);
+          await out.write(body);
+          tracks += curves.offsets.length - 1;
+          points += curves.positions.length / 3;
+          bytes += body.byteLength;
+          tell(saving.done, saving.total);
+        }
+      });
       const count = new ArrayBuffer(4);
       new DataView(count).setInt32(0, tracks, true);
       await stream.writeAt(988, count);
@@ -2646,10 +2651,10 @@ export class TrackGroups {
     } catch (e) {
       await stream?.abort().catch(() => {});
       if (controller.signal.aborted) {
-        this.saved_.set(group.id, "Save cancelled.");
+        this.saved_.set(group.id, "Save stopped.");
       } else {
         this.saved_.set(group.id, `Save failed: ${(e as Error).message}`);
-        this.ctx.ui.toast(`Could not save ${group.name}: ${(e as Error).message}`, "error");
+        this.ctx.ui.toast(`Could not save ${group.name}: ${(e as Error).message}`, "error", { label: "Retry", run: () => void this.saveTrk() });
       }
     } finally {
       this.saving = undefined;
@@ -2704,10 +2709,13 @@ export class TrackGroups {
     const stamp = new Int32Array(voxels);
     let lines = 0;
     try {
-      for await (const { curves, from } of this.batches(group, ids, level, saving)) {
-        lines += curves.offsets.length - 1;
-        addDensity(curves, grid, counts, stamp, from);
-      }
+      await asJob(this.ctx, `Density map of ${group.name}`, controller, async (tell) => {
+        for await (const { curves, from } of this.batches(group, ids, level, saving)) {
+          lines += curves.offsets.length - 1;
+          addDensity(curves, grid, counts, stamp, from);
+          tell(saving.done, saving.total);
+        }
+      });
       const name = `${dataset.name} ${group.name} density`;
       const bytes = niftiFile(counts, grid, makerText("Track filtering: density map"));
       const file = new File([bytes as BlobPart], fileName(name, ".nii"), { type: "application/octet-stream" });
@@ -2732,7 +2740,7 @@ export class TrackGroups {
       this.saved_.set(`${group.id} map`, message);
       this.ctx.log.info(`${group.name}: ${message}`);
     } catch (e) {
-      this.saved_.set(`${group.id} map`, controller.signal.aborted ? "Density map cancelled." : `Density map failed: ${(e as Error).message}`);
+      this.saved_.set(`${group.id} map`, controller.signal.aborted ? "Density map stopped." : `Density map failed: ${(e as Error).message}`);
       if (!controller.signal.aborted) this.ctx.ui.toast(`Could not map ${group.name}: ${(e as Error).message}`, "error");
     } finally {
       this.saving = undefined;
@@ -3168,7 +3176,7 @@ export class TrackGroups {
 
   /**
    * A region at the mouse (else the views' centre), from a key: in the
-   * group being edited, or a new group; the Filtering panel is shown.
+   * group being edited, or a new group; the Track filtering panel is shown.
    */
   addAtMouse(shape: "sphere" | "box"): void {
     if (this.dataset() === undefined) {
@@ -3478,29 +3486,27 @@ export class TrackGroups {
     on(() => (csv.disabled = !exact()));
     if (!this.linesGeometry()) return [el("div", { class: "row" }, csv)];
     const trk = button("Save .trk", () => void this.saveTrk(), "The streamlines, whole, as a TrackVis file");
-    const { cancel, progress, done } = this.savingStatus(group, false, on);
+    const { progress, done } = this.savingStatus(group, false, on);
     on(() => {
       trk.disabled = this.saving !== undefined || !exact();
       trk.textContent = this.trkLevel === 0 || this.edits(group.id).length > 0 ? "Save .trk" : "Save .trk (a sample)";
     });
-    return [el("div", { class: "row" }, trk, csv, cancel), progress, done];
+    return [el("div", { class: "row" }, trk, csv), progress, done];
   }
 
-  /** How far a group's save (or its density map) has got, Cancel, and what the last one did. */
+  /** How far a group's save (or its density map) has got (with Stop), and what the last one did. */
   private savingStatus(group: Group, map: boolean, on: (update: () => void) => void) {
-    const cancel = button("Cancel", () => this.saving?.controller.abort());
     const progress = statusLine();
     const done = el("p", { class: "hint" });
     on(() => {
       const s = this.saving?.groupId === group.id && (this.saving.what !== undefined) === map ? this.saving : undefined;
-      cancel.hidden = s === undefined;
       if (s === undefined) progress.clear();
-      else progress.progress(s.total === 0 ? "Finding where they are in the file…" : `${s.what ?? "Writing streamlines"}: ${s.done.toLocaleString()} of ${s.total.toLocaleString()}…`);
+      else progress.progress(s.total === 0 ? "Finding where they are in the file…" : `${s.what ?? "Writing streamlines"}: ${s.done.toLocaleString()} of ${s.total.toLocaleString()}…`, () => s.controller.abort());
       const last = s === undefined ? this.saved_.get(`${group.id}${map ? " map" : ""}`) : undefined;
       done.textContent = last ?? "";
       done.hidden = last === undefined;
     });
-    return { cancel, progress, done };
+    return { progress, done };
   }
 
   /** A group's count as the panel says it: how many, their share of all, and their mean length. */
@@ -3656,7 +3662,7 @@ export class TrackGroups {
       const voxel = numberInput(this.densityVoxel ?? defaultVoxel(store), (v) => (this.densityVoxel = v > 0 ? v : undefined), { step: "any", min: 0.01, "aria-label": "Density voxel size, mm" });
       const density = button("Make density map", () => void this.densityMap());
       const nii = button("Save .nii", () => void this.saveDensity(this.editing()!));
-      const { cancel, progress, done } = this.savingStatus(group, true, on);
+      const { progress, done } = this.savingStatus(group, true, on);
       on(() => {
         density.disabled = level.disabled = this.saving !== undefined || !exact();
         nii.hidden = !this.densities.has(group.id);
@@ -3664,7 +3670,7 @@ export class TrackGroups {
       out.push(
         levels.length > 1 ? field("Streamlines saved and mapped", level) : null,
         field("Density voxel (mm)", voxel, { info: "A density map counts the streamlines through each voxel, shown as an image layer; Save .nii keeps it as a NIfTI file." }),
-        el("div", { class: "row" }, density, nii, cancel),
+        el("div", { class: "row" }, density, nii),
         progress,
         done,
       );
@@ -4030,7 +4036,6 @@ export const plugin: PluginModule = {
     ctx.subscriptions.push(() => tracts?.dispose());
     ctx.ui.panel(TRACTS_PANEL, (host) => renderTracts((tracts ??= new Tracts(groups.tractHost())), host));
     ctx.commands.register("trackFiltering.tracts", () => ctx.ui.showPanel(TRACTS_PANEL));
-    ctx.commands.register("trackFiltering.show", () => ctx.ui.showPanel(FILTERING_PANEL));
     ctx.commands.register("trackFiltering.pick", () => {
       ctx.ui.showPanel(FILTERING_PANEL);
       groups.place("sphere", true);

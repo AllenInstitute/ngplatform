@@ -5,7 +5,7 @@
  */
 import { vi } from "vitest";
 import type { Drawer3d, Frame3d, LayerInfo, PlatformContext } from "@ngplatform/sdk";
-import { fakeViewTools } from "@ngplatform/sdk/testing";
+import { fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
 import type { SourceAxes } from "../view.js";
 
 /** A request a stand-in service was sent. */
@@ -167,7 +167,7 @@ export function fakeContext(options: { layers?: LayerInfo[]; axes?: Record<strin
         return first === undefined ? undefined : host(first);
       },
     },
-    jobs: { run: async <T>(_title: string, work: (c: { progress: () => void; cancelled: boolean }) => Promise<T>) => work({ progress: () => undefined, cancelled: false }) },
+    jobs: fakeJobs().jobs,
     log: { info: vi.fn(), error: vi.fn() },
     subscriptions: [] as (() => void)[],
   };

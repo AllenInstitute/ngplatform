@@ -1,4 +1,4 @@
-/** The Luxar rendering plugin's manifest: read without loading its code. */
+/** The Luxar plugin's manifest: read without loading its code. */
 import type { Manifest } from "@ngplatform/sdk";
 
 export const LUXAR_PANEL = "luxar.panel";
@@ -8,7 +8,7 @@ export const LUXAR_CAN_DRAW = "luxar.canDraw";
 
 export const LUXAR_MANIFEST: Manifest = {
   id: "org.ngplatform.luxar",
-  name: "Luxar rendering",
+  name: "Luxar",
   version: "0.1.0",
   kind: "tool",
   enabledByDefault: false,
@@ -24,7 +24,6 @@ export const LUXAR_MANIFEST: Manifest = {
     panels: [{ id: LUXAR_PANEL, title: "Luxar", slot: "left", group: "Vectors", order: 55 }],
     commands: [
       { id: "luxar.toggle", title: "Toggle Luxar for the selected layer", group: "View", when: LUXAR_CAN_DRAW },
-      { id: "luxar.show", title: "Show the Luxar rendering settings", group: "View" },
     ],
     appState: { key: LUXAR_STATE_KEY, version: 1 },
     contextKeys: [LUXAR_CAN_DRAW],

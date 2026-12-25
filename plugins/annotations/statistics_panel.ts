@@ -14,6 +14,7 @@ import { incomplete } from "@ngplatform/sdk/pieces";
 import { type ImageUse, makeRecord, saveRecord, uniqueUses } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { askUnit } from "@ngplatform/sdk/units";
+import { asJob } from "@ngplatform/sdk/work";
 import { apply, between, invertOr, toVoxel, voxelVolume } from "./geometry.js";
 import { blank, known } from "./readings.js";
 import { imagePlacement, onSceneChanged, space, statePart } from "./scene.js";
@@ -175,7 +176,12 @@ export class Statistics {
       if (region.kind === "segmentation") labelled.level = region.level;
       if (box === undefined) throw new Error(`the label is outside ${image}`);
       if (voxelsOf(box) > maxVoxels) throw new Error(`even the coarsest level needs ${Math.round((voxelsOf(box) * perVoxel) / 2 ** 20)} MB: allow more memory`);
-      const summary = await this.voxels.stats(store, level, box, region, (done, total) => this.setReport("progress", `Reading: ${Math.round((100 * done) / total)}%`), controller.signal);
+      const summary = await asJob(this.ctx, `Statistics of ${image} in ${title}`, controller, (tell) =>
+        this.voxels.stats(store, level, box, region, (done, total) => {
+          tell(done, total);
+          this.setReport("progress", `Reading: ${Math.round((100 * done) / total)}%`);
+        }, controller.signal),
+      );
       // Sizes in a unit nobody has given are a guess: left out.
       const told = (mm: number) => (space(this.ctx).noUnit ? NaN : mm);
       const volume = told(summary.count * voxelVolume(placements[level]!.voxelToMm));
@@ -251,7 +257,7 @@ export class Statistics {
       results.update(this.rows.length);
       const r = this.report;
       if (r === undefined) status.clear();
-      else if (r.kind === "progress") status.progress(r.text);
+      else if (r.kind === "progress") status.progress(r.text, () => this.cancel());
       else status.error(r.text, { label: "Retry", run: () => void this.compute() });
     };
     this.update = draw;
@@ -263,7 +269,7 @@ export class Statistics {
     };
   }
 
-  /** The image, the region and the memory, and Compute (Cancel beside it while one runs); or what is missing, with the action that supplies it. */
+  /** The image, the region and the memory, and Compute; or what is missing, with the action that supplies it. */
   private choices(): HTMLElement {
     const images = readableImages(this.ctx);
     const regions = this.regions();
@@ -280,7 +286,7 @@ export class Statistics {
       }, "Label of")),
       this.region.startsWith("s|") ? field("Its number", el("span", { class: "an-inline" }, numberInput(this.segValue, (v) => (this.segValue = Math.round(v)), { step: 1, "aria-label": "Label number" }), iconButton("target", "The label at the views' position", () => void this.labelHere()))) : null,
       field("Memory", select(BUDGETS, this.budget, (v) => (this.budget = v), "Memory"), { info: "The finest level of the image whose box round the label fits is read; each result says which level it read." }),
-      el("div", { class: "row an-end" }, this.running ? button("Cancel", () => this.cancel(), "Stop the computation under way") : null, compute),
+      el("div", { class: "row an-end" }, compute),
     );
   }
 

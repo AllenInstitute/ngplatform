@@ -1,5 +1,5 @@
 /**
- * The Collection panel's drawing of how its images are joined, laid out for
+ * The Collections panel's drawing of how its images are joined, laid out for
  * a narrow column: for each space (coordinate system) the images joined to
  * it, one a row, a line from each to a trunk on the right that runs down
  * into the space's box below them, and what the transform does written on the

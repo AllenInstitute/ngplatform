@@ -1,4 +1,4 @@
-# Luxar rendering
+# Luxar
 
 ![The HCP-1065 tractogram drawn Luxar-style over the SRB 2026a template: glowing in a 2-D section, and in the 3-D view inside the volume-rendering plugin's cut-open solid](../../docs/images/plugins/luxar.png)
 

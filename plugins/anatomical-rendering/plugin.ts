@@ -3302,7 +3302,7 @@ class AnatomicalRendering {
       words.textContent = shot.text;
       if (shot.fraction !== undefined) bar.value = shot.fraction;
       this.shotProgress = show;
-      return el("div", { class: "ar-shot" }, bar, el("div", { class: "row" }, words, button("Cancel", () => this.shot?.cancel?.())));
+      return el("div", { class: "ar-shot" }, bar, el("div", { class: "row" }, words, button("Stop", () => this.shot?.cancel?.())));
     }
     return el("figure", { class: "ar-shot" },
       el("img", { src: shot.url, alt: `The picture taken: ${shot.name}` }),
@@ -3364,8 +3364,8 @@ class AnatomicalRendering {
     }
     this.ensure3d();
     this.stillRunning = true;
-    let stop = false;
-    this.setShot({ state: "running", text: "Getting ready", name: "", cancel: () => (stop = true) });
+    const stop = new AbortController();
+    this.setShot({ state: "running", text: "Getting ready", name: "", cancel: () => stop.abort() });
     this.panelUpdate?.();
     const host = this.saved.where === "host";
     const started = performance.now();
@@ -3373,8 +3373,9 @@ class AnatomicalRendering {
       await this.ctx.jobs.run(`Picture ${m.width} × ${m.height}, ${samples} samples${host ? "" : " (this browser)"}`, async (job) => {
         const control: JobControl = {
           get cancelled() {
-            return stop || job.cancelled;
+            return job.cancelled;
           },
+          signal: job.signal,
           progress: (fraction, text = "") => {
             job.progress(fraction, text);
             if (this.shot?.state !== "running") return;
@@ -4622,7 +4623,7 @@ class AnatomicalRendering {
         jobs.map((j) => {
           const service = this.serviceFor(j);
           const actions: HTMLElement[] = [];
-          if (!finished(j.status) && service) actions.push(button("Cancel", () => void this.cancelJob(service, j)));
+          if (!finished(j.status) && service) actions.push(button("Stop", () => void this.cancelJob(service, j)));
           if (j.status === "done" && j.kind === "splat" && j.files?.includes("scene.splat")) actions.push(button("View", () => void this.viewSplat(j)));
           if (j.status === "done" && (j.kind !== "splat" || j.files?.includes("scene.splat"))) actions.push(button("Download", () => void this.download(j)));
           if (finished(j.status)) actions.push(iconButton("close", `Remove ${j.name} from the list`, () => ((this.jobs = dropJob(this.jobs, j)), ctx.settings.set(JOBS_KEY, this.jobs), this.jobsUpdate?.())));

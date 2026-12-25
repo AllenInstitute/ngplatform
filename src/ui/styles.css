@@ -654,6 +654,15 @@ button.dot:focus-visible { outline: 2px solid var(--focus, currentColor); outlin
 .cards-bar { position: sticky; top: 0; z-index: 3; display: flex; justify-content: flex-end; padding: var(--sp-2) var(--sp-5); background: var(--ink-2); border-bottom: 1px solid var(--line); }
 .cards-bar[hidden] { display: none; }
 .cards-bar:not([hidden]) ~ .dock-pane { min-height: calc(100% - 33px); }
+/* What went wrong in the panel shown (docks.ts, ProblemBar). */
+.problem-bar { position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-5); background: var(--ink-2); border-bottom: 1px solid var(--err-line); color: var(--err); font-size: var(--fs-body); }
+.problem-bar[hidden] { display: none; }
+.problem-bar .problem-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Many tools: a row for each kind, under its name at the left (docks.ts, layoutTabs). */
+.dock-tabs.grouped { flex-direction: column; align-items: stretch; flex-wrap: nowrap; }
+.tab-group { display: flex; align-items: baseline; gap: var(--sp-3); }
+.tab-group-name { flex: none; width: 48px; color: var(--faint); font-size: var(--fs-caption); }
+.tab-group-tabs { display: flex; flex-wrap: wrap; gap: 0 var(--sp-1); min-width: 0; }
 /* The left column: its content 12 px in from either side (one left and one right edge for
    every row), and one nested step of 12 px (a dataset's settings, its views). */
 .side .dock-head { padding-left: var(--sp-5); padding-right: var(--sp-5); }

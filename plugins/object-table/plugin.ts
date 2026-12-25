@@ -14,7 +14,6 @@ export const plugin: PluginModule = {
     const model = new Objects(ctx);
     const measuring = new Measuring(ctx);
     ctx.ui.panel(OBJECTS_PANEL, (host) => renderPanel(ctx, model, host, measuring));
-    ctx.commands.register("objects.show", () => ctx.ui.showPanel(OBJECTS_PANEL));
     // A layer's table comes when its source has been read; and a layer may go, or come back by an undo.
     const watched = new Map<string, () => void>();
     const watch = () => {

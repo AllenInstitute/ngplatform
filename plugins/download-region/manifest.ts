@@ -19,7 +19,7 @@ export const DOWNLOAD_REGION_MANIFEST: Manifest = {
       { id: "downloadRegion.lineUp", title: "Download region: line the box up with the section", group: "Data" },
     ],
     datasetActions: [{ command: "downloadRegion.open", title: "Download region…", when: "selectedLayerType == image" }],
-    panels: [{ id: DOWNLOAD_REGION_PANEL, title: "Download region", slot: "left", group: "Image", order: 80 }],
+    panels: [{ id: DOWNLOAD_REGION_PANEL, title: "Download region", slot: "left", group: "Images", order: 80 }],
     appState: { key: DOWNLOAD_REGION_STATE_KEY, version: 1 },
   },
 };

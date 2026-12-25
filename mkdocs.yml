@@ -67,7 +67,7 @@ nav:
       - Download region: plugins/download-region.md
       - Filters: plugins/filters.md
       - Outside tools: plugins/tools.md
-      - Luxar rendering: plugins/luxar.md
+      - Luxar: plugins/luxar.md
       - Orientations: plugins/orientations.md
       - Atlas: plugins/atlas.md
       - Time series: plugins/time-series.md

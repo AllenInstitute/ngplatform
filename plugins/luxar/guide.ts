@@ -1,4 +1,4 @@
-/** The Luxar rendering plugin's user guide, in Markdown: read when "About" is opened, so apart from the manifest, which loads with the page. */
+/** The Luxar plugin's user guide, in Markdown: read when "About" is opened, so apart from the manifest, which loads with the page. */
 export const GUIDE = `Draws a tractogram (or skeletons, points, meshes, or an image) as smooth light **in Neuroglancer's own sections and 3-D view**, over the image, in the manner of the Luxar viewer.
 
 ## Drawing a layer

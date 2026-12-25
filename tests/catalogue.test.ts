@@ -36,6 +36,17 @@ describe("the plugin catalogue", () => {
     }
   });
 
+  it("has one name for each tool: its first panel's tab is called what the plugin is", () => {
+    const titles: string[] = [];
+    for (const { manifest } of CATALOGUE) {
+      const panels = (manifest.contributes?.panels ?? []).filter((p) => p.slot !== "bottom");
+      if (panels.length > 0) expect(panels[0].title, manifest.id).toBe(manifest.name);
+      for (const p of panels) expect(["Images", "Vectors", "Labels"], `${manifest.id}: ${p.title}`).toContain(p.group);
+      titles.push(...panels.map((p) => p.title));
+    }
+    expect(new Set(titles).size).toBe(titles.length);
+  });
+
   it("requires only plugins it ships", () => {
     const ids = new Set(CATALOGUE.map((e) => e.manifest.id));
     for (const { manifest } of CATALOGUE) for (const r of manifest.requires?.plugins ?? []) expect(ids.has(r), `${manifest.id} → ${r}`).toBe(true);

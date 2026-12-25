@@ -33,15 +33,14 @@ import { ZARR_VECTORS_MANIFEST } from "./zarr-vectors/manifest.js";
 import { type Offer, OFFERS } from "./offers.js";
 
 /** What a plugin does, for grouping the Plugins panel. */
-export type PluginGroup = "data" | "views" | "vectors" | "images" | "labels" | "annotation";
+export type PluginGroup = "data" | "views" | "vectors" | "images" | "labels";
 
 export const GROUP_TITLES: Record<PluginGroup, string> = {
   data: "Data types",
   views: "Views",
-  vectors: "Tractograms and other vectors",
+  vectors: "Vectors",
   images: "Images",
-  labels: "Segmentations and atlases",
-  annotation: "Annotation",
+  labels: "Labels",
 };
 
 export interface CatalogueEntry {
@@ -230,7 +229,7 @@ export const CATALOGUE: CatalogueEntry[] = [
     guide: async () => (await import("./annotations/guide.js")).GUIDE,
     load: async () => (await import("./annotations/plugin.js")).plugin,
     summary: "Draw points, lines, boxes and labels in the views; read their size and the image at them; name, group and list them.",
-    group: "annotation",
+    group: "labels",
     offer: offer(ANNOTATIONS_MANIFEST.id),
   },
 ];

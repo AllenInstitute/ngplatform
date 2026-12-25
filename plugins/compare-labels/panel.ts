@@ -2,6 +2,7 @@
 import type { PlatformContext } from "@ngplatform/sdk";
 import { button, checkbox, el, emptyState, field, numberInput, region, safeFileName, select, statusLine } from "@ngplatform/sdk/dom";
 import { incomplete } from "@ngplatform/sdk/pieces";
+import { asJob } from "@ngplatform/sdk/work";
 import type { ImageLevel } from "../annotations/voxels.js";
 import { agreementCsv, type Combination, type Comparing, levelFor, mean, type Method, MOST_VOXELS, type Scored, scoresCsv } from "./comparing.js";
 import { dice, jaccard } from "./scores.js";
@@ -61,10 +62,16 @@ export function renderPanel(ctx: PlatformContext, comparing: Comparing, host: HT
     const control = (running = new AbortController());
     result = undefined;
     draw();
-    const progress = (done: number, total: number) => status.progress(`Comparing: ${Math.floor((100 * done) / total)} %`);
-    status.progress("Reading the labels…");
+    const stop = () => control.abort();
+    status.progress("Reading the labels…", stop);
     try {
-      const r = kind === "score" ? await comparing.score({ kind, a: a!, b: b!, level, tolerance }, progress, control.signal) : await comparing.combine({ kind, layers: people(layers), level, method }, progress, control.signal);
+      const r = await asJob<Scored | Combination>(ctx, kind === "score" ? `Comparing ${a} and ${b}` : "Combining labels", control, (tell) => {
+        const progress = (done: number, total: number) => {
+          tell(done, total);
+          if (!gone) status.progress(`Comparing: ${Math.floor((100 * done) / total)} %`, stop);
+        };
+        return kind === "score" ? comparing.score({ kind, a: a!, b: b!, level, tolerance }, progress, control.signal) : comparing.combine({ kind, layers: people(layers), level, method }, progress, control.signal);
+      });
       if (gone) return;
       status.clear();
       if (r.labels.length === 1) throw new Error("they have no labels at this level");
@@ -75,7 +82,7 @@ export function renderPanel(ctx: PlatformContext, comparing: Comparing, host: HT
     } catch (e) {
       if (gone) return;
       if (control.signal.aborted) status.clear();
-      else status.error(`Could not compare them: ${(e as Error).message}`);
+      else status.error(`Could not compare them: ${(e as Error).message}`, { label: "Retry", run: () => void run() });
     } finally {
       running = undefined;
       if (!gone) draw();
@@ -135,7 +142,7 @@ export function renderPanel(ctx: PlatformContext, comparing: Comparing, host: HT
         draw();
       }, "The level read"), { info: "0 is the finest. A coarser one is quicker, and its borders are coarser." }) : null,
       typeof known === "string" ? el("p", { class: "hint" }, known) : list.length > 0 && auto === undefined ? el("p", { class: "hint" }, "Too large to compare here, even at the coarsest level.") : null,
-      el("div", { class: "row" }, running !== undefined ? button("Stop", () => running?.abort()) : start),
+      el("div", { class: "row" }, running === undefined ? start : null),
     ];
   }, { class: "cl-ask" });
 

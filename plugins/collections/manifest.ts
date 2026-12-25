@@ -13,7 +13,7 @@ export const ADD_COLLECTION = "collections.add";
 
 export const COLLECTIONS_MANIFEST: Manifest = {
   id: "org.ngplatform.collections",
-  name: "OME Collections",
+  name: "Collections",
   version: "0.3.0",
   kind: "tool",
   enabledByDefault: false,
@@ -22,7 +22,7 @@ export const COLLECTIONS_MANIFEST: Manifest = {
   activation: ["onStartup"],
   contributes: {
     commands: [{ id: ADD_COLLECTION, title: "Add a collection…", group: "Collections" }],
-    panels: [{ id: COLLECTIONS_PANEL, title: "Collection", slot: "left", group: "Space", order: 75 }],
+    panels: [{ id: COLLECTIONS_PANEL, title: "Collections", slot: "left", group: "Images", order: 75 }],
     sceneKinds: [{ kind: COLLECTION_KIND, title: "Collection", panel: COLLECTIONS_PANEL, add: { title: "Add collection", command: ADD_COLLECTION } }],
     appState: { key: "collections", version: 1 },
   },

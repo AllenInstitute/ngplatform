@@ -1,8 +1,8 @@
 # Track filtering
 
-![The Filtering panel with three groups of the S-21-46 tractogram](../images/plugins/track-filtering.png)
+![The Track filtering panel with three groups of the S-21-46 tractogram](../images/plugins/track-filtering.png)
 
-**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Filtering** panel in the Tools section, under *Vectors*, and the **Tract values** panel in the dock at the bottom ·
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Track filtering** panel in the Tools section, under *Vectors*, and the **Tract values** panel in the dock at the bottom ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/track-filtering)
 
 Pick a tract out of a tractogram by pointing at it, and refine it until it is

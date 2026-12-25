@@ -113,8 +113,8 @@ export function renderJobsPanel(host: HTMLElement, wb: Workbench): () => void {
           "div",
           { class: `job ${job.state}` },
           h("span", { class: "job-title" }, job.title),
-          h("span", { class: "type" }, job.state),
-          job.state === "running" ? iconButton("close", "Cancel", () => job.cancel()) : h("span"),
+          h("span", { class: "type" }, job.state === "cancelled" ? "stopped" : job.state),
+          job.state === "running" ? h("button", { class: "btn small", type: "button", onclick: () => job.cancel() }, "Stop") : h("span"),
           bar,
           job.message ? h("span", { class: "sub" }, job.message) : null,
         );

@@ -13,10 +13,9 @@ export const NETWORKS_MANIFEST: Manifest = {
   license: "Apache-2.0",
   activation: ["onStartup"],
   contributes: {
-    panels: [{ id: NETWORKS_PANEL, title: "Networks", slot: "left", order: 46, minSize: 300 }],
+    panels: [{ id: NETWORKS_PANEL, title: "Networks", slot: "left", group: "Vectors", order: 46, minSize: 300 }],
     appState: { key: "networks", version: 1 },
     commands: [
-      { id: "networks.show", title: "Show networks", group: "Networks" },
       { id: "networks.fit", title: "Fit the network in its view", group: "Networks" },
       { id: "networks.run", title: "Run or pause the network's layout", group: "Networks" },
     ],

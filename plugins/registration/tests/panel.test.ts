@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, PlatformContext, ViewShape } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
 import { notOffered, Registration, type Saved, type SaveWorker } from "../plugin.js";
 import { finestThatFits, saveBytes } from "../volume_io.js";
 
@@ -115,6 +115,7 @@ function fakeContext() {
       invoke: async (id: string) => void invoked.push(id),
     },
     log: { info: vi.fn(), error: vi.fn() },
+    jobs: fakeJobs().jobs,
     workspace: { computed: { url: vi.fn(async () => "computed://warped") }, addDataset: vi.fn() },
     subscriptions,
   };
@@ -613,13 +614,10 @@ describe("the Registration panel", () => {
     dom.fire(imageFormat, "change");
     button(host, "Save image…").click();
     await settle();
-    const cancel = button(host, "Cancel");
-    expect(cancel.hidden).toBe(false);
     expect(button(host, "Save image…").disabled).toBe(true);
-    cancel.click();
+    button(host, "Stop").click();
     await settle();
     expect(removed).toEqual(["brain_registered.ome.zarr"]);
-    expect(cancel.hidden).toBe(true);
     expect(card(host, "registration.image").querySelector<HTMLElement>(".status-line")!.hidden).toBe(true);
   });
 
@@ -641,7 +639,7 @@ describe("the Registration panel", () => {
     const before = f.saved();
     button(host, "Align").click();
     expect(button(host, "Align").disabled).toBe(true);
-    expect(button(host, "Cancel").hidden).toBe(false);
+    expect(button(host, "Stop")).toBeDefined();
     await settle();
     expect(requests).toEqual([expect.objectContaining({ type: "align", model: "similarity", near: false, fixed: { store: "https://example.org/fixed.ome.zarr/", move: Array.from(identity()) } })]);
     const m = f.matrix("brain");
@@ -712,7 +710,7 @@ describe("the Registration panel", () => {
     expect(button(host, "Retry")).toBeDefined();
     answer = (signal) => new Promise((_, reject) => signal!.addEventListener("abort", () => reject(new DOMException("x", "AbortError"))));
     await run();
-    button(host, "Cancel").click();
+    button(host, "Stop").click();
     await settle();
     expect(button(host, "Align").disabled).toBe(false);
     expect(dom.text(host)).not.toContain("Could not align");

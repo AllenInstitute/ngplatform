@@ -1,4 +1,4 @@
-# OME Collections
+# Collections
 
 OME-Zarr collections as RFC-8 of OME-NGFF drafts them ("Collections and
 Extensibility"): images and labels, the coordinate systems (called *spaces*
@@ -15,7 +15,7 @@ address and unchanged, only the address.
 
 | File | What |
 |---|---|
-| `manifest.ts` | The Collection panel, the scene kind with its Add collection tab, the `collections.add` command and the state slice (per scene: the collection's address, its document once made or edited here, and the space shown) |
+| `manifest.ts` | The Collections panel, the scene kind with its Add collection tab, the `collections.add` command and the state slice (per scene: the collection's address, its document once made or edited here, and the space shown) |
 | `plugin.ts` | The class `Collections`: opening, making, editing and saving; a tab's layers and their placing; what is wrong with a member and what mends it. Every read of metadata has a deadline (`READ_TIMEOUT`, 15 s) |
 | `panel.ts` | The panel: the images' rows, the drawing, and the editors of a link's and a space's numbers |
 | `sheet.ts` | The scene's images with the button that makes a collection of them (in the panel and the sheet), and the Add collection sheet |

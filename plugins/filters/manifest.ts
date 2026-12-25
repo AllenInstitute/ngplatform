@@ -18,7 +18,7 @@ export const FILTERS_MANIFEST: Manifest = {
   license: "Apache-2.0",
   activation: ["onStartup"],
   contributes: {
-    panels: [{ id: FILTERS_PANEL, title: "Filters", slot: "left", group: "Image", order: 80 }],
+    panels: [{ id: FILTERS_PANEL, title: "Filters", slot: "left", group: "Images", order: 80 }],
     // The panel's image and steps, kept in the workspace and its link.
     appState: { key: "filters", version: 1 },
   },

@@ -1,5 +1,5 @@
 /**
- * The Collection panel.  In an ordinary scene: what a collection of its
+ * The Collections panel.  In an ordinary scene: what a collection of its
  * images would hold, and the button that makes it.  In a collection's tab:
  * its name and saving it; the space its images are shown in; the images;
  * how they are joined, drawn (laid out by ./graph_view.ts), with the numbers

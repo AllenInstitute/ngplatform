@@ -17,8 +17,7 @@ export const OBJECT_TABLE_MANIFEST: Manifest = {
   license: "Apache-2.0",
   activation: ["onStartup"],
   contributes: {
-    panels: [{ id: OBJECTS_PANEL, title: "Objects", slot: "bottom", order: 16, minSize: 320 }],
+    panels: [{ id: OBJECTS_PANEL, title: "Object table", slot: "bottom", order: 16, minSize: 320 }],
     appState: { key: "objects", version: 1 },
-    commands: [{ id: "objects.show", title: "Show the object table", group: "Objects" }],
   },
 };

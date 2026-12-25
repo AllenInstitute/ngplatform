@@ -1,6 +1,7 @@
 /** The archive in use: where it is, who signs in, and what was found in it. */
 import type { PlatformContext } from "@ngplatform/sdk";
 import { visitStorage, type VisitStorage } from "@ngplatform/sdk/visit_storage";
+import { asJob } from "@ngplatform/sdk/work";
 import { Archive, type Ask, PAGE, type Search, type Series, SignInNeeded, type Study } from "./archive.js";
 
 /** The go-between's name on a paired computer (`--service dicomweb=…`). */
@@ -111,14 +112,18 @@ export class ArchiveSession {
     return new Archive(ask);
   }
 
-  private async run(what: string, work: (archive: Archive, current: () => boolean) => Promise<void>): Promise<void> {
+  /** `long` work is listed in Activity by that name, and can be stopped there too. */
+  private async run(what: string, work: (archive: Archive, current: () => boolean) => Promise<void>, long?: string): Promise<void> {
     const asked = ++this.asked;
     const current = () => asked === this.asked;
     this.busy = what;
     this.problem = this.said = undefined;
+    const control = (this.stopping = new AbortController());
+    control.signal.addEventListener("abort", () => current() && this.stop(), { once: true });
     this.changed();
     try {
-      await work(this.archive(), current);
+      const archive = this.archive();
+      await (long === undefined ? work(archive, current) : asJob(this.ctx, long, control, () => work(archive, current)));
     } catch (e) {
       if (!current() || (e as Error).name === "AbortError") return;
       if (e instanceof SignInNeeded) this.wantsSignIn = true;
@@ -155,8 +160,7 @@ export class ArchiveSession {
   /** Reads series and shows them: together, so that a segmentation finds its scan. */
   open(study: Study, series: Series[]): Promise<void> {
     return this.run("Reading…", async (archive, current) => {
-      this.stopping = new AbortController();
-      const { signal } = this.stopping;
+      const { signal } = this.stopping!;
       const total = series.reduce((n, s) => n + (s.images ?? NaN), 0);
       const files: File[] = [];
       let bytes = 0;
@@ -182,7 +186,7 @@ export class ArchiveSession {
         return;
       }
       if (await this.ctx.workspace.local.show(files, name)) this.said = `Opened ${name}: ${files.length} files.`;
-    });
+    }, `Reading ${series.length === 1 ? series[0].description || "a series" : `${series.length} series`} from the archive`);
   }
 
   /** Reports read from the archive, for the panel to show. */
@@ -194,6 +198,7 @@ export class ArchiveSession {
         this.busy = files.length === 1 ? `Sending ${f.name}…` : `Sending ${i + 1} of ${files.length}…`;
         this.changed();
         await archive.send(f);
+        if (!current()) return;
       }
       if (current()) this.said = files.length === 1 ? `The archive has ${files[0].name}.` : `The archive has the ${files.length} files.`;
       // (The studies listed may hold them now.)
@@ -201,7 +206,7 @@ export class ArchiveSession {
         const series = await archive.series(study);
         if (current()) this.series.set(study, series);
       }
-    });
+    }, `Sending ${files.length === 1 ? files[0].name : `${files.length} files`} to the archive`);
   }
 
   stop(): void {

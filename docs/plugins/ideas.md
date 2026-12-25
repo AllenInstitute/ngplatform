@@ -13,10 +13,10 @@ the *Plugin idea* template.
 |---|---|---|
 | **Annotations** (from Labels; see [Annotations](annotations.md)) | Labels, measuring (lengths, areas, line profiles), contours, statistics per label or region, and manual segmentation | Freeview's measure tools, ITK-SNAP, WebKnossos |
 | **Segmentation** (now the [Segmentation](segmentation.md) plugin; see the [survey](segmentation-survey.md)) | Draw and erase labels: sphere brush, threshold-limited brush, 2-D/3-D fill, interpolation between slices; AI-assisted selection later; save masks locally | WebKnossos, ITK-SNAP, Freeview voxel edit, napari, 3D Slicer |
-| **Luxar** (see [Luxar rendering](luxar.md)) | Views through [Luxar](https://github.com/royerlab/luxar): HDR points, lines and meshes, Gaussian-splat volumes, straight from OME-Zarr and Zarr Vectors | Luxar's own viewer |
+| **Luxar** (see [Luxar](luxar.md)) | Views through [Luxar](https://github.com/royerlab/luxar): HDR points, lines and meshes, Gaussian-splat volumes, straight from OME-Zarr and Zarr Vectors | Luxar's own viewer |
 | **Orientations** (see [Orientations](orientations.md)) | Vector fields, DTI tensors and FA colour, spherical-harmonic ODF glyphs that refine as you zoom (multiscale) | FURY / DIPY, MRtrix `mrview`, DSI Studio, TrackVis |
 | **Filters** (see [Filters](filters.md)) | Mean, median, Gaussian and Frangi (vesselness) computed on the fly, chunk by chunk, at every level | Fiji, napari, ITK, Freeview's filters |
-| **Collections** (see [OME Collections](collections.md)) | A scene of its own for an OME-Zarr collection (RFC-8): its images, coordinate systems and transforms | — |
+| **Collections** (see [Collections](collections.md)) | A scene of its own for an OME-Zarr collection (RFC-8): its images, coordinate systems and transforms | — |
 | **Capture** (built into the app: see [Capture](../guide/interface.md#capture)) | GIFs, movies, slice sweeps, rotations, magnified screenshots | Freeview movie frames, Neuroglancer's Python video tool |
 
 ## Open ideas

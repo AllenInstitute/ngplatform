@@ -2,7 +2,7 @@
 export const GUIDE = `Pick a tract out of a tractogram by pointing at it, and refine it until it is the one you mean. It works on Zarr Vectors streamlines (and .trk files opened from this computer), skeletons and points, on segmentations, and on annotation layers.
 
 ## Picking a bundle
-- Press **Pick a bundle** in the Filtering panel (the Tools dock, under Vectors), then click a streamline in the 3-D view, or a place in a section. A small sphere goes there, and every streamline through it becomes a bundle: a layer of its own, in its own colour. The rest fades so that the bundle shows. Escape gives up; pressing the button again takes the views' centre.
+- Press **Pick a bundle** in the Track filtering panel (the Tools dock, under Vectors), then click a streamline in the 3-D view, or a place in a section. A small sphere goes there, and every streamline through it becomes a bundle: a layer of its own, in its own colour. The rest fades so that the bundle shows. Escape gives up; pressing the button again takes the views' centre.
 - **Drag the sphere** in any view, or a knob on its edge to size it: the count and the bundle follow. A region also has a card over the view with its exact place and size, and the arrow keys and Alt+wheel move and size it.
 - Each bundle has a row: its colour, whether it shows, its name (double-click to rename), **only this one**, delete, and how many streamlines it has, their share of all, and their mean length.
 - **The rest** is shown, faint or hidden. **Colour** draws the bundles each in its own colour, or by direction.

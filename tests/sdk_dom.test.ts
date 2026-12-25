@@ -276,6 +276,16 @@ describe("statusLine", () => {
     s.querySelector("button")!.click();
     expect(retry).toHaveBeenCalledTimes(1);
 
+    // Work that can be stopped: one Stop button, the same while the words count up.
+    const stop = vi.fn();
+    s.progress("Reading: 1 %", stop);
+    const pressed = s.querySelector("button")!;
+    s.progress("Reading: 2 %", stop);
+    expect(s.querySelector("button")).toBe(pressed);
+    expect(dom.text(s)).toBe("Reading: 2 % Stop");
+    pressed.click();
+    expect(stop).toHaveBeenCalledTimes(1);
+
     s.clear();
     expect(s.hidden).toBe(true);
     expect(s.querySelector("button")).toBeNull();

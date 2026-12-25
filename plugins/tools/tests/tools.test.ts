@@ -193,12 +193,12 @@ describe("the panel", () => {
     expect(w.runner.start).toHaveBeenCalledWith("tool", { tool: "regions", input: "/data/t1.nii.gz", output: "/data/t1_regions.nii.gz", settings: {} });
     w.now(job("running", { progress: 0.4, message: "Half way" }));
     expect(p.text()).toContain("Half way");
-    await p.press("Cancel");
+    await p.press("Stop");
     expect(w.runner.cancel).toHaveBeenCalledWith("j1");
     w.end(job("done", { outputs: [{ path: "/data/t1_regions.nii.gz", type: "nifti", show: "labels", names: "freesurfer" }] }));
     await settle();
     expect(w.runner.open).toHaveBeenCalledWith("/data/t1_regions.nii.gz", { name: "t1: Regions", show: "labels", names: "freesurfer" });
-    expect(p.button("Cancel")).toBeUndefined();
+    expect(p.button("Stop")).toBeUndefined();
   });
 
   it("converts a chosen file, not an image of the scene", async () => {

@@ -20,7 +20,7 @@ export const ORIENTATIONS_MANIFEST: Manifest = {
   ],
   provides: { services: ["orientations.status"] },
   contributes: {
-    panels: [{ id: ORIENTATIONS_PANEL, title: "Orientations", slot: "left", group: "Image", order: 55 }],
+    panels: [{ id: ORIENTATIONS_PANEL, title: "Orientations", slot: "left", group: "Images", order: 55 }],
     commands: [{ id: "orientations.toggle", title: "Show or hide direction glyphs", group: "View" }],
     appState: { key: ORIENTATIONS_STATE_KEY, version: 1 },
   },
