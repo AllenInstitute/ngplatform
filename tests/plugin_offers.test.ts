@@ -54,6 +54,14 @@ describe("when a plugin is offered", () => {
     expect(await applies(ids("segmentation"), scene([TRK]))).toBe(false);
   });
 
+  it("offers Networks for a store of graphs only", async () => {
+    const layer = { name: "g", type: "segmentation", sources: ["https://b/g.zarrvectors/"] };
+    const of = (kind: string) => scene([layer], { files: { "https://b/g.zarrvectors/zarr.json": { attributes: { zarr_vectors: { geometry_types: [kind] } } } } });
+    expect(await applies(ids("networks"), of("graph"))).toBe("list");
+    expect(await applies(ids("networks"), of("streamline"))).toBe(false);
+    expect(await applies(ids("networks"), scene([IMAGE]))).toBe(false);
+  });
+
   it("offers Filters for an image, Registration for two", async () => {
     expect(await applies(ids("filters"), scene([IMAGE]))).toBe(true);
     expect(await applies(ids("registration"), scene([IMAGE]))).toBe(false);

@@ -85,6 +85,8 @@ are in [Building a panel](https://github.com/AllenInstitute/ngplatform/blob/main
 | `precomputed_annotations` | `PrecomputedAnnotations`, `readAnnotationInfo`, `decodeSpatialChunk` | Precomputed annotations that meet a box, by their spatial index. |
 | `lookup` | `parseLookupTable`, `hexColour`, `LookupTable` | Label lookup tables (FreeSurfer, ITK-SNAP, FSL, Allen and plain lists). |
 | `record` | `makeRecord`, `saveRecord`, `recordAttributes`, `pngWithRecord`, `makerText`, `cleanAddress` | Where a saved result came from: the version, when, the tool and its settings, each image's address (without its sign-in), level, voxel size and licence. Saved beside a file, or inside an OME-Zarr or PNG. |
+| `feather` | `readFeather` | Reading Feather (Arrow IPC) files. |
+| `graph_out` | `graphmlFile` | Writing graphs to GraphML. |
 | `volume_out` | `niftiFile`, `mghFile`, `omeZarrFiles`, `zipFiles`, `pyramidGrids` | Writing images to NIfTI, MGH, OME-Zarr and zip. |
 | `filters` | `FilterSpec`, `filterName`, `parseFilterName` | The filters computed on the fly (Filters' steps). |
 | `tensors` | `eigenSym3` | The eigen-decomposition of a symmetric 3 × 3 tensor. |

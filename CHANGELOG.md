@@ -106,6 +106,10 @@ The production polish: the work of an audit of every panel and plugin
 
 - **Networks**, a new plugin: lays out a table of links, or a graph, by forces
   worked out on the graphics card, in 2-D or 3-D, and shows it beside the views.
+  Colour, size, shape and label by any column; choose with a click, a box or a
+  lasso; filter with charts and a timeline. It reads CSV, Parquet, Arrow, JSON,
+  GraphML and Zarr Vectors layers, and saves the layout as CSV, GraphML or a
+  Zarr Vectors layer.
 
 ### Streamlines
 

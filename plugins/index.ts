@@ -12,6 +12,7 @@ import { ANATOMICAL_RENDERING_MANIFEST } from "./anatomical-rendering/manifest.j
 import { ANNOTATIONS_MANIFEST } from "./annotations/manifest.js";
 import { DICOM_MANIFEST } from "./dicom/manifest.js";
 import { COMPARE_LABELS_MANIFEST } from "./compare-labels/manifest.js";
+import { NETWORKS_MANIFEST } from "./networks/manifest.js";
 import { OBJECT_TABLE_MANIFEST } from "./object-table/manifest.js";
 import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
@@ -207,6 +208,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "A row for each object of a layer, or of your own table: find, sort, plot, go to one, show only some, colour by any column.",
     group: "labels",
     offer: offer(OBJECT_TABLE_MANIFEST.id),
+  },
+  {
+    manifest: NETWORKS_MANIFEST,
+    guide: async () => (await import("./networks/guide.js")).GUIDE,
+    load: async () => (await import("./networks/plugin.js")).plugin,
+    summary: "Lays out large networks by forces on the graphics card, in 2-D or 3-D; colours, sizes, finds, filters and saves them.",
+    group: "vectors",
+    offer: offer(NETWORKS_MANIFEST.id),
   },
   {
     manifest: COMPARE_LABELS_MANIFEST,

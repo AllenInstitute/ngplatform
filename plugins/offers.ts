@@ -125,6 +125,20 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: (scene) => scene.layers.some((l) => l.type === "segmentation") && "list",
   },
+  "org.ngplatform.networks": {
+    pitch: "lay out a network by forces, in 2-D or 3-D",
+    toast: false,
+    // A store of graphs: points joined by links of their own.
+    applies: async (scene) => {
+      for (const l of vectorLayers(scene)) {
+        const url = l.sources.map(vectorsStore).find((u) => u !== undefined);
+        const root = url === undefined ? undefined : ((await scene.json(`${url}zarr.json`)) as { attributes?: { zarr_vectors?: { geometry_types?: unknown } } } | undefined);
+        const kinds = root?.attributes?.zarr_vectors?.geometry_types;
+        if (Array.isArray(kinds) && kinds.includes("graph")) return "list";
+      }
+      return false;
+    },
+  },
   "org.ngplatform.compare-labels": {
     pitch: "score one segmentation against another, or combine several people's",
     toast: false,
