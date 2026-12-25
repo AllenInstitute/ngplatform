@@ -208,7 +208,7 @@ def test_the_pool_is_shared_counted_once_and_given_back(tmp_path, store):
         pool = sa.pool_share.upload
         assert rmod.pool_bytes(pool.atlas.slots, sa.stream_dims) <= GPU_BYTES
         # The second session adds its own reservation only (its frame, and its renderer's part of streaming), not the pool.
-        own = rmod.streamed_renderer_bytes(pool.atlas.slots, sa.stream_dims, sa.loaded.data.shape)
+        own = rmod.streamed_renderer_bytes(pool.atlas.slots, sa.loaded.data.shape)
         added = srv.gpu_share.budget.used - used_one
         assert sa.need["stream"] == own and sb.need["stream"] == own and sb.need.get("pages", 0) == 0
         assert added == sb.reservation.bytes and sb.reservation.bytes < GPU_BYTES + sb.need["frame"], (added, sb.need)

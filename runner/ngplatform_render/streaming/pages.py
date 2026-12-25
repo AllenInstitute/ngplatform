@@ -686,6 +686,11 @@ class PagePool:
             self._pinned = [cp.cuda.alloc_pinned_memory(nb) for _ in range(2)]
             self._staging = [np.frombuffer(m, np.uint16, self.batch * BRICK ** 3).reshape(self.batch, BRICK, BRICK, BRICK) for m in self._pinned]
             self._events = [None, None]
+            # The tables and the atlas's cells were filled on this thread's stream, the pages come on the pool's own, and
+            # nothing orders the two: on a busy GPU the filling ran after the first pages' upload and wiped what they had
+            # written (their cells 0: drawn as nothing there; their table entries: the coarse level drawn). So it is
+            # waited for before the first upload can start.
+            cp.cuda.get_current_stream().synchronize()
         self._lock = threading.RLock()
         self._cond = threading.Condition(self._lock)
         self._queue: list[list[Page]] = []

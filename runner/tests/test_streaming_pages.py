@@ -111,6 +111,41 @@ def check_consistent(pool: pages.PagePool, data: np.ndarray, level: int = 0) -> 
         assert k is None or pool.page_slot[k] == s
 
 
+def test_a_pool_made_while_the_gpu_is_busy_keeps_its_first_pages(store, gpu, monkeypatch):
+    """The atlas's cells are zeroed on the maker's stream and the pages come on the pool's: on a busy GPU the zeroing ran
+    after the first pages' upload and wiped what they had written. Here work is put on the first stream just before it."""
+    root, data = store
+    src = pages.PageSource(reader.ChunkReader(str(root), "0", workers=4))
+    keys = [(0, *p) for p in all_pages(src)]
+    spin = cp.RawKernel("""extern "C" __global__ void spin(float* x, int n) {
+      float v = x[threadIdx.x]; for (int i = 0; i < n; ++i) v = sinf(v) + 1.f; x[threadIdx.x] = v; }""", "spin")
+    x = cp.zeros(256, cp.float32)
+    spin((1,), (256,), (x, np.int32(1)))  # compiled
+    zeros = cp.zeros
+
+    def late(*a, **k):
+        spin((1,), (256,), (x, np.int32(1_000_000)))
+        return zeros(*a, **k)
+
+    # A pool used first: the first upload of a process loads its kernels, which waits for the GPU's work.
+    first = pages.PagePool([src], slots=200, batch=16)
+    first.request(keys)
+    first.wait()
+    first.close()
+    monkeypatch.setattr(cp, "zeros", late)
+    pool = pages.PagePool([src], slots=200, batch=16)
+    monkeypatch.undo()
+    try:
+        pool.request(keys)
+        pool.wait()
+        cp.cuda.Stream.null.synchronize()
+        check_consistent(pool, data)
+        held = [int(s) for s in pool.state(keys) if s >= 0]
+        assert held and (cp.asnumpy(pool.atlas.cmax)[held].reshape(len(held), -1).max(1) > 0).all()
+    finally:
+        pool.close()
+
+
 def test_pool_round_trip(store, gpu):
     from ngplatform_render import renderer
 

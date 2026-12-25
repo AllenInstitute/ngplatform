@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 import helpers  # noqa: F401 - puts the runner on the path
 
@@ -44,38 +45,93 @@ def _write_unsharded(root: Path, key: str, vol: np.ndarray, chunk: tuple[int, in
                 (root / key / name).write_bytes(gzip.compress(np.ascontiguousarray(a).tobytes()))
 
 
-def _write_sharded(root: Path, key: str, vol: np.ndarray, chunk: tuple[int, int, int], sharding: dict):
-    """One shard (shard_bits 0): the shard index, the chunks, then each minishard's index (ids, offsets, sizes, delta-coded)."""
+def _write_sharded(root: Path, key: str, vol: np.ndarray, chunk: tuple[int, int, int], sharding: dict, skip=()):
+    """Each shard's file: the shard index, the chunks, then each minishard's index (ids, offsets, sizes, delta-coded).
+    `skip`: chunks (x, y, z) never written."""
     (root / key).mkdir(parents=True)
     sz, sy, sx = vol.shape
     grid = (-(-sx // chunk[0]), -(-sy // chunk[1]), -(-sz // chunk[2]))
     mbits = sharding["minishard_bits"]
-    chunks: dict[int, list[tuple[int, bytes]]] = {}
+    pack = gzip.compress if sharding["data_encoding"] == "gzip" else bytes
+    files: dict[int, dict[int, list[tuple[int, bytes]]]] = {}
     for gz in range(grid[2]):
         for gy in range(grid[1]):
             for gx in range(grid[0]):
+                if (gx, gy, gz) in skip:
+                    continue
                 a = vol[gz * chunk[2]:(gz + 1) * chunk[2], gy * chunk[1]:(gy + 1) * chunk[1], gx * chunk[0]:(gx + 1) * chunk[0]]
                 cid = precomputed.compressed_morton((gx, gy, gz), grid)
-                m = (cid >> sharding["preshift_bits"]) & ((1 << mbits) - 1)
-                chunks.setdefault(m, []).append((cid, gzip.compress(np.ascontiguousarray(a).tobytes())))
-    data, indices, at = b"", {}, 0
-    for m, items in sorted(chunks.items()):
-        items.sort()
-        ids, offs, sizes, prev_end, prev_id = [], [], [], 0, 0
-        for cid, b in items:
-            ids.append(cid - prev_id)
-            offs.append(at - prev_end)
-            sizes.append(len(b))
-            data += b
-            prev_id, prev_end, at = cid, at + len(b), at + len(b)
-        indices[m] = gzip.compress(np.array([ids, offs, sizes], "<u8").tobytes())
-    shard_index = np.zeros((1 << mbits, 2), "<u8")
-    tail = b""
-    for m in range(1 << mbits):
-        if m in indices:
-            shard_index[m] = (len(data) + len(tail), len(data) + len(tail) + len(indices[m]))
-            tail += indices[m]
-    (root / key / "0.shard").write_bytes(shard_index.tobytes() + data + tail)
+                h = cid >> sharding["preshift_bits"]
+                if sharding["hash"] != "identity":
+                    h = precomputed.murmurhash3_x86_128_64(h)
+                shard = (h >> mbits) & ((1 << sharding["shard_bits"]) - 1)
+                files.setdefault(shard, {}).setdefault(h & ((1 << mbits) - 1), []).append((cid, pack(np.ascontiguousarray(a).tobytes())))
+    for shard, chunks in files.items():
+        data, indices, at = b"", {}, 0
+        for m, items in sorted(chunks.items()):
+            items.sort()
+            ids, offs, sizes, prev_end, prev_id = [], [], [], 0, 0
+            for cid, b in items:
+                ids.append(cid - prev_id)
+                offs.append(at - prev_end)
+                sizes.append(len(b))
+                data += b
+                prev_id, prev_end, at = cid, at + len(b), at + len(b)
+            indices[m] = gzip.compress(np.array([ids, offs, sizes], "<u8").tobytes())
+        shard_index = np.zeros((1 << mbits, 2), "<u8")
+        tail = b""
+        for m in range(1 << mbits):
+            if m in indices:
+                shard_index[m] = (len(data) + len(tail), len(data) + len(tail) + len(indices[m]))
+                tail += indices[m]
+        digits = -(-sharding["shard_bits"] // 4)
+        name = f"{shard:0{digits}x}.shard" if digits else "0.shard"
+        (root / key / name).write_bytes(shard_index.tobytes() + data + tail)
+
+
+@pytest.mark.parametrize("how", ["unsharded", "identity", "murmurhash3_x86_128", "raw"])
+def test_chunks_are_streamed_as_they_are_read(tmp_path, how):
+    """streaming.reader on a precomputed scale: each chunk as PrecomputedArray reads it, chunks at the edge whole, chunks
+    never written none, from many shards and minishards; and from the disk cache the second time."""
+    from ngplatform_render.streaming import pages, reader
+
+    vol = np.random.default_rng(1).integers(1, 255, (90, 70, 150), dtype=np.uint8)
+    skip = {(1, 0, 2), (4, 2, 0)} if how != "unsharded" else set()
+    for x, y, z in skip:
+        vol[z * 16:(z + 1) * 16, y * 32:(y + 1) * 32, x * 32:(x + 1) * 32] = 0
+    scale = {"key": "8_8_40", "size": [150, 70, 90], "resolution": [8, 8, 40], "voxel_offset": [7, 0, 3], "chunk_sizes": [[32, 32, 16]], "encoding": "raw"}
+    if how == "unsharded":
+        _write_unsharded(tmp_path, "8_8_40", vol, (32, 32, 16), (7, 0, 3))
+    else:
+        scale["sharding"] = {"@type": "neuroglancer_uint64_sharded_v1", "hash": how if how != "raw" else "identity", "preshift_bits": 2, "minishard_bits": 2,
+                             "shard_bits": 3, "minishard_index_encoding": "gzip", "data_encoding": "raw" if how == "raw" else "gzip"}
+        _write_sharded(tmp_path, "8_8_40", vol, (32, 32, 16), scale["sharding"], skip)
+        assert len(list((tmp_path / "8_8_40").glob("*.shard"))) > 1
+    (tmp_path / "info").write_text(json.dumps({"type": "image", "data_type": "uint8", "num_channels": 1, "scales": [scale]}))
+    url = f"precomputed://{tmp_path}"
+    disk = reader.DiskCache(tmp_path / "cache", min_free=0)
+    r = reader.ChunkReader(url, "8_8_40", workers=8, disk=disk)
+    assert r.level.shape == (90, 70, 150) and r.level.chunk == (16, 32, 32) and r.level.grid == (6, 3, 5)
+    every = list(np.ndindex(*r.level.grid))
+    for again in (False, True):
+        got = r.read(every)
+        assert r.last.from_disk == (len(every) if again else 0) and r.last.empty == len(skip)
+        for c, a in got.items():
+            lo, hi = r.level.chunk_box(c)
+            want = vol[tuple(slice(a0, a1) for a0, a1 in zip(lo, hi))]
+            assert (a is None) == (c[::-1] in skip)
+            if a is not None:
+                assert a.shape == r.level.chunk
+                np.testing.assert_array_equal(a[tuple(slice(0, n) for n in want.shape)], want)
+    if how != "unsharded":
+        assert reader.ChunkReader(url, "8_8_40", workers=8).read(every[:0]) == {}
+        one = reader.ChunkReader(url, "8_8_40", workers=8)
+        one.read(every)
+        assert one.last.requests < len(every) - len(skip)  # neighbours in a shard read as one range
+    np.testing.assert_array_equal(r.read_box((3, 5, 7), (90, 70, 150)), vol[3:90, 5:70, 7:150])
+    # Its pages: x, y, z, a voxel of the neighbours round each.
+    src = pages.PageSource(r, spatial=(2, 1, 0))
+    assert src.shape == (150, 70, 90) and src.chunk == (32, 32, 16) and src.pages == (10, 5, 6)
 
 
 def test_scales_read_as_levels_with_their_offset_and_resolution(tmp_path):

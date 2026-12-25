@@ -1,4 +1,4 @@
-"""The inner chunks of a sharded zarr v3 level, read by byte ranges, many at once.
+"""The inner chunks of a sharded zarr v3 level (or the chunks of a zarr v2, N5 or precomputed one), read by byte ranges, many at once.
 
 zarr-python reads an inner chunk of a shard by reading the shard's index and then the chunk's bytes, but
 each call from a thread goes through its own event loop round trip, and the renderer's region reads (one
@@ -25,6 +25,11 @@ Stores without shards are read too, a chunk an object (one request each, no inde
 compressor of blosc, zstd, gzip or zlib, or none; C order; no filters) and N5 (attributes.json with a
 blockSize). An N5 level is given in the order the runner reads N5 in (volumes.N5Array): z, y, x, its blocks
 (stored x fastest, big-endian, edge blocks cut short) decoded to that order and padded to the whole block.
+
+Neuroglancer precomputed images are read too (layout "precomputed"), given z, y, x. Unsharded: a chunk an object. Sharded
+(neuroglancer_uint64_sharded_v1): a chunk's number (its place in the grid, the bits interleaved) says its shard and its
+minishard; the shard's index gives where each minishard's index is, and that where each chunk is. Both indexes are read once
+and kept, the chunks as merged ranges as above (numbers in a row are neighbours in space).
 """
 
 from __future__ import annotations
@@ -40,10 +45,13 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import TYPE_CHECKING, Callable, Iterable
 from urllib.parse import urlsplit
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from ..precomputed import PrecomputedArray
 
 EMPTY = np.uint64(0xFFFFFFFFFFFFFFFF)
 Coord = tuple[int, ...]
@@ -192,7 +200,8 @@ class ShardedLevel:
     inner: list[dict]  # the inner chunks' codecs
     index_at_end: bool
     index_crc: bool
-    layout: str = "sharded"  # "sharded" (zarr v3), "v2" (zarr v2) or "n5"
+    layout: str = "sharded"  # "sharded" (zarr v3), "v2" (zarr v2), "n5" or "precomputed"
+    pre: PrecomputedArray | None = None  # a precomputed scale (its shards, file names and encoding)
     per_shard: tuple[int, ...] = field(init=False)
 
     def __post_init__(self):
@@ -204,17 +213,30 @@ class ShardedLevel:
         return tuple(-(-n // c) for n, c in zip(self.shape, self.chunk))
 
     @property
+    def in_shards(self) -> bool:
+        """Whether many chunks share a file, found by its index."""
+        return self.layout == "sharded" or (self.pre is not None and self.pre.sharding is not None)
+
+    @property
     def index_bytes(self) -> int:
         return 16 * math.prod(self.per_shard) + (4 if self.index_crc else 0)
 
     def shard_key(self, shard: Coord) -> str:
+        if self.pre is not None:
+            return self.pre._shards.file(shard[0]) if self.in_shards else self.pre.file_of(tuple(int(i) for i in reversed(shard)))
         parts = [str(int(i)) for i in shard]
         if self.layout == "n5":
             parts.reverse()  # N5 names a block x/y/z; the level is given z, y, x
         return self.key_sep.join(([self.key_prefix] if self.key_prefix else []) + parts)
 
     def shard_of(self, c: Coord) -> tuple[Coord, int]:
-        """The shard holding inner chunk `c`, and the chunk's place in that shard's index (C order)."""
+        """The shard holding inner chunk `c`, and the chunk's place in that shard's index (C order; a sharded precomputed
+        chunk: its number)."""
+        if self.pre is not None and self.in_shards:
+            from ..precomputed import compressed_morton
+
+            key = compressed_morton(tuple(int(i) for i in reversed(c)), self.pre.grid)
+            return (self.pre._shards.place(key)[0],), key
         s = tuple(int(i) // p for i, p in zip(c, self.per_shard))
         local = tuple(int(i) % p for i, p in zip(c, self.per_shard))
         return s, int(np.ravel_multi_index(local, self.per_shard))
@@ -243,8 +265,10 @@ class _Described:
 
 def open_level(url: str, path: str) -> ShardedLevel:
     """The layout of a level (`path` within the store at `url`), from its zarr.json (or a zarr v2 .zarray, or an
-    N5 attributes.json). A ValueError when it is a zarr v3 array without shards, or its codecs are not ones
-    decoded here."""
+    N5 attributes.json; a precomputed image's info). A ValueError when it is a zarr v3 array without shards, or its codecs
+    are not ones decoded here."""
+    if url.strip().startswith("precomputed://"):
+        return _open_precomputed(url, path)
     base = f"{_http_url(url)}/{path}".rstrip("/")
     src = _Described(_source(base), url, path)
     raw = src.whole("zarr.json")
@@ -281,6 +305,15 @@ def open_level(url: str, path: str) -> ShardedLevel:
                         np.dtype(meta["data_type"]).newbyteorder("<"), float(fill if fill is not None else 0),
                         tuple(str(n or "") for n in (meta.get("dimension_names") or [""] * len(shard))), sep, prefix,
                         inner, cfg.get("index_location", "end") == "end", "crc32c" in idx)
+
+
+def _open_precomputed(url: str, path: str) -> ShardedLevel:
+    """A scale of a Neuroglancer precomputed image as a level, z, y, x."""
+    from ..precomputed import level_array, open_precomputed
+
+    a = level_array(url, open_precomputed(url), path)
+    return ShardedLevel(f"{a.base}/{a.key}", path, a.shape, a.chunks, a.chunks, a.dtype.newbyteorder("<"), 0.0, ("z", "y", "x"), "/", "", [],
+                        False, False, "precomputed", a)
 
 
 def _open_v2(base: str, path: str, meta: dict) -> ShardedLevel:
@@ -353,7 +386,11 @@ def _decode_n5(level: ShardedLevel, data: bytes) -> np.ndarray:
     off = 4 + 4 * nd + (4 if mode == 1 else 0)
     codec = _codec(level.inner[0])
     b = codec.decode(data[off:]) if codec is not None else data[off:]
-    a = np.frombuffer(b, level.dtype.newbyteorder(">"), count=math.prod(dims)).reshape(dims[::-1]).astype(level.dtype)
+    return _whole(level, np.frombuffer(b, level.dtype.newbyteorder(">"), count=math.prod(dims)).reshape(dims[::-1]).astype(level.dtype))
+
+
+def _whole(level: ShardedLevel, a: np.ndarray) -> np.ndarray:
+    """A chunk stored short at the array's edge, padded with zero to the whole chunk."""
     if a.shape == level.chunk:
         return a
     out = np.zeros(level.chunk, level.dtype)
@@ -361,10 +398,12 @@ def _decode_n5(level: ShardedLevel, data: bytes) -> np.ndarray:
     return out
 
 
-def decode_chunk(level: ShardedLevel, data: bytes) -> np.ndarray:
-    """A stored inner chunk's bytes as an array of the inner chunk's shape (array order)."""
+def decode_chunk(level: ShardedLevel, data: bytes, c: Coord) -> np.ndarray:
+    """The stored bytes of inner chunk `c` as an array of the inner chunk's shape (array order)."""
     import numcodecs
 
+    if level.pre is not None:
+        return _whole(level, level.pre.decode_stored(data, c))
     if level.layout == "n5":
         return _decode_n5(level, data)
     if level.layout == "v2":
@@ -529,66 +568,100 @@ class ChunkReader:
         self.merge_gap, self.merge_max = int(merge_gap), int(merge_max)
         self.workers = int(workers)
         self._pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix="ngp-chunks")
-        self._index: dict[Coord, np.ndarray | None] = {}
+        self._index: dict[tuple, object] = {}
         self._index_lock = threading.Lock()
-        self._index_wait: dict[Coord, threading.Event] = {}
+        self._index_wait: dict[tuple, threading.Event] = {}
         self.last = ReadStats()
 
     def close(self) -> None:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     # The shard indexes.
-    def index(self, shard: Coord) -> np.ndarray | None:
-        """A shard's index, (chunks in the shard, 2) uint64 offset and length; None when the shard does not
-        exist (every chunk the fill value). Read once and kept; threads asking at once wait for one read."""
-        with self._index_lock:
-            if shard in self._index:
-                return self._index[shard]
-            ev = self._index_wait.get(shard)
-            mine = ev is None
+    def _once(self, key: tuple, read: Callable[[], object]):
+        """What `read` gives for `key`, read once and kept; threads asking at once wait for one read."""
+        while True:
+            with self._index_lock:
+                if key in self._index:
+                    return self._index[key]
+                ev = self._index_wait.get(key)
+                mine = ev is None
+                if mine:
+                    ev = self._index_wait[key] = threading.Event()
             if mine:
-                ev = self._index_wait[shard] = threading.Event()
-        if not mine:
-            ev.wait()
-            return self._index[shard]
+                break
+            ev.wait()  # then looked for again: the thread that read it may have failed
         try:
-            lv = self.level
-            n = lv.index_bytes
-            key = lv.shard_key(shard)
-            b = self.src.suffix(key, n) if lv.index_at_end else self.src.range(key, 0, n)
-            idx = None
-            if b is not None:
-                if len(b) != n:
-                    raise OSError(f"{lv.base}/{key}: index of {len(b)} bytes, expected {n}")
-                body = b[:-4] if lv.index_crc else b
-                if lv.index_crc:
-                    want = int.from_bytes(b[-4:], "little")
-                    got = _crc32c(body)
-                    if got is not None and got != want:
-                        raise OSError(f"{lv.base}/{key}: the shard index's checksum does not match")
-                idx = np.frombuffer(body, "<u8").reshape(-1, 2)
+            got = read()
             with self._index_lock:
-                self._index[shard] = idx
+                self._index[key] = got
         finally:
-            ev.set()
             with self._index_lock:
-                self._index_wait.pop(shard, None)
-        return idx
+                self._index_wait.pop(key, None)
+            ev.set()
+        return got
+
+    def index(self, shard: Coord) -> np.ndarray | None:
+        """A shard's index, (chunks in the shard, 2) uint64 offset and length (a precomputed shard: (minishards, 2), where
+        each one's index starts and ends in the file); None when the shard does not exist (every chunk the fill value)."""
+        return self._once(shard, lambda: self._read_index(shard))
+
+    def _read_index(self, shard: Coord) -> np.ndarray | None:
+        lv = self.level
+        key = lv.shard_key(shard)
+        n = lv.index_bytes if lv.pre is None else lv.pre._shards.index_bytes
+        b = self.src.suffix(key, n) if lv.index_at_end else self.src.range(key, 0, n)
+        if b is None:
+            return None
+        if len(b) != n:
+            raise OSError(f"{lv.base}/{key}: index of {len(b)} bytes, expected {n}")
+        if lv.pre is not None:
+            return np.frombuffer(b, "<u8").reshape(-1, 2) + np.uint64(n)
+        body = b[:-4] if lv.index_crc else b
+        if lv.index_crc:
+            want = int.from_bytes(b[-4:], "little")
+            got = _crc32c(body)
+            if got is not None and got != want:
+                raise OSError(f"{lv.base}/{key}: the shard index's checksum does not match")
+        return np.frombuffer(body, "<u8").reshape(-1, 2)
+
+    def _minishard(self, shard: Coord, mini: int) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+        """A precomputed minishard's index (precomputed.Shards.minishard_index); None when it holds nothing."""
+        idx = self.index(shard)
+        if idx is None or idx[mini, 1] <= idx[mini, 0]:
+            return None
+
+        def read():
+            lv, (a, b) = self.level, (int(v) for v in idx[mini])
+            m = self.src.range(lv.shard_key(shard), a, b - a)
+            if m is None or len(m) < b - a:
+                raise OSError(f"{lv.base}/{lv.shard_key(shard)}: bytes {a}+{b - a} could not be read")
+            return lv.pre._shards.minishard_index(m)
+
+        return self._once((*shard, "minishard", mini), read)
+
+    def _span(self, shard: Coord, i: int) -> tuple[int, int] | None:
+        """Where a chunk's bytes are in its shard's file (`i`: its place there, as shard_of gives it); None for a chunk
+        never written, or a shard that is not there."""
+        if self.level.pre is not None:
+            m = self._minishard(shard, self.level.pre._shards.place(i)[1])
+            k = int(np.searchsorted(m[0], np.uint64(i))) if m is not None else 0
+            return (int(m[1][k]), int(m[2][k])) if m is not None and k < len(m[0]) and int(m[0][k]) == i else None
+        idx = self.index(shard)
+        if idx is None or (idx[i][0] == EMPTY and idx[i][1] == EMPTY):
+            return None
+        return int(idx[i][0]), int(idx[i][1])
 
     # Reading.
     def _ranges(self, shard: Coord, members: list[tuple[Coord, int]]) -> tuple[list[tuple[int, int, list[tuple[Coord, int, int]]]], list[Coord]]:
         """The chunks of one shard as merged byte ranges: [(start, length, [(coord, offset in range, nbytes)])],
         and the chunks never written."""
-        idx = self.index(shard)
-        if idx is None:
-            return [], [c for c, _ in members]
         empty, spans = [], []
         for c, i in members:
-            off, nb = idx[i]
-            if off == EMPTY and nb == EMPTY:
+            at = self._span(shard, i)
+            if at is None:
                 empty.append(c)
             else:
-                spans.append((int(off), int(nb), c))
+                spans.append((*at, c))
         spans.sort()
         out: list[tuple[int, int, list[tuple[Coord, int, int]]]] = []
         for off, nb, c in spans:
@@ -616,12 +689,12 @@ class ChunkReader:
             v: object = b
             if decode:
                 try:
-                    v = decode_chunk(lv, b) if b else None
+                    v = decode_chunk(lv, b, c) if b else None
                 except Exception as e:  # noqa: BLE001 - each codec has errors of its own
                     # A damaged piece: told of, and read as one never written.
                     from ..volumes import note_file
 
-                    note_file(self.url, lv.path, lv.shard_of(c)[0], e)
+                    note_file(self.url, lv.path, c if lv.pre is not None else lv.shard_of(c)[0], e)
                     v = None
             with lock:
                 out[c] = v
@@ -648,7 +721,7 @@ class ChunkReader:
             s, i = lv.shard_of(c)
             todo.setdefault(s, []).append((c, i))
 
-        if lv.layout != "sharded":
+        if not lv.in_shards:
             # A chunk an object: each read whole (none there: never written).
             def whole(c: Coord) -> None:
                 if cancelled():
@@ -667,6 +740,11 @@ class ChunkReader:
 
         # The shards' indexes first (once each), then every range at once.
         shards = list(todo)
+        if lv.pre is not None:
+            # The minishards' indexes too, side by side: one shard holds many.
+            minis = {(s, lv.pre._shards.place(i)[1]) for s, ms in todo.items() for _, i in ms}
+            list(self._pool.map(self.index, shards))
+            list(self._pool.map(lambda k: self._minishard(*k), minis))
         plans = dict(zip(shards, self._pool.map(lambda s: self._ranges(s, todo[s]), shards)))
         jobs = []
         for s, (ranges, empty) in plans.items():
