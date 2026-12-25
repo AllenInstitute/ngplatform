@@ -912,6 +912,8 @@ export interface InstalledTool {
   results?: Record<string, { title?: string; show?: "image" | "labels" | "mask"; names?: string }>;
   /** The voxel size it works at ("1 mm"), when it has one. */
   at?: string | null;
+  /** For a tool that converts a file nothing here reads into an OME-Zarr image: the endings it takes (".czi"). */
+  takes?: string[] | null;
   /** Whether it needs a graphics card, and to know which way the image points. */
   needs_card?: boolean;
   needs_orientation?: boolean;

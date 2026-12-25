@@ -74,7 +74,7 @@ async function addLocalEntry(wb: Workbench, entry: LocalEntry, name: (name: stri
   }
   for (const d of datasets) if (d.notes !== undefined) toast(`${d.name}: ${d.notes}.`);
   if (datasets.length === 0) {
-    toast(`Nothing readable in ${entry.name}. Open a file or folder of: ${LOCAL_FORMATS}.`, "error");
+    toast(nothingIn(entry.name, "Open"), "error");
     void local.forget(entry.id);
     return false;
   }
@@ -125,6 +125,13 @@ function chooseDatasets(entry: LocalEntry, datasets: FoundDataset[]): Promise<Fo
 }
 
 /** What Open a file… reads, for messages. */
+/** Files of microscope makers, which a tool on this computer converts (plugins/tools). */
+const MICROSCOPE = /\.(czi|nd2|lif|ims|oir|oib|oif|vsi|lsm|zvi|mrxs|scn|bif)$/i;
+/** Why a file or folder gave nothing, and what to do. */
+export const nothingIn = (name: string, verb: string): string =>
+  MICROSCOPE.test(name)
+    ? `${name} is a microscope maker's file, which is converted first. Turn on the Outside tools plugin and choose “Microscope files to OME-Zarr”${/\.(czi|nd2|lif|ims)$/i.test(name) ? "" : " by Bio-Formats"}.`
+    : `Nothing readable in ${name}. ${verb} a file or folder of: ${LOCAL_FORMATS}.`;
 const LOCAL_FORMATS = "NIfTI, DICOM scans, FreeSurfer .mgz/.mgh, NumPy .npy, TIFF stacks, pathology slides (.svs, .ndpi, tiled .tif), tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
 
 /** The datasets other scenes of the workspace show and this one does not, each added to this scene with a click. */
@@ -404,7 +411,7 @@ export function showLocalSheet(wb: Workbench, local: LocalData): void {
       status.classList.toggle("bad", datasets.length === 0);
       status.textContent = datasets.length
         ? ""
-        : `Nothing readable in ${entry.name}. Choose a file or folder of: ${LOCAL_FORMATS}.`;
+        : nothingIn(entry.name, "Choose");
     } catch (e) {
       status.textContent = (e as Error).message;
       status.classList.add("bad");

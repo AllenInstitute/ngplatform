@@ -49,6 +49,18 @@ describe("axes", () => {
     expect(EM.up).toEqual([0, -1, 0]);
   });
 
+  it("takes a slide as it lies, and a stack or one section of a head as a body", () => {
+    const um = { x: [2e-6, "m"], y: [2e-6, "m"], z: [2e-6, "m"] };
+    expect(axesOf(um, undefined, () => [9000, 5000, 1]).anatomical).toBe(false);
+    expect(axesOf(um, undefined, () => [900, 500, 100]).anatomical).toBe(true);
+    // Nothing has loaded yet.
+    expect(axesOf(um, undefined, () => []).anatomical).toBe(true);
+    const never = () => {
+      throw new Error("asked");
+    };
+    expect(axesOf({ x: [0.001, "m"], y: [0.001, "m"], z: [0.005, "m"] }, undefined, never).anatomical).toBe(true);
+  });
+
   it("follows the displayed order", () => {
     const axes = axesOf({ x: [0.001, "m"], y: [0.001, "m"], z: [0.001, "m"], t: [1, "s"] }, ["z", "x", "y"]);
     expect(axes.ends.map((e) => e[0])).toEqual(["S", "R", "A"]);

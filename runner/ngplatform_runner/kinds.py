@@ -241,7 +241,7 @@ DIRECTION = re.compile(r"^[RLAPSI]{3}$")
 def plan_tool(roots: Roots, args: dict) -> Plan:
     """An installed outside tool (toolbox.py) on an image: its name and settings, never a command."""
     known = {"tool", "input", "output", "settings", "orientation", "cards"}
-    if extra := sorted(set(args) - known - {"_title", "_result"}):
+    if extra := sorted(set(args) - known - {"_title", "_result", "_takes"}):
         raise BadRequest(f"a tool takes {', '.join(sorted(known))}, not {', '.join(extra)[:200]}")
     name = _text(args, "tool")
     if name is None or not TOOL_NAME.match(name):
@@ -250,11 +250,16 @@ def plan_tool(roots: Roots, args: dict) -> Plan:
     if path is None:
         raise BadRequest("input is missing")
     source = roots.existing(path)
-    image = source.name.lower().endswith(NIFTI) if source.is_file() else is_store(source)
-    if not image:
+    # A converter reads a file nothing else here does; the card says which endings.
+    takes = [t for t in args.get("_takes") or [] if isinstance(t, str)]
+    if takes:
+        if not source.is_file() or not source.name.lower().endswith(tuple(takes)):
+            raise BadRequest(f"{path}: this tool reads files ending in {', '.join(takes)}")
+    elif not (source.name.lower().endswith(NIFTI) if source.is_file() else is_store(source)):
         raise BadRequest(f"{path}: the input must be a NIfTI image or an OME-Zarr image")
+    nifti = source.is_file() and not takes
     # A NIfTI scan gives a NIfTI, which keeps its position and direction; a store gives a store.
-    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if source.is_file() else (".ome.zarr",))
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if nifti else (".ome.zarr",))
     settings = args.get("settings") or {}
     if not isinstance(settings, dict) or not all(isinstance(v, (bool, int, float, str)) for v in settings.values()):
         raise BadRequest("settings are names with a number, a text, or true or false")
@@ -280,7 +285,7 @@ def plan_tool(roots: Roots, args: dict) -> Plan:
         module=TOOLS_MODULE,
         argv=argv,
         title=f"{title}: {source.name}",
-        outputs=[{"path": str(output), "type": "nifti" if source.is_file() else "ome-zarr", **look}],
+        outputs=[{"path": str(output), "type": "nifti" if nifti else "ome-zarr", **look}],
         files={"settings.json": text},
         shown={"tool": name, "input": str(source), "output": str(output), "settings": settings, **({"orientation": orientation} if orientation else {}), **({"cards": cards} if cards else {})},
     )
@@ -352,7 +357,8 @@ KINDS: dict[str, Kind] = {
         "An outside tool the owner of this computer installed at a terminal (python -m ngplatform_runner tools add NAME) "
         "on an image. Arguments: tool (its name), input (a NIfTI or OME-Zarr image), output (.nii.gz for a NIfTI, "
         ".ome.zarr for a store), settings (checked against the tool's card), orientation (what z, y and x point to, when "
-        "the image does not say and the tool must know), cards (graphics cards it may use).",
+        "the image does not say and the tool must know), cards (graphics cards it may use). A tool that converts takes a "
+        "file of its own endings and gives an .ome.zarr.",
         plan_tool,
     ),
     "sleep": Kind("sleep", "Sleep (test)", "Waits, reporting progress; for tests.", plan_sleep, test_only=True),

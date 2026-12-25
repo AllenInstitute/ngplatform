@@ -200,6 +200,17 @@ class ViewAids {
     });
   }
 
+  /** The data's voxels along each global dimension, over all layers (none before one has loaded). */
+  private sizes(): number[] {
+    const { viewer } = this.ctx;
+    const all = viewer.layers().map((l) => viewer.layerBounds?.(l.name)).filter((b) => b !== undefined);
+    if (all.length === 0) return [];
+    return all[0].lower.map((_v, i) => {
+      const has = all.filter((b) => Number.isFinite(b.lower[i]) && Number.isFinite(b.upper[i]));
+      return has.length === 0 ? Infinity : Math.max(...has.map((b) => b.upper[i])) - Math.min(...has.map((b) => b.lower[i]));
+    });
+  }
+
   /** Places and draws the aids over the 3-D view (the first, when there are several); the bookmarks over the last section when there is none. */
   private place(): void {
     const panels = this.ctx.viewer.panels();
@@ -207,7 +218,7 @@ class ViewAids {
     if (panels.length > 0) this.seen = performance.now();
     else if (performance.now() - this.seen < GONE_MS) return void setTimeout(() => this.schedule(), GONE_MS);
     const panel = panels.find((p) => p.kind === "3d");
-    const axes = axesOf(this.part("dimensions"), this.part("displayDimensions"));
+    const axes = axesOf(this.part("dimensions"), this.part("displayDimensions"), () => this.sizes());
     this.setAxes(axes);
     this.syncBookmarkCommands();
     const base = this.overlay.element.getBoundingClientRect();

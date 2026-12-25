@@ -125,6 +125,22 @@ class ToolsTest(unittest.TestCase):
         self.assertTrue(np.array_equal(np.asarray(got.dataobj), np.asarray(want.dataobj)))
         self.assertTrue(np.allclose(got.affine, want.affine, atol=1e-4))
 
+    def test_a_converter_takes_its_own_files_and_gives_a_store(self):
+        from ngplatform_runner.kinds import BadRequest, plan_tool
+        from ngplatform_runner.paths import PathRefused, Roots
+
+        root = self.runner.root
+        (root / "a.czi").write_bytes(b"x")
+        roots = Roots([root])
+        args = {"tool": "conv", "input": str(root / "a.czi"), "output": str(root / "a.ome.zarr"), "_takes": [".czi"]}
+        plan = plan_tool(roots, args)
+        self.assertEqual(plan.outputs[0]["type"], "ome-zarr")
+        for wrong in ({"_takes": None}, {"input": str(self.scan)}, {"output": str(root / "a.nii.gz")}):
+            with self.assertRaises((BadRequest, PathRefused)):
+                plan_tool(roots, {**args, **wrong})
+        # What a page says of the endings is not taken.
+        self.assertEqual(self.start(input=str(root / "a.czi"), output=str(root / "a.ome.zarr"), _takes=[".czi"])[0], 400)
+
     def test_only_installed_tools_by_name(self):
         for name in ("synthseg", "../adder", "adder; ls", "/bin/sh", "", None, 3, ["adder"], {"command": "ls"}):
             status, _, body = self.start(tool=name)

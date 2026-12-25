@@ -141,12 +141,17 @@ const RAS: Record<string, [string, string, string, string]> = {
 /**
  * Whether the global space reads as anatomy in RAS: spatial axes x, y and z
  * in units of a micrometre or more.  The same test the engine makes to
- * choose radiological panels (src/engine/anatomical.ts, looksAnatomical).
+ * choose radiological panels (src/engine/anatomical.ts, looksAnatomical): a
+ * single plane with pixels under 50 µm is a slide, not a body.  `sizes`:
+ * voxels along each dimension, asked for only when they decide.
  */
-export function looksAnatomical(names: readonly string[], scales: readonly number[], units: readonly string[]): boolean {
+export function looksAnatomical(names: readonly string[], scales: readonly number[], units: readonly string[], sizes?: () => readonly number[]): boolean {
   const xyz = ["x", "y", "z"].map((n) => names.indexOf(n));
   if (xyz.some((i) => i === -1)) return false;
-  return xyz.every((i) => units[i] === "m" && scales[i] >= 0.5e-6);
+  if (!xyz.every((i) => units[i] === "m" && scales[i] >= 0.5e-6)) return false;
+  if (sizes === undefined || !xyz.every((i) => scales[i] < 50e-6)) return true;
+  const n = sizes();
+  return !xyz.some((i) => n[i] <= 1);
 }
 
 /**
@@ -154,14 +159,14 @@ export function looksAnatomical(names: readonly string[], scales: readonly numbe
  * unit]}) and `displayDimensions` (the names shown; the first three when
  * not given).
  */
-export function axesOf(dimensions: unknown, displayDimensions: unknown): Axes {
+export function axesOf(dimensions: unknown, displayDimensions: unknown, sizes?: () => readonly number[]): Axes {
   const entries = dimensions !== null && typeof dimensions === "object" ? Object.entries(dimensions as Record<string, unknown>) : [];
   const names = entries.map(([n]) => n);
   const scales = entries.map(([, v]) => (Array.isArray(v) && typeof v[0] === "number" ? v[0] : NaN));
   const units = entries.map(([, v]) => (Array.isArray(v) && typeof v[1] === "string" ? v[1] : ""));
   const shown = (Array.isArray(displayDimensions) ? (displayDimensions as unknown[]).filter((n): n is string => typeof n === "string") : names).slice(0, 3);
   while (shown.length < 3) shown.push("");
-  const anatomical = looksAnatomical(names, scales, units) && ["x", "y", "z"].every((n) => shown.includes(n));
+  const anatomical = looksAnatomical(names, scales, units, sizes) && ["x", "y", "z"].every((n) => shown.includes(n));
   const e = (i: number): Vec3 => [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0];
   if (anatomical) {
     return {

@@ -130,7 +130,7 @@ list is `<state-dir>/state.json`.
 | `convert` | `input` (.trk, .tck, .trx), `output` (a `.zarr` folder to make), `levels` (coarser levels, each half the streamlines of the one below; default 3), `chunk_shape` (mm; default chosen from a .trk, 32 mm otherwise), `ras` (default true: a .trk's points stored in RAS+ mm, `--apply-affine`, so the store lines up with the file as the viewer shows it), `overwrite` | A Zarr Vectors store (`zvtools convert`) |
 | `filter` | `input` (a tractogram or a Zarr Vectors store), `filter` (a zvf-predicate document), and one or more of `trk`, `store` (with `levels`), `density` (with `voxel`, mm); `name`, `overwrite` | The streamlines that pass, as a `.trk`, a store, a density map (NIfTI) |
 | `density` | `input`, `filter`, `output` (.nii or .nii.gz), `voxel` | A density map |
-| `tool` | `tool` (an installed tool's name), `input` (a NIfTI or OME-Zarr image), `output` (`.nii.gz` for a NIfTI, `.ome.zarr` for a store), `settings`, `orientation` (what z, y and x point to, such as `SPR`, when the image does not say), `cards` | What the tool makes: an image, labels or a mask (see [Outside tools](#outside-tools)) |
+| `tool` | `tool` (an installed tool's name), `input` (a NIfTI or OME-Zarr image; for a tool that converts, a file with one of its endings), `output` (`.nii.gz` for a NIfTI, `.ome.zarr` for a store), `settings`, `orientation` (what z, y and x point to, such as `SPR`, when the image does not say), `cards` | What the tool makes: an image, labels or a mask (see [Outside tools](#outside-tools)) |
 
 A `filter` document is zarr-vectors-tools' filter tree
 (`zarr_vectors_tools.filtering.predicates`): regions (sphere, box, slab,

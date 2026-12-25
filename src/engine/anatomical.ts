@@ -106,10 +106,13 @@ export function standardView(convention: PanelConvention): [number, number, numb
  * Whether a coordinate space reads as anatomy in RAS: spatial axes named
  * x, y and z in units of a micrometre or more (MRI, HiP-CT, light-sheet
  * atlases), as against nanometre electron microscopy, where Neuroglancer's
- * own convention is the expected one.
+ * own convention is the expected one.  A single plane with pixels under
+ * 50 µm is a slide or a microscope's picture, which has no left and right of
+ * a body: shown as it was taken.  `sizes`: voxels along each axis.
  */
-export function looksAnatomical(names: readonly string[], scales: readonly number[], units: readonly string[]): boolean {
+export function looksAnatomical(names: readonly string[], scales: readonly number[], units: readonly string[], sizes?: readonly number[]): boolean {
   const xyz = ["x", "y", "z"].map((n) => names.indexOf(n));
   if (xyz.some((i) => i === -1)) return false;
+  if (sizes !== undefined && xyz.some((i) => sizes[i] <= 1) && xyz.every((i) => scales[i] < 50e-6)) return false;
   return xyz.every((i) => units[i] === "m" && scales[i] >= 0.5e-6);
 }

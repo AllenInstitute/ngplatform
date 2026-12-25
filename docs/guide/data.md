@@ -67,6 +67,7 @@ is never loaded whole and coarser levels appear first.
 | DICOM scans: a folder, however its files are named and laid out, or one file (`.dcm`, `.ima`, or no extension) | each series a virtual OME-Zarr image, with a pyramid | See [DICOM scans](#dicom-scans). |
 | TIFF stacks (`.tif`, `.tiff`), OME-TIFF, ImageJ hyperstacks | a virtual OME-Zarr image, with a pyramid (the file's own, where it has one) | Classic and BigTIFF; LZW, deflate and PackBits, with either predictor; JPEG and JPEG 2000; channels and time points from OME and ImageJ metadata; RGB(A) of 8 or 16 bits a sample shown in colour (16-bit by its top 8 bits). |
 | Pathology slides: Aperio (`.svs`), Hamamatsu (`.ndpi`), Philips and other tiled TIFF (`.tif`, `.tiff`) | a virtual OME-Zarr image in colour, with the slide's own levels | Read tile by tile, so a slide of any size opens at once. See [Pathology slides](#pathology-slides). |
+| Microscope makers' files: `.czi`, `.nd2`, `.lif`, `.ims`, `.oir`, `.vsi` and others | an OME-Zarr image written on this computer | Converted first by a tool you install: see [Outside tools](../plugins/tools.md#microscope-makers-files) |
 | refkv vzip archives (`.vzip`), opened with the files they reference (the folder that holds both, or both dropped together) | the archive's own Zarr hierarchy | A Zarr hierarchy whose chunks reference byte ranges of other files (TIFF, CZI, ND2, HDF5 … zarrified by [refkv](https://github.com/d-v-b/refkv)). References to local files are found beside the archive by name; http(s) ones are read with range requests. Codecs Neuroglancer does not read (refkv's TIFF deflate and LZW, the TIFF predictor) are decoded on the fly; JPEG and JPEG 2000 chunks are not read yet. Format version 0, as refkv 0.2.0 writes it. |
 | NumPy arrays (`.npy`, 2-D to 4-D) | a virtual OME-Zarr image, with a pyramid | Indexed [z, y, x] as Python imaging code does (the last axis is x); 1-unit voxels. |
 | A FreeSurfer subject folder (with `mri/` and `surf/`) | its T1, aparc+aseg and white and pial surfaces | Surfaces in Freeview's colours, drawn as outlines on the slices. |
@@ -122,6 +123,8 @@ level that fits the zoom, and nothing is copied or converted.
 - **The label and the photograph of the glass are not shown**, because they
   often name the patient. They are still in the file: take care whom you
   give it to.
+- **The way up** is as the scanner took it. The views' left and right of a body
+  (**Settings › View**) do not apply to a single plane with pixels under 50 µm.
 - **Several depths.** A slide scanned at several depths shows the one in focus
   (depth 0).
 - **Not read:** NDPI files compressed as JPEG XR, slides with more than 8 bits a

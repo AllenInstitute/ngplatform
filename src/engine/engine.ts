@@ -973,11 +973,17 @@ export class Engine {
     this.whenLoaded(name, () => true, async () => {
       const layer = this.managed(name)?.layer;
       if (!(layer instanceof ImageUserLayer)) return;
+      const chosen = () => {
+        const { shader, shaderControls } = layer.toJSON() as Json;
+        return shader !== undefined || (shaderControls as Json | undefined)?.normalized !== undefined;
+      };
+      if (chosen()) return;
       const spec = layer.toJSON() as Json;
-      const controls = (spec.shaderControls ?? {}) as Json;
-      if (spec.shader !== undefined || controls.normalized !== undefined) return;
       // A colour image packed one uint32 a voxel (this app's TIFF and NIfTI stores say so): unpacked to RGB.
-      if (await packedColour(spec)) {
+      const packed = await packedColour(spec);
+      // Meanwhile the engine may have made a layer of each channel, with its own colour and contrast.
+      if (chosen()) return;
+      if (packed) {
         // The shader is still the default: the spec has none.
         layer.fragmentMain.value = RGB_SHADER;
         return;
@@ -985,7 +991,7 @@ export class Engine {
       const load = layer.dataSources[0]?.loadState;
       const channel = load !== undefined && load.error === undefined ? load.dataSource.channelMetadata?.channels?.[0] : undefined;
       if (channel?.range === undefined) return;
-      layer.shaderControlState.restoreState({ ...controls, normalized: { range: Array.from(channel.range), ...(channel.window ? { window: Array.from(channel.window) } : {}) } });
+      layer.shaderControlState.restoreState({ ...((layer.toJSON() as Json).shaderControls as Json | undefined), normalized: { range: Array.from(channel.range), ...(channel.window ? { window: Array.from(channel.window) } : {}) } });
     });
   }
 
@@ -1099,7 +1105,7 @@ export class Engine {
     const want: PanelConvention =
       this.panelPreference !== "auto"
         ? this.panelPreference
-        : space.valid && looksAnatomical(space.names, Array.from(space.scales), space.units)
+        : space.valid && looksAnatomical(space.names, Array.from(space.scales), space.units, Array.from(space.bounds.upperBounds, (b, i) => b - space.bounds.lowerBounds[i]))
           ? "radiological"
           : "neuroglancer";
     if (want === this.appliedConvention) return;

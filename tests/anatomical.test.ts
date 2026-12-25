@@ -56,6 +56,11 @@ describe("panel conventions", () => {
     expect(looksAnatomical(["x", "y", "z"], [1e-6, 1e-6, 1e-6], ["m", "m", "m"])).toBe(true);
     expect(looksAnatomical(["x", "y", "z"], [4e-9, 4e-9, 4e-8], ["m", "m", "m"])).toBe(false);
     expect(looksAnatomical(["t", "y", "x"], [1, 1, 1], ["s", "m", "m"])).toBe(false);
+    // A slide is shown as it was taken; one section of a head scan is still a head.
+    const [names, units] = [["x", "y", "z"], ["m", "m", "m"]];
+    expect(looksAnatomical(names, [2e-6, 2e-6, 2e-6], units, [9000, 5000, 1])).toBe(false);
+    expect(looksAnatomical(names, [2e-6, 2e-6, 2e-6], units, [900, 500, 100])).toBe(true);
+    expect(looksAnatomical(names, [0.001, 0.001, 0.005], units, [256, 256, 1])).toBe(true);
   });
 });
 

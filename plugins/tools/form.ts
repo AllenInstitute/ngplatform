@@ -93,8 +93,17 @@ export function asksDirection(tool: InstalledTool | undefined, input: Input | un
   return tool?.needs_orientation === true && input !== undefined && !isNifti(input.path ?? input.source ?? "") && !isNifti(input.label);
 }
 
-/** Where the result is suggested to go: beside the image, named after the tool. */
-export function suggested(path: string, tool: Pick<InstalledTool, "name">): string {
+/** Whether a converter takes a file, by its ending; true for a tool that runs on images. */
+export function takes(tool: InstalledTool | undefined, input: Input | undefined): boolean {
+  if (input === undefined) return false;
+  return !tool?.takes ? !isForeign(input) : input.path !== undefined && tool.takes.some((t) => input.path!.toLowerCase().endsWith(t));
+}
+/** A chosen file that is no image a tool can be run on. */
+const isForeign = (input: Input) => input.path !== undefined && !isNifti(input.path) && !/\.zarr[\\/]*$/i.test(input.path);
+
+/** Where the result is suggested to go: beside the image, named after the tool; a converted file keeps its name. */
+export function suggested(path: string, tool: Pick<InstalledTool, "name" | "takes">, values: Values = {}): string {
+  if (tool.takes) return `${folder(path)}/${base(path).replace(/\.[^.]+$/, "")}${Number(values.picture) > 1 ? `_${values.picture}` : ""}.ome.zarr`;
   const nifti = isNifti(path);
   const stem = base(path).replace(/(\.nii(\.gz)?|\.ome\.zarr|\.zarr)$/i, "");
   return `${folder(path)}/${stem}_${tool.name}${nifti ? ".nii.gz" : ".ome.zarr"}`;

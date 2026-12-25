@@ -6,7 +6,7 @@
  */
 import type { Disposer, InstalledTool, InstalledTools, PlatformContext, PluginModule, RunnerJob, ToolSetting } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
-import { asksDirection, defaults, DIRECTIONS, type Input, inputsOf, jobArgs, limits, needsText, numberFor, orientation, size, suggested, type Value, type Values } from "./form.js";
+import { asksDirection, defaults, DIRECTIONS, type Input, inputsOf, jobArgs, limits, needsText, numberFor, orientation, size, suggested, takes, type Value, type Values } from "./form.js";
 import { TOOLS_PANEL } from "./manifest.js";
 
 const ANOTHER = "another";
@@ -89,7 +89,8 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
   const wrong = new Map<string, string>();
   const status = statusLine();
   const toolOf = () => session.list?.tools.find((t) => t.name === session.tool);
-  const inputs = () => [...inputsOf(ctx.viewer.layers()), ...(session.file ? [session.file] : [])];
+  /** What the tool can be run on: images of the scene and the one chosen from a file; for a converter only a file it takes. */
+  const inputs = () => [...inputsOf(ctx.viewer.layers()), ...(session.file ? [session.file] : [])].filter((i) => takes(toolOf(), i));
   const inputOf = () => inputs().find((i) => i.key === session.input);
 
   const read = async (fresh = false) => {
@@ -147,9 +148,10 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
     const tools = JSON.parse(key) as [string, string][];
     return field("Tool", select(tools, session.tool, (name) => ((session.tool = name), wrong.clear(), sync()), "Tool"));
   });
+  let chosenFiles = 0;
   const image = region((key: string) => {
-    const [list, now] = JSON.parse(key) as [[string, string][], string];
-    return field("Image", select([...list, [ANOTHER, "A file on this computer…"]], now, (value) => (value === ANOTHER ? void another() : ((session.input = value), sync())), "Image"));
+    const [list, now, what] = JSON.parse(key) as [[string, string][], string, string];
+    return field(what, select([...list, [ANOTHER, "A file on this computer…"]], now, (value) => (value === ANOTHER ? void another() : ((session.input = value), sync())), what));
   });
   const direction = region((show: boolean) =>
     !show
@@ -199,7 +201,7 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
     const input = inputOf();
     if (tool === undefined) return "Choose a tool.";
     if (tool.problem) return tool.problem;
-    if (input === undefined) return "Choose an image.";
+    if (input === undefined) return tool.takes ? `Choose a file: ${tool.takes.join(", ")}.` : "Choose an image.";
     const local = input.path !== undefined || ctx.workspace.local.locate(input.source!) !== undefined || served(input.source!);
     if (!local) return "This image is read from the web, and tools run on images on this computer. Save it here first: in the Layers panel, its row's ⋯, Export as…";
     if (asksDirection(tool, input)) {
@@ -219,7 +221,7 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
     if (!have.some((i) => i.key === session.input)) session.input = have[0]?.key ?? "";
     chooser.update(JSON.stringify(tools.map((t) => [t.name, t.title])));
     about.update(JSON.stringify(toolOf() ?? ""));
-    image.update(JSON.stringify([[...(have.length === 0 ? [["", "Choose…"]] : []), ...have.map((i) => [i.key, i.label])], session.input]));
+    image.update(JSON.stringify([[...(have.length === 0 ? [["", "Choose…"]] : []), ...have.map((i) => [i.key, i.label])], session.input, toolOf()?.takes ? "File" : "Image", chosenFiles]));
     direction.update(asksDirection(toolOf(), inputOf()));
     settings.update(toolOf() === undefined ? "" : `${session.tool} ${JSON.stringify(toolOf()!.settings ?? {})}`);
     const not = hindrance();
@@ -234,15 +236,18 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
 
   const another = async () => {
     try {
-      const path = await ctx.runner.choose({ title: "The image to run the tool on", mode: "open", note: "A NIfTI scan or an OME-Zarr image." });
-      if (path !== undefined) {
+      const tool = toolOf();
+      const path = await ctx.runner.choose({ title: tool?.takes ? "The file to convert" : "The image to run the tool on", mode: "open", note: tool?.takes ? `Files ending in ${tool.takes.join(", ")}.` : "A NIfTI scan or an OME-Zarr image." });
+      if (path !== undefined && !takes(tool, { key: "", label: "", path })) status.error(`${path.split(/[\\/]/).pop()}: ${tool?.takes ? `this tool reads ${tool.takes.join(", ")}` : "a NIfTI scan or an OME-Zarr image is needed"}.`);
+      else if (path !== undefined) {
+        status.clear();
         session.file = { key: `file:${path}`, label: path.split(/[\\/]/).pop() ?? path, path };
         session.input = session.file.key;
       }
     } catch (e) {
       status.error((e as Error).message);
     }
-    image.update(""); // The list says again what is chosen, also when nothing was.
+    ++chosenFiles; // The list is drawn again and says what is chosen, also when nothing was.
     sync();
   };
 
@@ -254,13 +259,13 @@ export function renderPanel(ctx: PlatformContext, host: HTMLElement, session = n
     try {
       const path = input.path ?? (await ctx.runner.pathOf(input.source!)) ?? (await find(input));
       if (path === undefined) return;
-      const output = await ctx.runner.choose({ title: `${tool.title}: where the result goes`, mode: "save", suggested: suggested(path, tool) });
+      const output = await ctx.runner.choose({ title: `${tool.title}: where the result goes`, mode: "save", suggested: suggested(path, tool, session.valuesOf(tool)) });
       if (output === undefined) return;
       const direct = asksDirection(tool, { ...input, path }) ? orientation(session.direction) : undefined;
       if (direct !== undefined && "wrong" in direct) return status.error(direct.wrong);
       status.clear();
       const result = Object.values(tool.results ?? {})[0]?.title ?? tool.title;
-      await run(ctx, session, tool, jobArgs(tool, path, output, session.valuesOf(tool), direct?.value), `${input.label.replace(/(\.nii(\.gz)?|\.ome\.zarr|\.zarr)$/i, "")}: ${result}`);
+      await run(ctx, session, tool, jobArgs(tool, path, output, session.valuesOf(tool), direct?.value), tool.takes ? output.split(/[\\/]/).pop()!.replace(/\.ome\.zarr$/i, "") : `${input.label.replace(/(\.nii(\.gz)?|\.ome\.zarr|\.zarr)$/i, "")}: ${result}`);
     } catch (e) {
       status.error((e as Error).message, { label: "Look again", run: () => void read(true) });
     } finally {

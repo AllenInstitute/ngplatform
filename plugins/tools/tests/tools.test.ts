@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstalledTool, InstalledTools, LayerInfo, PlatformContext, RunnerJob } from "@ngplatform/sdk";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
-import { asksDirection, defaults, inputsOf, isNifti, jobArgs, limits, needsText, numberFor, orientation, size, suggested } from "../form.js";
+import { asksDirection, defaults, inputsOf, isNifti, jobArgs, limits, needsText, numberFor, orientation, size, suggested, takes } from "../form.js";
 import { plugin } from "../plugin.js";
 import { TOOLS_PANEL } from "../manifest.js";
 
@@ -26,6 +26,8 @@ const TOOL: InstalledTool = {
   minutes: 2,
   memory_gb: 16,
 };
+
+const CONVERTER: InstalledTool = { name: "conv", title: "Convert", problem: null, takes: [".czi", ".lif"], settings: { picture: { title: "Picture", type: "int", default: 1, low: 1, high: 9 } }, results: { result: { title: "Image", show: "image" } } };
 
 describe("the form", () => {
   it("offers the scene's images, each once", () => {
@@ -72,6 +74,14 @@ describe("the form", () => {
     expect(suggested("/d/t1.nii.gz", TOOL)).toBe("/d/t1_regions.nii.gz");
     expect(suggested("/d/t1.nii", TOOL)).toBe("/d/t1_regions.nii.gz");
     expect(suggested("/d/brain.ome.zarr/", TOOL)).toBe("/d/brain_regions.ome.zarr");
+  });
+
+  it("gives a converter only files of its endings, and keeps the file's name", () => {
+    const file = (path: string) => ({ key: path, label: path, path });
+    expect([file("/d/a.CZI"), file("/d/a.nii.gz"), { key: "k", label: "a.czi", source: "http://h/a.czi" }, undefined].map((i) => takes(CONVERTER, i))).toEqual([true, false, false, false]);
+    expect([file("/d/a.czi"), file("/d/a.nii.gz"), file("/d/a.ome.zarr/"), { key: "k", label: "a", source: "http://h/a.zarr" }].map((i) => takes(TOOL, i))).toEqual([false, true, true, true]);
+    expect(suggested("/d/my.scan.czi", CONVERTER, { picture: 1 })).toBe("/d/my.scan.ome.zarr");
+    expect(suggested("/d/a.czi", CONVERTER, { picture: 3 })).toBe("/d/a_3.ome.zarr");
   });
 
   it("sends only the settings that were changed", () => {
@@ -189,6 +199,24 @@ describe("the panel", () => {
     await settle();
     expect(w.runner.open).toHaveBeenCalledWith("/data/t1_regions.nii.gz", { name: "t1: Regions", show: "labels", names: "freesurfer" });
     expect(p.button("Cancel")).toBeUndefined();
+  });
+
+  it("converts a chosen file, not an image of the scene", async () => {
+    const w = world({ tools: { tools: [CONVERTER], offered: [], why: null }, choose: ["/data/notes.txt", "/data/a.czi", "/data/a.ome.zarr"] });
+    const p = await show(w);
+    expect(p.text()).toContain("Choose a file: .czi, .lif.");
+    expect(p.button("Run…")!.disabled).toBe(true);
+    await p.pick("File", "another");
+    expect(w.asked[0]).toMatchObject({ title: "The file to convert", mode: "open" });
+    expect(p.text()).toContain("notes.txt: this tool reads .czi, .lif.");
+    await p.pick("File", "another");
+    expect(p.button("Run…")!.disabled).toBe(false);
+    await p.press("Run…");
+    expect(w.asked[2]).toMatchObject({ mode: "save", suggested: "/data/a.ome.zarr" });
+    expect(w.runner.start).toHaveBeenCalledWith("tool", { tool: "conv", input: "/data/a.czi", output: "/data/a.ome.zarr", settings: {} });
+    w.end(job("done", { outputs: [{ path: "/data/a.ome.zarr", type: "ome-zarr", show: "image" }] }));
+    await settle();
+    expect(w.runner.open).toHaveBeenCalledWith("/data/a.ome.zarr", { name: "a", show: "image", names: undefined });
   });
 
   it("finds a file the browser opened before it runs, and stops when the person does", async () => {

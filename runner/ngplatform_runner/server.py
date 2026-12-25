@@ -691,7 +691,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise BadRequest(f"{str(args.get('tool'))[:60]!r} is not installed on this computer. At a terminal: python -m ngplatform_runner tools add NAME")
                 if tool.get("problem"):
                     raise BadRequest(str(tool["problem"]))
-                args = {**args, "_title": tool.get("title"), "_result": (tool.get("results") or {}).get("result")}
+                args = {**args, "_title": tool.get("title"), "_result": (tool.get("results") or {}).get("result"), "_takes": tool.get("takes")}
             self._json(201, m.start(kind, args))
         elif len(parts) == 2 and parts[0] == "jobs" and method == "GET":
             job = m.get(parts[1])

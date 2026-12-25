@@ -23,6 +23,8 @@ tool's name and your settings, never a command, and only tools you installed at 
 |---|---|---|
 | `synthseg` | Labels the regions of a whole brain in a head scan of any contrast | FreeSurfer 7.4 or later, and its licence |
 | `synthstrip` | Finds the brain in a head scan | FreeSurfer 7.3 or later, and its licence |
+| `microscope-files` | Converts Zeiss `.czi`, Nikon `.nd2`, Leica `.lif` and Imaris `.ims` files to OME-Zarr | Nothing: it makes a Python environment of its own (0.5 GB) after you say yes |
+| `bio-formats` | Converts Olympus `.oir` and `.vsi` and many other formats to OME-Zarr | [Bio-Formats' command line tools](https://github.com/ome/bioformats/releases) (`bftools.zip`) on the `PATH`, and Java |
 
 ## Running one
 
@@ -32,6 +34,22 @@ tool's name and your settings, never a command, and only tools you installed at 
 3. If the panel asks which way the image points, say it. A NIfTI scan states this itself; most OME-Zarr images do not. A tool that takes left
    for right gives labels that look sound and are on the wrong side.
 4. Press **Run…** and choose where the result goes. The run is also in the **Activity** dock with its log, and carries on if you close the page.
+
+## Microscope makers' files
+
+A browser cannot read these, so a tool on your computer copies them into an OME-Zarr image, which then opens at any size.
+
+1. Choose **Microscope files to OME-Zarr**, or the one by Bio-Formats, and under **File** choose the file.
+2. A file may hold several pictures: scenes, stage positions, the images of a project. The run lists them in its log. **Which picture of the file** says
+   which one is converted, the first unless you change it.
+3. Press **Run…** and choose the folder to write.
+
+Values are copied as they are. Channel names, their colours, the voxel size and the time between frames are kept; where the file does not
+say how large its pixels are, the log says so. The stage's position and other settings of the microscope are not kept, so keep the original. A Zeiss scene that
+was taken in tiles is put together by Zeiss's own reader. Bio-Formats needs free disk space for a copy, which is removed at the end.
+
+Checked on public files of each kind against Bio-Formats 9.0.0: the same values, channels and voxel sizes for `.czi`, `.nd2`, `.lif` and `.ims`. For
+`.oir` and `.vsi` Bio-Formats is itself the reader, and the copy equals what it gives.
 
 ## The result
 
