@@ -82,6 +82,7 @@ import { createPlatformApis } from "./apis.js";
  */
 const pythonPanel = () => import("./panels/python.js");
 const captureSheet = () => import("./capture.js");
+const linkedViews = () => import("./linked_views.js");
 const historyView = () => import("./history_view.js");
 const walkthrough = () => import("./walkthrough.js");
 const unitDialog = () => import("./unit_dialog.js");
@@ -577,6 +578,7 @@ export class Shell {
       this.updateContext();
       this.updateStatus();
       this.renderSceneTabs();
+      void this.labelViews();
       this.showKindPanel();
       this.updateControls();
     };
@@ -961,6 +963,14 @@ export class Shell {
       const next = p.scenes[(i + delta + p.scenes.length) % p.scenes.length];
       store.switchScene(next.id);
     };
+    add({
+      id: "scene.sideBySide",
+      title: "Show scenes side by side, moving together…",
+      group: "Scenes",
+      hint: "Two to four, a view each; any of them can be let go",
+      when: "sceneCount != 1",
+      run: async () => (await linkedViews()).showLinkSheet(wb),
+    });
     add({ id: "scene.next", title: "Next scene", group: "Scenes", when: "sceneCount != 1", run: () => step(1) });
     add({ id: "scene.previous", title: "Previous scene", group: "Scenes", when: "sceneCount != 1", run: () => step(-1) });
     add({
@@ -1692,6 +1702,14 @@ export class Shell {
     ]);
   }
 
+  /** The names over scenes side by side; nothing to load while there are none. */
+  private async labelViews(): Promise<void> {
+    if (this.wb.engine.groupViews().length === 0) return;
+    const { labelViews } = await linkedViews();
+    labelViews(this.wb.engine.groupViews(), activeScene(this.wb.store.state()).views);
+  }
+
+  private tabInSight: string | undefined;
   private renderSceneTabs(): void {
     const { store } = this.wb;
     const p = store.state();
@@ -1713,6 +1731,7 @@ export class Shell {
                 store.newScene({ copy: true });
               },
             },
+            { label: "Side by side…", disabled: p.scenes.length < 2, run: () => this.wb.run("scene.sideBySide") },
             "-",
             { label: "Move left", disabled: index === 0, run: () => store.moveScene(scene.id, index - 1) },
             { label: "Move right", disabled: index === p.scenes.length - 1, run: () => store.moveScene(scene.id, index + 1) },
@@ -1798,6 +1817,11 @@ export class Shell {
           );
         }),
     );
+    // A scene just made or switched to may have its tab beyond the strip's edge.
+    if (current.id !== this.tabInSight) {
+      this.tabInSight = current.id;
+      requestAnimationFrame(() => this.sceneTabs.querySelector('.scene-tab[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" }));
+    }
   }
 
   /**

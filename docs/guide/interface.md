@@ -79,6 +79,29 @@ and cannot export MP4: see
 | Book icon | **Help**: Show me round, the keyboard and mouse reference, the guide, the code on GitHub. (On a phone, which has no room for the **?** and the GitHub logo, they are here only.) |
 | **Commands** | The command palette (++ctrl+k++). |
 
+### Scenes side by side
+
+Two to four scenes can be shown together, a view each: right-click a scene's
+tab → **Side by side…**, or the command *Show scenes side by side*. Choose the
+scenes and what each view shows (a section, the 3-D view, or several). A new
+scene is made of copies of their layers; the scenes themselves stay as they
+are.
+
+Moving, turning or zooming one view moves them all. Over each view is its
+scene's name and how it moves:
+
+- **Moves with the others**: the same place in all, for images already
+  aligned (each scene's layers keep their own placement).
+- **Moves along, from its own place**: by the same amount as the others, for
+  images that are not aligned. Let a view go, find the matching place in it,
+  then choose this.
+- **On its own**: let go. **Moves with the others** brings it back to their
+  place.
+
+What is added to such a scene is shown in every view; to leave it, choose
+another scene or any ordinary layout. The images need a voxel size in the
+same kind of unit. Plugins' settings come from the first scene only.
+
 ### Capture
 
 The camera icon's menu, or the commands *Capture a picture* and *Capture a

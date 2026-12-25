@@ -23,6 +23,9 @@ import {
   getStatusMessageContainers,
   ImageUserLayer,
   InputEventBindingHelpDialog,
+  LayerGroupViewer,
+  NavigationLinkType,
+  StackLayoutComponent,
   initializeLayerFromSpecShowErrorStatus,
   makeMinimalViewer,
   ManagedUserLayer,
@@ -40,6 +43,7 @@ import { addMomentum } from "./momentum.js";
 import { mountInspector, mountSource } from "./inspector/index.js";
 import { sizeMemoryLimits } from "./memory.js";
 import type { SourceSpace } from "../core/image_units.js";
+import { isGrouped, settleLayout } from "../core/linked_scenes.js";
 import { VIEW_MARGIN, VIEW_OUTLINE } from "../core/view_defaults.js";
 import { ViewBackgrounds, type ViewGround } from "./backgrounds.js";
 import { type ChunkSourceStatistics, chunkStatistics, mountViewSettings } from "./view_settings.js";
@@ -52,6 +56,17 @@ import "./large_sets.js";
 import { type CaptureOptions, type CapturePanel, captureDimensions, capturePanels, CaptureSession } from "./capture.js";
 
 export type Json = Record<string, unknown>;
+
+/** How a view beside others moves: with them, with them but from its own place, or by itself. */
+export type ViewLink = "linked" | "relative" | "unlinked";
+
+/** One of the views that have layers of their own. */
+export interface GroupView {
+  element: HTMLElement;
+  layers: string[];
+  link: ViewLink;
+  setLink(link: ViewLink): void;
+}
 
 export interface LayerTransformInfo {
   rank: number;
@@ -382,6 +397,8 @@ export class Engine {
     // Four panels have the 3-D view bottom right here, as in Freeview: Neuroglancer's
     // "4panel" (3-D bottom left), from a link or its own panel buttons, becomes "4panel-alt".
     this.viewer.layout.changed.add(() => {
+      // Not of views side by side, which cannot be read while one of them is being taken away.
+      if (this.viewer.layout.container.component instanceof StackLayoutComponent) return;
       if (this.viewer.layout.toJSON() === "4panel") this.viewer.layout.restoreState("4panel-alt");
     });
     addMomentum(host, this.viewer.perspectiveNavigationState.pose.orientation, () => this.momentum);
@@ -657,10 +674,21 @@ export class Engine {
       // Restoring the dimensions or the layout makes every panel anew, whatever they say (the dimensions are
       // unsettled for a moment): only when they differ, or a camera move, written frame by frame, would rebuild
       // the views at each frame.  The layout last, once the layers it may name are there.
-      const { dimensions, layout, ...rest } = ng;
+      const { dimensions, layout: given, ...rest } = ng;
+      // Views with layers of their own hold those layers: right for the layers there are, and made again when a
+      // layer is made afresh, or they would go on showing the old one.
+      let layout = given;
+      const before = new Set(this.viewer.layerManager.managedLayers);
+      if (isGrouped(given)) {
+        const had = new Set([...before].map((l) => l.name));
+        const names = (Array.isArray(ng.layers) ? (ng.layers as Json[]) : []).map((l) => String(l.name));
+        const same = JSON.stringify(this.viewer.layout.toJSON()) === JSON.stringify(given);
+        layout = settleLayout(given, names, same ? names.filter((n) => !had.has(n)) : []);
+      }
       const differs = (key: string, value: unknown) => value !== undefined && JSON.stringify(state.children.get(key)?.toJSON()) !== JSON.stringify(value);
       state.restoreState(differs("dimensions", dimensions) ? { dimensions, ...rest } : rest);
-      if (differs("layout", layout)) state.restoreState({ layout });
+      const afresh = isGrouped(layout) && this.viewer.layerManager.managedLayers.some((l) => !before.has(l));
+      if (afresh || differs("layout", layout)) state.restoreState({ layout });
     });
     // Layers whose drawing a plugin hides stay hidden (their layer objects may be new).
     for (const [name, hidden] of [...this.hiddenDrawing]) {
@@ -798,6 +826,11 @@ export class Engine {
     const name = lm.getUniqueLayerName(requested);
     const managed = new ManagedUserLayer(name, this.viewer.layerSpecification);
     this.viewer.layerSpecification.add(managed, options.index);
+    // Views with layers of their own show a new one too.
+    const views = this.groupViewers();
+    for (const view of views) view.layerSpecification.add(managed.addRef());
+    // The last layer's removal took the last view with it.
+    if (views.length === 0 && this.viewer.layout.container.component instanceof StackLayoutComponent) this.setLayout("4panel-alt");
     initializeLayerFromSpecShowErrorStatus(managed, { ...spec, name });
     if (options.select) this.selectLayer(name);
     return name;
@@ -1157,6 +1190,28 @@ export class Engine {
 
   setLayout(layout: string): void {
     this.viewer.layout.restoreState(layout);
+  }
+
+  /** The views that have layers of their own (scenes side by side), in order; none in an ordinary layout. */
+  private groupViewers(): LayerGroupViewer[] {
+    const walk = (component: unknown): LayerGroupViewer[] =>
+      component instanceof LayerGroupViewer ? [component] : component instanceof StackLayoutComponent ? [...component].flatMap((c) => walk(c.component)) : [];
+    return walk(this.viewer.layout.container.component);
+  }
+
+  groupViews(): GroupView[] {
+    return this.groupViewers().map((view) => {
+      const { position, crossSectionOrientation, crossSectionScale, projectionOrientation, projectionScale } = view.viewerNavigationState;
+      const links = [position, crossSectionOrientation, crossSectionScale, projectionOrientation, projectionScale].map((l) => l.link);
+      return {
+        element: view.element,
+        layers: view.layerManager.managedLayers.map((l) => l.name),
+        link: NavigationLinkType[position.link.value].toLowerCase() as ViewLink,
+        setLink: (to) => {
+          for (const link of links) link.value = NavigationLinkType[to.toUpperCase() as "LINKED" | "RELATIVE" | "UNLINKED"];
+        },
+      };
+    });
   }
 
   /** Display switches the platform shows as checkboxes. */

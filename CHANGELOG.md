@@ -166,6 +166,9 @@ The production polish: the work of an audit of every panel and plugin
 - The camera icon has a **page of slices**: a section at even places in rows
   and columns, each labelled, with one scale bar, at the width and dots an
   inch a journal asks for.
+- **Scenes side by side**: two to four scenes, a view each, moving, turning and
+  zooming together. Any of them can be let go, moved to its own place, and set
+  moving along again.
 - Annotations has an **Angle** tool (three clicks), and tells the angle
   between two lines, in millimetres whatever the shape of the voxels.
 
