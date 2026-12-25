@@ -76,6 +76,8 @@ export class Described {
     // A level of an image that was opened before it, else a store of its own.
     for (const root of [...this.roots.values()].filter((r) => r.kind === kind && base.startsWith(r.base)).sort((a, b) => b.base.length - a.base.length)) {
       const seen = await root.seen;
+      // (Nor is what is in a store of points, lines or surfaces an image.)
+      if (seen?.vectors) return undefined;
       const inside = base.slice(root.base.length);
       if (inside === "" || seen?.levels.includes(inside.replace(/\/$/, ""))) return this.given(root.base, inside + name, seen);
     }
@@ -83,7 +85,7 @@ export class Described {
     this.roots.set(base, root);
     const seen = await root.seen;
     // (Nothing there yet, or not read: asked again when it is next opened.)
-    if (seen?.group === undefined) this.roots.delete(base);
+    if (seen?.group === undefined && !seen?.vectors) this.roots.delete(base);
     return this.given(base, name, seen);
   }
 

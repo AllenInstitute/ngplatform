@@ -45,6 +45,25 @@ describe("the page's fetch", () => {
     expect(found).toEqual([`${at("type said uint8, is uint16", "")} type-wrong`]);
   });
 
+  it("leaves a store of points, lines or surfaces as it is, finds nothing wrong with it, and looks no further into it", async () => {
+    const group = { zarr_format: 3, node_type: "group", attributes: { zarr_vectors: { version: "0.9" }, multiscales: [{ datasets: [{ path: "0" }], metadata: { format: "zarr_vectors" } }] } };
+    const level = { zarr_format: 3, node_type: "group", attributes: { zarr_vectors_level: {} } };
+    const asked: string[] = [];
+    const plain = (async (input: string | URL | Request) => {
+      const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+      asked.push(path);
+      const value = { "/t.zv/zarr.json": group, "/t.zv/0/zarr.json": level }[path];
+      return value === undefined ? new Response(null, { status: 404 }) : Response.json(value);
+    }) as typeof fetch;
+    const wrong: unknown[] = [];
+    const page = new Described(plain, { choicesFor: () => undefined, found: (_, seen) => wrong.push(...seen.problems) });
+    expect(await (await page.fetch("https://vectors.test/t.zv/zarr.json")).json()).toEqual(group);
+    const before = asked.length;
+    expect(await (await page.fetch("https://vectors.test/t.zv/0/zarr.json")).json()).toEqual(level);
+    expect(asked.slice(before)).toEqual(["/t.zv/0/zarr.json"]);
+    expect(wrong).toEqual([]);
+  });
+
   it("describes numbers the views cannot draw as a type they can, and how they are stored", async () => {
     const { page, found, at } = server();
     const read = async (name: string, path: string) => {

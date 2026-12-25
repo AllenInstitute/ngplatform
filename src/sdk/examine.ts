@@ -42,6 +42,8 @@ export interface Examined {
   problems: Problem[];
   /** Its levels' folders, those that are not there among them. */
   levels: string[];
+  /** A Zarr Vectors store (points, lines or surfaces): there is no image to look at, and nothing wrong. */
+  vectors?: boolean;
   /** The descriptions given to the readers in place of the store's, by path; null for one they are not to see. */
   files: Map<string, unknown>;
   /** The image's own description, corrected; undefined when it cannot be read. */
@@ -578,6 +580,7 @@ export async function examine(files: Files, kind: StoreKind, choices: Choices = 
   const holder = version2 ? top : attributesOf(top);
   const ome = holder.ome ?? holder;
   const multiscale = Array.isArray(ome?.multiscales) ? ome.multiscales[0] : undefined;
+  if (holder.zarr_vectors !== undefined || multiscale?.metadata?.format === "zarr_vectors") return { ...out, vectors: true };
   const facts = async (path: string): Promise<{ facts?: Facts; problem?: Problem }> => {
     const at = path === "" || path === "." ? "" : `${path}/`;
     const [a3, a2] = await Promise.all([json(`${at}zarr.json`), json(`${at}.zarray`)]);

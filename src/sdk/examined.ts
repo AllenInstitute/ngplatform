@@ -77,7 +77,7 @@ export function forgetExamined(address: string): void {
 export async function openExamined(address: string, kind: StoreKind, signal?: AbortSignal): Promise<Examined> {
   const seen = await examined(address, kind, signal);
   const stopped = seen.problems.find((p) => told(p).level === "stopped");
-  if (stopped !== undefined || seen.group === undefined) throw new BadData(stopped ?? { code: "unknown" });
+  if (stopped !== undefined || seen.group === undefined) throw new BadData(stopped ?? { code: seen.vectors ? "no-image" : "unknown" });
   return seen;
 }
 
