@@ -102,6 +102,18 @@ The production polish: the work of an audit of every panel and plugin
 - An image of several channels keeps the first channel's colour and contrast.
   Both could be lost while it loaded.
 
+### Networks
+
+- **Networks**, a new plugin: lays out a table of links, or a graph, by forces
+  worked out on the graphics card, in 2-D or 3-D, and shows it beside the views.
+
+### Streamlines
+
+- **Edit streamlines**: take one out or cut it in two with a click, trim at a
+  region, smooth, space points evenly, drop strays or short ones, keep the
+  largest group. Each step can be undone, the file is not changed, and
+  **Save .trk** writes what is shown.
+
 ### Segmentation
 
 - **3-D surface**: a painted segment's surface, shown in the 3-D view or saved

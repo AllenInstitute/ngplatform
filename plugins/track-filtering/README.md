@@ -48,3 +48,12 @@ dragged over an area already read, one count follows another
 level draws its bundles from the dataset's own source; one with coarser
 levels leaves most of a bundle out when zoomed out, so there each bundle is
 drawn from a `.trk` of its own, made in the page.
+
+`edits.ts` is what each editing step does, `editing.ts` its card. A bundle's
+edits are steps in the plugin's state, done again by the region worker on the
+streamlines its regions chose; a line is named by its id in the file, its
+pieces `.1`, `.2`. `bundles.ts` holds the measures of bundles, by the rules of
+DIPY 1.12, pyAFQ 3.4 and scilpy: on pyAFQ's example people the clusters of
+10,000 streamlines, the ones cleaning keeps, the streamlines a voxel, overlap
+and distance are the same as theirs, and values along streamlines are MRtrix3's
+`tcksample` within its printed rounding.

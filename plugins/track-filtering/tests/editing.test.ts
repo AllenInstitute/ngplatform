@@ -181,4 +181,14 @@ describe("editing streamlines", () => {
     expect(Array.from(lines.positions)).toEqual([-10, 2, 0, 10, 2, 0]);
     groups.dispose();
   });
+
+  it("takes the regions out of the way while clicks choose streamlines", async () => {
+    const { w, press } = await opened();
+    const shown = () => w.views.shapes.size;
+    expect(shown()).toBe(1);
+    press("Remove one");
+    expect(shown()).toBe(0);
+    press("Remove one");
+    expect(shown()).toBe(1);
+  });
 });

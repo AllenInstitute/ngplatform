@@ -596,7 +596,10 @@ export class TrackGroups {
       whyNot: (id) => this.whyNotEdit(id),
       place: (at) => this.placeInStore(at),
       stopOthers: () => this.stopPlacing(),
-      updated: () => this.updateAll(),
+      updated: () => {
+        this.syncShapes();
+        this.updateAll();
+      },
     });
     this.offs.push(
       ctx.state.onChanged(() => {
@@ -1412,7 +1415,8 @@ export class TrackGroups {
   private syncShapes(): void {
     const dims = this.dims();
     const want = new Map<string, { shape: ViewShape; key: string }>();
-    if (this.currentDataset !== undefined && dims !== undefined) {
+    // While clicks choose streamlines, the regions are out of their way: a large one covers them all.
+    if (this.currentDataset !== undefined && dims !== undefined && !this.editor.waiting) {
       const scales = Object.values(dims)
         .slice(0, 3)
         .map(([scale]) => scale);

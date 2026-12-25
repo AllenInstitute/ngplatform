@@ -121,6 +121,11 @@ export class StreamlineEditing {
     this.host.updated();
   }
 
+  /** Whether clicks in the views are for streamlines. */
+  get waiting(): boolean {
+    return this.picking !== undefined;
+  }
+
   /** Waits for clicks no more. */
   stop(): void {
     if (this.picking === undefined) return;
