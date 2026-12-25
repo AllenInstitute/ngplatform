@@ -20,6 +20,7 @@
 
 import type { FoundSeries } from "./dicom_folder.js";
 import { idbRequest } from "../core/idb.js";
+import { gcsReadable, WEB_FILES } from "../sdk/sources.js";
 import type { VirtualFormat } from "../sdk/types.js";
 import { AFNI_FILE } from "./images/afni.js";
 import { HDF_FILE, HDF_PART, partName } from "./images/hdf_names.js";
@@ -222,6 +223,8 @@ function surfaceColour(name: string): string | undefined {
 
 /** Ids of derived files start so; `DERIVED_LOCAL` finds them in a URL. */
 const DERIVED_PREFIX = "derived-";
+/** How long a read waits for a web server's file to come before it is told to ask again. */
+const WEB_WAIT_MS = 20_000;
 
 /** A short id for URLs. */
 function newId(): string {
@@ -244,6 +247,26 @@ export class LocalData {
 
   constructor(base = new URL(".", location.href).href) {
     this.base = base;
+    this.entries.set(WEB_FILES, { id: WEB_FILES, name: "On the web", kind: "folder", needsPermission: false });
+  }
+
+  /** Files of web servers read as virtual stores (`webNiftiStore`), by address: each fetched whole, once a visit. */
+  private readonly web = new Map<string, Promise<File | undefined>>();
+
+  private webFile(url: string): Promise<File | undefined> {
+    let file = this.web.get(url);
+    if (file === undefined) {
+      file = (async () => {
+        const response = await fetch(gcsReadable(url));
+        if (response.status === 404) return undefined;
+        if (!response.ok) throw new Error(`the server answered ${response.status}`);
+        return new File([await response.blob()], decodeURIComponent(url.split("/").pop()!), { lastModified: Date.parse(response.headers.get("last-modified") ?? "") || 0 });
+      })();
+      this.web.set(url, file);
+      // (One not read, or not there, is asked for again the next time.)
+      file.then((f) => f === undefined && this.web.delete(url), () => this.web.delete(url));
+    }
+    return file;
   }
 
   /** Adds kinds of file read as virtual stores (a data type plugin's). */
@@ -279,7 +302,7 @@ export class LocalData {
   }
 
   list(): LocalEntry[] {
-    return [...this.entries.values()].filter((e) => !e.id.startsWith(DERIVED_PREFIX)).map(({ id, name, kind, needsPermission }) => ({ id, name, kind, needsPermission }));
+    return [...this.entries.values()].filter((e) => e.id !== WEB_FILES && !e.id.startsWith(DERIVED_PREFIX)).map(({ id, name, kind, needsPermission }) => ({ id, name, kind, needsPermission }));
   }
 
   /** Files read as virtual stores whose metadata has been read, by place. */
@@ -628,6 +651,7 @@ export class LocalData {
   async file(id: string, path: string): Promise<File | undefined> {
     const entry = this.entries.get(id);
     if (entry === undefined) return undefined;
+    if (id === WEB_FILES) return /^https?:\/\/./.test(path) ? this.webFile(path) : undefined;
     if (entry.files !== undefined) return entry.files.get(entry.kind === "file" ? entry.name : path);
     const handle = entry.handle;
     if (handle === undefined || entry.needsPermission) return undefined;
@@ -699,7 +723,12 @@ export class LocalData {
     }
     const virtual = splitVirtual(request.path, this.formats);
     if (virtual !== undefined) {
-      const file = await this.virtualFile(request.id, virtual);
+      const still = Symbol();
+      const file = await Promise.race([this.virtualFile(request.id, virtual), ...(request.id === WEB_FILES ? [new Promise<typeof still>((r) => setTimeout(() => r(still), WEB_WAIT_MS))] : [])]);
+      if (file === still) {
+        port.postMessage({ status: 503, message: `${virtual.file} is still being loaded.` });
+        return;
+      }
       if (file === undefined) {
         port.postMessage({ status: 404 });
         return;

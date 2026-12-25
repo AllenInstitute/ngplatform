@@ -191,6 +191,25 @@ class ToolsTest(unittest.TestCase):
     def post(self, kind, **args):
         return self.runner.request("POST", "/jobs", {"kind": kind, "args": args})
 
+    def test_what_a_warp_shows_is_written_on_the_others_voxels(self):
+        import nibabel as nib
+        import numpy as np
+
+        root = self.runner.root
+        field = np.zeros((*self.values.shape, 1, 3), "f4")
+        field[..., 0] = -1.0  # One mm to the right, as ANTs writes it (its x runs left).
+        nib.save(nib.Nifti1Image(field, self.affine), str(root / "known_warp.nii.gz"))
+        out = root / "brought.nii.gz"
+        given = dict(warp=str(root / "known_warp.nii.gz"), image=str(self.scan), like=str(self.scan), output=str(out))
+        status, _, job = self.post("bring", **given)
+        self.assertEqual(status, 201, job)
+        job = self.runner.wait(job["id"])
+        self.assertEqual(job["state"], "done", self.runner.request("GET", f"/jobs/{job['id']}/log")[2])
+        self.assertEqual(job["outputs"], [{"path": str(out.resolve()), "type": "nifti", "show": "image"}])
+        self.assertEqual(nib.load(str(out)).shape, self.values.shape)
+        for wrong in ({"labels": 1}, {"voxel_um": 0}, {"voxel_um": "25; ls"}, {"warp": str(root)}, {"output": str(root / "x.ome.zarr")}, {"tool": "bender"}, {"like": "/etc/passwd"}):
+            self.assertIn(self.post("bring", **{**given, "output": str(root / "y.nii.gz"), **wrong})[0], (400, 403), wrong)
+
     def test_a_fit_writes_its_warp(self):
         import nibabel as nib
 

@@ -39,6 +39,21 @@ export function layerSourceUrl(spec: unknown): string | undefined {
   return typeof url === "string" ? url : undefined;
 }
 
+/** The local entry (src/virtual/local_data.ts) whose files are those of the web, each at its own address. */
+export const WEB_FILES = "web";
+
+/**
+ * The store a NIfTI on a web server is read as: `nifti://https://…/a.nii.gz`, which Neuroglancer reads by itself, at an
+ * address under this app's local ones, where it is read as a NIfTI of this computer is.  Undefined for other sources, and
+ * for an address with a query or a sign-in.
+ */
+export function webNiftiStore(source: string | undefined, base: string = defaultBase()): string | undefined {
+  const m = /^nifti:\/\/((?:https?|gs|s3):\/\/[^?#|]+\.nii(?:\.gz)?)$/i.exec(source?.trim() ?? "");
+  if (m === null) return undefined;
+  const url = m[1].replace(/^gs:\/\/([^/]+)\//, "https://storage.googleapis.com/$1/").replace(/^s3:\/\/([^/]+)\//, "https://$1.s3.amazonaws.com/");
+  return `${base}local/${WEB_FILES}/${url.split("/").map(encodeURIComponent).join("/")}/`;
+}
+
 /** The sign-in a data source's reads need, as its URL's scheme says. */
 export type SourceSignInNeed = { kind: "google" } | { kind: "aws" } | { kind: "middleauth"; app: string } | { kind: "ngauth"; server: string; bucket: string };
 

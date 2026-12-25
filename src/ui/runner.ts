@@ -9,6 +9,7 @@
  */
 import { hostStatusLine, LOCAL_HOST } from "../platform/hosts.js";
 import { isActive, normaliseAddress, pairingFromHash, type RunnerEntry, RunnerError, type RunnerService, runnerVersionWarning } from "../platform/runner.js";
+import { isLabels } from "../sdk/drawn.js";
 import { bytesText } from "../sdk/format.js";
 import type { RunnerApi, RunnerJob, RunnerOutput } from "../sdk/types.js";
 import { emptyState, field, info } from "../sdk/dom.js";
@@ -48,10 +49,19 @@ export function labelTable(names: string | undefined): string | undefined {
   return lookupSourceUrl({ kind: "bundled", id: names === "freesurfer" ? "FreeSurferColorLUT" : names });
 }
 
+/** Whether an OME-Zarr says that it is a label image (Neuroglancer shows every Zarr as an image). */
+async function saysLabels(url: string): Promise<boolean> {
+  for (const name of ["zarr.json", ".zattrs"]) {
+    const said = await fetch(`${url.replace(/\/+$/, "")}/${name}`).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined);
+    if (said !== undefined) return isLabels(said);
+  }
+  return false;
+}
+
 /** Adds a path under the runner's folders to the active scene, served by the runner. */
 export async function openRunnerPath(wb: Workbench, runner: RunnerService, path: string, name?: string, look: Pick<RunnerOutput, "show" | "names"> = {}): Promise<string> {
   const served = await runner.serve(path);
-  const labels = look.show === "labels" || look.show === "mask";
+  const labels = look.show === "labels" || look.show === "mask" || (look.show === undefined && /\.(ome\.)?zarr\/?$/i.test(path) && (await saysLabels(served.url)));
   const id = wb.store.addDataset({ source: served.source, name: name ?? baseName(path).replace(/\.(ome\.zarr|zarr|zarrvectors|zv|trk|tck|trx|nii|nii\.gz)$/i, ""), kind: labels ? "segmentation" : "auto" });
   wb.docks.show("layer");
   const table = labels ? labelTable(look.names) : undefined;
@@ -731,5 +741,7 @@ export function runnerApi(wb: () => Workbench, runner: RunnerService): RunnerApi
     open: (path, options) => openRunnerPath(wb(), runner, path, options?.name, options),
     read: (path) => runner.read(path),
     tools: (fresh) => runner.tools(fresh),
+    atlases: () => runner.atlases(),
+    atlasNames: (id) => runner.atlasNames(id),
   };
 }

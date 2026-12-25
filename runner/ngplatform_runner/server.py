@@ -51,7 +51,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import RUNNER_API, __version__, hostinfo
+from . import RUNNER_API, __version__, atlases, hostinfo
 from .idle import Idle, automatic, service_busy
 from .jobs import JobManager
 from .kinds import BadRequest, check_servable, plan_serve
@@ -670,6 +670,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, s.status(self._reached()))
         elif parts == ["tools"] and method == "GET":
             self._json(200, s.toolbox.list(fresh=(query.get("fresh") or ["0"])[0] == "1"))
+        elif parts == ["atlases"] and method == "GET":
+            self._json(200, atlases.atlases(self.server.manager.state_dir / atlases.VIEWS))
+        elif len(parts) == 3 and parts[0] == "atlases" and parts[2] == "names" and method == "GET":
+            table = atlases.names(parts[1])
+            self._json(200, {"names": table}) if table is not None else self._error(404, "no such atlas, or it has no table of names")
         elif parts == ["jobs"] and method == "GET":
             self._json(200, {"jobs": m.list()})
         elif parts == ["jobs"] and method == "POST":
@@ -680,7 +685,7 @@ class Handler(BaseHTTPRequestHandler):
             args = body.get("args") or {}
             if not isinstance(args, dict):
                 raise BadRequest("args must be an object")
-            for key in ("input", "moving", "fixed"):
+            for key in ("input", "moving", "fixed", "image", "like"):
                 if isinstance(args.get(key), str):
                     args[key] = s.resolve_url(args[key]) or args[key]
             if kind in ("tool", "fit", "template"):
@@ -861,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(404, b"", "text/plain", public=True)
             return
         target = (base / key).resolve() if key else base
-        if target != base and base not in target.parents:
+        if target != base and base not in target.parents and not self._atlas_level(base, target):
             self._send(404, b"", "text/plain", public=True)
             return
         if target.is_dir():
@@ -875,6 +880,11 @@ class Handler(BaseHTTPRequestHandler):
             self._file(target)
         else:
             self._send(404, b"", "text/plain", public=True)
+
+    def _atlas_level(self, base: Path, target: Path) -> bool:
+        """Whether ``target`` lies in BrainGlobe's folder, where the runner's own description of an atlas (``base``) links to."""
+        views = (self.server.manager.state_dir / atlases.VIEWS).resolve()
+        return views in base.parents and (kept := atlases.folder()) is not None and kept in target.parents
 
     def _file(self, target: Path) -> None:
         size = target.stat().st_size

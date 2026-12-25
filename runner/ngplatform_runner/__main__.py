@@ -22,7 +22,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import DEFAULT_APP, __version__
+from . import DEFAULT_APP, __version__, atlases
 from .idle import clock, seconds
 from .jobs import JobManager
 from .kinds import kinds_for
@@ -100,7 +100,8 @@ def main(argv: list[str] | None = None) -> int:
     if not args.root:
         p.error("give at least one --root FOLDER: jobs read and write only under the roots")
     try:
-        roots = Roots(args.root)
+        # (The runner's own descriptions of BrainGlobe's atlases can be read too.)
+        roots = Roots(args.root, read_only=[Path(os.path.expanduser(args.state_dir)) / atlases.VIEWS])
         public_netlocs(args.public_url)
         specs = [parse_spec(text) for text in args.service]
         idle_stop = seconds(args.idle_stop, "--idle-stop") if args.idle_stop else None

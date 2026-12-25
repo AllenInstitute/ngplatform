@@ -44,13 +44,14 @@ import { mmText, UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { atLevel, makerText, makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
-import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { askUnit } from "@ngplatform/sdk/units";
 import { storeOf } from "../volume-view/sources.js";
 import { Fits } from "./fit_panel.js";
+import { SaveClient, type SaveWorker, whyNot } from "./save_client.js";
+export type { SaveWorker };
 import { Warps } from "./warp_panel.js";
 import { neuroglancer } from "../annotations/geometry.js";
-import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
+import { ALIGN_MODELS, type AlignModel, type Placement } from "./align.js";
 import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
 import { apply4, describe, fit, type Fit, identity4, invert4, type Mat4, MINIMUM, type Model, multiply4, type Vec3 } from "./fit.js";
 import { needsGeometry, readTransformFile, type VolumeGeometry, writeItk, writeLta, writePlain } from "./formats.js";
@@ -74,7 +75,6 @@ import { REGISTRATION_PANEL } from "./manifest.js";
 import type { AlignAnswer, AlignRequest, SaveRequest } from "./save_worker.js";
 import { DIRECTIONS, type Direction, straighten } from "./straighten.js";
 import { ENLARGE, type Method, zipFiles } from "./volume_io.js";
-import { withSharedChunks } from "../volume-view/chunk_host.js";
 import { WipeLine } from "./wipe_line.js";
 
 interface Pair {
@@ -226,24 +226,6 @@ function samePlace(a: ArrayLike<number>, b: ArrayLike<number>): boolean {
   return true;
 }
 
-/** Why an alignment was not applied, in the panel's words. */
-function whyNot(failure: AlignFailure | undefined, { result }: AlignAnswer): string {
-  switch (failure) {
-    case "blank":
-      return "one of the images has the same value everywhere";
-    case "little-overlap":
-      return `where they match best, only ${Math.round(100 * result.overlap)} % of one lies in the other`;
-    case "unrelated":
-      return "the brightness of one says almost nothing about the other's, wherever it is put";
-    case "unsteady":
-      return `two searches ended ${fmt(result.repeat)} mm apart`;
-    case "ambiguous":
-      return `another place, far from the best, matches ${Math.round(100 * result.rival)} % as well`;
-    default:
-      return "no better place was found than where it is";
-  }
-}
-
 /** Two placements that differ: how far apart they are, why the one applied was, and what the images cannot say. */
 function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: string): string {
   const first = resized ? sized : "Position, angle";
@@ -253,28 +235,6 @@ function whichRight({ apart, within, resized }: AlignAnswer["result"], sized: st
       ? "too little overlaps away from the outlines to say that the size changed"
       : `away from the outlines, the new size ${resized ? "improves" : "does not improve"} the match (${without} without, ${with_} with)`;
   return `“Position, angle” and “${sized}” put the image ${fmt(apart!)} mm apart (root mean square over the box it fills). “${first}” was applied first: ${why}. When the images show different parts, they cannot say which is right: look at both.`;
-}
-
-/** What Registration asks of its worker (a fake one in the tests). */
-export interface SaveWorker {
-  request<T>(message: object, progress?: (what: string, done: number, total: number) => void, signal?: AbortSignal): Promise<T>;
-  dispose(): void;
-}
-
-/** Registration's worker: geometry and saving, as promises with progress and cancel. */
-class SaveClient implements SaveWorker {
-  private readonly rpc = new WorkerRpc(() => withSharedChunks(new Worker(new URL("./save_worker.ts", import.meta.url), { type: "module", name: "registration" })), {
-    stopped: (why) => `the saving worker stopped: ${why}`,
-    restart: true,
-  });
-
-  request<T>(message: object, progress?: (what: string, done: number, total: number) => void, signal?: AbortSignal): Promise<T> {
-    return this.rpc.request<T>(message, { signal, progress: progress && ((msg) => progress(msg.what, msg.done, msg.total)) });
-  }
-
-  dispose(): void {
-    this.rpc.dispose();
-  }
 }
 
 /** A file name from a layer's name. */

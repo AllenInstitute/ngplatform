@@ -34,6 +34,25 @@ The production polish: the work of an audit of every panel and plugin
   other users of the computer can list, and the runner's job folders and
   list of served files can be read by its own account only.
 
+### Atlases and cells
+
+- **Atlas** fits an atlas to your own brain image: an atlas that BrainGlobe
+  keeps on this computer (or an image and its regions in the scene) is
+  aligned, bent onto the brain by an installed tool, and its regions are
+  written on the brain's own voxels, with their names.
+- **Atlas** counts the cells in each region, from a table, a point cloud,
+  drawn points or a segmentation of cells. Every cell is accounted for, and
+  those near a border are reported apart.
+- BrainGlobe's tables of region names (`terminology.csv`) are read as lookup
+  tables, with the regions above each.
+- The runner lists BrainGlobe's atlases (`GET /atlases`), and a new job,
+  `bring`, writes what a warp shows as an image of its own.
+- A NIfTI opened by its web address, or by the runner, can be read by the
+  plugins (aligning, volumes of regions, the volume view…), as one opened
+  from this computer can. Before, only the views showed it.
+- An OME-Zarr that says it is a label image opens from the runner as a
+  segmentation, not as an image.
+
 ### Warps
 
 - **Registration** opens warp files from ANTs, FSL, SPM and FreeSurfer and

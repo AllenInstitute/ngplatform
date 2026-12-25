@@ -30,6 +30,28 @@ describe("lookup tables", () => {
     ]);
   });
 
+  it("reads BrainGlobe's names with the regions above them, names in quotes and all, and keeps them in an address", async () => {
+    const text = `identifier,parent_identifier,annotation_value,name,abbreviation,color_hex_triplet,root_identifier_path
+997,,997,root,root,#FFFFFF,[997]
+8,997,8,"Basic cell groups, and ""regions""",grey,#BFDAE3,"[997, 8]"
+382,8,3820,Field CA1,CA1,#7ED04B,"[997, 8, 382]"
+9,8,,Not drawn,ND,,"[997, 8, 9]"
+`;
+    const table = parseLookupTable(text);
+    expect(table.entries).toEqual([
+      { value: 997n, name: "root", colour: [255, 255, 255], description: "root" },
+      { value: 8n, name: "grey", colour: [191, 218, 227], description: 'Basic cell groups, and "regions"', parent: 997n },
+      // Its label is not its number: labels are what the image holds.
+      { value: 3820n, name: "CA1", colour: [126, 208, 75], description: "Field CA1", parent: 8n },
+      { value: 9n, name: "ND", colour: [128, 128, 128], description: "Not drawn", parent: 8n },
+    ]);
+    const kept = async (given?: { colours: boolean }) => parseInlineLookup(await inlineLookupText((parseLookupSource(await inlineLookupSource("Allen", table, given)) as { data: string }).data)).entries;
+    expect(await kept({ colours: true })).toEqual(table.entries);
+    // Without its colours, names, words and regions above are kept all the same.
+    const plain = (entries: typeof table.entries) => entries.map(({ colour: _, ...e }) => e);
+    expect(plain(await kept())).toEqual(plain(table.entries));
+  });
+
   it("keeps a trailing # as a description, and names with spaces", () => {
     const { entries } = parseLookupTable("385\tVISp\t8\t133\t140\t0  # Primary visual area\n7 Area 4 left 10 20 30 0\n");
     expect(entries[0]).toEqual({ value: 385n, name: "VISp", colour: [8, 133, 140], description: "Primary visual area" });

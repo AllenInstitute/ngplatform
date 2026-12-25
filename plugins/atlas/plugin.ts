@@ -24,6 +24,8 @@ import { Lru } from "@ngplatform/sdk/virtual";
 import { askUnit } from "@ngplatform/sdk/units";
 import { apply, globalSpace, placement } from "../annotations/geometry.js";
 import { storeOf } from "../volume-view/sources.js";
+import { CellsCard, type CellsClient, type CellTotals } from "./cells_card.js";
+import { FitCard } from "./fit_card.js";
 import { Atlas, KIND_TEXT, type Region, type Side } from "./hierarchy.js";
 import { type Counted, LabelClient, LargeImage } from "./label_client.js";
 import { countingLevel, refineLevel } from "./labels.js";
@@ -68,6 +70,7 @@ const STYLE = `
 .at-chosen { min-height: 92px; }
 .at-fit { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-4); align-items: center; border-top: 1px solid var(--line); padding-top: var(--sp-4); }
 .at-fit > .hint { grid-column: 1 / -1; }
+.at-said { overflow-wrap: anywhere; }
 .at-fit > .at-sample { grid-column: 1 / -1; overflow-wrap: anywhere; }
 `;
 
@@ -100,6 +103,9 @@ export function volumeText(mm3: number, unit: { name?: string; size: number }): 
   return v >= 1e6 ? v.toExponential(1).replace("e+", "e") : v >= 1000 ? Math.round(v).toLocaleString("en-GB") : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2);
 }
 
+/** Cells a mm³, to about three figures. */
+export const densityText = (d: number) => (d >= 1000 ? Math.round(d).toLocaleString("en-GB") : String(Number(d.toPrecision(3))));
+
 /** Right − left, in per cent of the mean of the two. */
 export function differenceText({ left, right }: Record<Side, number>): string {
   const d = (200 * (right - left)) / (left + right);
@@ -125,7 +131,7 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 /** What the panel asks of the label counter (./label_client.ts): a test gives its own. */
-export type Counter = Pick<LabelClient, "count" | "look" | "centre" | "dispose">;
+export type Counter = Pick<LabelClient, "count" | "look" | "centre" | "dispose"> & CellsClient;
 
 /** Where the count of the chosen layer's image stands. */
 type CountState =
@@ -197,12 +203,28 @@ export class AtlasPanel {
   /** What has been typed to jump to a region, and when. */
   private typed = { text: "", at: 0 };
   private parts?: ReturnType<AtlasPanel["build"]>;
+  /** Cells counted by region, and whether the tree shows them instead of the volumes. */
+  private readonly cells: CellsCard;
+  private readonly fit: FitCard;
+  private cellTotals: CellTotals | undefined;
+  private showCells = false;
 
   constructor(
     private readonly ctx: PlatformContext,
     private readonly client: Counter = new LabelClient(),
   ) {
     this.catalogue = ctx.viewer.lookupTables.catalogue();
+    this.fit = new FitCard(ctx, { choose: (layer) => this.choose(layer) });
+    this.cells = new CellsCard(ctx, client, {
+      layer: () => this.layer,
+      store: () => (ctx.viewer.layers().find((l) => l.name === this.layer)?.bent ? undefined : this.store),
+      atlas: () => this.atlas,
+      changed: () => {
+        this.showCells = this.cells.found !== undefined;
+        this.measure();
+        this.draw();
+      },
+    });
     this.layer = ctx.state.get<{ layer?: string }>()?.layer ?? "";
     ctx.subscriptions.push(
       ctx.viewer.onLayersChanged(() => this.sync()),
@@ -223,6 +245,8 @@ export class AtlasPanel {
         this.going?.abort();
         this.lookAbort?.abort();
         this.countAbort?.abort();
+        this.cells.stop();
+        this.fit.dispose();
       },
       () => this.client.dispose(),
     );
@@ -287,6 +311,7 @@ export class AtlasPanel {
   private measure(): void {
     const { atlas, counted } = this;
     this.totals = this.sides = undefined;
+    this.cellTotals = atlas && this.cells.totals(atlas);
     this.treeGeneration++;
     if (atlas === undefined || counted === undefined) return;
     const voxels = this.voxelsPerValue(counted);
@@ -655,6 +680,12 @@ export class AtlasPanel {
     }
   }
 
+  /** Cells a mm³ of a region with its descendants, or "" when its volume is not known. */
+  private density(r: Region): number | "" {
+    const volume = (this.totals?.get(r) ?? 0) * (this.counted?.voxelVolume ?? 0);
+    return volume > 0 && this.unit.name !== "voxels" ? Number(((this.cellTotals?.cells.get(r) ?? 0) / volume).toPrecision(5)) : "";
+  }
+
   private async saveCsv(): Promise<void> {
     const asked = askUnit(this.ctx.viewer, [this.layer]);
     if (asked && (await asked)) {
@@ -663,8 +694,10 @@ export class AtlasPanel {
       await this.load();
       await this.count();
     } else if (asked) this.ctx.ui.toast(`“${this.layer}” has no unit: its regions are saved in voxels, without volumes.`);
-    const { atlas, counted, totals, sides } = this;
+    const { atlas, counted, totals, sides, cellTotals } = this;
     if (atlas === undefined || counted === undefined || totals === undefined) return;
+    const found = cellTotals && this.cells.found;
+    const cellsOf = new Map(Array.from(found?.labels ?? [], (v, i) => [BigInt(v), i]));
     const own = this.voxelsPerValue(counted);
     const known = this.unit.name !== "voxels";
     const volume = (voxels: number) => (known ? voxels * counted.voxelVolume : "");
@@ -675,17 +708,29 @@ export class AtlasPanel {
       const s = sides?.get(r);
       rows.push([r.value?.toString() ?? "", r.acronym ?? "", r.name, atlas.pathText(r, " > "), n, volume(n), total, volume(total), counted.level, s ? volume(s.left) : "", s ? volume(s.right) : ""]);
     }
+    // The cells counted, with a row for those in no region, so that the column adds up to all of them.
+    if (found !== undefined) {
+      rows[0].push("cells", "cells_near_border", "cells_with_descendants", "cells_with_descendants_near_border", "cells_per_mm3_with_descendants");
+      atlas.all().forEach((r, i) => {
+        const at = r.value === undefined ? undefined : cellsOf.get(r.value);
+        rows[i + 1].push(at === undefined ? 0 : found.counts[at], at === undefined ? 0 : found.near[at], cellTotals!.cells.get(r) ?? 0, cellTotals!.near.get(r) ?? 0, this.density(r));
+        if (at !== undefined) cellsOf.delete(r.value!);
+      });
+      const rest = [["(no region)", found.empty, found.emptyNear], ["(outside the image)", found.beyond, 0], ...[...cellsOf].map(([v, at]) => [`Value ${v}`, found.counts[at], found.near[at]])] as [string, number, number][];
+      for (const [what, count, near] of rest) rows.push(["", "", what, ...rows[0].slice(3, 11).map(() => ""), count, near, "", "", ""]);
+    }
     // A column of its own, only when there is something to say.
     const note = incomplete(counted.unread);
     if (note) rows.forEach((row, i) => row.push(i === 0 ? "note" : note));
     const name = `${safeFileName(this.layer, "atlas")}_regions.csv`;
     const record = makeRecord(this.ctx, {
       tool: "Atlas: region volumes",
-      settings: { regions: rows.length - 1, left_and_right: sides !== undefined },
+      settings: { regions: atlas.all().length, left_and_right: sides !== undefined },
       images: [{ layer: this.layer, level: counted.level, voxelSize: known ? voxelSizeOf(counted.voxelToRas) : undefined }],
     });
     downloadBlob(new Blob([csv(rows)], { type: "text/csv" }), name);
     void saveRecord(this.ctx, record, name);
+    if (found !== undefined) void saveRecord(this.ctx, this.cells.record(), name.replace("_regions.csv", "_cells.csv"));
   }
 
   /** The region under the pointer in the views. */
@@ -832,6 +877,9 @@ export class AtlasPanel {
     });
     const shownText = el("span", { class: "hint" });
     const shown = el("div", { class: "row" }, shownText, el("span", { class: "spacer" }), button("Show all", () => this.showAll(), "Shows every region again, meshes in the 3-D view too"));
+    // What the tree's columns say, once cells are counted.
+    const kinds = (["volumes", "cells"] as const).map((k) => el("button", { type: "button", "data-kind": k, onclick: () => this.setColumns(k === "cells") }, k === "cells" ? "Cells" : "Volumes"));
+    const columnsBy = el("div", { class: "segmented", role: "group", "aria-label": "Columns" }, ...kinds);
     const cols = el("div", { class: "at-cols", "aria-hidden": "true" });
     const tree = el("div", { class: "at-tree", role: "tree", "aria-label": "Regions" });
     tree.addEventListener("keydown", (e) => this.onTreeKey(e));
@@ -841,6 +889,7 @@ export class AtlasPanel {
     const chosenName = el("div", { class: "at-title" });
     const chosenPath = el("p", { class: "hint" });
     const chosenVolume = el("div", { class: "readout" });
+    const chosenCells = el("div", { class: "readout" });
     const act = (fn: (r: Region) => void) => () => void (this.chosen && fn(this.chosen));
     const sideButtons = (["both", "left", "right"] as const).map((s) =>
       el("button", { type: "button", onclick: () => this.setSide(s), "data-side": s }, s === "both" ? "Both" : s === "left" ? "Left" : "Right"),
@@ -851,7 +900,7 @@ export class AtlasPanel {
     const chosen = el(
       "div",
       { class: "stack" },
-      el("div", {}, chosenName, chosenPath, chosenVolume),
+      el("div", {}, chosenName, chosenPath, chosenVolume, chosenCells),
       el(
         "div",
         { class: "row" },
@@ -875,6 +924,7 @@ export class AtlasPanel {
       search,
       cursor,
       shown,
+      columnsBy,
       el("div", { class: "at-list" }, cols, tree),
       el("div", { class: "stack at-chosen" }, noChoice, chosen),
       el("div", { class: "row" }, grid, fullCount, saveCsv),
@@ -889,8 +939,8 @@ export class AtlasPanel {
     const asLabels = el("div", { class: "stack at-as-labels" });
     const top = el("div", { class: "stack at-top" }, head, tableStatus, misfit);
     return {
-      ...{ asLabels, empty, top, head, layer, layerField, own, table, tableStatus, misfit, misfitText, matchStatus, cancelLook, finding, fits, matchBadge, cursor, browse, search, only, shown, shownText, cols, tree, regionsBadge },
-      ...{ noChoice, chosen, chosenName, chosenPath, chosenVolume, sides, sideButtons, cancelGo, goStatus, grid, saveCsv, large, largeText, countStatus, cancelCount, fullCount, cards },
+      ...{ asLabels, empty, top, head, layer, layerField, own, table, tableStatus, misfit, misfitText, matchStatus, cancelLook, finding, fits, matchBadge, cursor, browse, columnsBy, kinds, search, only, shown, shownText, cols, tree, regionsBadge },
+      ...{ noChoice, chosen, chosenName, chosenPath, chosenVolume, chosenCells, sides, sideButtons, cancelGo, goStatus, grid, saveCsv, large, largeText, countStatus, cancelCount, fullCount, cards },
       rows: new Map<Region, HTMLElement>(),
       items: new Map<HTMLElement, Region>(),
       /** What each table offered calls the value named in it. */
@@ -904,7 +954,7 @@ export class AtlasPanel {
   render(host: HTMLElement): () => void {
     const parts = this.build();
     this.parts = parts;
-    host.append(parts.empty, parts.asLabels, parts.top, ...Object.values(parts.cards));
+    host.append(parts.empty, parts.asLabels, parts.top, ...Object.values(parts.cards), this.cells.render(), this.fit.render());
     let from: { x: number; y: number } | undefined;
     const down = (e: MouseEvent) => (from = { x: e.clientX, y: e.clientY });
     const click = (e: MouseEvent) => this.onViewClick(e, from);
@@ -922,7 +972,15 @@ export class AtlasPanel {
   /** The panel is no longer shown: nothing of it stays in the views. */
   private hide(): void {
     this.parts = undefined;
+    this.cells.hide();
+    this.fit.hide();
     this.drawBoxes();
+  }
+
+  private setColumns(cells: boolean): void {
+    this.showCells = cells;
+    this.treeGeneration++;
+    this.draw();
   }
 
   private setSide(side: SideChoice): void {
@@ -942,6 +1000,10 @@ export class AtlasPanel {
     this.drawLabelImages();
     p.cards.regions.hidden = none || (this.atlas === undefined && this.table === undefined && this.countState.kind !== "unreadable");
     p.browse.hidden = this.atlas === undefined;
+    p.columnsBy.hidden = this.cellTotals === undefined;
+    for (const b of p.kinds) b.setAttribute("aria-pressed", String((b.getAttribute("data-kind") === "cells") === this.showCells));
+    this.cells.sync();
+    this.fit.sync();
     this.drawHead();
     this.drawMatch();
     this.drawTree();
@@ -1149,7 +1211,7 @@ export class AtlasPanel {
 
   /** What the tree lists of `r`'s children, and whether `r` is open, for the counts and search in force. */
   private shape(atlas: Atlas): { children(r: Region): Region[]; open(r: Region): boolean; listed(r: Region): boolean; matches: Set<Region> } {
-    const totals = this.onlyPresent ? this.totals : undefined;
+    const totals = this.onlyPresent && this.totals ? { has: (r: Region) => this.totals!.has(r) || this.cellTotals?.cells.has(r) === true } : undefined;
     const searching = this.query.trim() !== "";
     const { matches, shown } = atlas.search(this.query);
     const listed = (r: Region) => (totals === undefined || totals.has(r)) && (!searching || shown.has(r));
@@ -1233,6 +1295,12 @@ export class AtlasPanel {
   /** The columns' names, over the tree. */
   private drawColumns(): void {
     const p = this.parts!;
+    const cells = this.showCells ? this.cellTotals : undefined;
+    if (cells !== undefined) {
+      p.cols.hidden = false;
+      p.cols.replaceChildren(...(cells.sides.size > 0 ? [el("span", {}, "Cells"), el("span", { class: "at-num" }, "Left"), el("span", { class: "at-num" }, "Right"), el("span", { class: "at-num at-diff" }, "R − L")] : [el("span", {}, ""), el("span", { class: "at-num" }, "Cells"), el("span", { class: "at-num at-diff" }, "/ mm³")]));
+      return;
+    }
     p.cols.hidden = this.totals === undefined;
     const sided = (this.sides?.size ?? 0) > 0;
     p.cols.replaceChildren(
@@ -1243,10 +1311,24 @@ export class AtlasPanel {
 
   /** A region's volumes, for its row (left, right and their difference, when the atlas has sides) and in words. */
   private volumes(r: Region): { cells: HTMLElement[]; text: string | undefined } {
+    const cell = (text: string, more = "") => el("span", { class: `at-num${more}` }, text);
+    const counts = this.showCells ? this.cellTotals : undefined;
+    if (counts !== undefined) {
+      const all = counts.cells.get(r) ?? 0;
+      const whole = (v: number) => (v >= 1e6 ? v.toExponential(1).replace("e+", "e") : v.toLocaleString("en-GB"));
+      const words = `${all.toLocaleString("en-GB")} cell${all === 1 ? "" : "s"}`;
+      if (counts.sides.size === 0) {
+        const d = this.density(r);
+        return { cells: [cell(whole(all)), cell(d === "" ? "" : densityText(d), " at-diff")], text: d === "" ? words : `${words}, ${densityText(d)} per mm³` };
+      }
+      const s = counts.sides.get(r);
+      if (s === undefined) return { cells: [cell(whole(all), " at-both"), cell("", " at-diff")], text: words };
+      const both = s.left > 0 && s.right > 0;
+      return { cells: [cell(s.left > 0 || r.side === undefined ? whole(s.left) : ""), cell(s.right > 0 || r.side === undefined ? whole(s.right) : ""), cell(both ? differenceText(s) : "", " at-diff")], text: both ? `left ${s.left}, right ${s.right} cells` : words };
+    }
     const n = this.totals?.get(r);
     const mm3 = this.counted?.voxelVolume;
     if (mm3 === undefined || this.totals === undefined) return { cells: [], text: undefined };
-    const cell = (text: string, more = "") => el("span", { class: `at-num${more}` }, text);
     const size = (voxels: number) => volumeText(voxels * mm3, this.unit);
     if ((this.sides?.size ?? 0) === 0) return { cells: [cell(size(n ?? 0))], text: `${size(n ?? 0)} ${this.unit.name}` };
     const s = this.sides!.get(r);
@@ -1392,6 +1474,12 @@ export class AtlasPanel {
     const above = atlas.path(r).slice(0, -1);
     p.chosenPath.hidden = above.length === 0;
     p.chosenPath.textContent = above.map((x) => x.name).join(" › ");
+    const counts = this.cellTotals;
+    p.chosenCells.hidden = counts === undefined;
+    if (counts !== undefined) {
+      const [cells, near, d] = [counts.cells.get(r) ?? 0, counts.near.get(r) ?? 0, this.density(r)];
+      p.chosenCells.textContent = `${cells.toLocaleString("en-GB")} cell${cells === 1 ? "" : "s"}${d === "" || cells === 0 ? "" : `, ${densityText(d)} per mm³`}${near === 0 ? "" : `; ${near.toLocaleString("en-GB")} near a border`}.`;
+    }
     const n = this.totals?.get(r) ?? (c ? 0 : undefined);
     const s = this.sides?.get(r);
     const both = s !== undefined && s.left > 0 && s.right > 0;

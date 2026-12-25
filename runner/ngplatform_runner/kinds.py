@@ -402,6 +402,31 @@ def plan_template(roots: Roots, args: dict) -> Plan:
     )
 
 
+def plan_bring(roots: Roots, args: dict) -> Plan:
+    """What a warp shows, as an image of its own: an atlas's regions, say, on the voxels of the brain it was fitted to."""
+    if extra := sorted(set(args) - {"warp", "image", "like", "output", "labels", "voxel_um"}):
+        raise BadRequest(f"this takes warp, image, like, output, labels and voxel_um, not {', '.join(extra)[:200]}")
+    warp = roots.existing(_text(args, "warp") or "")
+    if not warp.is_file() or not warp.name.lower().endswith(".nii.gz"):
+        raise BadRequest("the warp is a .nii.gz file, as a fit writes it")
+    image, like = (_tool_image(roots, args.get(k)) for k in ("image", "like"))
+    nifti = like.is_file()
+    output = roots.output(_text(args, "output") or "", suffixes=(".nii.gz",) if nifti else (".ome.zarr",))
+    labels = _bool(args, "labels")
+    argv = ["tools", "bring", str(warp), str(image), str(like), str(output), "--progress", *(["--labels"] if labels else [])]
+    voxel = None
+    if args.get("voxel_um") is not None:
+        voxel = _float(args, "voxel_um", 1.0, 0.001, 1e5)
+        argv += ["--voxel", f"{voxel:g}"]
+    return Plan(
+        module=TOOLS_MODULE,
+        argv=argv,
+        title=f"{image.name} on the voxels of {like.name}",
+        outputs=[{"path": str(output), "type": "nifti" if nifti else "ome-zarr", "show": "labels" if labels else "image"}],
+        shown={"warp": str(warp), "image": str(image), "like": str(like), "output": str(output), "labels": labels, **({"voxel_um": voxel} if voxel else {})},
+    )
+
+
 def plan_sleep(roots: Roots, args: dict) -> Plan:
     seconds = _float(args, "seconds", 1.0, 0.0, 3600.0)
     steps = _int(args, "steps", 4, 1, 1000)
@@ -485,6 +510,13 @@ KINDS: dict[str, Kind] = {
         "images (a list of paths), output (the template, .nii.gz; the warps go into a folder beside it), starts (one "
         "placement for each image, as for fit), settings, cards.",
         plan_template,
+    ),
+    "bring": Kind(
+        "bring", "Write what a warp shows",
+        "The image that a warp moves, or labels in its place, written on the voxels of the image that stayed. Arguments: warp "
+        "(.nii.gz, as a fit writes it), image, like (whose voxels are used), output (.nii.gz when like is a NIfTI, else "
+        ".ome.zarr), labels (numbers of regions: never a mean of two), voxel_um (use the level of like nearest this size).",
+        plan_bring,
     ),
     "sleep": Kind("sleep", "Sleep (test)", "Waits, reporting progress; for tests.", plan_sleep, test_only=True),
 }

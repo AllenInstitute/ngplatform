@@ -151,6 +151,34 @@ function parseAllenJson(data: unknown): LookupTable | undefined {
   return { entries };
 }
 
+/** BrainGlobe's names: a CSV file that begins "identifier,parent_identifier,annotation_value,name,abbreviation,color_hex_triplet"; regions that no voxel has are kept, as parents. */
+const BRAINGLOBE = /^identifier,parent_identifier,annotation_value,/;
+
+function parseBrainGlobe(text: string): LookupTable {
+  const [head, ...lines] = text.split(/\r?\n/).filter((l) => l !== "");
+  // Commas inside quotes are part of a name.
+  const cells = (line: string) => Array.from(line.matchAll(/(?:^|,)(?:"((?:[^"]|"")*)"|([^,]*))/g), (m) => m[1]?.replace(/""/g, '"') ?? m[2]);
+  const at = new Map(cells(head).map((name, i) => [name, i]));
+  const rows = lines.map((l) => cells(l)).map((c) => (name: string) => c[at.get(name) ?? -1]?.trim() ?? "");
+  const own = (r: (name: string) => string) => r("annotation_value") || r("identifier");
+  const values = new Map(rows.map((r) => [r("identifier"), own(r)]));
+  const entries: LookupEntry[] = [];
+  for (const r of rows) {
+    if (!INTEGER.test(own(r))) continue;
+    const hex = /^#?([0-9a-f]{6})$/i.exec(r("color_hex_triplet"));
+    const parent = values.get(r("parent_identifier"));
+    const [name, short] = [r("name"), r("abbreviation")];
+    entries.push({
+      value: BigInt(own(r)),
+      name: short || name || own(r),
+      colour: hex ? ([0, 2, 4].map((k) => parseInt(hex[1].slice(k, k + 2), 16)) as [number, number, number]) : [128, 128, 128],
+      description: short ? name : undefined,
+      ...(parent !== undefined && INTEGER.test(parent) ? { parent: BigInt(parent) } : {}),
+    });
+  }
+  return { entries };
+}
+
 export interface ParseOptions {
   /** FSL atlas XML: the image value of label index 0 (see parseFslXml). */
   xmlOffset?: number;
@@ -163,7 +191,9 @@ export interface ParseOptions {
 export function parseLookupTable(text: string, options: ParseOptions = {}): LookupTable {
   const trimmed = text.replace(/^﻿/, "").trimStart();
   let table: LookupTable | undefined;
-  if (trimmed.startsWith("<")) {
+  if (BRAINGLOBE.test(trimmed)) {
+    table = parseBrainGlobe(trimmed);
+  } else if (trimmed.startsWith("<")) {
     table = parseFslXml(trimmed, options.xmlOffset);
   } else if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     let data: unknown;
@@ -262,9 +292,10 @@ async function pipe(bytes: Uint8Array, stream: CompressionStream | Decompression
 /**
  * A table from this computer as an inline source: its names and values only
  * (the colours are in the layer's segment colours), compressed, so a link
- * with it still works for someone who does not have the file.
+ * with it still works for someone who does not have the file.  With
+ * `colours` it holds those too, for a layer that is yet to be given them.
  */
-export async function inlineLookupSource(title: string, table: LookupTable): Promise<string> {
+export async function inlineLookupSource(title: string, table: LookupTable, { colours = false } = {}): Promise<string> {
   // `value<TAB>name<TAB># description`: a tab ends the value and the name, so names keep their
   // commas and trailing numbers ("Brodmann area 4"), which a table's own line format would not.
   const field = (text: string) => text.replace(/[\t\r\n]+/g, " ");
@@ -272,6 +303,8 @@ export async function inlineLookupSource(title: string, table: LookupTable): Pro
   // A hierarchy's parents (an Allen structure graph from a file): `#parents value:parent …` lines, which tables ignore.
   const pairs = table.entries.filter((e) => e.parent !== undefined).map((e) => `${e.value}:${e.parent}`);
   for (let i = 0; i < pairs.length; i += 200) lines.push(`${PARENTS} ${pairs.slice(i, i + 200).join(" ")}`);
+  const hex = colours ? table.entries.map((e) => `${e.value}:${e.colour.map((c) => c.toString(16).padStart(2, "0")).join("")}`) : [];
+  for (let i = 0; i < hex.length; i += 200) lines.push(`${COLOURS} ${hex.slice(i, i + 200).join(" ")}`);
   const text = lines.join("\n");
   const packed = await pipe(new TextEncoder().encode(text), new CompressionStream("deflate-raw"));
   return lookupSourceUrl({ kind: "inline", title, data: toBase64Url(packed) });
@@ -283,8 +316,9 @@ export async function inlineLookupText(data: string): Promise<string> {
 }
 
 const PARENTS = "#parents";
+const COLOURS = "#colours";
 
-/** An inline source's table: its names, and the parents its `#parents` lines give. */
+/** An inline source's table: its names, and the parents and colours its `#parents` and `#colours` lines give. */
 export function parseInlineLookup(text: string): LookupTable {
   let table = parseLookupTable(text);
   // Lines with tabs give their names (and descriptions) exactly.
@@ -304,6 +338,12 @@ export function parseInlineLookup(text: string): LookupTable {
       }),
     };
   }
+  const colours = new Map<bigint, [number, number, number]>();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith(`${COLOURS} `)) continue;
+    for (const [, value, r, g, b] of line.matchAll(/(\d+):([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})\b/g)) colours.set(BigInt(value), [parseInt(r, 16), parseInt(g, 16), parseInt(b, 16)]);
+  }
+  if (colours.size > 0) table = { ...table, entries: table.entries.map((e) => ({ ...e, colour: colours.get(e.value) ?? e.colour })) };
   const parents = new Map<bigint, bigint>();
   for (const line of text.split(/\r?\n/)) {
     if (!line.startsWith(`${PARENTS} `)) continue;

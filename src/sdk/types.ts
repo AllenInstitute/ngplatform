@@ -1020,6 +1020,32 @@ export interface RunnerApi {
    * `fresh` asks again rather than taking a list some seconds old.
    */
   tools(fresh?: boolean): Promise<InstalledTools>;
+  /** The brain atlases BrainGlobe keeps on that computer; the runner can read them wherever they are. */
+  atlases(): Promise<InstalledAtlases>;
+  /** An atlas's table of region names, as the text of its file (`parseLookupTable` reads it). */
+  atlasNames(id: string): Promise<string>;
+}
+
+/** A brain atlas on the runner's computer: an image of a standard brain, and its regions. */
+export interface InstalledAtlas {
+  id: string;
+  title: string;
+  species: string;
+  /** Its finest voxel, µm. */
+  voxel_um: number[];
+  /** The paths of the image and of the regions, two OME-Zarr images. */
+  image: string;
+  regions: string;
+  /** Whether it has a table of names. */
+  names: boolean;
+  /** How it is cited. */
+  cite: string;
+}
+
+export interface InstalledAtlases {
+  atlases: InstalledAtlas[];
+  /** The names of atlases in BrainGlobe's former layout (TIFF files), which are not read. */
+  old: string[];
 }
 
 // ------------------------------------------------------------------ hosts

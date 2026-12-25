@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, LookupTableInfo, PlatformContext } from "@ngplatform/sdk";
 import { parseLookupTable } from "@ngplatform/sdk/lookup";
 import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
-import { type Counted, LargeImage } from "../label_client.js";
+import { type CellsFound, type Counted, LargeImage } from "../label_client.js";
 import { countingLevel, LabelCounter } from "../labels.js";
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { AtlasPanel, type Counter, differenceText, volumeText, volumeUnit } from "../plugin.js";
@@ -74,6 +74,8 @@ class FakeCounter implements Counter {
     this.looks.push({ store, signal, answer });
     return answer.promise;
   }
+  kind = vi.fn(async (store: string) => ({ kind: store.includes("lines") ? "streamline" : "point_cloud" }));
+  cells = vi.fn(async (..._asked: Parameters<Counter["cells"]>): Promise<CellsFound> => Promise.reject(new Error("not asked")));
   dispose = vi.fn();
 }
 
@@ -127,6 +129,8 @@ class PyramidCounter implements Counter {
   centre(): Promise<[number, number, number] | undefined> {
     return Promise.resolve(undefined);
   }
+  kind = vi.fn(async (store: string) => ({ kind: store.includes("lines") ? "streamline" : "point_cloud" }));
+  cells = vi.fn(async (..._asked: Parameters<Counter["cells"]>): Promise<CellsFound> => Promise.reject(new Error("not asked")));
   dispose = vi.fn();
 }
 
@@ -196,6 +200,7 @@ function fakeContext() {
       },
     },
     views,
+    runner: { available: () => false, onChanged: () => () => {} },
     commands: { invoke: vi.fn(async () => undefined) },
     ui: { toast: vi.fn() },
     subscriptions,
@@ -313,6 +318,82 @@ describe("the Atlas panel", () => {
     world.raw.viewer.patchState(() => undefined);
     await settle();
     expect(counter.counts).toHaveLength(1);
+  });
+
+  /** Seven cells: four in MOp1 (one near a border), one in CA1, one where there is no region, one outside. */
+  const FOUND: CellsFound = {
+    voxel: [1, 1, 1], distance: 1, total: 7, beyond: 1, empty: 1, emptyNear: 1, unread: 0,
+    labels: Float64Array.of(320, 382), counts: Float64Array.of(4, 1), near: Float64Array.of(1, 0),
+    places: Float64Array.from({ length: 21 }, (_, i) => i / 8), values: Float64Array.of(320, 320, 320, 320, 382, 0, NaN), isNear: Uint8Array.of(1, 0, 0, 0, 0, 1, 0),
+  };
+  const drawn = { name: "marks", annotations: [{ type: "point", point: [1, 2, 3] }, { type: "line", pointA: [0, 0, 0], pointB: [1, 1, 1] }, { type: "point", point: [4, 5, 6] }] };
+
+  async function counted() {
+    world.add("seg", { table: ALLEN });
+    world.ng.layers.push(drawn as unknown as Json);
+    world.add("marks", { type: "annotation", source: "local://annotations" });
+    await open();
+    counter.counts[0].answer.resolve(countedOf(counter.counts[0].store));
+    await settle();
+    counter.cells.mockResolvedValue({ ...FOUND });
+    dom.find(host, "button", "Count the cells").click();
+    await settle();
+  }
+
+  it("counts cells by region, each of them accounted for, and shows them in the tree beside the volumes", async () => {
+    await counted();
+    // The points as they are shown, one voxel of border unless told otherwise.
+    const [store, toFile, cells, distance] = counter.cells.mock.calls[0];
+    expect(store).toContain("seg.ome.zarr");
+    expect(toFile).toEqual(Array.from(identity()));
+    expect(cells).toMatchObject({ kind: "given", points: Float64Array.of(1, 2, 3, 4, 5, 6), toViews: Array.from(identity()) });
+    expect(distance).toBeUndefined();
+    const said = dom.text(card("atlas.cells"));
+    expect(said).toContain("7 cells: 5 in 2 regions, 1 where the image has no region, 1 outside the image.");
+    expect(said).toContain("2 of them (29%) lie within 1 mm of a border, 1 of these outside every region.");
+    expect(row("root").getAttribute("aria-label")).toBe("root, 5 cells, 0.227 per mm³");
+    row("root").querySelector<HTMLElement>(".at-node")!.click();
+    expect(dom.text(card("atlas.regions"))).toContain("5 cells, 0.227 per mm³; 1 near a border.");
+    dom.find(host, "button", "Volumes").click();
+    expect(row("root").getAttribute("aria-label")).toBe("root, 22.0 mm³");
+  });
+
+  it("saves tables whose cells add up to all of them", async () => {
+    await counted();
+    const saved: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => (saved.push(b as Blob), "blob:x"));
+    dom.find(host, "button", "Save CSV").click();
+    dom.find(host, "button", "Save each cell").click();
+    create.mockRestore();
+    const texts = await Promise.all(saved.filter((b) => b.type.startsWith("text/csv")).map((b) => b.text()));
+    const lines = texts[0].trim().split("\n").map((l) => l.match(/("[^"]*"|[^,]*)(,|$)/g)!.map((c) => c.replace(/,$/, "")));
+    const at = lines[0].indexOf("cells");
+    expect(lines.slice(1).reduce((sum, l) => sum + Number(l[at]), 0)).toBe(7);
+    expect(lines.slice(1).reduce((sum, l) => sum + Number(l[at + 1]), 0)).toBe(2);
+    expect(texts[0]).toContain("(outside the image)");
+    const each = texts[1].trim().split("\n");
+    expect(each).toHaveLength(8);
+    expect(each[1]).toMatch(/^0,0\.125,0\.25,320,MOp1,/);
+    expect(each[7]).toMatch(/,,,\(outside the image\),0$/);
+  });
+
+  it("says when the count no longer stands, and offers points and segmentations but not lines", async () => {
+    await counted();
+    world.add("cells", { type: "annotation", source: "https://example.org/cells.zarrvectors/|zarr-vectors:" });
+    world.add("tracts", { type: "annotation", source: "https://example.org/lines.zarrvectors/|zarr-vectors:" });
+    world.add("nuclei");
+    await settle();
+    expect([...card("atlas.cells").querySelectorAll("option")].map((o) => dom.text(o))).toEqual(["marks", "cells", "nuclei"]);
+    expect(dom.text(card("atlas.cells"))).not.toContain("Count again.");
+    drawn.annotations.push({ type: "point", point: [7, 8, 9] });
+    world.raw.viewer.patchState(() => undefined);
+    await settle();
+    expect(dom.text(card("atlas.cells"))).toContain("Count again.");
+    drawn.annotations.pop();
+    counter.cells.mockRejectedValue(new Error("the layer holds lines, not points"));
+    dom.find(host, "button", "Count the cells").click();
+    await settle();
+    expect(dom.text(card("atlas.cells"))).toContain("Not counted: the layer holds lines, not points");
   });
 
   it("marks volumes counted with pieces refused by the server, on the panel and in the table saved", async () => {
