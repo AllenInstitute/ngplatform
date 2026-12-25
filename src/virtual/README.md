@@ -9,7 +9,7 @@ to the page, and a worker here answers it from the file.
 | Folder / file | What |
 |---|---|
 | `local_data.ts` | Local files and folders: picking, remembering, the URLs under `<app>/local/<id>/`, answering the service worker, files made in the page (`openFile`, derived files) |
-| `images/` | Images as OME-Zarr 0.6: NIfTI and Analyze (`nifti.ts`), TIFF stacks and their own pyramids (`tiff.ts`), DICOM (`dicom_all.ts` sorts files into scans, labels and reports; `dicom_labels.ts` reads segmentations and radiotherapy outlines, `dicom_pixels.ts` stored numbers; `dicom_file.ts` reads a file's elements, `dicom_series.ts` puts slices together into volumes, `dicom.ts` serves them, `dicom_codecs.ts` and `codecs/` undo JPEG, JPEG-LS, JPEG 2000 and run-length compression), the store and its pyramid (`store.ts`), levels made in slabs (`slabs.ts`), the overview cache (`overview_cache.ts`), the worker (`worker.ts`) |
+| `images/` | Images as OME-Zarr 0.6: NIfTI and Analyze (`nifti.ts`), TIFF stacks and their own pyramids (`tiff.ts`), pathology slides (`slide.ts`), DICOM (`dicom_all.ts` sorts files into scans, labels and reports; `dicom_labels.ts` reads segmentations and radiotherapy outlines, `dicom_pixels.ts` stored numbers; `dicom_file.ts` reads a file's elements, `dicom_series.ts` puts slices together into volumes, `dicom.ts` serves them, `dicom_codecs.ts` and `codecs/` undo JPEG, JPEG-LS, JPEG 2000 and run-length compression), the store and its pyramid (`store.ts`), levels made in slabs (`slabs.ts`), the overview cache (`overview_cache.ts`), the worker (`worker.ts`) |
 | `dicom_folder.ts` | The DICOM series in and below a folder, found by what the files hold rather than their names |
 | `hdf5.ts`, `tree.ts` | HDF5 files read in the browser (`hdf5.ts`: groups, attributes and whole arrays; compressed with gzip, LZF, Zstandard or Blosc; refused with a message: arrays kept in other files, and growing arrays indexed in the newest way, which h5py writes only with `libver="latest"`), and `tree.ts`, one way to read a tree of groups and arrays from HDF5 or from a Zarr folder |
 | `computed.ts` | Images computed as they are viewed by [chunkmirage](https://github.com/JaneliaSciComp/chunkmirage)'s browser engine (`vendor/chunkmirage`, a submodule): a pipeline of its ops over any image, served under `<app>/virtual/ngp/<pipeline>/` |
@@ -248,7 +248,21 @@ following each page (NewSubfileType 1), are read as levels: x and y halved
 (or quartered), z kept. They are decoded like level 0 and not computed or
 cached. Coarser levels past the file's own are made from the coarsest one.
 A lone thumbnail, or reduced pages not lined up with every plane, are
-skipped. JPEG-compressed levels are skipped too, since JPEG is not decoded.
+skipped. JPEG and JPEG 2000 are decoded too.
+
+**Pathology slides** (`images/slide.ts`). A TIFF of one plane in colour whose
+tiles are JPEG or JPEG 2000, or that is larger than 4096 × 4096 in all, is
+read by its tiles: a chunk is a few of the file's own tiles, decoded when it is
+asked for. Hamamatsu's `.ndpi` holds each level as one long JPEG with restart
+markers and a list of their places, so each stretch between two markers is a
+tile. Its offsets have their upper halves after each page's entries, which
+plain TIFF readers miss past 4 GB. JPEG is decoded as libjpeg does it
+(`codecs/jpeg_rgb.ts`). Against OpenSlide 4.0.1, on public slides at each of
+the file's own levels (Aperio, Hamamatsu, Philips, generic tiled TIFF): JPEG
+0 pixels differ; JPEG 2000 at most 2 of 255. OpenSlide reads a region in pieces
+of 4096 pixels and blends between pixels where a level's scale is not a whole
+number, so compare regions from the level's first pixel. Decoding takes about
+0.1 s for a million pixels of JPEG, 0.35 s of JPEG 2000 (one thread).
 
 **Export → OME-Zarr, every level** (`out/export_worker.ts`, `eachChunk` in
 `images/nifti.ts`). The export worker writes into the chosen folder itself,

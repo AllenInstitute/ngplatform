@@ -7,7 +7,8 @@
  * 8 to 64 bits (unsigned, signed or float), or 8- or 16-bit RGB and RGBA (served
  * packed in one uint32 a pixel, which the app shows in colour); strips or
  * tiles; no compression, LZW, deflate or PackBits, with the horizontal or
- * floating-point predictor.  Pixel sizes come
+ * floating-point predictor; JPEG (8 bits) and JPEG 2000.  A large picture in
+ * colour (a pathology slide) is read tile by tile instead (./slide.ts).  Pixel sizes come
  * from OME-XML (PhysicalSizeX/Y/Z) or ImageJ's description (spacing, unit)
  * and the resolution tags.
  *
@@ -20,6 +21,8 @@
  * file's own are computed from the coarsest of them.  A lone thumbnail, or
  * reduced pages that do not line up with every plane, are skipped.
  */
+import { decodeJpeg2000 } from "./codecs/jpeg2000.js";
+import { decodeJpegPixels, jpegHead, yccToRgb } from "./codecs/jpeg_rgb.js";
 import { cacheKeyOf, type FileLevel, NiftiStore, type NiftiHeader } from "./nifti.js";
 import { type ByteSource, Lru } from "./store.js";
 
@@ -41,6 +44,10 @@ export interface Page {
   blockWidth: number;
   blockHeight: number;
   tiled: boolean;
+  /** What the values are: 2 red, green and blue; 6 luma and chroma. */
+  photometric?: number;
+  /** JPEG tables the page's blocks share. */
+  tables?: Uint8Array;
 }
 
 interface Stack {
@@ -59,14 +66,14 @@ interface Stack {
 
 const TYPE_SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8 };
 
-async function bytesAt(file: Blob, start: number, end: number): Promise<Uint8Array> {
+export async function bytesAt(file: Blob, start: number, end: number): Promise<Uint8Array> {
   return new Uint8Array(await file.slice(start, end).arrayBuffer());
 }
 
 /** Compressions decoded here. */
-const READ_COMPRESSION = new Set([1, 5, 8, 32946, 32773]);
+const READ_COMPRESSION = new Set([1, 5, 7, 8, 32946, 32773, 33003, 33004, 33005, 34712]);
 
-interface Ifd {
+export interface Ifd {
   /** The values of a tag (numbers; rationals as their quotient). */
   values(tag: number): Promise<number[]>;
   one(tag: number, fallback: number): Promise<number>;
@@ -76,16 +83,20 @@ interface Ifd {
   next: number;
 }
 
-/** The IFD at `at`. */
-async function readIfd(file: Blob, at: number, little: boolean, big: boolean): Promise<Ifd> {
+/**
+ * The IFD at `at`.  `ndpi`: Hamamatsu's slides, classic TIFF past 4 GB: the
+ * next IFD's offset is of 8 bytes, and after it come each entry's upper 32
+ * bits.
+ */
+export async function readIfd(file: Blob, at: number, little: boolean, big: boolean, ndpi = false): Promise<Ifd> {
   const countBytes = await bytesAt(file, at, at + (big ? 8 : 2));
   const cv = new DataView(countBytes.buffer);
   const n = big ? Number(cv.getBigUint64(0, little)) : cv.getUint16(0, little);
   const entrySize = big ? 20 : 12;
   const start = at + (big ? 8 : 2);
-  const ifd = await bytesAt(file, start, start + n * entrySize + (big ? 8 : 4));
+  const ifd = await bytesAt(file, start, start + n * entrySize + (ndpi ? 8 + 4 * n : big ? 8 : 4));
   const v = new DataView(ifd.buffer);
-  const tags = new Map<number, { type: number; count: number; at: number; inline: boolean }>();
+  const tags = new Map<number, { type: number; count: number; at: number; inline: boolean; upper: number }>();
   for (let e = 0; e < n; ++e) {
     const o = e * entrySize;
     const tag = v.getUint16(o, little);
@@ -94,10 +105,11 @@ async function readIfd(file: Blob, at: number, little: boolean, big: boolean): P
     const size = (TYPE_SIZE[type] ?? 1) * count;
     const valueAt = o + (big ? 12 : 8);
     const inline = size <= (big ? 8 : 4);
-    tags.set(tag, { type, count, inline, at: inline ? valueAt : big ? Number(v.getBigUint64(valueAt, little)) : v.getUint32(valueAt, little) });
+    const upper = ndpi && ifd.byteLength >= n * entrySize + 8 + 4 * (e + 1) ? v.getUint32(n * entrySize + 8 + 4 * e, little) * 2 ** 32 : 0;
+    tags.set(tag, { type, count, inline, upper, at: inline ? valueAt : big ? Number(v.getBigUint64(valueAt, little)) : v.getUint32(valueAt, little) + upper });
   }
   const whole = ifd.byteLength >= n * entrySize + (big ? 8 : 4);
-  const next = !whole ? 0 : big ? Number(v.getBigUint64(n * entrySize, little)) : v.getUint32(n * entrySize, little);
+  const next = !whole ? 0 : big || ndpi ? Number(v.getBigUint64(n * entrySize, little)) : v.getUint32(n * entrySize, little);
   const raw = async (t: { type: number; count: number; at: number; inline: boolean }, size: number) =>
     t.inline ? ifd.subarray(t.at, t.at + size * t.count) : await bytesAt(file, t.at, t.at + size * t.count);
   const values = async (tag: number): Promise<number[]> => {
@@ -114,7 +126,7 @@ async function readIfd(file: Blob, at: number, little: boolean, big: boolean): P
         case 6: out.push(d.getInt8(o)); break;
         case 3: out.push(d.getUint16(o, little)); break;
         case 8: out.push(d.getInt16(o, little)); break;
-        case 4: case 13: out.push(d.getUint32(o, little)); break;
+        case 4: case 13: out.push(d.getUint32(o, little) + (t.inline ? t.upper : 0)); break;
         case 9: out.push(d.getInt32(o, little)); break;
         case 5: out.push(d.getUint32(o, little) / (d.getUint32(o + 4, little) || 1)); break;
         case 10: out.push(d.getInt32(o, little) / (d.getInt32(o + 4, little) || 1)); break;
@@ -139,7 +151,7 @@ async function readIfd(file: Blob, at: number, little: boolean, big: boolean): P
 }
 
 /** A page's layout from its IFD; undefined for samples this reader does not take (unless `strict`, which throws). */
-async function pageOf(ifd: Ifd, strict: boolean): Promise<Page | undefined> {
+export async function pageOf(ifd: Ifd, strict: boolean): Promise<Page | undefined> {
   const samples = await ifd.one(277, 1);
   if (samples !== 1) {
     const bits = await ifd.one(258, 8);
@@ -166,6 +178,8 @@ async function pageOf(ifd: Ifd, strict: boolean): Promise<Page | undefined> {
     blockWidth: tiled ? await ifd.one(322, width) : width,
     blockHeight: tiled ? await ifd.one(323, height) : Math.min(height, await ifd.one(278, height)),
     tiled,
+    photometric: await ifd.one(262, 1),
+    ...(ifd.has(347) ? { tables: Uint8Array.from(await ifd.values(347)) } : {}),
   };
 }
 
@@ -334,18 +348,51 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
+/** A JPEG or JPEG 2000 block's samples, little-endian, at the block's size (what the picture inside lacks is left 0). */
+function decodePicture(page: Page, raw: Uint8Array, width: number, rows: number): Uint8Array {
+  const { samples, bits } = page;
+  const size = bits / 8;
+  const out = new Uint8Array(width * rows * samples * size);
+  if (raw.length === 0) return out;
+  const place = (from: ArrayLike<number>, w: number, h: number) => {
+    const across = Math.min(w, width) * samples;
+    for (let y = 0; y < Math.min(h, rows); ++y) {
+      let [i, o] = [y * w * samples, y * width * samples * size];
+      if (size === 1) for (let x = 0; x < across; ++x) out[o++] = from[i++];
+      else for (let x = 0; x < across; ++x, ++i) for (let k = 0; k < size; ++k) out[o++] = from[i] >> (8 * k);
+    }
+  };
+  if (page.compression === 7) {
+    const head = jpegHead(raw, page.tables && jpegHead(page.tables));
+    if (head.parts.length !== samples || bits !== 8) throw new Error(`a JPEG block of ${head.parts.length} samples in a TIFF of ${samples} of ${bits} bits`);
+    place(decodeJpegPixels(head, raw, head.scan, head.width, head.height, page.photometric === 6 ? "ycc" : page.photometric === 2 ? "rgb" : undefined), head.width, head.height);
+    return out;
+  }
+  const image = decodeJpeg2000(raw);
+  if (image.samples !== samples) throw new Error(`a JPEG 2000 block of ${image.samples} samples in a TIFF of ${samples}`);
+  // (Aperio's 33003 holds luma and chroma, which the picture itself does not say.)
+  const ycc = samples === 3 && bits === 8 && !image.transformed && (page.compression === 33003 || (page.compression === 34712 && page.photometric === 6));
+  if (ycc) {
+    const rgb = new Uint8Array(image.values.length);
+    for (let i = 0; i < rgb.length; i += 3) yccToRgb(image.values[i], image.values[i + 1], image.values[i + 2], rgb, i);
+    place(rgb, image.width, image.height);
+  } else place(image.values, image.width, image.height);
+  return out;
+}
+
 /** A strip or tile's pixels: decompressed, predictor undone, little-endian. */
-async function decodeBlock(stack: Pick<Stack, "littleEndian">, page: Page, raw: Uint8Array, width: number, rows: number): Promise<Uint8Array> {
+export async function decodeBlock(stack: Pick<Stack, "littleEndian">, page: Page, raw: Uint8Array, width: number, rows: number): Promise<Uint8Array> {
   const size = page.bits / 8;
   const pixel = size * page.samples;
   const expected = width * rows * pixel;
   let data: Uint8Array;
   switch (page.compression) {
+    case 7: case 33003: case 33004: case 33005: case 34712: return decodePicture(page, raw, width, rows);
     case 1: data = raw; break;
     case 5: data = lzwDecode(raw, expected); break;
     case 8: case 32946: data = await inflate(raw); break;
     case 32773: data = packBitsDecode(raw, expected); break;
-    default: throw new Error(`TIFF compression ${page.compression} is not read (none, LZW, deflate and PackBits only)`);
+    default: throw new Error(`TIFF compression ${page.compression} is not read (none, LZW, deflate, PackBits, JPEG and JPEG 2000 only)`);
   }
   if (data.byteLength < expected) {
     const padded = new Uint8Array(expected);

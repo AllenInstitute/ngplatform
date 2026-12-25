@@ -69,6 +69,6 @@ describe("a TIFF's own pyramid", () => {
     expect(ownLevels(full, [[page(50, 20)], [page(50, 20)]]).length).toBe(0);
     expect(ownLevels(full, [[page(90, 72)], [page(90, 72)]]).length).toBe(0);
     // JPEG (7) is not decoded here: no level.
-    expect(ownLevels(full, [[page(50, 40, 7)], [page(50, 40, 7)]]).length).toBe(0);
+    expect(ownLevels(full, [[page(50, 40, 50000)], [page(50, 40, 50000)]]).length).toBe(0);
   });
 });

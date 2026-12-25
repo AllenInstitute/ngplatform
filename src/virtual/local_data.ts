@@ -64,7 +64,7 @@ export const NPY_FORMAT: VirtualFormat = {
 export const TIFF_FORMAT: VirtualFormat = {
   ...NIFTI_FORMAT,
   pattern: TIFF_FILE,
-  extensions: [".tif", ".tiff"],
+  extensions: [".tif", ".tiff", ".ptif", ".ptiff", ".svs", ".ndpi"],
   format: "TIFF stack",
 };
 

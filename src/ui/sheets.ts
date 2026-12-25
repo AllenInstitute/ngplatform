@@ -125,7 +125,7 @@ function chooseDatasets(entry: LocalEntry, datasets: FoundDataset[]): Promise<Fo
 }
 
 /** What Open a file… reads, for messages. */
-const LOCAL_FORMATS = "NIfTI, DICOM scans, FreeSurfer .mgz/.mgh, NumPy .npy, TIFF stacks, tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
+const LOCAL_FORMATS = "NIfTI, DICOM scans, FreeSurfer .mgz/.mgh, NumPy .npy, TIFF stacks, pathology slides (.svs, .ndpi, tiled .tif), tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
 
 /** The datasets other scenes of the workspace show and this one does not, each added to this scene with a click. */
 function otherScenes(wb: Workbench): HTMLElement {

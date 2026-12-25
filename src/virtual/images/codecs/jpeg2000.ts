@@ -226,9 +226,11 @@ export function decodeJpeg2000(file: Uint8Array): Decoded2000 {
   if (siz === undefined || cod === undefined || qcd === undefined) throw new Error("the JPEG 2000 image is damaged");
   const [first] = siz.parts;
   const n = siz.parts.length;
-  if (siz.parts.some((c) => c.dx !== first.dx || c.dy !== first.dy)) throw new Error("JPEG 2000 with colours of different sizes is not read");
-  const [ox, oy] = [up(siz.x0, first.dx), up(siz.y0, first.dy)];
-  const [width, height] = [up(siz.x1, first.dx) - ox, up(siz.y1, first.dy) - oy];
+  // Colours held at a part of the size (chroma) are repeated to that of the finest.
+  const [dx, dy] = [Math.min(...siz.parts.map((c) => c.dx)), Math.min(...siz.parts.map((c) => c.dy))];
+  if (siz.parts.some((c) => c.dx < 1 || c.dy < 1 || c.dx % dx !== 0 || c.dy % dy !== 0)) throw new Error("the JPEG 2000 image is damaged");
+  const [ox, oy] = [up(siz.x0, dx), up(siz.y0, dy)];
+  const [width, height] = [up(siz.x1, dx) - ox, up(siz.y1, dy) - oy];
   if (!(width > 0 && height > 0 && width * height * n < 2 ** 28 && siz.tw > 0 && siz.th > 0)) throw new Error("the JPEG 2000 image is damaged");
   const out = new Int32Array(width * height * n);
   const tilesAcross = up(siz.x1 - siz.tx, siz.tw);
@@ -244,8 +246,7 @@ export function decodeJpeg2000(file: Uint8Array): Decoded2000 {
       for (const r of rs) for (const [k, band] of r.bands.entries()) for (const precinct of r.precincts[k]) for (const block of precinct.blocks) decodeBlock(block, band, styles[i]);
       return wavelet(rs, styles[i].reversible);
     });
-    const [x0, y0, x1] = [parts[0][parts[0].length - 1].x0, parts[0][parts[0].length - 1].y0, parts[0][parts[0].length - 1].x1];
-    if (main.colours === 1 && n >= 3) {
+    if (main.colours === 1 && n >= 3 && planes[1].length === planes[0].length && planes[2].length === planes[0].length) {
       const [y, u, v] = planes;
       for (let i = 0; i < y.length; ++i) {
         const [a, c, e] = [y[i], u[i], v[i]];
@@ -259,10 +260,15 @@ export function decodeJpeg2000(file: Uint8Array): Decoded2000 {
       const { bits, signed } = siz!.parts[c];
       const middle = signed ? 0 : 2 ** (bits - 1);
       const [lo, hi] = signed ? [-(2 ** (bits - 1)), 2 ** (bits - 1) - 1] : [0, 2 ** bits - 1];
+      const { x0, y0, x1 } = parts[c][parts[c].length - 1];
       const across = x1 - x0;
+      const [rx, ry] = [siz!.parts[c].dx / dx, siz!.parts[c].dy / dy];
       for (let i = 0; i < plane.length; ++i) {
-        const v = Math.round(plane[i]) + middle;
-        out[((y0 - oy + Math.floor(i / across)) * width + (x0 - ox) + (i % across)) * n + c] = v < lo ? lo : v > hi ? hi : v;
+        const r = Math.round(plane[i]) + middle;
+        const v = r < lo ? lo : r > hi ? hi : r;
+        const [x, y] = [(x0 + (i % across)) * rx - ox, (y0 + Math.floor(i / across)) * ry - oy];
+        if (rx === 1 && ry === 1) out[(y * width + x) * n + c] = v;
+        else for (let q = Math.max(0, y); q < Math.min(height, y + ry); ++q) for (let p = Math.max(0, x); p < Math.min(width, x + rx); ++p) out[(q * width + p) * n + c] = v;
       }
     });
   }

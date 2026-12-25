@@ -1,9 +1,10 @@
 /** Opens an image file as its virtual store, by its name: TIFF, NumPy, MGH/MGZ, DICOM or NIfTI. */
 import { DICOM_FILE, openDicom } from "./dicom.js";
 import { MGH_FILE, openMgh } from "./mgh.js";
-import { type NiftiStore, openNifti } from "./nifti.js";
+import { openNifti } from "./nifti.js";
 import { NPY_FILE, openNpy } from "./npy.js";
 import { FilteredStore, parseFilterName } from "./filters.js";
+import { SlideStore, slideOf } from "./slide.js";
 import { LABEL_NAME, type VirtualStore } from "./store.js";
 import { openTiff, TIFF_FILE } from "./tiff.js";
 import { openVzip } from "../refkv/store.js";
@@ -29,9 +30,13 @@ export async function openImage(file: Blob & { name: string }, related: Record<s
   return openUnfiltered(file);
 }
 
-function openUnfiltered(file: Blob & { name: string }): Promise<NiftiStore> {
+async function openUnfiltered(file: Blob & { name: string }): Promise<VirtualStore & { name: string }> {
   const label = LABEL_NAME.test(file.name);
-  if (TIFF_FILE.test(file.name)) return openTiff(file, file.name.replace(/(\.ome)?\.tiff?$/i, ""));
+  if (TIFF_FILE.test(file.name)) {
+    const name = file.name.replace(/(\.ome)?\.\w+$/i, "");
+    const slide = await slideOf(file);
+    return slide === undefined ? openTiff(file, name) : new SlideStore(slide, name);
+  }
   if (NPY_FILE.test(file.name)) return openNpy(file, file.name.replace(NPY_FILE, ""));
   if (MGH_FILE.test(file.name)) return openMgh(file, file.name.replace(MGH_FILE, ""), { label });
   return openNifti(file, file.name.replace(/\.(nii(\.gz)?|hdr)$/i, ""), { label });

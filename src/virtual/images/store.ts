@@ -10,7 +10,8 @@
 /** Files read as virtual Zarr, by name: NIfTI images. */
 /** NIfTI and Analyze files; not CIFTI (`.dscalar.nii` and the like: values on surfaces, read with them). */
 export const VIRTUAL_FILE = /^(?!.*\.(d|p)(scalar|label|tseries|conn|fiber)\.nii$).*\.(nii(\.gz)?|hdr)$/i;
-export const TIFF_FILE = /\.tiff?$/i;
+/** TIFF images, and the slide scanners' files that are TIFF inside (Aperio, Hamamatsu). */
+export const TIFF_FILE = /\.(tiff?|ptiff?|svs|ndpi)$/i;
 
 /**
  * Names of label images (segmentations, parcellations, atlases): FreeSurfer's
