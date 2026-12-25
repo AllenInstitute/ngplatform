@@ -1,4 +1,5 @@
-/** Opens an image file as its virtual store, by its name: TIFF, NumPy, MGH/MGZ or NIfTI. */
+/** Opens an image file as its virtual store, by its name: TIFF, NumPy, MGH/MGZ, DICOM or NIfTI. */
+import { DICOM_FILE, openDicom } from "./dicom.js";
 import { MGH_FILE, openMgh } from "./mgh.js";
 import { type NiftiStore, openNifti } from "./nifti.js";
 import { NPY_FILE, openNpy } from "./npy.js";
@@ -18,6 +19,7 @@ export const FILTER_FILE = /^(.*)~([^~]+)\.vfilter$/;
 export async function openImage(file: Blob & { name: string }, related: Record<string, File> = {}): Promise<VirtualStore & { name: string }> {
   // A Zarr hierarchy in a refkv vzip archive, its references read from the files beside it.
   if (VZIP_FILE.test(file.name)) return openVzip(file, related);
+  if (DICOM_FILE.test(file.name)) return openDicom(file, related);
   const filtered = FILTER_FILE.exec(file.name);
   if (filtered !== null) {
     // A Blob, not a File: no date of its own, so nothing kept between visits under it.

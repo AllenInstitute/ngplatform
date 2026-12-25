@@ -748,7 +748,7 @@ kbd {
 .ds-row.pick { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 /* Open from this computer: a tick box naming each dataset found, its format, and where it is. */
 .ds-row.local-pick { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
-.ds-row.local-pick .choice { min-width: 0; }
+.ds-row.local-pick .choice { min-width: 0; justify-content: flex-start; }
 .ds-row.local-pick .choice > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .ds-row.local-pick .sub { grid-column: 1 / -1; }
 .ds-icon { display: inline-flex; color: var(--muted); }

@@ -52,7 +52,22 @@ export async function openDroppedItems(wb: Workbench, dropped: Promise<DroppedIt
 /** Adds what a local entry holds as datasets of the scene; false when it holds nothing readable. */
 async function addLocalEntry(wb: Workbench, entry: LocalEntry, name: (name: string) => string = (n) => n): Promise<boolean> {
   const local = wb.localData;
-  const datasets = await local.detect(entry.id);
+  let datasets: FoundDataset[];
+  try {
+    datasets = await local.detect(entry.id);
+  } catch (e) {
+    toast(`${entry.name}: ${(e as Error).message}`, "error");
+    void local.forget(entry.id);
+    return false;
+  }
+  if (datasets.length > MANY) {
+    datasets = await chooseDatasets(entry, datasets);
+    if (datasets.length === 0) {
+      void local.forget(entry.id);
+      return false;
+    }
+  }
+  for (const d of datasets) if (d.notes !== undefined) toast(`${d.name}: ${d.notes}.`);
   if (datasets.length === 0) {
     toast(`Nothing readable in ${entry.name}. Open a file or folder of: ${LOCAL_FORMATS}.`, "error");
     void local.forget(entry.id);
@@ -63,8 +78,49 @@ async function addLocalEntry(wb: Workbench, entry: LocalEntry, name: (name: stri
   return true;
 }
 
+/** More than this many found in a folder (a scan of fifty series, say) are chosen from, not all added. */
+const MANY = 8;
+
+/** What was found in a folder, a row each with a tick; `changed` when one is ticked or not. */
+function foundList(entry: LocalEntry, datasets: FoundDataset[], changed: () => void): { rows: HTMLElement[]; chosen: () => FoundDataset[] } {
+  const made = datasets.map((dataset) => ({ dataset, pick: checkbox(dataset.name, datasets.length <= MANY, changed) }));
+  return {
+    rows: made.map(({ dataset, pick }) =>
+      h(
+        "div",
+        { class: "ds-row local-pick" },
+        pick,
+        h("span", { class: "type" }, dataset.format),
+        h("span", { class: "sub" }, dataset.notes ?? (dataset.path ? `${entry.name}/${dataset.path}` : entry.name)),
+      ),
+    ),
+    chosen: () => made.filter(({ pick }) => pick.input.checked).map(({ dataset }) => dataset),
+  };
+}
+
+/** Asks which of many things found in a folder to add; none when it is closed. */
+function chooseDatasets(entry: LocalEntry, datasets: FoundDataset[]): Promise<FoundDataset[]> {
+  return new Promise((resolve) => {
+    let chosen: FoundDataset[] = [];
+    const add = h("button", { class: "btn primary", type: "button", disabled: true }, "Add");
+    const list = foundList(entry, datasets, () => {
+      const n = list.chosen().length;
+      add.disabled = n === 0;
+      add.textContent = n === 0 ? "Add" : `Add ${n}`;
+    });
+    const close = showSheet(
+      sheet(`${entry.name}: ${datasets.length} found`, [h("div", { class: "list" }, ...list.rows)], [h("button", { class: "btn", type: "button", onclick: () => close() }, "Cancel"), add]),
+      () => resolve(chosen),
+    );
+    add.addEventListener("click", () => {
+      chosen = list.chosen();
+      close();
+    });
+  });
+}
+
 /** What Open a file… reads, for messages. */
-const LOCAL_FORMATS = "NIfTI, FreeSurfer .mgz/.mgh, NumPy .npy, TIFF stacks, tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
+const LOCAL_FORMATS = "NIfTI, DICOM scans, FreeSurfer .mgz/.mgh, NumPy .npy, TIFF stacks, tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
 
 /** The datasets other scenes of the workspace show and this one does not, each added to this scene with a click. */
 function otherScenes(wb: Workbench): HTMLElement {
@@ -326,7 +382,7 @@ export function showLocalSheet(wb: Workbench, local: LocalData): void {
   const found = h("div", { class: "list" });
   const status = h("span", { class: "detected" });
   const add = h("button", { class: "btn primary", type: "button", disabled: true }, "Add");
-  let choices: { dataset: FoundDataset; box: HTMLInputElement }[] = [];
+  let chosen: () => FoundDataset[] = () => [];
   const pick = async (folder: boolean) => {
     status.textContent = "Opening…";
     try {
@@ -336,23 +392,12 @@ export function showLocalSheet(wb: Workbench, local: LocalData): void {
         return;
       }
       const datasets = await local.detect(entry.id);
-      const rows = datasets.map((dataset) => ({ dataset, pick: checkbox(dataset.name, true, () => {}) }));
-      choices = rows.map(({ dataset, pick }) => ({ dataset, box: pick.input }));
-      clear(
-        found,
-        ...rows.map(({ dataset, pick }) =>
-          h(
-            "div",
-            { class: "ds-row local-pick" },
-            pick,
-            h("span", { class: "type" }, dataset.format),
-            h("span", { class: "sub" }, dataset.path ? `${entry.name}/${dataset.path}` : entry.name),
-          ),
-        ),
-      );
-      add.disabled = choices.length === 0;
-      status.classList.toggle("bad", choices.length === 0);
-      status.textContent = choices.length
+      const list = foundList(entry, datasets, () => (add.disabled = chosen().length === 0));
+      chosen = list.chosen;
+      clear(found, ...list.rows);
+      add.disabled = chosen().length === 0;
+      status.classList.toggle("bad", datasets.length === 0);
+      status.textContent = datasets.length
         ? ""
         : `Nothing readable in ${entry.name}. Choose a file or folder of: ${LOCAL_FORMATS}.`;
     } catch (e) {
@@ -361,9 +406,7 @@ export function showLocalSheet(wb: Workbench, local: LocalData): void {
     }
   };
   add.addEventListener("click", () => {
-    for (const { dataset, box } of choices) {
-      if (box.checked) wb.store.addDataset({ source: dataset.source, name: dataset.name, kind: dataset.kind, layer: dataset.layer });
-    }
+    for (const dataset of chosen()) wb.store.addDataset({ source: dataset.source, name: dataset.name, kind: dataset.kind, layer: dataset.layer });
     closeSheet();
     wb.docks.show("layer");
   });

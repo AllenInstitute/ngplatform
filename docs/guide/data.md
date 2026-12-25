@@ -64,6 +64,7 @@ is never loaded whole and coarser levels appear first.
 | You open | It is shown as | Notes |
 |---|---|---|
 | NIfTI (`.nii`, `.nii.gz`), Analyze (`.hdr` + `.img`), FreeSurfer (`.mgz`, `.mgh`) | a virtual OME-Zarr image, with a pyramid | Placed by the sform (else qform). A `.nii.gz` is decompressed once and kept in the browser's private storage for later visits. Colour (RGB) NIfTI shows in colour. |
+| DICOM scans: a folder, however its files are named and laid out, or one file (`.dcm`, `.ima`, or no extension) | each series a virtual OME-Zarr image, with a pyramid | See [DICOM scans](#dicom-scans). |
 | TIFF stacks (`.tif`, `.tiff`), OME-TIFF, ImageJ hyperstacks | a virtual OME-Zarr image, with a pyramid (the file's own, where it has one) | Classic and BigTIFF; LZW, deflate and PackBits, with either predictor; channels and time points from OME and ImageJ metadata; RGB(A) of 8 or 16 bits a sample shown in colour (16-bit by its top 8 bits). |
 | refkv vzip archives (`.vzip`), opened with the files they reference (the folder that holds both, or both dropped together) | the archive's own Zarr hierarchy | A Zarr hierarchy whose chunks reference byte ranges of other files (TIFF, CZI, ND2, HDF5 … zarrified by [refkv](https://github.com/d-v-b/refkv)). References to local files are found beside the archive by name; http(s) ones are read with range requests. Codecs Neuroglancer does not read (refkv's TIFF deflate and LZW, the TIFF predictor) are decoded on the fly; JPEG and JPEG 2000 chunks are not read yet. Format version 0, as refkv 0.2.0 writes it. |
 | NumPy arrays (`.npy`, 2-D to 4-D) | a virtual OME-Zarr image, with a pyramid | Indexed [z, y, x] as Python imaging code does (the last axis is x); 1-unit voxels. |
@@ -76,6 +77,31 @@ is never loaded whole and coarser levels appear first.
 | AnnData tables of cells (`.h5ad`, or the same written as Zarr), as scanpy and squidpy write them | a virtual Zarr Vectors point store | One point per cell, placed by `obsm/spatial3d` where there is one, else `obsm/spatial` (or a key like it, or `x` and `y` columns); without one, on its map (`X_umap`, `X_tsne`, `X_pca`). See [Cells and transcripts](#cells-and-transcripts). |
 | A SpatialData set (its `.zarr` folder) | one dataset per part: images, labels, shapes, transcripts, tables | Each lies where its transform to the space all parts share (`global`) puts it. See [Cells and transcripts](#cells-and-transcripts). |
 | A folder of OME-Zarr, Zarr Vectors or precomputed data | the stores themselves | Read file by file. |
+
+### DICOM scans
+
+Open the folder that holds the scan: **Open → Folder…**, or drop it on the
+window. Where it holds more than eight series, you choose which to add. The files are found by what is in them, in the folder and those
+below it, so exports from a scanner, an archive or a CD open as they are.
+Each series becomes a dataset named by its number and description; the
+patient's name is not shown or put in a link.
+
+- **What is read:** ordinary slices, multi-frame files (enhanced CT and MR,
+  dose grids), Siemens mosaics, time series, and colour. Values uncompressed,
+  or compressed as JPEG (baseline, 12-bit and lossless), JPEG-LS, JPEG 2000
+  or run-length. Progressive JPEG, high-throughput JPEG 2000, JPEG XL and
+  video are not read, and it says so.
+- **Values** have the file's rescale applied, so CT is in Hounsfield units.
+  Philips files also hold a private "precise" scaling, which dcm2niix uses
+  unless told not to: it is not used here, so those values differ from
+  dcm2niix's by that factor.
+- **Place** is where the files say each slice is, in scanner RAS. A CT taken
+  with a tilted gantry is shown sheared, as it was taken.
+- **A series that is not whole** opens, and a message says what was done. A
+  missing slice is left empty. Where slices are not evenly apart, each place
+  shows the nearest slice, and the message says how far off that is at most.
+  A file cut short keeps the pixels it has.
+- Two echoes, or magnitude and phase, open as separate datasets.
 
 ### Cells and transcripts
 

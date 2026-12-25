@@ -9,7 +9,8 @@ to the page, and a worker here answers it from the file.
 | Folder / file | What |
 |---|---|
 | `local_data.ts` | Local files and folders: picking, remembering, the URLs under `<app>/local/<id>/`, answering the service worker, files made in the page (`openFile`, derived files) |
-| `images/` | Images as OME-Zarr 0.6: NIfTI and Analyze (`nifti.ts`), TIFF stacks and their own pyramids (`tiff.ts`), the store and its pyramid (`store.ts`), levels made in slabs (`slabs.ts`), the overview cache (`overview_cache.ts`), the worker (`worker.ts`) |
+| `images/` | Images as OME-Zarr 0.6: NIfTI and Analyze (`nifti.ts`), TIFF stacks and their own pyramids (`tiff.ts`), DICOM (`dicom_file.ts` reads a file's elements, `dicom_series.ts` puts slices together into volumes, `dicom.ts` serves them, `dicom_codecs.ts` and `codecs/` undo JPEG, JPEG-LS, JPEG 2000 and run-length compression), the store and its pyramid (`store.ts`), levels made in slabs (`slabs.ts`), the overview cache (`overview_cache.ts`), the worker (`worker.ts`) |
+| `dicom_folder.ts` | The DICOM series in and below a folder, found by what the files hold rather than their names |
 | `hdf5.ts`, `tree.ts` | HDF5 files read in the browser (`hdf5.ts`: groups, attributes and whole arrays; compressed with gzip, LZF, Zstandard or Blosc; refused with a message: arrays kept in other files, and growing arrays indexed in the newest way, which h5py writes only with `libver="latest"`), and `tree.ts`, one way to read a tree of groups and arrays from HDF5 or from a Zarr folder |
 | `computed.ts` | Images computed as they are viewed by [chunkmirage](https://github.com/JaneliaSciComp/chunkmirage)'s browser engine (`vendor/chunkmirage`, a submodule): a pipeline of its ops over any image, served under `<app>/virtual/ngp/<pipeline>/` |
 | `warp.ts` | Images resampled through a smooth map as they are viewed, for `computed.ts`: a thin-plate spline from landmark pairs, or a displacement field between affines |

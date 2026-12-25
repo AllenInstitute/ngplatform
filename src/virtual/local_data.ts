@@ -18,6 +18,7 @@
  * writing can be changed too: track groups saved into a zarr-vectors store.
  */
 
+import type { FoundSeries } from "./dicom_folder.js";
 import { idbRequest } from "../core/idb.js";
 import type { VirtualFormat } from "../sdk/types.js";
 import { MGH_FILE } from "./images/mgh.js";
@@ -67,6 +68,17 @@ export const TIFF_FORMAT: VirtualFormat = {
   format: "TIFF stack",
 };
 
+/** DICOM images: a file (.dcm), or a series of the folder it stands in (`@<id>.dicom`), read by the same worker (images/dicom.ts). */
+export const DICOM_FORMAT: VirtualFormat = {
+  ...NIFTI_FORMAT,
+  pattern: /\.(dcm|dicom|ima)$/i,
+  folder: /^@\w+\.dicom$/,
+  extensions: [".dcm", ".ima"],
+  format: "DICOM image",
+  // The series' own files, which `LocalData` knows.
+  related: () => Promise.resolve([]),
+};
+
 /**
  * A refkv vzip archive: a Zarr hierarchy whose chunks reference byte ranges
  * of other files (TIFF, CZI, ND2, HDF5 … zarrified by refkv), served by the
@@ -112,6 +124,8 @@ export interface FoundDataset {
   format: string;
   /** Its path inside the picked folder ("" for the folder itself). */
   path: string;
+  /** What was missing from its files or put right, to be said when it opens. */
+  notes?: string;
   /** Settings for its layer (a surface's colour, say). */
   layer?: Record<string, unknown>;
 }
@@ -159,10 +173,12 @@ export class LocalData {
   readonly base: string;
   private worker: Promise<ServiceWorker | undefined> | undefined;
   /** Files read as virtual stores, and the workers that serve them. */
-  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, TIFF_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
+  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
   private readonly virtualWorkers = new Map<VirtualFormat, Worker>();
   /** Each file's related files (`VirtualFormat.related`), found once: by entry id and path. */
   private readonly relatedFiles = new Map<string, Promise<Record<string, File>>>();
+  /** The DICOM series in each entry, by id. */
+  private readonly series = new Map<string, Promise<FoundSeries>>();
 
   constructor(base = new URL(".", location.href).href) {
     this.base = base;
@@ -475,6 +491,7 @@ export class LocalData {
 
   async forget(id: string): Promise<void> {
     this.entries.delete(id);
+    this.series.delete(id);
     this.release(id);
     await idb("readwrite", (s) => s.delete(id)).catch(() => {});
     this.changed();
@@ -516,7 +533,8 @@ export class LocalData {
     const handle = entry.handle;
     if (handle === undefined || entry.needsPermission) return undefined;
     try {
-      if (handle.kind === "file") return path === "" || path === entry.name ? await handle.getFile() : undefined;
+      // (A DICOM file need not be named as one: detect() then calls it so.)
+      if (handle.kind === "file") return path === "" || path === entry.name || path === `${entry.name}.dcm` ? await handle.getFile() : undefined;
       const parts = path.split("/").filter(Boolean);
       if (parts.length === 0) return undefined;
       let dir = handle;
@@ -641,7 +659,8 @@ export class LocalData {
     if (found === undefined) {
       found = (async () => {
         const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-        const paths = await format.related!(path, (folder) => this.files(id, folder), (folder, skip) => this.under(id, folder, skip));
+        const series = format === DICOM_FORMAT ? /@(\w+)\.dicom$/.exec(path)?.[1] : undefined;
+        const paths = series !== undefined ? ((await this.dicom(id)).volumes.find((v) => v.id === series)?.files ?? []) : await format.related!(path, (folder) => this.files(id, folder), (folder, skip) => this.under(id, folder, skip));
         const out: Record<string, File> = {};
         await Promise.all(
           paths.map(async (relative) => {
@@ -673,13 +692,28 @@ export class LocalData {
     }
   }
 
+  /** The DICOM series in and below an entry's folder, found once. */
+  private dicom(id: string): Promise<FoundSeries> {
+    let found = this.series.get(id);
+    if (found === undefined) {
+      found = import("./dicom_folder.js").then((m) => m.findSeries({ files: (d) => this.files(id, d), folders: (d) => this.subfolders(id, d), open: (p) => this.file(id, p) }));
+      this.series.set(id, found);
+      // (Nothing found may be a folder that cannot be read yet: it is looked in again.)
+      found.then((f) => f.volumes.length === 0 && this.series.delete(id), () => this.series.delete(id));
+    }
+    return found;
+  }
+
   /** The datasets in an entry: itself, or (for a folder of them) its sub-folders, a level down. */
   async detect(id: string): Promise<FoundDataset[]> {
     const entry = this.entries.get(id);
     if (entry === undefined) return [];
     if (entry.kind === "file") {
       const format = this.formatOf(entry.name);
-      return format === undefined ? [] : [this.virtual(id, entry.name, format)];
+      if (format !== undefined) return [this.virtual(id, entry.name, format)];
+      const file = await this.file(id, entry.name);
+      const { isDicom } = await import("./images/dicom_file.js");
+      return file !== undefined && (await isDicom(file)) ? [{ ...this.virtual(id, `${entry.name}.dcm`, DICOM_FORMAT), name: entry.name }] : [];
     }
     const set = await this.spatialSet(id, "", entry.name);
     if (set !== undefined) return set;
@@ -689,6 +723,9 @@ export class LocalData {
     if (labels.length > 0) return labels;
     const subject = await this.freeSurferSubject(id, "");
     if (subject !== undefined) return subject;
+    const dicom = await this.dicom(id);
+    // (What could not be read is said when nothing else is there to open.)
+    if (dicom.volumes.length === 0 && dicom.refused.length > 0) throw new Error(`the DICOM files cannot be read: ${dicom.refused[0]}`);
     const inFolder = async (dir: string) => {
       const files = await this.files(id, dir);
       const out: FoundDataset[] = [];
@@ -709,11 +746,13 @@ export class LocalData {
       const companions = new Set(files.flatMap((f) => this.formatOf(f)?.companion?.(f) ?? []));
       for (const f of files) {
         const format = this.formatOf(f);
+        if (format === DICOM_FORMAT && dicom.volumes.length > 0) continue;
         if (format !== undefined && !collected.has(format) && !companions.has(f)) out.push(this.virtual(id, dir === "" ? f : `${dir}/${f}`, format));
       }
       return out;
     };
-    const found: FoundDataset[] = await inFolder("");
+    const found: FoundDataset[] = dicom.volumes.map((v) => ({ ...this.virtual(id, `@${v.id}.dicom`, DICOM_FORMAT), name: v.name, format: v.about, path: v.files[0].split("/").slice(0, -1).join("/"), ...(v.notes === "" ? {} : { notes: v.notes }) }));
+    found.push(...(await inFolder("")));
     for (const child of await this.children(id)) {
       const parts = await this.spatialSet(id, child, child);
       const one = parts === undefined ? await this.detectAt(id, child, child) : undefined;
