@@ -27,6 +27,8 @@ export interface Look {
   colour?: { key: string; map: string; span?: [number, number] };
   /** What a file's positions count. */
   unit?: string;
+  /** The rows were measured here, in this way: whoever opens the link can measure them again. */
+  measured?: { image?: string; level: number; imageLevel?: number; thickness: number };
   plot?: { kind: "values" | "scatter" | "boxes"; x?: string; y?: string };
 }
 
@@ -42,6 +44,8 @@ function idsOf(ids: BigUint64Array, rows: Uint32Array): BigUint64Array {
 
 export class Objects {
   private readonly files = new Map<string, ObjectTable>();
+  /** How the measured ones among them were. */
+  private readonly ways = new Map<string, NonNullable<Look["measured"]>>();
   private readonly listeners = new Set<() => void>();
   private readonly tables = new Map<string, { from: object; table: ObjectTable }>();
   private view: { key: string; of: ObjectTable; found: Uint32Array; rows: Uint32Array } | undefined;
@@ -117,11 +121,13 @@ export class Objects {
     return layer !== undefined && this.segmentations().includes(layer) ? layer : undefined;
   }
 
-  /** Adds a table read from a file and shows it, beside the layer most of whose objects it has. */
-  add(table: ObjectTable): void {
+  /** Adds a table read from a file, or measured, and shows it: beside its layer, else the one most of whose objects it has. */
+  add(table: ObjectTable, of?: { layer: string; measured: Look["measured"] }): void {
     this.files.set(table.name, table);
+    if (of?.measured === undefined) this.ways.delete(table.name);
+    else this.ways.set(table.name, of.measured);
     let best: { layer: string; hits: number } | undefined;
-    if (table.ids !== undefined) {
+    if (table.ids !== undefined && of === undefined) {
       for (const layer of this.layers()) {
         const hits = matchIds(table.ids, this.ownTable(layer)!.ids!).reduce((n, r) => n + (r >= 0 ? 1 : 0), 0);
         if (hits > (best?.hits ?? 0)) best = { layer, hits };
@@ -129,13 +135,14 @@ export class Objects {
     }
     const chosen = this.ctx.workspace.selectedLayer();
     const seg = this.segmentations();
-    const layer = best?.layer ?? (chosen !== undefined && seg.includes(chosen) ? chosen : seg[0]);
+    const layer = of?.layer ?? best?.layer ?? (chosen !== undefined && seg.includes(chosen) ? chosen : seg[0]);
     this.current = undefined;
-    this.set({ file: table.name, layer: table.ids === undefined ? undefined : layer, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: table.place?.unit });
+    this.set({ file: table.name, layer: table.ids === undefined ? undefined : layer, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: table.place?.unit, measured: of?.measured });
   }
   choose(source: { file?: string; layer?: string }): void {
     this.current = undefined;
-    this.set({ file: source.file, layer: source.layer, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: source.file === undefined ? undefined : this.files.get(source.file)?.place?.unit });
+    const of = source.file === undefined ? undefined : this.ways.get(source.file);
+    this.set({ file: source.file, layer: source.layer, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: source.file === undefined ? undefined : this.files.get(source.file)?.place?.unit, measured: of });
   }
 
   // ---------------------------------------------------------------- rows
@@ -247,7 +254,8 @@ export class Objects {
   record(name: string): void {
     const { layer: _l, file, plot: _p, colour: _c, only: _o, unit: _u, ...settings } = this.look;
     const layer = this.layer();
-    const images = layer === undefined ? [] : [{ layer }];
+    const { measured } = this.look;
+    const images = layer === undefined ? [] : [{ layer, ...(measured ? { level: measured.level } : {}) }, ...(measured?.image !== undefined ? [{ layer: measured.image, level: measured.imageLevel }] : [])];
     void saveRecord(this.ctx, makeRecord(this.ctx, { tool: "Object table", settings: { ...(file ? { file } : {}), ...settings, rows: this.rows().rows.length }, images }), name);
   }
 

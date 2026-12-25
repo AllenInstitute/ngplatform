@@ -4,6 +4,7 @@ import type { LayerTransform, PlatformContext, SegmentProperties } from "@ngplat
 import { cellText, joined, parseTable, tableOf } from "@ngplatform/sdk/table";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import { colouring, NONE, spanOf } from "../colours.js";
+import { measuredTable } from "../measuring.js";
 import { type Look, Objects } from "../model.js";
 import { inSight, renderPanel, scrollFor } from "../panel.js";
 import { globalPosition, layerTable } from "../sources.js";
@@ -235,6 +236,85 @@ describe("the panel", () => {
     dom.find(host, "button", "Tags: L4 ×").click();
     expect(s.look().picks).toBeUndefined();
     expect(rows().length).toBe(4);
+  });
+
+  describe("measuring", () => {
+    const LEVELS = [[4096, 4096, 4096], [512, 256, 128]].map((size, i) => ({ size, voxelSize: i + 1, voxelToRas: new Float64Array(16), type: "uint32" }));
+    /** The panel with a measurer that answers when told. */
+    const measuring = (s: ReturnType<typeof setUp>) => {
+      const asked: { ask: unknown; signal: AbortSignal; done: () => void; fail: (e: Error) => void }[] = [];
+      const host = dom.host();
+      const off = renderPanel(s.ctx, s.model, host, {
+        layers: () => ["cells"],
+        images: () => ["image"],
+        levels: async () => LEVELS as never,
+        measure: (ask, progress, signal) =>
+          new Promise((done, fail) => {
+            progress(1, 4);
+            const table = measuredTable("cells measured", BigUint64Array.of(11n, 13n), [["voxels", Float64Array.of(30, 40)], ["y", Float64Array.of(1, 2)], ["x", Float64Array.of(3, 4)]]);
+            asked.push({ ask, signal, done: () => done({ table, level: 1, imageLevel: 0, unread: 0 }), fail });
+            signal.addEventListener("abort", () => fail(new DOMException("cancelled", "AbortError")));
+          }),
+      });
+      const settle = async () => void (await new Promise((r) => setTimeout(r, 0)));
+      return { host, off, asked, settle, press: (name: string) => dom.find(host, "button", name).click() };
+    };
+
+    it("makes a table of the layer's objects, beside the layer's own columns", async () => {
+      const s = setUp();
+      const { host, asked, settle, press } = measuring(s);
+      press("Measure…");
+      await settle();
+      // The finest level is too large for the page, and it says what to do.
+      expect(dom.text(host)).toContain("The block runner measures it whole");
+      expect(dom.text(host)).toContain("1: 512 × 256 × 128 voxels");
+      expect(dom.text(host)).not.toContain("0: 4,096");
+      const deep = Array.from(host.querySelectorAll<HTMLSelectElement>("select")).find((e) => e.getAttribute("aria-label")?.startsWith("The thickest"))!;
+      deep.value = "8";
+      dom.fire(deep, "change");
+      press("Measure");
+      expect(asked[0].ask).toMatchObject({ layer: "cells", image: "image", thickness: 8 });
+      expect(dom.text(host)).toContain("25 %");
+      asked[0].done();
+      await settle();
+      expect(s.look()).toMatchObject({ file: "cells measured", layer: "cells", unit: "voxel", measured: { image: "image", level: 1, imageLevel: 0, thickness: 8 } });
+      expect(s.model.table()!.columns.map((c) => c.title)).toEqual(["Id", "voxels", "y", "x", "Name", "Tags", "volume"]);
+      expect(host.querySelector(".ob-measure")).toBeNull();
+      s.model.choose({ layer: "cells" });
+      expect(s.look().measured).toBeUndefined();
+      s.model.choose({ file: "cells measured", layer: "cells" });
+      expect(s.look().measured).toMatchObject({ level: 1 });
+    });
+
+    it("stops when told, and says what went wrong", async () => {
+      const s = setUp();
+      const { host, asked, settle, press } = measuring(s);
+      press("Measure…");
+      press("Measure");
+      press("Stop");
+      await settle();
+      expect(asked[0].signal.aborted).toBe(true);
+      expect(dom.text(host)).not.toContain("Could not");
+      press("Measure");
+      asked[1].fail(new Error("no such level"));
+      await settle();
+      expect(dom.text(host)).toContain("Could not measure cells: no such level");
+      expect(s.look().file).toBeUndefined();
+    });
+
+    it("measures again what a link says, keeping what was asked of it", async () => {
+      const look: Look = { file: "cells measured", layer: "cells", unit: "voxel", query: "voxels>35", colour: { key: "measured:voxels", map: "viridis" }, measured: { level: 1, thickness: 8 } };
+      const s = setUp(look);
+      const { host, asked, settle, press } = measuring(s);
+      expect(dom.text(host)).toContain("measure them again to see the rows");
+      press("Measure");
+      expect(asked[0].ask).toEqual({ layer: "cells", image: undefined, level: 1, thickness: 8 });
+      asked[0].done();
+      await settle();
+      await settle();
+      expect(s.look()).toMatchObject(look);
+      expect(s.model.rows().rows.length).toBe(1);
+    });
   });
 
   it("goes to a clicked row and marks it", () => {

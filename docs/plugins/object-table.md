@@ -9,6 +9,22 @@ A row for each object: segments, regions, cells, streamlines, neurons. The table
 - **A layer's own.** Many segmentations and Zarr Vectors stores carry values for their objects (volume, type, names). Choose the layer at the left of the bar.
 - **Yours.** Press **Open a table…** and choose a CSV or Parquet file with a row for each object. One column has to hold the object's number in the layer (`label`, `segment_id`, `id`…). The layer's own columns are added beside yours. The file stays on this computer: it is not in the link, and whoever opens the link is asked for it.
 
+## Measuring
+**Measure…** makes a table of every object of a segmentation, painted ones too, with an image's brightness in each if you choose one.
+- **Size, surface, roundness, three axes, thickness.** Surfaces of balls read about 1 % large and those of boxes about 2 % small (small boxes more). Roundness is 1 for a ball and 0.81 for a cube. Thickness is the largest ball that fits, to one or two voxels.
+- **Mean, SD, smallest, largest, range, sum** of the image's values, as FreeSurfer's `mri_segstats` gives them. The image's nearest voxel is taken where the two differ in size.
+- **at edge** is 1 where an object reaches the image's edge and may go on beyond it.
+
+The page reads up to 512 million voxels, the finest level that fits. For larger ones, and for 95 texture features (IBSI), use the block runner in Python, then open its table here:
+
+```
+import blockrunner as br
+br.describe_objects("cells.ome.zarr", "shapes.csv", image="brain.ome.zarr").run()
+br.texture_objects("cells.ome.zarr", "brain.ome.zarr", "texture.csv", largest=60).run()
+```
+
+Both give the same numbers. A link holds how the objects were measured, not the numbers; whoever opens it can measure them again.
+
 ## Finding
 Type in the box: any word, or a column's name with a condition. Every word has to hold.
 - `basket`: the word anywhere in the row's text

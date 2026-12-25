@@ -13,7 +13,7 @@ export const OBJECT_TABLE_MANIFEST: Manifest = {
   version: "0.1.0",
   kind: "tool",
   enabledByDefault: false,
-  description: "A row for each object of a layer, or of your own CSV or Parquet table: find, sort and plot them, go to one, show only some, and colour them by any column.",
+  description: "A row for each object of a layer, or of your own CSV or Parquet table: measure their size, shape and brightness, find, sort and plot them, go to one, show only some, and colour them by any column.",
   license: "Apache-2.0",
   activation: ["onStartup"],
   contributes: {

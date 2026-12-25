@@ -4,6 +4,9 @@ export const STYLE = `
 .ob-bar select { height: 24px; width: auto; max-width: 220px; }
 .ob-bar .ob-search { flex: 1 1 220px; min-width: 150px; max-width: 460px; height: 24px; }
 .ob-count { font: var(--fs-caption) var(--mono); white-space: nowrap; }
+.ob-measure { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp-3) 14px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+.ob-measure .field { min-width: 180px; }
+.ob-measure .hint { flex-basis: 100%; order: 1; margin: 0; }
 .ob-body { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 10px; flex: 1; min-height: 0; }
 .ob-rows { overflow: auto; min-height: 0; }
 .ob-rows:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }

@@ -31,7 +31,7 @@ import { httpJson, PrecomputedScale, readInfo, type Scale } from "@ngplatform/sd
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import { type MaskedInfo, maskedInfo } from "./masked.js";
 import { mergeLevels, parseOmeLevels, scaleLevel, type VolumeLevel, withStep } from "./ome.js";
-import { type ChunkPart, chunkSource, isRefused, levelKey, REFUSED } from "./shared_chunks.js";
+import { ChunkCache, type ChunkPart, chunkSource, isRefused, levelKey, LocalChunks, REFUSED } from "./shared_chunks.js";
 import { N5, PRECOMPUTED, withoutStep } from "./sources.js";
 import { withZarr2 } from "./zarr2.js";
 import { decodeN5Block, type N5Array, n5BlockKey, readN5Levels } from "./n5.js";
@@ -236,13 +236,51 @@ const NUMERIC = {
 } as const;
 
 /** 64-bit integer labels are read as 32-bit ones (labels past 2^32 are refused, not wrapped). */
+/** The bytes of chunks a reader of its own numbers keeps: a slab of a pass over the image. */
+const OWN_CHUNK_BYTES = 256 * 2 ** 20;
+
 const NARROWED = { uint64: "uint32", int64: "int32" } as const;
 
-/** A chunk of 64-bit integers (little-endian) as 32-bit ones; an error if one does not fit. */
-export function narrow(bytes: Uint8Array, type: "uint64" | "int64"): Uint8Array {
+/**
+ * 64-bit labels numbered 1, 2, 3… as they are met, for a reader that has to
+ * tell objects apart whatever their numbers (connectomics' are past 2^53).
+ * 0, and what is below it, stays 0: no object.
+ */
+export class LabelNumbers {
+  /** The label each number stands for; nothing at 0. */
+  readonly labels: bigint[] = [0n];
+  private readonly known = new Map<bigint, number>();
+
+  of(label: bigint): number {
+    if (label <= 0n) return 0;
+    let n = this.known.get(label);
+    if (n === undefined) {
+      n = this.labels.push(label) - 1;
+      this.known.set(label, n);
+    }
+    return n;
+  }
+}
+
+/** A chunk of 64-bit integers (little-endian) as 32-bit ones: `numbers`' own, else their values, and then an error if one does not fit. */
+export function narrow(bytes: Uint8Array, type: "uint64" | "int64", numbers?: LabelNumbers): Uint8Array {
   const n = Math.floor(bytes.byteLength / 8);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const out = type === "uint64" ? new Uint32Array(n) : new Int32Array(n);
+  if (numbers !== undefined) {
+    // Neighbours are mostly one object: looked up only where the label changes.
+    let [low, high, number] = [0, 0, 0];
+    for (let i = 0; i < n; ++i) {
+      const l = view.getUint32(8 * i, true);
+      const h = view.getUint32(8 * i + 4, true);
+      if (l !== low || h !== high) {
+        [low, high] = [l, h];
+        number = numbers.of(type === "uint64" ? view.getBigUint64(8 * i, true) : view.getBigInt64(8 * i, true));
+      }
+      out[i] = number;
+    }
+    return new Uint8Array(out.buffer);
+  }
   for (let i = 0; i < n; ++i) {
     const low = view.getUint32(8 * i, true);
     const high = view.getInt32(8 * i + 4, true);
@@ -538,7 +576,7 @@ export type StoreAccess = { read: ZarrArrayRead; shardIndexes: ShardIndexCache }
  * {@link mergeLevels}): its array's metadata, and how its chunks are read.
  * `accesses` holds one read per store, opened as needed.
  */
-export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number): Promise<RawLevel> {
+export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, StoreAccess>, signal?: AbortSignal, gap?: number, numbers?: LabelNumbers): Promise<RawLevel> {
   let store = accesses.get(level.url);
   if (store === undefined) accesses.set(level.url, (store = { read: storeRead(level.url, gap), shardIndexes: new ShardIndexCache() }));
   const { shardIndexes } = store;
@@ -567,8 +605,9 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
   const type = (wide === undefined ? array.elementType : NARROWED[wide]) as keyof typeof NUMERIC;
   const info: LevelInfo = { ...level, axes, shape, chunk: chunkShape, size: [shape[dimOf[0]], shape[dimOf[1]], shape[dimOf[2]]], type };
   const reader = new ZarrArrayReader(array, read, shardIndexes);
-  const fill = fillOf(array.fillValue, type);
-  if (wide !== undefined && fill !== Number(array.fillValue ?? 0)) throw new Error(`${where}: a fill value of ${array.fillValue} is past what 32 bits hold`);
+  const numbered = wide !== undefined && numbers !== undefined;
+  const fill = numbered ? numbers.of(BigInt((array.fillValue as number | undefined) ?? 0)) : fillOf(array.fillValue, type);
+  if (wide !== undefined && !numbered && fill !== Number(array.fillValue ?? 0)) throw new Error(`${where}: a fill value of ${array.fillValue} is past what 32 bits hold`);
   // A chunk's index and bytes with the size-1 axes put back and taken out again.
   const whole = (index: number[]) => {
     const full = new Array<number>(rank).fill(0);
@@ -582,7 +621,7 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
     if (bytes === undefined) return undefined;
     if (thick) bytes = spatialBlock(bytes, array.readChunkShape, kept, array.elementBytes);
     if (array.bigEndian && array.elementBytes > 1) bytes = swapped(bytes, array.elementBytes);
-    return wide === undefined ? bytes : narrow(bytes, wide);
+    return wide === undefined ? bytes : narrow(bytes, wide, numbers);
   });
   return {
     info,
@@ -611,7 +650,7 @@ export async function openOmeLevel(level: VolumeLevel, accesses: Map<string, Sto
  * ones narrowed to 32 bits, as in OME-Zarr); a segmentation's labels are
  * read as 32-bit ones, as 64-bit labels in OME-Zarr are.
  */
-export function openPrecomputedScale(url: string, scale: Scale, stored: string, labels: boolean): RawLevel {
+export function openPrecomputedScale(url: string, scale: Scale, stored: string, labels: boolean, numbers?: LabelNumbers): RawLevel {
   const wide = stored in NARROWED ? (stored as keyof typeof NARROWED) : undefined;
   const type: keyof typeof NUMERIC = labels ? "uint32" : wide !== undefined ? NARROWED[wide] : (stored as keyof typeof NUMERIC);
   const reader = new PrecomputedScale(url, scale, stored);
@@ -623,11 +662,11 @@ export function openPrecomputedScale(url: string, scale: Scale, stored: string, 
   const raw = labels
     ? async ([z, y, x]: number[]) => {
         const ids = await reader.readLabels([x, y, z]);
-        return ids && narrow(new Uint8Array(ids.buffer, ids.byteOffset, ids.byteLength), "uint64");
+        return ids && narrow(new Uint8Array(ids.buffer, ids.byteOffset, ids.byteLength), "uint64", numbers);
       }
     : async ([z, y, x]: number[]) => {
         const bytes = await reader.readValues([x, y, z]);
-        return bytes && wide !== undefined ? narrow(bytes, wide) : bytes;
+        return bytes && wide !== undefined ? narrow(bytes, wide, numbers) : bytes;
       };
   return {
     info,
@@ -650,7 +689,7 @@ export function openPrecomputedScale(url: string, scale: Scale, stored: string, 
  * most): its blocks read (at `<path>/<x>/<y>/<z>`), decoded, swapped to little-endian and padded to the full block;
  * values as their type (64-bit ones narrowed).
  */
-export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
+export function openN5Level(level: VolumeLevel, array: N5Array, numbers?: LabelNumbers): RawLevel {
   const stored = array.dataType;
   const wide = stored in NARROWED ? (stored as keyof typeof NARROWED) : undefined;
   if (!(stored in NUMERIC) && wide === undefined) throw new Error(`${level.url}${level.path}: ${stored} values cannot be read`);
@@ -664,7 +703,7 @@ export function openN5Level(level: VolumeLevel, array: N5Array): RawLevel {
     const read = await readFile(`${level.url}${level.path}/${n5BlockKey(array, index)}`);
     if (read === undefined) return undefined;
     const bytes = await decodeN5Block(read.bytes, array, width);
-    return wide === undefined ? bytes : narrow(bytes, wide);
+    return wide === undefined ? bytes : narrow(bytes, wide, numbers);
   };
   return {
     info,
@@ -692,12 +731,19 @@ export class VolumeReader {
    * `gap`: the most bytes between (and on either side of) the chunks asked
    * for that are read with them, to save requests; 0 downloads the chunks
    * alone ({@link rawChunks}).
+   * `numbers`: 64-bit labels are read as its numbers, not their values; the
+   * chunks are then this reader's own, as no other knows the numbers.
    */
   constructor(
     readonly maxReadBytes = MAX_READ_BYTES,
     readonly inFlightBytes = IN_FLIGHT_BYTES,
     readonly gap?: number,
-  ) {}
+    readonly numbers?: LabelNumbers,
+  ) {
+    if (numbers !== undefined) this.own = new LocalChunks(new ChunkCache(OWN_CHUNK_BYTES));
+  }
+
+  private readonly own: LocalChunks | undefined;
 
   /** How many of a level's chunks are read at once. */
   private concurrency(level: OpenLevel): number {
@@ -759,7 +805,7 @@ export class VolumeReader {
    * in place: a label image saved, then measured).
    */
   private adopt(level: RawLevel): OpenLevel {
-    const source = chunkSource();
+    const source = this.own ?? chunkSource();
     const key = levelKey(level.ref);
     if (this.opened.has(key) || !onServer(refUrl(level.ref))) source.forget(level.ref);
     this.opened.add(key);
@@ -814,7 +860,7 @@ export class VolumeReader {
     const merged = mergeLevels(pyramids);
     // One read (and shard-index cache) per store.
     const accesses = new Map<string, StoreAccess>();
-    const opened = await Promise.all(merged.map((level) => openOmeLevel(level, accesses, signal, this.gap)));
+    const opened = await Promise.all(merged.map((level) => openOmeLevel(level, accesses, signal, this.gap, this.numbers)));
     this.levels = opened.map((level) => this.adopt(level));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
@@ -827,6 +873,8 @@ export class VolumeReader {
   private window: [number, number] = [0, 255];
 
   private async windowOf(level: OpenLevel, signal?: AbortSignal, full = false): Promise<[number, number]> {
+    // Numbered labels are not brightness.
+    if (this.numbers !== undefined) return [0, 255];
     const sample: number[] = [];
     const chunks: number[][] = [];
     for (let a = 0; a < level.grid[0]; ++a) for (let b = 0; b < level.grid[1]; ++b) for (let c = 0; c < level.grid[2]; ++c) chunks.push([a, b, c]);
@@ -888,7 +936,7 @@ export class VolumeReader {
     const labels = info.type === "segmentation";
     const stored = info.data_type;
     if (!labels && !(stored in NUMERIC) && !(stored in NARROWED)) throw new Error(`${url}: ${stored} values cannot be read`);
-    this.levels = info.scales.map((scale) => this.adopt(openPrecomputedScale(url, scale, stored, labels))).sort((a, b) => a.info.voxelSize - b.info.voxelSize);
+    this.levels = info.scales.map((scale) => this.adopt(openPrecomputedScale(url, scale, stored, labels, this.numbers))).sort((a, b) => a.info.voxelSize - b.info.voxelSize);
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
     if (!labels && coarsest !== undefined && coarsest.type !== "uint8") this.window = await this.windowOf(coarsest, signal, full);
@@ -899,7 +947,7 @@ export class VolumeReader {
   private async openN5(url: string, signal?: AbortSignal, full = false, step?: [number, number, number]): Promise<{ levels: LevelInfo[]; name: string; window: [number, number] }> {
     const base = url.endsWith("/") ? url : `${url}/`;
     const { levels, arrays, name } = await readN5Levels(base, signal);
-    this.levels = levels.map((level, i) => this.adopt(openN5Level(withStep(level, step), arrays[i])));
+    this.levels = levels.map((level, i) => this.adopt(openN5Level(withStep(level, step), arrays[i], this.numbers)));
     this.window = [0, 255];
     const coarsest = this.levels[this.levels.length - 1];
     if (coarsest !== undefined && coarsest.type !== "uint8") this.window = await this.windowOf(coarsest, signal, full);

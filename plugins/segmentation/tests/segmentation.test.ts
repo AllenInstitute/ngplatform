@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openNifti } from "../../../src/virtual/images/nifti.js";
-import { VolumeReader } from "../../volume-view/volume_reader.js";
+import { LabelNumbers, VolumeReader } from "../../volume-view/volume_reader.js";
 import { chooseUndo, History, Stroke } from "../history.js";
 import { ballReach, ballShape, dabsBetween, distance2d, fillOutline, floodFill, polygonRuns, type ImageBlock, inRange, interpolate, paintBall, relabel, sameLabel, type Vec3, voxelIndex } from "../kernels.js";
 import { badLabel } from "../editor.js";
@@ -588,6 +588,16 @@ describe("copying labels above 2^24", () => {
     expect(Array.from((await reader.exactRegion(0, box, new AbortController().signal)).data)).toEqual(big.map(Number));
     const wide = await store("uint64", [1n, 2n ** 32n + 1n]);
     await expect(wide.reader.exactRegion(0, box, new AbortController().signal)).rejects.toThrow(/past what 32 bits hold/);
+  });
+
+  it("numbers 64-bit labels as they are met, for a reader that asks", async () => {
+    const wide = [720575940379283651n, 720575940379283652n, 0n, 720575940379283651n];
+    await store("uint64", wide);
+    const numbers = new LabelNumbers();
+    const reader = new VolumeReader(undefined, undefined, undefined, numbers);
+    await reader.open([`https://example.org/uint64-${stores}.ome.zarr/`], undefined);
+    const { data } = await reader.exactRegion(0, box, new AbortController().signal);
+    expect([Array.from(data), Array.from(data, (n) => numbers.labels[n])]).toEqual([[1, 2, 0, 1], wide]);
   });
 
   it("puts them into a 32-bit volume as they are, and refuses what is not a label", () => {

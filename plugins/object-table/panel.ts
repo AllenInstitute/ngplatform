@@ -2,9 +2,12 @@
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, downloadBlob, el, emptyState, field, icon, region, safeFileName, select, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { COLOUR_BY_COLORMAPS } from "@ngplatform/sdk/colour_by";
+import { incomplete } from "@ngplatform/sdk/pieces";
 import { cellText, find, type ObjectTable, summary, type TableColumn } from "@ngplatform/sdk/table";
 import { readTable, TABLE_FILES } from "@ngplatform/sdk/table_files";
 import { mapSteps, nameColours, NONE, spanOf } from "./colours.js";
+import { type Ask, levelFor, type Measuring, MOST_VOXELS } from "./measuring.js";
+import { THICKNESS } from "./measure.js";
 import type { Look, Objects } from "./model.js";
 import { boxes, type Colour, names, numbersOf, scatter, short, spread, textsOf } from "./plots.js";
 import { PLACE_UNITS } from "./sources.js";
@@ -36,7 +39,7 @@ export function scrollFor(rows: number, at: number, scrollTop: number, height: n
   return at * ROW < scrollTop ? at * ROW : (at + 1) * ROW > scrollTop + body ? (at + 1) * ROW - body : scrollTop;
 }
 
-export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElement): Disposer {
+export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElement, measuring?: Pick<Measuring, "layers" | "images" | "levels" | "measure">): Disposer {
   host.classList.add("ob");
   const status = statusLine();
   /** Why the views did not go to a row. */
@@ -64,6 +67,78 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     chooser.value = "";
     if (file) void open(file);
   });
+
+  // ----------------------------------------------------------- measuring
+  /** What is asked for in the form, while it is open. */
+  let asking: Ask | undefined;
+  let running: AbortController | undefined;
+  /** The levels of the layers seen, as the form lists them; a text when they could not be read. */
+  const levels = new Map<string, { size: readonly number[]; voxelSize: number }[] | string>();
+  const readLevels = (layer: string) => {
+    if (measuring === undefined || levels.has(layer)) return;
+    levels.set(layer, []);
+    void measuring.levels(layer).then(
+      (l) => levels.set(layer, l),
+      (e: Error) => levels.set(layer, e.message),
+    ).then(() => !gone && drawForm());
+  };
+  const measure = async (what: Ask) => {
+    if (measuring === undefined || running !== undefined) return;
+    const control = (running = new AbortController());
+    drawForm();
+    status.progress(`Measuring the objects of ${what.layer}…`);
+    try {
+      const r = await measuring.measure(what, (done, total) => status.progress(`Measuring the objects of ${what.layer}: ${Math.floor((100 * done) / total)} %`), control.signal);
+      if (gone) return;
+      if (r.table.rows === 0) throw new Error("it has no objects at this level");
+      status.clear();
+      const missing = incomplete(r.unread);
+      if (missing) status.error(`${missing}`);
+      asking = undefined;
+      model.add(r.table, { layer: what.layer, measured: { ...(what.image !== undefined ? { image: what.image } : {}), level: r.level, ...(r.imageLevel !== undefined ? { imageLevel: r.imageLevel } : {}), thickness: what.thickness } });
+    } catch (e) {
+      if (control.signal.aborted) status.clear();
+      else status.error(`Could not measure ${what.layer}: ${(e as Error).message}`);
+    } finally {
+      running = undefined;
+      if (!gone) drawForm();
+    }
+  };
+  const form = region((key: string) => {
+    if (key === "" || asking === undefined || measuring === undefined) return null;
+    const { layer, image, level, thickness } = asking;
+    const change = (c: Partial<Ask>) => {
+      asking = { ...asking!, ...c };
+      drawForm();
+    };
+    readLevels(layer);
+    const known = levels.get(layer);
+    const list = Array.isArray(known) ? known : [];
+    const voxels = (l: { size: readonly number[] }) => l.size[0] * l.size[1] * l.size[2];
+    const auto = levelFor(list);
+    const can = list.map((l, i) => [String(i), `${i}: ${l.size.map(count).join(" × ")} voxels`] as [string, string]).filter((_o, i) => voxels(list[i]) <= MOST_VOXELS);
+    const why = typeof known === "string" ? known : list.length > 0 && auto === undefined ? `Every level of ${layer} is too large to measure here. The block runner measures it whole: see About.` : auto !== undefined && auto > 0 ? `The finest level, ${count(voxels(list[0]))} voxels, is too large to measure here. The block runner measures it whole: see About.` : "";
+    return el(
+      "div",
+      { class: "ob-measure" },
+      field("Objects of", select(measuring.layers().map((l) => [l, l]), layer, (v) => change({ layer: v, level: undefined }), "The layer whose objects are measured")),
+      field("Brightness of", select([["", "no image"], ...measuring.images().map((l) => [l, l] as [string, string])], image ?? "", (v) => change({ image: v === "" ? undefined : v }), "The image whose values are taken")),
+      can.length > 0 ? field("Level", select(can, String(level ?? auto), (v) => change({ level: Number(v) }), "The level read"), { info: "0 is the finest. A coarser one is quicker, and loses small objects." }) : null,
+      field("Thickness up to", select([["0", "not measured"], ["8", "16 voxels"], ["16", "32 voxels"], ["32", "64 voxels"]], String(thickness), (v) => change({ thickness: Number(v) }), "The thickest object whose thickness is measured"), { info: "The largest ball that fits in the object. Following it deeper takes longer; thicker objects have none in the table." }),
+      why ? el("p", { class: "hint" }, why) : null,
+      el("div", { class: "row" }, running !== undefined ? button("Stop", () => running?.abort()) : button("Measure", () => void measure(asking!), undefined, "btn primary small"), running === undefined ? button("Close", () => { asking = undefined; drawForm(); }) : null),
+    );
+  });
+  const drawForm = () => form.update(asking === undefined ? "" : JSON.stringify([asking, running !== undefined, measuring?.layers(), measuring?.images(), levels.get(asking.layer)]));
+  const openForm = () => {
+    if (measuring === undefined || running !== undefined) return;
+    const [layers, images] = [measuring.layers(), measuring.images()];
+    const now = model.layer() ?? model.segmentations()[0];
+    const layer = now !== undefined && layers.includes(now) ? now : layers[0];
+    if (layer === undefined) return status.error("No segmentation here has voxels to measure.");
+    asking = asking === undefined ? { layer, image: images[0], thickness: THICKNESS } : undefined;
+    drawForm();
+  };
 
   // ------------------------------------------------------------- toolbar
   const search = el("input", { class: "text-input ob-search", type: "search", placeholder: "Find: text, or volume>200, type=basket, -word", "aria-label": "Find objects", value: model.look.query ?? "" }) as HTMLInputElement;
@@ -185,10 +260,21 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
   const rowsRegion = region((state: string) => {
     if (state === "rows") return [grid];
     if (state === "none") return emptyState("No object matches.", { label: "Clear", run: () => model.set({ query: undefined, ranges: undefined, picks: undefined }) });
+    if (state.startsWith("measured:")) {
+      const { layer, measured } = JSON.parse(state.slice(9)) as { layer: string; measured: NonNullable<Look["measured"]> };
+      return emptyState(`This view was made with measurements of the objects of ${layer}. They are not in the link: measure them again to see the rows.`, { label: "Measure", run: () => void measureAgain(layer, measured) });
+    }
     if (state.startsWith("closed:")) return emptyState(`This view was made with the table ${state.slice(7)}, a file on somebody's computer. Open it to see its rows.`, { label: "Open a table…", run: () => chooser.click() });
-    return emptyState("No layer here comes with a table of its objects. Open one (CSV or Parquet) with a row for each object, and a column that holds its number in the layer.", { label: "Open a table…", run: () => chooser.click() });
+    return emptyState("No layer here comes with a table of its objects. Measure them, or open one (CSV or Parquet) with a row for each object, and a column that holds its number in the layer.", { label: "Open a table…", run: () => chooser.click() });
   });
   rowsHost.append(rowsRegion);
+
+  /** As the link says; what it found, sorted, plotted and coloured is kept. */
+  const measureAgain = async (layer: string, m: NonNullable<Look["measured"]>) => {
+    const { look } = model;
+    await measure({ layer, image: m.image, level: m.level, thickness: m.thickness });
+    if (model.look.file === look.file && model.table() !== undefined) model.set(look);
+  };
 
   // ---------------------------------------------------------------- side
   const colourOf = (table: ObjectTable): { row(r: number): Colour; name?(key: string): ((n: string) => Colour) | undefined; number?(key: string): ((v: number) => Colour) | undefined } | undefined => {
@@ -293,7 +379,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
 
   const side = el("div", { class: "ob-side" }, el("div", {}, setup, kept), plot);
   const under = el("span", { class: "faint ob-count", role: "status" });
-  host.append(el("div", { class: "row ob-bar" }, source, search, total, only, el("span", { class: "spacer" }), under, button("Open a table…", () => chooser.click(), "A CSV or Parquet file with a row for each object"), saveButton, chooser), status, note, el("div", { class: "ob-body" }, rowsHost, side));
+  host.append(el("div", { class: "row ob-bar" }, source, search, total, only, el("span", { class: "spacer" }), under, ...(measuring === undefined ? [] : [button("Measure…", openForm, "Size, shape and brightness of every object")]), button("Open a table…", () => chooser.click(), "A CSV or Parquet file with a row for each object"), saveButton, chooser), status, note, form, el("div", { class: "ob-body" }, rowsHost, side));
 
   // ------------------------------------------------------------- drawing
   let lastTable: ObjectTable | undefined;
@@ -307,7 +393,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     source.update(JSON.stringify({ layers: model.layers(), files: model.fileNames(), now: look.file !== undefined ? `file:${look.file}` : model.layer() !== undefined && table !== undefined ? `layer:${model.layer()}` : "" }));
     if (waiting === undefined && document.activeElement !== search && search.value !== (look.query ?? "")) search.value = look.query ?? "";
     const { rows } = model.rows();
-    rowsRegion.update(table === undefined ? (look.file !== undefined ? `closed:${look.file}` : "empty") : rows.length === 0 ? "none" : "rows");
+    rowsRegion.update(table === undefined ? (look.file !== undefined ? (measuring !== undefined && look.measured !== undefined && look.layer !== undefined ? `measured:${JSON.stringify({ layer: look.layer, measured: look.measured })}` : `closed:${look.file}`) : "empty") : rows.length === 0 ? "none" : "rows");
     total.textContent = table === undefined ? "" : rows.length === table.rows ? `${count(table.rows)} object${table.rows === 1 ? "" : "s"}` : `${count(rows.length)} of ${count(table.rows)}`;
     only.set(look.only === true);
     only.input.disabled = table?.ids === undefined || model.layer() === undefined;
@@ -341,6 +427,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
   sized?.observe(rowsHost);
   return () => {
     gone = true;
+    running?.abort();
     clearTimeout(waiting);
     offs.forEach((off) => off());
     visible?.disconnect();
