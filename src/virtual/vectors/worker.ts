@@ -5,13 +5,16 @@
  */
 import { serveVirtualStores } from "../../sdk/virtual.js";
 import { featherPoints } from "./feather.js";
-import { EDGE_LIST } from "./formats.js";
+import { hdf5Tree } from "../tree.js";
+import { readCells } from "./anndata.js";
+import { EDGE_LIST, SPATIAL_FOLDER } from "./formats.js";
 import { lazToLas } from "./laz.js";
 import { lazPerf } from "./laz_module.js";
 import { FREESURFER_SURFACE, parseMeshFile } from "./mesh_files.js";
 import { openMeshStore } from "./mesh_cells.js";
 import { graphStore, parseEdgeList, parseGraphml, splitEdgeList } from "./graphs.js";
 import { parseLas, parsePointParquet, parsePointTable, parseSwc, parseSwcCollection } from "./point_files.js";
+import { openSpatial } from "./spatial_data.js";
 import { surfaceCompanions } from "./surfaces.js";
 import { pointStore, skeletonStore } from "./points.js";
 import { openTractogram } from "./tractograms.js";
@@ -43,6 +46,14 @@ serveVirtualStores(async (file, related, progress) => {
     const { edges, nodes } = splitEdgeList(await file.text());
     return graphStore(parseEdgeList(edges, nodes), file.name.replace(/[_\-. ]?edges?\.(csv|tsv)$/i, "") || "graph");
   }
+  if (/\.h5ad$/i.test(file.name)) {
+    const { table } = await readCells(await hdf5Tree(file));
+    if (table === undefined) throw new Error("the AnnData file gives its cells no place (obsm/spatial, x and y columns, or a map such as X_umap)");
+    return pointStore(table, file.name.replace(/\.h5ad$/i, ""));
+  }
+  const spatial = SPATIAL_FOLDER.exec(file.name);
+  // Local data names the folder in the file it makes for it.
+  if (spatial !== null) return openSpatial(spatial[1], await file.text(), related);
   if (/\.parquet$/i.test(file.name)) return pointStore(await parsePointParquet(file), file.name.replace(/\.parquet$/i, ""));
   if (/\.(feather|arrow)$/i.test(file.name)) return pointStore(featherPoints(new Uint8Array(await file.arrayBuffer())), file.name.replace(/\.(feather|arrow)$/i, ""));
   if (/\.las$/i.test(file.name)) return pointStore(parseLas(new Uint8Array(await file.arrayBuffer())), file.name.replace(/\.las$/i, ""));

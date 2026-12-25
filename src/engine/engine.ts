@@ -33,7 +33,7 @@ import {
   type Viewer,
   setNamedPanelOrientation,
 } from "./neuroglancer.js";
-import { looksAnatomical, type PanelConvention, panelRotations, standardView } from "./anatomical.js";
+import { looksAnatomical, type PanelConvention, panelRotations, standardView, wantsXyz } from "./anatomical.js";
 import { applyLookupTable, layerLookupSource } from "./lookup_tables.js";
 import { keptBy, readAgain, reopenFailed } from "./kept.js";
 import { addMomentum } from "./momentum.js";
@@ -617,6 +617,8 @@ export class Engine {
    * undo, redo and switching scenes do not reload data.
    */
   setState(ng: Json): void {
+    // Saved with x, y and z shown, it is as if they were set here.
+    this.xyzOurs = String(ng.displayDimensions ?? "x,y,z") === "x,y,z";
     const { state } = this.viewer;
     // A segmentation layer whose drawing a plugin hides, restored with the
     // notSelectedAlpha getState saved for it, is restored as it is now (0):
@@ -1080,13 +1082,16 @@ export class Engine {
   private preferXyz(): void {
     const space = this.viewer.coordinateSpace.value;
     const display = this.viewer.displayDimensions;
-    if (!space.valid || display.toJSON() !== undefined) return;
-    if (!["x", "y", "z"].every((n) => space.names.includes(n))) return;
+    if (!space.valid) return;
     const { displayRank, displayDimensionIndices } = display.value;
     const shown = Array.from(displayDimensionIndices.slice(0, displayRank)).map((i) => space.names[i]);
-    if (shown.join(",") === "x,y,z") return;
+    if (!wantsXyz(space.names, shown, display.toJSON() as string[] | undefined, this.xyzOurs)) return;
+    this.xyzOurs = true;
     display.restoreState(["x", "y", "z"]);
   }
+
+  /** The scene's shown axes were set by `preferXyz`, not by the scene. */
+  private xyzOurs = false;
 
   private applyPanelConvention(): void {
     const space = this.viewer.coordinateSpace.value;

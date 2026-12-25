@@ -11,6 +11,8 @@ export interface RawColumn {
   /** A number per row, NaN where none is given; or, with `names`, the index of the row's name (-1: none). */
   values: Float64Array;
   names?: string[];
+  /** A colour the file gives each name (0xRRGGBB). */
+  colours?: number[];
 }
 
 /** What tables write for a value that is not there. */
@@ -193,7 +195,7 @@ export function pointsOf(columns: RawColumn[], rows: number, what: string, axes 
     let name = base;
     for (let k = 2; used.has(name); ++k) name = `${base}_${k}`;
     used.add(name);
-    out.push({ name, values: Float32Array.from(c.values), ...(c.names === undefined ? {} : { names: c.names }) });
+    out.push({ name, values: Float32Array.from(c.values), ...(c.names === undefined ? {} : { names: c.names }), ...(c.colours === undefined ? {} : { colours: c.colours }) });
   });
   return { positions, columns: out, unit: unitOf(columns[axes[0]]?.name) };
 }

@@ -84,7 +84,38 @@ export function setVectorCacheMegabytes(megabytes: number): void {
   shared?.postMessage({ type: "settings", settings: workerSettings() });
 }
 
+/** The names that stand for the folder they are in: a part of a SpatialData set, or an AnnData store in Zarr. */
+export const SPATIAL_FOLDER = /^@(cells|points|shapes)\.spatial$/;
+
+/** What an AnnData store holds that is not read: the genes' values and what is worked out from them. */
+const notCells = (path: string) => /^(X|layers|obsp|var|varm|varp|raw)(\/|$)/.test(path) || /^uns\/(?!spatialdata_attrs(\/|$)|[^/]*_colors(\/|$))[^/]+/.test(path);
+
+/** The files of a folder that stands for a table or shapes, and the ones it needs from elsewhere in its set, by path from the folder. */
+async function spatialRelated(path: string, _list: (folder: string) => Promise<string[]>, under: (folder: string, skip?: (path: string) => boolean) => Promise<string[]>): Promise<string[]> {
+  const parts = path.split("/");
+  const what = SPATIAL_FOLDER.exec(parts.pop()!)?.[1];
+  if (what === undefined) return [];
+  const own = await under(parts.join("/"), what === "cells" ? notCells : undefined);
+  // In a set: <set>/shapes/<name>, with the tables that say more of the shapes; <set>/tables/<name>, on the labels they are of.
+  const set = parts.slice(0, -2).join("/");
+  const kind = parts[parts.length - 2];
+  if (parts.length < 2 || !["shapes", "table", "tables"].includes(kind)) return own;
+  const beside = async (folder: string, skip: (path: string) => boolean) => (await under(set === "" ? folder : `${set}/${folder}`, skip)).map((f) => `../../${folder}/${f}`);
+  if (kind === "shapes") return [...own, ...(await Promise.all(["tables", "table"].map((t) => beside(t, (p) => notCells(p.split("/").slice(1).join("/")))))).flat()];
+  return [...own, ...(await beside("labels", (p) => p.split("/").length > 2))];
+}
+
 export const ZARR_VECTORS_VIRTUAL: VirtualFormat[] = [
+  {
+    pattern: /(\.h5ad|^@(cells|points|shapes)\.spatial)$/i,
+    extensions: [".h5ad"],
+    format: "AnnData cells",
+    kind: "auto",
+    source: (url) => `${url}/|zarr-vectors:`,
+    worker,
+    folder: SPATIAL_FOLDER,
+    related: spatialRelated,
+  },
   {
     pattern: /\.trk$/i,
     extensions: [".trk"],

@@ -8,6 +8,7 @@
  * is FlatBuffers, read here directly: the few tables this needs.
  */
 import { decompress as zstd } from "fzstd";
+import { halfFloat } from "../hdf5.js";
 import { NameColumn, pointsOf, type RawColumn } from "./columns.js";
 import type { PointTable } from "./point_files.js";
 
@@ -310,13 +311,6 @@ export function readFeather(bytes: Uint8Array): { names: string[]; columns: RawC
     }
   }
   return { names: columns.map((c) => c.name), columns: out, rows };
-}
-
-function halfFloat(h: number): number {
-  const e = (h >> 10) & 31;
-  const f = h & 1023;
-  const s = h & 0x8000 ? -1 : 1;
-  return e === 0 ? s * 2 ** -14 * (f / 1024) : e === 31 ? (f ? NaN : s * Infinity) : s * 2 ** (e - 15) * (1 + f / 1024);
 }
 
 /** A Feather file as a point table. */

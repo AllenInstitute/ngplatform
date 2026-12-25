@@ -85,6 +85,9 @@ export const VZIP_FORMAT: VirtualFormat = {
   },
 };
 
+/** In a local path, says that what follows is an image of a SpatialData set, to be put where its transform says. */
+const PLACED = "@placed";
+
 type Handle = FileSystemFileHandle | FileSystemDirectoryHandle;
 type Permissioned = Handle & {
   queryPermission?(o: { mode: "read" | "readwrite" }): Promise<PermissionState>;
@@ -413,6 +416,13 @@ export class LocalData {
 
   /** The file a virtual store is made from (an Analyze pair as one file), given its place. */
   private async virtualFile(id: string, virtual: { file: string; format: VirtualFormat }): Promise<File | undefined> {
+    const own = virtual.file.split("/").pop()!;
+    if (virtual.format.folder?.test(own)) {
+      // The folder it stands for, by name; its files are the ones the format asks for beside it.
+      const folder = virtual.file.slice(0, -own.length).replace(/\/$/, "");
+      const entry = this.entries.get(id);
+      return entry === undefined || entry.kind === "file" ? undefined : new File([folder === "" ? entry.name : folder.split("/").pop()!], own, { lastModified: 0 });
+    }
     let file = (await this.file(id, virtual.file)) ?? (await this.collection(id, virtual.file, virtual.format));
     // A .hdr's image is in the .img beside it.
     if (file !== undefined && /\.hdr$/i.test(virtual.file)) {
@@ -551,6 +561,25 @@ export class LocalData {
       port.postMessage({ status: 403, message: "Reading this local data needs your permission again: click Allow access in the Layers panel." });
       return;
     }
+    // An image of a SpatialData set, put where its transform says: its own files, but for what they say of themselves.
+    const placed = request.path.split("/").indexOf(PLACED);
+    if (placed >= 0) {
+      const parts = request.path.split("/");
+      parts.splice(placed, 1);
+      request = { ...request, path: parts.join("/") };
+      if (parts.length === placed + 3 && /^(zarr\.json|\.zattrs)$/.test(parts[placed + 2])) {
+        const said = await this.json(request.id, request.path);
+        if (said !== undefined) {
+          const { imageMetadata } = await import("./vectors/spatial_transform.js");
+          const now = parts[placed + 2] === ".zattrs" ? imageMetadata(said) : { ...said, attributes: imageMetadata(said.attributes ?? {}) };
+          const whole = new TextEncoder().encode(JSON.stringify(now)).buffer as ArrayBuffer;
+          const from = request.range?.suffix !== undefined ? Math.max(0, whole.byteLength - request.range.suffix) : (request.range?.start ?? 0);
+          const body = whole.slice(from, request.range?.end ?? whole.byteLength);
+          port.postMessage({ status: 200, size: whole.byteLength, start: from, body: request.head ? undefined : body }, request.head ? [] : [body]);
+          return;
+        }
+      }
+    }
     const virtual = splitVirtual(request.path, this.formats);
     if (virtual !== undefined) {
       const file = await this.virtualFile(request.id, virtual);
@@ -612,7 +641,7 @@ export class LocalData {
     if (found === undefined) {
       found = (async () => {
         const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
-        const paths = await format.related!(path, (folder) => this.files(id, folder));
+        const paths = await format.related!(path, (folder) => this.files(id, folder), (folder, skip) => this.under(id, folder, skip));
         const out: Record<string, File> = {};
         await Promise.all(
           paths.map(async (relative) => {
@@ -652,6 +681,8 @@ export class LocalData {
       const format = this.formatOf(entry.name);
       return format === undefined ? [] : [this.virtual(id, entry.name, format)];
     }
+    const set = await this.spatialSet(id, "", entry.name);
+    if (set !== undefined) return set;
     const here = await this.detectAt(id, "", entry.name);
     if (here !== undefined) return [here];
     const subject = await this.freeSurferSubject(id, "");
@@ -682,8 +713,10 @@ export class LocalData {
     };
     const found: FoundDataset[] = await inFolder("");
     for (const child of await this.children(id)) {
-      const one = await this.detectAt(id, child, child);
-      if (one !== undefined) found.push(one);
+      const parts = await this.spatialSet(id, child, child);
+      const one = parts === undefined ? await this.detectAt(id, child, child) : undefined;
+      if (parts !== undefined) found.push(...parts);
+      else if (one !== undefined) found.push(one);
       else found.push(...((await this.freeSurferSubject(id, child)) ?? (await inFolder(child))));
     }
     return found;
@@ -816,6 +849,59 @@ export class LocalData {
     } catch {
       return [];
     }
+  }
+
+  /** Every file below a folder of an entry, by its path from there; what `skip` says (a file or a whole folder) left out. */
+  private async under(id: string, dir: string, skip?: (path: string) => boolean): Promise<string[]> {
+    const out: string[] = [];
+    const walk = async (at: string): Promise<void> => {
+      const here = [dir, at].filter(Boolean).join("/");
+      const join = (name: string) => (at === "" ? name : `${at}/${name}`);
+      // Zarr 2 keeps what a group says in files whose names start with a dot, which `files` leaves out of folders on disk.
+      const files = new Set(await this.files(id, here));
+      for (const name of [".zattrs", ".zgroup", ".zarray"]) if (!files.has(name) && (await this.file(id, here === "" ? name : `${here}/${name}`)) !== undefined) files.add(name);
+      for (const f of files) if (!skip?.(join(f))) out.push(join(f));
+      await Promise.all((await this.subfolders(id, here)).map(join).filter((f) => !skip?.(f)).map(walk));
+    };
+    await walk("");
+    return out.sort();
+  }
+
+  /**
+   * A SpatialData set's parts, each a dataset lying where its transform says
+   * (images and labels, then transcripts, shapes and tables of cells), or an
+   * AnnData store of cells; undefined when the folder is neither.
+   */
+  private async spatialSet(id: string, path: string, name: string): Promise<FoundDataset[] | undefined> {
+    const at = (sub: string) => (path === "" ? sub : `${path}/${sub}`);
+    const attributes = ((await this.json(id, at("zarr.json")))?.attributes ?? (await this.json(id, at(".zattrs")))) as Record<string, unknown> | undefined;
+    const format = this.formats.find((f) => f.folder?.test("@cells.spatial"));
+    if (format === undefined) return undefined;
+    const part = (folder: string, kind: string, title: string, what: string): FoundDataset => ({ ...this.virtual(id, `${folder === "" ? "" : `${folder}/`}@${kind}.spatial`, format), name: title, format: what });
+    if (attributes?.["encoding-type"] === "anndata") return [part(path, "cells", name.replace(/\.(anndata\.)?zarr$/i, ""), "AnnData cells")];
+    const kinds = await this.subfolders(id, path);
+    if (attributes?.spatialdata_attrs === undefined && !(kinds.includes("shapes") && (kinds.includes("images") || kinds.includes("points") || kinds.includes("tables") || kinds.includes("table")))) return undefined;
+    const out: FoundDataset[] = [];
+    const zarr = (await this.file(id, at("zarr.json"))) !== undefined ? "zarr3" : "zarr2";
+    const members = async (kind: string): Promise<string[]> => (kinds.includes(kind) ? this.subfolders(id, at(kind)) : []);
+    for (const [kind, layer, what] of [["images", "image", "SpatialData image"], ["labels", "segmentation", "SpatialData labels"]] as const) {
+      for (const m of await members(kind)) out.push({ source: `${zarr}://${this.urlOf(id, at(`${PLACED}/${kind}/${m}/`))}`, name: m, kind: layer, format: what, path: at(`${kind}/${m}`) });
+    }
+    const shapes = await members("shapes");
+    for (const m of shapes) out.push(part(at(`shapes/${m}`), "shapes", m, "SpatialData shapes"));
+    for (const m of await members("points")) out.push(part(at(`points/${m}`), "points", m, "SpatialData points"));
+    for (const kind of ["tables", "table"]) {
+      for (const m of await members(kind)) {
+        // Cells that are shapes of the set are drawn as those, with what the table says of them.
+        const placed = (await this.subfolders(id, at(`${kind}/${m}/obsm`))).some((k) => /spatial/i.test(k));
+        const files = new Map<string, File>();
+        for (const f of await this.under(id, at(`${kind}/${m}/uns/spatialdata_attrs/region`))) files.set(f, (await this.file(id, at(`${kind}/${m}/uns/spatialdata_attrs/region/${f}`)))!);
+        const { zarrTree } = await import("./tree.js");
+        const region = (await zarrTree(files).read("").catch(() => undefined))?.values;
+        if (placed && !(Array.isArray(region) && region.some((r) => shapes.includes(r)))) out.push(part(at(`${kind}/${m}`), "cells", m, "SpatialData cells"));
+      }
+    }
+    return out.length > 0 ? out : undefined;
   }
 
   private async children(id: string): Promise<string[]> {

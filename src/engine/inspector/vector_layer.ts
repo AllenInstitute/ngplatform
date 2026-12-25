@@ -167,7 +167,8 @@ export function factsOf(l: SegmentationUserLayer, view: VectorsView): VectorFact
     nouns: view.nouns,
     ...(objects !== undefined ? { objects } : {}),
     objectPerPoint: view.objectPerPoint,
-    pointValues: view.choices.filter((c) => c.of === "point").map((c) => c.name),
+    // The groups a store names (cell types, genes) before the numbers.
+    pointValues: [...(colourByViewOf(l)?.groups ?? []).filter((g) => !g.attribute.startsWith("obj:")).map((g) => g.name), ...view.choices.filter((c) => c.of === "point").map((c) => c.name)],
     objectValues: view.choices.filter((c) => c.of === "object").map((c) => c.name),
     levels,
     drawn: { sections: levelsDrawn(false), view3d: levelsDrawn(true) },

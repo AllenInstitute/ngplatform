@@ -72,8 +72,33 @@ is never loaded whole and coarser levels appear first.
 | Meshes (`.obj`, `.stl`, `.ply`), GIFTI and FreeSurfer surfaces (`lh.pial` …) | a virtual Zarr Vectors mesh store | A mesh of more than a million triangles opens in cells with simplified levels. Surfaces are placed in scanner RAS. A surface brings the values beside it (curvature, thickness, `.mgh` overlays, `.annot` and `.label` parcellations, GIFTI shape and label files, and CIFTI beside a GIFTI surface whose name gives its hemisphere: each map of a `.dscalar.nii` or `.dlabel.nii`, and a `.dtseries.nii`'s mean and standard deviation over time and its values at one time point, which the Time series plugin steps through, on that hemisphere's cortex); see [Surfaces](interface.md#surfaces). |
 | Neurons (`.swc`, or a folder of them) | a virtual Zarr Vectors skeleton store | One object per tree, with cable length and branch points. |
 | Graphs: GraphML (`.graphml`), or an edge list (`…edges.csv`, rows of `source, target`) dropped with its node table beside it (`…nodes.csv`, rows of `node_id, x, y, z`) | a virtual Zarr Vectors graph store | One object per connected component, every edge drawn (cycles too); node positions from `x`, `y`, `z`; each node's degree and other numeric values become properties. |
-| Point tables (`.csv`, `.tsv`, `.xyz`, `.parquet`, Feather `.feather`/`.arrow`) and LAS point clouds (`.las`, and compressed `.laz`) | a virtual Zarr Vectors point store | x, y, z from columns named so (or `x_location`, `x_um` …, as Xenium writes transcripts); other numeric columns become properties. Large clouds get coarse levels. |
+| Point tables (`.csv`, `.tsv`, `.xyz`, `.parquet`, Feather `.feather`/`.arrow`) and LAS point clouds (`.las`, and compressed `.laz`) | a virtual Zarr Vectors point store | x, y, z from columns named so (or `x_location`, `x_um` …, as Xenium writes transcripts); other columns become properties: numbers, and text (a gene, a cell type) as groups to colour by, search and show alone. Large clouds get coarse levels. |
+| AnnData tables of cells (`.h5ad`, or the same written as Zarr), as scanpy and squidpy write them | a virtual Zarr Vectors point store | One point per cell, placed by `obsm/spatial3d` where there is one, else `obsm/spatial` (or a key like it, or `x` and `y` columns); without one, on its map (`X_umap`, `X_tsne`, `X_pca`). See [Cells and transcripts](#cells-and-transcripts). |
+| A SpatialData set (its `.zarr` folder) | one dataset per part: images, labels, shapes, transcripts, tables | Each lies where its transform to the space all parts share (`global`) puts it. See [Cells and transcripts](#cells-and-transcripts). |
 | A folder of OME-Zarr, Zarr Vectors or precomputed data | the stores themselves | Read file by file. |
+
+### Cells and transcripts
+
+Open an `.h5ad` file, or drop a folder that holds AnnData or SpatialData
+written as Zarr (versions 2 and 3). Nothing is uploaded or converted.
+
+- **What each cell has.** Every column of `obs` comes with it: categories
+  and text as groups (**Colour by** lists them, finds one by name and shows
+  it alone), numbers as values, and a cell without a value stays without
+  one, drawn grey. The colours scanpy kept (`uns/cell_type_colors`) are used.
+  Up to four maps (UMAP, t-SNE) come as pairs of columns to plot in the
+  object table.
+- **Not read:** the genes' values (`X`, `layers`), `var`, and graphs between
+  cells (`obsp`).
+- **A SpatialData set's shapes** are points where they are circles, with the
+  radius as a column, and closed lines where they are outlines, one object to
+  a shape. What a table says of a set's shapes comes with the shapes. A
+  table of cells that are in the labels is a dataset of its own, laid on them.
+- **Units.** Neither format says what unit its places are in, so they have
+  none here (unless columns are named so, as `x_um`): a set's parts line up
+  with each other, but not with data in micrometres.
+- **Limits.** Transcripts over 30 million rows, and transforms that are not
+  affine, are refused with a message. The columns are held in memory.
 
 ### Large tractograms and meshes
 

@@ -76,10 +76,11 @@ export interface PointTable {
   positions: Float64Array;
   /**
    * The other columns, one value per point: a number (NaN where the table
-   * has none), or, with `names`, the index of the point's name (-1: none).
+   * has none), or, with `names`, the index of the point's name (-1: none);
+   * `colours`, a colour the table gives each name (0xRRGGBB).
    */
-  columns: { name: string; values: Float32Array; names?: string[] }[];
-  /** The positions' unit, when the x, y, z columns' names say it (x_um, x_mm, x_nm). */
+  columns: { name: string; values: Float32Array; names?: string[]; colours?: number[] }[];
+  /** The positions' unit, when the x, y, z columns' names say it (x_um, x_mm, x_nm); "": known to have none. */
   unit?: string;
 }
 
@@ -94,7 +95,7 @@ export async function parsePointParquet(file: Blob): Promise<PointTable> {
 }
 
 /** A Parquet table's columns of numbers and text; any other kind (lists, bytes) is left out. */
-export async function readParquetColumns(file: Blob, only?: (name: string) => boolean): Promise<{ columns: RawColumn[]; rows: number }> {
+export async function readParquetColumns(file: Blob, only?: (name: string) => boolean, counted?: (rows: number) => void): Promise<{ columns: RawColumn[]; rows: number }> {
   const { parquetMetadataAsync, parquetRead, parquetSchema } = await import("hyparquet/src/index.js");
   const { compressors } = await import("hyparquet-compressors");
   const buffer = { byteLength: file.size, slice: (start: number, end?: number) => file.slice(start, end).arrayBuffer() };
@@ -104,6 +105,7 @@ export async function readParquetColumns(file: Blob, only?: (name: string) => bo
     // The index pandas writes when it has no name is a count of the rows, not a column of theirs.
     .filter((n: string) => !/^__index_level_\d+__$/.test(n) && (only === undefined || only(n)));
   const rows = Number(metadata.num_rows);
+  counted?.(rows);
   const found = new Map<string, Float64Array | NameColumn>();
   await parquetRead({
     file: buffer,

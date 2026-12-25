@@ -69,9 +69,11 @@ so objects can be searched, shown, hidden and coloured like any segments.
 | CIFTI | `.dscalar.nii`, `.dlabel.nii`, `.dtseries.nii`, beside a GIFTI surface | values on the surface | Each map, a parcellation's labels, or a time series' mean, SD and values at a time point (the Time series plugin steps through them). The surface's name must give its hemisphere. |
 | Neurons | `.swc`, or a folder of them | skeletons | One object per tree, in µm; radius, type, cable length and branch points. |
 | Graphs | GraphML `.graphml`; an edge list (`…edges.csv`) dropped with its node table (`…nodes.csv`) | graphs | One object per connected component; node degree and other numeric values as properties. |
-| Point tables | `.csv`, `.tsv`, `.xyz` | points | x, y, z by name (`x`, `x_location`, `x_um` …) or the first three columns; other numeric columns as values. Up to 250,000 points each is an object, so Track filtering can select them. |
-| Parquet | `.parquet` | points | As a point table (spatial transcriptomics, cell tables); the usual compressions. Text columns are skipped. |
-| Arrow | Feather / Arrow IPC `.feather`, `.arrow` | points | As a point table: numeric columns, uncompressed, LZ4 or ZSTD. |
+| Point tables | `.csv`, `.tsv`, `.xyz` | points | x, y, z by name (`x`, `x_location`, `x_um` …) or the first three columns; other columns as values: numbers, and text as groups to colour by. Up to 250,000 points each is an object, so Track filtering can select them. |
+| Parquet | `.parquet` | points | As a point table (spatial transcriptomics, cell tables); the usual compressions. |
+| Cells | AnnData `.h5ad`, or AnnData in a Zarr folder | points | One per cell, by its place in tissue, else on its map (UMAP); every column of `obs`. The genes' values are not read. See [Cells and transcripts](../guide/data.md#cells-and-transcripts). |
+| SpatialData sets | the set's `.zarr` folder | images, labels, points, outlines | A dataset per part, each where its transform puts it. |
+| Arrow | Feather / Arrow IPC `.feather`, `.arrow` | points | As a point table: uncompressed, LZ4 or ZSTD. |
 | LAS point clouds | `.las`, compressed `.laz` | points | Large clouds get coarse levels. |
 | EM meshes | Neuroglancer precomputed segment meshes (legacy or multi-resolution) | meshes | Read as a Zarr Vectors mesh store for [Luxar rendering](luxar.md), the chosen segments only, with the meshes' own levels of detail. |
 

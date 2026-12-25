@@ -1,6 +1,6 @@
 import { quat, vec3 } from "neuroglancer/unstable/util/geom.js";
 import { describe, expect, it } from "vitest";
-import { looksAnatomical, panelRotations, screenQuaternion, standardView } from "../src/engine/anatomical.js";
+import { looksAnatomical, panelRotations, screenQuaternion, standardView, wantsXyz } from "../src/engine/anatomical.js";
 
 const screen = (q: number[] | undefined) => {
   const r = q === undefined ? quat.create() : quat.fromValues(q[0], q[1], q[2], q[3]);
@@ -56,5 +56,20 @@ describe("panel conventions", () => {
     expect(looksAnatomical(["x", "y", "z"], [1e-6, 1e-6, 1e-6], ["m", "m", "m"])).toBe(true);
     expect(looksAnatomical(["x", "y", "z"], [4e-9, 4e-9, 4e-8], ["m", "m", "m"])).toBe(false);
     expect(looksAnatomical(["t", "y", "x"], [1, 1, 1], ["s", "m", "m"])).toBe(false);
+  });
+});
+
+describe("the axes shown", () => {
+  it("are x, y and z once the space has them, unless the scene chose", () => {
+    expect(wantsXyz(["z", "y", "x"], ["z", "y", "x"], undefined, false)).toBe(true);
+    expect(wantsXyz(["y", "x"], ["y", "x"], undefined, false)).toBe(false);
+    expect(wantsXyz(["y", "x", "z"], ["x", "y", "z"], ["x", "y", "z"], true)).toBe(false);
+    expect(wantsXyz(["x", "y", "z"], ["x", "z"], ["x", "z"], false)).toBe(false);
+  });
+
+  it("come back when one had left the space while a layer loaded", () => {
+    expect(wantsXyz(["y", "x", "z"], ["x", "y"], ["x", "y"], true)).toBe(true);
+    // Another order is a choice.
+    expect(wantsXyz(["y", "x", "z"], ["y", "x"], ["y", "x"], true)).toBe(false);
   });
 });

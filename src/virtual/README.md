@@ -10,9 +10,10 @@ to the page, and a worker here answers it from the file.
 |---|---|
 | `local_data.ts` | Local files and folders: picking, remembering, the URLs under `<app>/local/<id>/`, answering the service worker, files made in the page (`openFile`, derived files) |
 | `images/` | Images as OME-Zarr 0.6: NIfTI and Analyze (`nifti.ts`), TIFF stacks and their own pyramids (`tiff.ts`), the store and its pyramid (`store.ts`), levels made in slabs (`slabs.ts`), the overview cache (`overview_cache.ts`), the worker (`worker.ts`) |
+| `hdf5.ts`, `tree.ts` | HDF5 files read in the browser (`hdf5.ts`: groups, attributes and whole arrays; compressed with gzip, LZF, Zstandard or Blosc; refused with a message: arrays kept in other files, and growing arrays indexed in the newest way, which h5py writes only with `libver="latest"`), and `tree.ts`, one way to read a tree of groups and arrays from HDF5 or from a Zarr folder |
 | `computed.ts` | Images computed as they are viewed by [chunkmirage](https://github.com/JaneliaSciComp/chunkmirage)'s browser engine (`vendor/chunkmirage`, a submodule): a pipeline of its ops over any image, served under `<app>/virtual/ngp/<pipeline>/` |
 | `warp.ts` | Images resampled through a smooth map as they are viewed, for `computed.ts`: a thin-plate spline from landmark pairs, or a displacement field between affines |
-| `vectors/` | Geometry as Zarr Vectors: tractograms (`trk.ts`, `tck.ts`, `trx.ts` → `tractograms.ts` → `streamlines.ts`, kept in a spill: `spill.ts`), meshes and surfaces (`mesh_files.ts` → `meshes.ts`, or for a large mesh `mesh_cells.ts` with levels from `mesh_levels.ts`), SWC neurons and point tables (`point_files.ts` → `points.ts`), the formats (`formats.ts`) and the worker (`worker.ts`) |
+| `vectors/` | Geometry as Zarr Vectors: tractograms (`trk.ts`, `tck.ts`, `trx.ts` → `tractograms.ts` → `streamlines.ts`, kept in a spill: `spill.ts`), meshes and surfaces (`mesh_files.ts` → `meshes.ts`, or for a large mesh `mesh_cells.ts` with levels from `mesh_levels.ts`), SWC neurons and point tables (`point_files.ts` → `points.ts`), tables of cells and the parts of SpatialData sets (`anndata.ts`, `spatial_data.ts`, `spatial_transform.ts`), the formats (`formats.ts`) and the worker (`worker.ts`) |
 
 ## Reading in
 
@@ -55,6 +56,21 @@ on a 160 000-vertex surface to microseconds. `{ series, vertex }` answers
 that vertex's values at every time point (a `Float32Array`, NaN on the
 medial wall): its column of the file, read alone, or from the time points
 already read.
+
+A column of a point table can hold text (`names` in `vectors/columns.ts`:
+each row keeps the index of its name, -1 for none). The store serves the
+index as an integer vertex attribute, the names as a level of its taxonomy,
+which "Colour by" offers as groups, and in its header.
+
+A store that is a folder has no file to be named by. A format's `folder`
+pattern gives it names that stand for the folder they are in:
+`cells.zarr/@cells.spatial` is the AnnData store `cells.zarr`, and
+`set.zarr/shapes/circles/@shapes.spatial` those shapes. `related` then names
+the files the part needs, from its own folder and from the set's tables or
+labels, and leaves out what is never read (the genes' values). Images and
+labels of a SpatialData set are served as they are, under `…/@placed/…`,
+with their placement rewritten as one matrix Neuroglancer reads
+(`imageMetadata` in `vectors/spatial_transform.ts`).
 
 Every store has coarser levels, so a view of the whole thing loads quickly:
 an image's pyramid (means of the finer level; the first voxel for labels),

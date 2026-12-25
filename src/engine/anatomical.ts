@@ -15,6 +15,19 @@
  */
 
 export type PanelConvention = "neuroglancer" | "radiological" | "neurological";
+/**
+ * Whether to show x, y and z, in that order: the space has them, they are
+ * not shown so already, and the scene did not choose its axes itself.
+ * `set` is the scene's setting, `ours` whether it was made here: an axis
+ * that leaves the space for a moment (a layer loading again) is dropped from
+ * the setting, and what is left of ours is not a choice.
+ */
+export function wantsXyz(names: readonly string[], shown: readonly string[], set: readonly string[] | undefined, ours: boolean): boolean {
+  const xyz = ["x", "y", "z"];
+  if (!xyz.every((n) => names.includes(n)) || shown.join() === xyz.join()) return false;
+  return set === undefined || (ours && set.join() === xyz.filter((n) => set.includes(n)).join());
+}
+
 export type NamedPanel = "xy" | "xz" | "yz";
 type Axis = [number, number, number];
 

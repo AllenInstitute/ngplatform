@@ -76,11 +76,19 @@ export interface VirtualFormat {
    * Files beside it that its store reads too (a surface's thickness and
    * parcellation): given the file's path from the picked folder and a way
    * to name the files in a folder, their paths relative to the file's
-   * folder ("lh.thickness", "../label/lh.aparc.annot").  Found once per
+   * folder ("lh.thickness", "../label/lh.aparc.annot"); `under` names every
+   * file below a folder, but for the paths `skip` says.  Found once per
    * file; the worker gets them unread with every request
    * (`VirtualRequest.related`) and reads what it needs.
    */
-  related?(path: string, list: (folder: string) => Promise<string[]>): Promise<string[]>;
+  related?(path: string, list: (folder: string) => Promise<string[]>, under: (folder: string, skip?: (path: string) => boolean) => Promise<string[]>): Promise<string[]>;
+  /**
+   * Names that stand for the folder they are in, for a store that is a
+   * folder of files (AnnData in Zarr): `cells.zarr/@cells.spatial` is the
+   * folder cells.zarr.  The worker gets a file of that name whose text is
+   * the folder's name, and the files `related` names.
+   */
+  folder?: RegExp;
 }
 
 export interface Manifest {

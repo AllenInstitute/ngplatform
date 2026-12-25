@@ -91,7 +91,7 @@ export interface CellStoreSpec {
   /** Rows per object, each object one fragment; none: the rows are one fragment and not objects. */
   objectRows?: number[];
   /** Values per row: numbers (NaN: none), or, with `names`, indices into them (-1: none), which the store offers as groups. */
-  vertexAttributes: { name: string; values: Float32Array; names?: string[] }[];
+  vertexAttributes: { name: string; values: Float32Array; names?: string[]; colours?: number[] }[];
   objectColumns: { name: string; values: Float32Array }[];
   /** Text per object (a neuron's file name, say). */
   textColumns?: { name: string; values: string[] }[];
@@ -123,10 +123,20 @@ export class CellStore {
   /** Objects (0 when the rows are not objects). */
   readonly count: number;
 
+  private readonly spec: CellStoreSpec;
+
   constructor(
-    private readonly spec: CellStoreSpec,
+    given: CellStoreSpec,
     readonly name: string,
   ) {
+    // Names with colours of their own: each row's colour is a value too, as the store's groups give it.
+    const spec: CellStoreSpec = {
+      ...given,
+      vertexAttributes: given.vertexAttributes.flatMap((a) =>
+        a.colours === undefined ? [a] : [a, { name: `${a.name}_color`, values: Float32Array.from(a.values, (v) => (v < 0 ? 0x666666 : (a.colours![v] ?? 0x666666))) }],
+      ),
+    };
+    this.spec = spec;
     const world = spec.positions;
     const lo = [0, 1, 2].map((k) => {
       let m = Infinity;
@@ -206,9 +216,9 @@ export class CellStore {
     }
   }
 
-  /** The columns of names. */
-  private get named(): { name: string; names: string[] }[] {
-    return this.spec.vertexAttributes.flatMap((a) => (a.names === undefined ? [] : [{ name: a.name, names: a.names }]));
+  /** The columns of names, those with the fewest first (cell types before cells). */
+  private get named(): { name: string; names: string[]; colours?: number[] }[] {
+    return this.spec.vertexAttributes.flatMap((a) => (a.names === undefined ? [] : [{ name: a.name, names: a.names, colours: a.colours }])).sort((a, b) => a.names.length - b.names.length);
   }
 
   /** Child names (directories end in "/") of a directory key ("" or ending in "/"); undefined when it is not one. */
@@ -251,7 +261,7 @@ export class CellStore {
               coordinate_offset: this.offset,
               attribute_specs: { vertex: Object.fromEntries(spec.vertexAttributes.map((a) => [a.name, { dtype: a.names === undefined ? "float32" : "int32" }])) },
               // Columns of names, as groups with their names in the header (as zarr-vectors-tools writes a table's cell types).
-              ...(this.named.length === 0 ? {} : { taxonomy: { tiers: this.named.map((a) => ({ name: a.name, attribute: a.name, count: a.names.length })), depth_order: this.named.map((a) => a.name) } }),
+              ...(this.named.length === 0 ? {} : { taxonomy: { tiers: this.named.map((a) => ({ name: a.name, attribute: a.name, count: a.names.length, ...(a.colours === undefined ? {} : { color_attribute: `${a.name}_color` }) })), depth_order: this.named.map((a) => a.name) } }),
             },
             ...(skeleton ? { zarr_vectors_tools: { skeleton_layout: "linked_across_chunks" } } : {}),
             multiscales: [
@@ -547,7 +557,7 @@ export function pointStore(table: PointTable, name: string): CellStore {
       objectColumns: objects ? table.columns.filter((c) => c.names === undefined) : [],
       textColumns: objects ? table.columns.flatMap((c) => (c.names === undefined ? [] : [{ name: c.name, values: Array.from(c.values, (v) => c.names![v] ?? "") }])) : [],
       // Else a guess, as for meshes.
-      unit: table.unit ?? meshUnit(extent),
+      unit: table.unit === "" ? undefined : (table.unit ?? meshUnit(extent)),
     },
     name,
   );
