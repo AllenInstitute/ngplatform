@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LayerTransform } from "@ngplatform/sdk";
 import { annotationToGlobal, distanceMm, type GlobalSpace, placement, toGlobal, toVoxel, unprojector, voxelVolume } from "../geometry.js";
-import { measure, measureAll, sampleCount, samplePath, samplePoints, sectionAxis, spanned } from "../measure.js";
+import { linesAngle, measure, measureAll, sampleCount, samplePath, samplePoints, sectionAxis, spanned } from "../measure.js";
 import { csv } from "@ngplatform/sdk/format";
 import { physical } from "../ui.js";
 
@@ -20,6 +20,27 @@ describe("measuring annotations", () => {
     const poly = measure({ type: "polyline", id: "p", points: [[0, 0, 0], [0, 10, 0], [0, 10, 10]] }, "m", identity(MM), MM);
     expect(poly?.quantity).toBe("length");
     expect(poly?.value).toBeCloseTo(20);
+  });
+
+  it("gives the angle at the middle of three points, in millimetres whatever the voxels' shape", () => {
+    const angle = (points: number[][], space: GlobalSpace) => measure({ type: "polyline", id: "p", points }, "m", identity(space), space)?.angle;
+    expect(angle([[1, 0, 0], [0, 0, 0], [0, 1, 0]], MM)).toBeCloseTo(90, 10);
+    expect(angle([[2, 0, 0], [0, 0, 0], [1, Math.sqrt(3), 0]], MM)).toBeCloseTo(60, 10);
+    // 10 steps of 4 nm along x are as long as 1 of 40 nm along z: 45 degrees, not 84.
+    expect(angle([[50, 0, 0], [0, 0, 0], [10, 0, 1]], NM)).toBeCloseTo(45, 10);
+    expect(angle([[1, 0, 0], [0, 0, 0], [-1, 0, 0]], MM)).toBeCloseTo(180, 10);
+    expect(angle([[1, 0, 0], [0, 0, 0], [1, 1e-7, 0]], MM)).toBeCloseTo((1e-7 * 180) / Math.PI, 12);
+    expect(angle([[0, 0, 0], [0, 0, 0], [1, 0, 0]], MM)).toBeUndefined();
+    expect(angle([[0, 0, 0], [1, 0, 0], [1, 1, 0], [2, 1, 0]], MM)).toBeUndefined();
+    // No unit: how one axis compares with another is not known.
+    expect(angle([[1, 0, 0], [0, 0, 0], [0, 1, 0]], { names: ["x", "y", "z"], scales: [1, 1, 1], units: ["", "", ""], noUnit: true })).toBeUndefined();
+  });
+
+  it("gives the angle between two lines anywhere, 0 to 90 degrees", () => {
+    expect(linesAngle([[0, 0, 0], [1, 0, 0]], [[5, 5, 5], [4, 6, 5]], MM)).toBeCloseTo(45, 10);
+    expect(linesAngle([[0, 0, 0], [1, 0, 0]], [[5, 5, 5], [6, 6, 5]], MM)).toBeCloseTo(45, 10);
+    expect(linesAngle([[0, 0, 0], [10, 0, 0]], [[0, 0, 3], [10, 0, 4]], NM)).toBeCloseTo(45, 10);
+    expect(linesAngle([[0, 0, 0], [1, 0, 0]], [[1, 1, 1], [1, 1, 1]], MM)).toBeUndefined();
   });
 
   it("gives a box's volume, or its area when it is flat", () => {

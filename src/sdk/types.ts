@@ -306,6 +306,11 @@ export interface ComputedPipeline {
   source: string;
   /** chunkmirage's op specs, in order: {op: "gaussian", sigma: 2}, {op: "python", code}. */
   ops?: Record<string, unknown>[];
+  /**
+   * Instead of ops: the brightest, darkest or mean value through a slab of the image round each voxel, along one of
+   * its own axes, `voxels` (odd) of its finest level thick (src/virtual/slab.ts).
+   */
+  slab?: { axis: "x" | "y" | "z"; voxels: number; how: "max" | "min" | "mean" };
   /** Output chunks, one size per axis (z, y, x). */
   chunk: number[];
   /** Non-spatial axes pinned: {c: 1, t: 0}. */
@@ -451,6 +456,13 @@ export interface ViewerApi {
    * again by its new one.
    */
   wipeLayer?(layer: string, at: number | undefined): void;
+  /**
+   * Draws a layer, for a while, only in the sections looked at along a
+   * direction (of the three displayed dimensions, in lengths), those turned
+   * at most 45° from it; whole again with undefined.  Takes the place of
+   * `wipeLayer`'s line, and like it is not saved in the link.
+   */
+  showAlong?(layer: string, along: [number, number, number] | undefined): void;
   /**
    * Changes how an image layer is drawn, in place and in the link, as its
    * own Display controls do: its shader and opacity (null: the default)

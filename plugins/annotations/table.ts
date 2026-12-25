@@ -41,10 +41,17 @@ export interface Row {
   numbers: Record<string, number>;
   /** More text a search finds a field by (an ontology term's ancestors), by title. */
   extra: Record<string, string>;
-  size?: { quantity: Quantity; value: number };
+  size?: Size;
   comments: Comment[];
   managed: boolean;
   annotation: AnnotationJson;
+}
+
+/** A size in mm, mm² or mm³, with the angle (degrees) of three points. */
+export interface Size {
+  quantity: Quantity;
+  value: number;
+  angle?: number;
 }
 
 /** The name a row shows: its description, or its type and the start of its id. */
@@ -57,7 +64,7 @@ export const rowName = (r: { description: string; type: string; id: string }) =>
  */
 export function buildRows(
   layers: TableLayer[],
-  measure: (layer: string, a: AnnotationJson) => { quantity: Quantity; value: number } | undefined,
+  measure: (layer: string, a: AnnotationJson) => Size | undefined,
   terms: (field: Field) => Map<string, Term> | undefined = () => undefined,
 ): Row[] {
   const rows: Row[] = [];

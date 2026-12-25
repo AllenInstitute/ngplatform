@@ -15,6 +15,8 @@ export interface CapturePanel {
   index: number;
   kind: "2d" | "3d";
   label: string;
+  /** For a section: the dimension (its index) it is most nearly across. */
+  across?: number;
 }
 
 export interface CaptureOptions {
@@ -24,12 +26,16 @@ export interface CaptureOptions {
   panel?: number;
   /** Longest wait for a frame's data, ms. */
   timeout: number;
+  /** Without Neuroglancer's own scale bar and axis lines. */
+  plain?: boolean;
 }
 
 export interface CapturedFrame {
   canvas: HTMLCanvasElement;
   /** False when the timeout passed before all the data in view had loaded. */
   complete: boolean;
+  /** Millimetres a pixel of it is, for one section in an image whose unit is known. */
+  mm?: number;
 }
 
 export interface CaptureHost {
@@ -42,7 +48,7 @@ export interface CaptureHost {
 
 interface PanelLike {
   element: HTMLElement;
-  sliceView?: unknown;
+  sliceView?: { projectionParameters: { value: { pixelSize: number; logicalWidth: number; viewportNormalInCanonicalCoordinates: ArrayLike<number>; displayDimensionRenderInfo: { displayDimensionIndices: ArrayLike<number>; displayDimensionUnits: readonly string[] } } } };
   /** What this view shows; its scale bar is on in the first section only, as Neuroglancer lays the views out. */
   viewer?: { showScaleBar?: { value: boolean } };
   renderViewport: { width: number; height: number };
@@ -65,7 +71,11 @@ export function capturePanels(viewer: Viewer): CapturePanel[] {
   let slices = 0;
   return dataPanels(viewer).map((p, index) => {
     const kind = p.sliceView !== undefined ? "2d" : "3d";
-    return { index, kind, label: kind === "3d" ? "3-D view" : `Cross-section ${++slices}` };
+    if (p.sliceView === undefined) return { index, kind, label: "3-D view" };
+    const { viewportNormalInCanonicalCoordinates: normal, displayDimensionRenderInfo } = p.sliceView.projectionParameters.value;
+    const nearest = [0, 1, 2].reduce((a, b) => (Math.abs(normal[b]) > Math.abs(normal[a]) ? b : a));
+    const across = displayDimensionRenderInfo.displayDimensionIndices[nearest];
+    return { index, kind, label: `Cross-section ${++slices}`, ...(across >= 0 ? { across } : {}) };
   });
 }
 
@@ -77,6 +87,8 @@ export class CaptureSession {
   private ended = false;
   /** The section whose scale bar is on for the picture alone. */
   private barOf: { value: boolean } | undefined;
+  /** What a plain capture turned off, and is turned on again. */
+  private readonly off: { value: boolean }[] = [];
 
   constructor(
     private readonly host: CaptureHost,
@@ -97,7 +109,13 @@ export class CaptureSession {
     // A section saved alone needs its own scale bar: on screen only the first section has one.
     const panel = options.panel === undefined ? undefined : dataPanels(viewer)[options.panel];
     const bar = panel?.sliceView === undefined ? undefined : panel.viewer?.showScaleBar;
-    if (viewer.showScaleBar.value && bar !== undefined && !bar.value) {
+    if (options.plain === true) {
+      for (const drawn of new Set([viewer.showScaleBar, viewer.showAxisLines, ...(bar === undefined ? [] : [bar])])) {
+        if (!drawn.value) continue;
+        drawn.value = false;
+        this.off.push(drawn);
+      }
+    } else if (viewer.showScaleBar.value && bar !== undefined && !bar.value) {
       bar.value = true;
       this.barOf = bar;
     }
@@ -151,9 +169,13 @@ export class CaptureSession {
     viewer.display.draw();
     const bounds = calculatePanelViewportBounds(viewer.display.panels);
     let box = bounds.totalRenderPanelViewport;
+    let mm: number | undefined;
     if (this.options.panel !== undefined) {
       const panel = dataPanels(viewer)[this.options.panel];
       if (panel !== undefined) {
+        const seen = panel.sliceView?.projectionParameters.value;
+        // A section's own pixels are the screen's: the picture has more or fewer.
+        if (seen !== undefined && seen.displayDimensionRenderInfo.displayDimensionUnits.every((u, i) => u === "m" || seen.displayDimensionRenderInfo.displayDimensionIndices[i] < 0)) mm = (1000 * seen.pixelSize * seen.logicalWidth) / panel.renderViewport.width;
         box = {
           left: panel.canvasRelativeClippedLeft,
           top: panel.canvasRelativeClippedTop,
@@ -179,7 +201,7 @@ export class CaptureSession {
     } finally {
       context.restore();
     }
-    return { canvas, complete };
+    return { canvas, complete, ...(mm === undefined ? {} : { mm }) };
   }
 
   /** Puts the view back, the canvas at its size, and lets the workspace see changes again. */
@@ -189,6 +211,7 @@ export class CaptureSession {
     const { viewer } = this.host;
     const manager = viewer.screenshotManager;
     if (this.barOf !== undefined) this.barOf.value = false;
+    for (const drawn of this.off) drawn.value = true;
     try {
       if (manager.screenshotScale !== 1) manager.screenshotScale = 1;
       manager.cancelScreenshot();

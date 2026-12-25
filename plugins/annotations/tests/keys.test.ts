@@ -11,7 +11,7 @@ describe("the tools' keys", () => {
       const table = new KeybindingTable();
       for (const m of order) for (const b of m.contributes?.keybindings ?? []) table.add({ ...b, owner: m.id });
       const at = (key: string, context: Record<string, unknown>) => table.resolve(key, context as never, false)?.command;
-      for (const key of ["p", "l", "y", "b", "o", "t"]) {
+      for (const key of ["p", "l", "y", "g", "b", "o", "t"]) {
         expect(at(key, {}), key).toBeUndefined();
         expect(at(key, { [SHOWN]: true }), key).toBe("annotations.tool");
         expect(at(key, { [SHOWN]: true, [EDITING]: true }), key).toBe(key === "l" || key === "b" ? "segmentation.tool" : "annotations.tool");

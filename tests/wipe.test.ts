@@ -51,6 +51,24 @@ describe("a layer wiped", () => {
     expect(layer.calls).toEqual(["draw"]);
   });
 
+  it("is drawn whole in the sections looked at along a direction, and in no other section", () => {
+    const layer = new Layer();
+    const wipes = new Wipes(() => [layer as unknown as WipeTarget]);
+    wipes.set("a", { along: [0, 0, 1] });
+    const looking = (...normal: number[]) => ({ sliceView: {}, projectionParameters: { ...section.projectionParameters, viewportNormalInCanonicalCoordinates: normal } });
+    const drawn = (context: unknown) => {
+      (layer as unknown as WipeTarget).draw(context as never);
+      return layer.calls.splice(0).filter((c) => c === "draw").length;
+    };
+    expect(drawn(looking(0, 0, 1))).toBe(1);
+    // From behind is the same section.
+    expect(drawn(looking(0, 0, -1))).toBe(1);
+    expect(drawn(looking(1, 0, 0))).toBe(0);
+    expect(drawn(looking(0, 1, 0))).toBe(0);
+    wipes.set("a", undefined);
+    expect(Object.hasOwn(layer, "draw")).toBe(false);
+  });
+
   it("stays wiped when it is made afresh, and the old one is let go", () => {
     const [old, fresh] = [new Layer(), new Layer()];
     let now = old;

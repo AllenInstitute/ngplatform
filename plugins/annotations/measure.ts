@@ -33,6 +33,8 @@ export interface Measurement {
   value: number;
   /** For boxes, each side; for ellipsoids, each radius (mm). */
   sides?: number[];
+  /** For three points: the angle at the middle one, in degrees (0 to 180). */
+  angle?: number;
 }
 
 const POWER: Record<Quantity, 1 | 2 | 3> = { length: 1, area: 2, volume: 3 };
@@ -50,6 +52,31 @@ function cross(a: number[], b: number[]): number[] {
 }
 
 const norm = (a: number[]) => Math.hypot(...a);
+
+/**
+ * The angle between two directions given in mm, in degrees: 0 to 180.  From
+ * the sine and the cosine together, so that it is as exact near 0 and 180
+ * as anywhere.  Undefined when either has no length.
+ */
+export function angleBetween(u: number[], v: number[]): number | undefined {
+  const lengths = norm(u) * norm(v);
+  if (!(lengths > 0)) return undefined;
+  const a = [...u, 0, 0].slice(0, 3);
+  const b = [...v, 0, 0].slice(0, 3);
+  return (Math.atan2(norm(cross(a, b)), a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) * 180) / Math.PI;
+}
+
+/** The way from one global position to another, in mm along each length. */
+export function direction(from: number[], to: number[], space: GlobalSpace): number[] {
+  const a = spatialMm(from, space);
+  return spatialMm(to, space).map((v, i) => (Number.isFinite(v - a[i]) ? v - a[i] : 0));
+}
+
+/** The angle between two lines, each by its ends (global positions), in degrees: lines have no direction, so 0 to 90. */
+export function linesAngle(a: [number[], number[]], b: [number[], number[]], space: GlobalSpace): number | undefined {
+  const angle = angleBetween(direction(a[0], a[1], space), direction(b[0], b[1], space));
+  return angle === undefined ? undefined : Math.min(angle, 180 - angle);
+}
 
 /**
  * The size spanned by edge vectors (mm), those of zero length left out:
@@ -85,7 +112,8 @@ export function sectionAxis(a: number[], b: number[]): number {
 export function measure(a: AnnotationJson, layer: string, toGlobal: (p: ArrayLike<number>) => number[], space: GlobalSpace): Measurement | undefined {
   const m = measured(a, layer, toGlobal, space);
   if (m === undefined || space.noUnit !== true) return m;
-  const { sides: _sides, ...rest } = m;
+  // An angle too: how a step along one axis compares with one along another is not known.
+  const { sides: _sides, angle: _angle, ...rest } = m;
   return { ...rest, value: NaN };
 }
 
@@ -99,7 +127,9 @@ function measured(a: AnnotationJson, layer: string, toGlobal: (p: ArrayLike<numb
     }
     case "polyline": {
       if (!a.points || a.points.length < 2) return undefined;
-      return { ...base, quantity: "length", value: pathLength(a.points.map(toGlobal), space) };
+      const places = a.points.map(toGlobal);
+      const angle = places.length === 3 ? angleBetween(direction(places[1], places[0], space), direction(places[1], places[2], space)) : undefined;
+      return { ...base, quantity: "length", value: pathLength(places, space), ...(angle === undefined ? {} : { angle }) };
     }
     case "axis_aligned_bounding_box": {
       if (!a.pointA || !a.pointB) return undefined;

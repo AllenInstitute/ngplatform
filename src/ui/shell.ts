@@ -197,6 +197,7 @@ export class Shell {
         iconButton("camera", "Capture", (e) =>
           showMenu(e.currentTarget as HTMLElement, [
             { label: "Picture…", run: () => this.wb.run("view.capture") },
+            { label: "Page of slices…", run: () => this.wb.run("view.capturePage") },
             { label: "Movie: sweep slices or time…", run: () => this.wb.run("view.captureSweep") },
             { label: "Movie: turn the 3-D view…", run: () => this.wb.run("view.captureTurntable") },
             "-",
@@ -1236,6 +1237,7 @@ export class Shell {
     add({ id: "settings.compute", title: "Compute: pair a computer…", group: "View", run: () => showSettingsSheet(wb, "compute") });
     add({ id: "view.screenshot", title: "Screenshot (Neuroglancer)…", group: "View", run: () => engine.showScreenshotDialog() });
     add({ id: "view.capture", title: "Capture a picture (magnified, trimmed)…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "picture") });
+    add({ id: "view.capturePage", title: "Capture a page of slices, for a figure…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "page") });
     add({ id: "view.captureSweep", title: "Capture a movie: sweep slices or time…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "sweep") });
     add({ id: "view.captureTurntable", title: "Capture a movie: turn the 3-D view…", group: "View", run: async () => (await captureSheet()).showCaptureSheet(wb, "turntable") });
     const options: [string, string][] = [

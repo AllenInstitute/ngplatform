@@ -12,14 +12,14 @@ import { askUnit } from "@ngplatform/sdk/units";
 import type { Annotate, Selected } from "./annotate.js";
 import type { AnnotatePanel } from "./annotate_panel.js";
 import { csvChooser, openCsv, saveCsv } from "./csv_files.js";
-import { ICON_OF, mmPerCoordinate, sidesOf, withSide } from "./draw.js";
+import { degrees, ICON_OF, mmPerCoordinate, sidesOf, sizeText, withSide } from "./draw.js";
 import type { Drawing } from "./drawing.js";
 import { commentControls, valueControls } from "./editor.js";
-import { mmOf } from "./geometry.js";
+import { type GlobalSpace, mmOf } from "./geometry.js";
 import { groupPath, groupsOf, groupTree, writeGroups } from "./groups.js";
 import type { Label, Labels } from "./labels.js";
 import { SHOWN, TABLE_PANEL } from "./manifest.js";
-import { type AnnotationJson, measure, powerOf } from "./measure.js";
+import { type AnnotationJson, linesAngle, measure, powerOf } from "./measure.js";
 import { linePlot } from "./plot.js";
 import { type Method, read, type ProfileReading, readableShapes, type Reading, saveProfile, saveStatistics, TooMuch } from "./readings.js";
 import { rankOf, space, toGlobalOf } from "./scene.js";
@@ -328,7 +328,7 @@ export class MainPanel {
           icon: ICON_OF[r.type] ?? "dot",
           name: r.description || (TYPE_NAMES[r.type] ?? r.type),
           named: r.description !== "",
-          size: r.size && Number.isFinite(r.size.value) ? physical(r.size.value, powerOf(r.size.quantity)) : "",
+          size: r.size && Number.isFinite(r.size.value) ? sizeText(r.size) : "",
           title: [rowName(r), r.groupPath, r.comments.length ? `${r.comments.length} comment${r.comments.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · "),
         })),
       });
@@ -467,6 +467,7 @@ export class MainPanel {
     const facts: [string, string][] = [];
     const m = measure(a, target.layer, toGlobal, global);
     if (m && !global.noUnit) facts.push([m.quantity === "length" ? "Length" : m.quantity === "area" ? "Area" : "Volume", physical(m.value, powerOf(m.quantity))]);
+    if (m?.angle !== undefined) facts.unshift(["Angle", degrees(m.angle)]);
     if (a.type === "polyline") facts.push(["Points", String(a.points!.length)]);
     const centre = this.model.centre(target.layer, a);
     if (centre && !global.noUnit) {
@@ -496,7 +497,42 @@ export class MainPanel {
     }
     // Why it has no size, and where to give the unit it needs.
     const unit = global.noUnit && a.type !== "point" && this.ctx.viewer.hasUnit?.() === false ? el("p", { class: "hint" }, "No size: the image states no unit. ", button("Give its unit…", () => void this.ctx.commands.invoke("image.unit"))) : null;
-    return el("div", { class: "stack" }, facts.length > 0 ? factList(facts, "an-facts-wide") : null, unit, boxes);
+    return el("div", { class: "stack" }, facts.length > 0 ? factList(facts, "an-facts-wide") : null, unit, boxes, a.type === "line" && !global.noUnit ? this.angleTo(at, global) : null);
+  }
+
+  /** The line the selected one's angle is told to, while it is there. */
+  private other = "";
+
+  /** The angle between the selected line and another. */
+  private angleTo(at: NonNullable<ReturnType<MainPanel["selected"]>>, global: GlobalSpace): HTMLElement | null {
+    const key = (t: Selected) => JSON.stringify([t.layer, t.id]);
+    // The newest: a scene can have a hundred thousand.
+    const lines: Row[] = [];
+    const rows = this.model.allRows();
+    let row: Row | undefined;
+    for (let i = rows.length - 1; i >= 0 && (lines.length < 50 || (this.other !== "" && row === undefined)); --i) {
+      const r = rows[i];
+      if (r.type !== "line" || (r.layer === at.target.layer && r.id === at.target.id)) continue;
+      const chosen = this.other !== "" && key(r) === this.other;
+      if (chosen) row = r;
+      if (chosen || lines.length < 50) lines.push(r);
+    }
+    if (lines.length === 0) return null;
+    const ends = (layer: string, a: AnnotationJson): [number[], number[]] => {
+      const toGlobal = toGlobalOf(this.ctx, layer, rankOf(a));
+      return [toGlobal(a.pointA!), toGlobal(a.pointB!)];
+    };
+    const angle = row && linesAngle(ends(at.target.layer, at.a), ends(row.layer, row.annotation), global);
+    return el(
+      "div",
+      { class: "row" },
+      el("span", { class: "faint" }, "Angle to"),
+      select([["", "another line…"], ...lines.map((r): [string, string] => [key(r), r.description || `Line, ${sizeText(r.size)}`])], row ? this.other : "", (v) => {
+        this.other = v;
+        this.redraw?.();
+      }, "Angle to another line"),
+      angle === undefined ? null : el("strong", {}, degrees(angle)),
+    );
   }
 
   // ------------------------------------------------------------ readings

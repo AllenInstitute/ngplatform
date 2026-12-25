@@ -15,13 +15,12 @@
  */
 import type { Disposer, Json, PlatformContext } from "@ngplatform/sdk";
 import { el } from "@ngplatform/sdk/dom";
-import { asKept, toLayerOf } from "./draw.js";
-import { measure, powerOf, sectionAxis, type AnnotationJson } from "./measure.js";
+import { asKept, sizeText, toLayerOf } from "./draw.js";
+import { measure, sectionAxis, type AnnotationJson } from "./measure.js";
 import { lookupTerms, type Term } from "./ontology.js";
 import { onSceneChanged, rankOf, space, stateLayers, statePart, toGlobalOf, transformOf } from "./scene.js";
 import { buildRows, type Row, type TableLayer, TYPE_NAMES } from "./table.js";
 import { withShaderKept } from "./groups.js";
-import { physical } from "./ui.js";
 import { type Comment, type Field, fieldsOf, type LayerMeta, type LayerSpec, metaOf, propsOf, prune, readValue } from "./values.js";
 
 /** The plugin's record, in its state slice under `annotate`. */
@@ -181,7 +180,7 @@ export class Annotate {
       let toGlobal = placed.get(key);
       if (toGlobal === undefined) placed.set(key, (toGlobal = toGlobalOf(this.ctx, layer, rankOf(a))));
       const m = measure(a, layer, toGlobal, global);
-      return m ? { quantity: m.quantity, value: m.value } : undefined;
+      return m ? { quantity: m.quantity, value: m.value, angle: m.angle } : undefined;
     };
     return buildRows(layers, measureOf, (f) => this.terms(f));
   }
@@ -412,7 +411,7 @@ export class Annotate {
     if (l === undefined || a === undefined) return "";
     if (a.description) return a.description;
     const m = measure(a, target.layer, toGlobalOf(this.ctx, target.layer, rankOf(a)), space(this.ctx));
-    return m !== undefined && Number.isFinite(m.value) ? physical(m.value, powerOf(m.quantity)) : (TYPE_NAMES[a.type] ?? a.type);
+    return m !== undefined && Number.isFinite(m.value) ? sizeText(m) : (TYPE_NAMES[a.type] ?? a.type);
   }
 
   /** Where an annotation is: the middle of its points, in global coordinates. */
@@ -584,7 +583,7 @@ export class Annotate {
     this.tip.replaceChildren(
       el("strong", {}, row.description || (TYPE_NAMES[row.type] ?? row.type)),
       row.groupPath ? el("div", { class: "faint" }, row.groupPath) : "",
-      row.size && Number.isFinite(row.size.value) ? el("div", { class: "faint" }, physical(row.size.value, powerOf(row.size.quantity))) : "",
+      row.size && Number.isFinite(row.size.value) ? el("div", { class: "faint" }, sizeText(row.size)) : "",
       ...facts.map(([k, v]) => el("div", {}, el("span", { class: "faint" }, `${k}: `), v)),
       ...row.comments.slice(-3).map((c) => el("div", { class: "an-tip-comment" }, `“${c.text}”`, el("span", { class: "faint" }, ` ${c.time.slice(0, 16).replace("T", " ")}`))),
       row.comments.length > 3 ? el("div", { class: "faint" }, `and ${row.comments.length - 3} more`) : "",

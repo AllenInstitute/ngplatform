@@ -172,6 +172,11 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: (scene) => images(scene).length > 0,
   },
+  "org.ngplatform.slices": {
+    pitch: "see through a thick slab, or straighten a section along a vessel",
+    toast: false,
+    applies: (scene) => images(scene).length > 0 && "list",
+  },
   "org.ngplatform.tools": {
     pitch: "run a tool installed on your computer on an image, such as SynthSeg",
     toast: false,

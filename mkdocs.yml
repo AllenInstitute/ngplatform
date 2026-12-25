@@ -67,6 +67,7 @@ nav:
       - DICOM: plugins/dicom.md
       - Download region: plugins/download-region.md
       - Filters: plugins/filters.md
+      - Slabs and curves: plugins/slices.md
       - Outside tools: plugins/tools.md
       - Luxar rendering: plugins/luxar.md
       - Orientations: plugins/orientations.md

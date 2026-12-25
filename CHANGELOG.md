@@ -156,6 +156,19 @@ The production polish: the work of an audit of every panel and plugin
 - **To its edge** grows a structure in 3-D from a click, without a model, and
   the brush can paint patches that follow the image's edges.
 
+### Slabs, curves and angles
+
+- A new plugin, Slabs and curves. A section can show the brightest, darkest
+  or mean value through a thick slab, in the views you choose, computed as you
+  move. And a section can be straightened along a line you draw: along a
+  vessel, a canal or a layer, with lengths along the picture those along the
+  line, saved as a picture or as values.
+- The camera icon has a **page of slices**: a section at even places in rows
+  and columns, each labelled, with one scale bar, at the width and dots an
+  inch a journal asks for.
+- Annotations has an **Angle** tool (three clicks), and tells the angle
+  between two lines, in millimetres whatever the shape of the voxels.
+
 ### The views
 
 - The values under the mouse are shown beside its position.

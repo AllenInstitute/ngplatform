@@ -46,7 +46,7 @@ import { type ChunkSourceStatistics, chunkStatistics, mountViewSettings } from "
 import { guardSelectedValues, type SelectedValues } from "./selected_values.js";
 import { watchOutlines } from "./outlines.js";
 import { watchSwitchGroups } from "./switch_fold.js";
-import { Wipes, type WipeTarget } from "./wipe.js";
+import { type Wipe, Wipes, type WipeTarget } from "./wipe.js";
 import { type ColourGroup, type SegmentColours, TemporarySegmentColours } from "./segment_colours.js";
 import "./large_sets.js";
 import { type CaptureOptions, type CapturePanel, captureDimensions, capturePanels, CaptureSession } from "./capture.js";
@@ -588,7 +588,7 @@ export class Engine {
    * undefined.  Not saved in the link; by name, so it holds while the layer
    * is made afresh (its source changed).
    */
-  wipeLayer(name: string, at: number | "hidden" | undefined): void {
+  wipeLayer(name: string, at: Wipe | undefined): void {
     if (!this.wipesFollowed) {
       this.wipesFollowed = true;
       this.viewer.display.updateStarted.add(() => {

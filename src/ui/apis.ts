@@ -136,6 +136,7 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     onSegmentsChanged: (layer, callback) => engine.onSegmentsChanged(layer, callback),
     hideLayerDrawing: (layer, hidden) => engine.hideDrawing(layer, hidden),
     wipeLayer: (layer, at) => engine.wipeLayer(layer, at),
+    showAlong: (layer, along) => engine.wipeLayer(layer, along === undefined ? undefined : { along }),
     setImageLook: (layer, look, options) => {
       if (options?.quiet) {
         let set = false;

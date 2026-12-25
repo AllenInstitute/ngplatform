@@ -84,7 +84,7 @@ and cannot export MP4: see
 The camera icon's menu, or the commands *Capture a picture* and *Capture a
 movie*, open one dialog:
 
-- **What**: a **Picture**; a **sweep** along a dimension (z steps through
+- **What**: a **Picture**; a **page of slices** (below); a **sweep** along a dimension (z steps through
   the slices; a dimension the views do not show, such as time, plays it),
   from, to and step in that dimension's coordinates; or a **turn of the 3-D
   view** about its own vertical axis, in a number of frames.
@@ -102,6 +102,15 @@ movie*, open one dialog:
   everything in view has loaded, or after this many seconds (the activity
   log says how many frames were taken early), so a movie's frames are
   complete and consistent.
+
+A **page of slices** is for a figure: one cross-section at even places along
+the dimension it is across, in rows. Choose how many **slices** and
+**columns**, the first and last place, the page's **width** in millimetres
+and its **dots per inch** (180 mm at 300 is two columns of most journals).
+Each slice has its place written over it, and one scale bar under the page
+serves them all. The zoom is the view's: what the view shows is what each
+slice shows, or with **Trim empty borders** the part of it that is not empty
+in any slice.
 
 The job runs in the **Activity** dock, where it can be cancelled. The view
 is put back as it was afterwards, and a capture adds nothing to undo.

@@ -24,11 +24,14 @@ import { ZYX_PREFIX } from "./images/zyx.js";
 import type { Ask, PipelineView as EnginePipeline } from "chunkmirage-web/types";
 import { Cancelled, ComputeHost, Unanswered } from "./compute_host.js";
 import type { EnginePlacement } from "./engine_placement.js";
+import { type Numbers, slabChunk, slabReach, type SlabSpec } from "./slab.js";
 import { ChainWarp, FieldWarp, fitTps, mmPerUnit, type Tps, type Vec3, type Warp, warpChunk } from "./warp.js";
+
+const ARRAYS = { uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, int16: Int16Array, uint32: Uint32Array, int32: Int32Array, float32: Float32Array } as const;
 
 /** A buffer the engine read as numbers of its dtype. */
 function typed(dtype: string, buffer: ArrayBuffer): ArrayLike<number> {
-  const ctor = { uint8: Uint8Array, int8: Int8Array, uint16: Uint16Array, int16: Int16Array, uint32: Uint32Array, int32: Int32Array, float32: Float32Array, float64: Float64Array }[dtype];
+  const ctor = { ...ARRAYS, float64: Float64Array }[dtype];
   if (ctor !== undefined) return new ctor(buffer);
   // 64-bit integers: as numbers.
   return Array.from(dtype === "int64" ? new BigInt64Array(buffer) : new BigUint64Array(buffer), Number);
@@ -61,9 +64,10 @@ export interface FieldWarpSpec {
  * A pipeline: chunkmirage's (a source, ops, output chunks), or a source
  * warped (`warp`), which the page computes itself (./warp.ts): by landmark
  * pairs (a thin-plate spline from the fixed points, mm, to the moving ones,
- * the source's mm), or through a displacement field.
+ * the source's mm), or through a displacement field; or the brightest,
+ * darkest or mean value through a slab of it (`slab`, ./slab.ts).
  */
-export type PipelineView = EnginePipeline & { warp?: { kind: "tps"; fixed: number[][]; moving: number[][] } | FieldWarpSpec | { kind: "fields"; parts: FieldWarpSpec[] } };
+export type PipelineView = EnginePipeline & { warp?: { kind: "tps"; fixed: number[][]; moving: number[][] } | FieldWarpSpec | { kind: "fields"; parts: FieldWarpSpec[] }; slab?: SlabSpec };
 
 /**
  * A displacement field's axes from its group's metadata (zarr.json's
@@ -419,6 +423,7 @@ export class ComputedImages {
   /** Why only this browser can compute `spec`, whatever computer is chosen; undefined when `on` can. */
   private onlyHere(spec: PipelineView, on: string): string | undefined {
     if (spec.warp !== undefined) return "warped images are computed in the browser";
+    if (spec.slab !== undefined) return "slabs are computed in the browser";
     const source = engineSource(spec.source).replace(/^precomputed:\/\//, "");
     if (/^(gs\+google|s3\+aws):\/\//.test(source)) return "it is read with your sign-in, which stays in this browser";
     if (!/^(https?|gs|s3):\/\//.test(source) || [this.base + "local/", this.base + "virtual/"].some((at) => source.startsWith(at))) return "only this browser can read it";
@@ -576,6 +581,10 @@ export class ComputedImages {
         if (zyx !== undefined) view[name].source = zyx.source;
         const placing = zyx !== undefined ? { group: zyx.group } : await this.placing(view[name].source);
         if (placing !== undefined) this.placed.set(name, placing);
+        if (spec.slab !== undefined) {
+          await this.serveSlab(name, view[name], spec.slab);
+          return name;
+        }
         try {
           await add(await this.start(), view);
         } catch (e) {
@@ -619,6 +628,24 @@ export class ComputedImages {
       const grid = { shape: l.shape, voxel: l.voxel, origin: l.origin, xyz, mm };
       const out = await warpChunk(grid, spec.chunk, index, by, async (lo, hi) => typed(info.dtype, await engine.read(from, level, lo, hi)));
       return out.buffer as ArrayBuffer;
+    });
+  }
+
+  /** The brightest, darkest or mean value through a slab of the source, on its grid and levels (its first channel); the mean as float32. */
+  private async serveSlab(name: string, spec: PipelineView, slab: SlabSpec): Promise<void> {
+    const engine = await this.start();
+    const from = `${name}s`;
+    await add(engine, { [from]: { source: spec.source, chunk: spec.chunk, ...(spec.select ? { select: spec.select } : {}) } });
+    const info = engine.sources[from];
+    const axis = info.axes.findIndex((a) => a.name === slab.axis);
+    if (axis === -1) throw new Error(`the image has no ${slab.axis} axis for a slab to be through (its axes are ${info.axes.map((a) => a.name).join(", ")})`);
+    const out = slab.how !== "mean" && info.dtype in ARRAYS ? (info.dtype as keyof typeof ARRAYS) : "float32";
+    const finest = info.levels[0].shape[axis];
+    engine.serve(name, { ...info, channels: 1, out, halo: [0, 0, 0], lead: 0, kind: "image" }, spec.chunk, async (level, index) => {
+      const { shape } = info.levels[level];
+      const chunk: Numbers & { buffer: ArrayBufferLike } = new ARRAYS[out](spec.chunk.reduce((n, s) => n * s, 1));
+      await slabChunk(shape, spec.chunk, index, { axis, reach: slabReach(slab.voxels, finest / shape[axis]), how: slab.how }, async (lo, hi) => typed(info.dtype, await engine.read(from, level, lo, hi)), chunk);
+      return chunk.buffer as ArrayBuffer;
     });
   }
 

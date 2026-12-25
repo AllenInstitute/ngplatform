@@ -19,6 +19,7 @@ import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
 import { DOWNLOAD_REGION_MANIFEST } from "./download-region/manifest.js";
 import { FILTERS_MANIFEST } from "./filters/manifest.js";
+import { SLICES_MANIFEST } from "./slices/manifest.js";
 import { LUXAR_MANIFEST } from "./luxar/manifest.js";
 import { ORIENTATIONS_MANIFEST } from "./orientations/manifest.js";
 import { PROOFREADING_MANIFEST } from "./proofreading/manifest.js";
@@ -119,6 +120,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "Smooths, sharpens, finds edges or vessels in an image as it is viewed, with a picture of each and a before and after.",
     group: "images",
     offer: offer(FILTERS_MANIFEST.id),
+  },
+  {
+    manifest: SLICES_MANIFEST,
+    guide: async () => (await import("./slices/guide.js")).GUIDE,
+    load: async () => (await import("./slices/plugin.js")).plugin,
+    summary: "The brightest or mean value through a thick slab, and a section straightened along a vessel, canal or drawn line.",
+    group: "images",
+    offer: offer(SLICES_MANIFEST.id),
   },
   {
     manifest: TOOLS_MANIFEST,

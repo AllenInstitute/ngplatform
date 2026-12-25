@@ -39,6 +39,7 @@ you need them: turn one on in the Plugins panel, or find it by what it does in
 | [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image. |
 | [Anatomical rendering](anatomical-rendering.md) | tool | an image | Photorealistic, path-traced views of an image on a GPU: this computer, another over SSH, or WebGPU in the page. |
 | [Filters](filters.md) | tool | an image | An image filtered on the fly (mean, median, Gaussian, Frangi vesselness) as a layer of its own. |
+| [Slabs and curves](slices.md) | tool | an image | The brightest or mean value through a thick slab in a section, and a section straightened along a drawn line. |
 | [Outside tools](tools.md) | tool | an image | Tools installed on your own computer (brain regions, skull stripping, trained networks) run on an image, the result as a layer. |
 | [Download region](download-region.md) | tool | an image on a server | A piece of a large image, turned as a section is turned, saved at the voxel size you choose as NIfTI or a TIFF stack, with the size of the download shown first. |
 | [DICOM](dicom.md) | tool | a DICOM scan | An archive of scans (DICOMweb) searched, a series opened from it, files sent back; DICOM reports read as a list. |

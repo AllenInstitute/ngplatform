@@ -23,6 +23,7 @@ asked for it first ([Images without a unit](../guide/data.md#images-without-a-un
 | **Line** | ++l++ | Its two ends |
 | **Polyline** | ++y++ | Along it; a double-click or ++enter++ ends it, ++backspace++ takes back a click |
 | **Box** | ++b++ | Two opposite corners |
+| **Angle** | ++g++ | Along one side, the corner, along the other side. For two lines: select one, and choose the other under **Angle to** |
 | **Ellipsoid** | ++o++ | Its middle, then a corner of the box round it |
 | **Label** | ++t++ | What to name; then type the name |
 
