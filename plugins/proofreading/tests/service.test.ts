@@ -52,6 +52,48 @@ describe.skipIf(service === undefined)("with the real service", () => {
     });
   }
 
+  it("keeps a path found, a synapse from it, and a skeleton from a file, and undoes them", async () => {
+    const p = await open("skeletons");
+    const { skeletons: e, session, api } = p;
+    const { ids } = await api.skeletons();
+    const other = await api.skeleton(ids[1]);
+    await e.open(ids[0]);
+    const before = e.skeleton!.nodes.size;
+    const from = e.node!;
+    // A path as the tracer gives one, kept as a chain of nodes.
+    const at = (k: number) => from.xyz.map((v) => v + 40 * k) as Vec3;
+    e.trail = { from: from.id, places: [at(3)], found: { line: [from.xyz, at(3)], nodes: [1, 2, 3].map((k) => ({ xyz: at(k), radius: k === 2 ? undefined : 10 * k })), length: 1, faint: false } };
+    await e.keep();
+    expect(e.skeleton!.nodes.size).toBe(before + 3);
+    expect(e.skeleton!.pathToRoot(e.active!).slice(0, 4).at(-1)).toBe(from.id);
+    expect(e.skeleton!.pathToRoot(e.active!).slice(0, 3).map((n) => Math.round(e.skeleton!.nodes.get(n)!.radius))).toEqual([30, 10, 10]);
+    await same(p);
+    const end = e.active!;
+    await session.edit(
+      (a) => a.edit("add synapse", [{ do: "synapse", xyz: at(4) }, { do: "link", synapse: "last", node: end, relation: "pre" }]),
+      (r) => void (e.synapse = r.synapse),
+    );
+    const synapse = e.synapse!;
+    await e.link(synapse, other.nodes[0], "post");
+    expect(e.skeleton!.synapses).toMatchObject([{ synapse, node: end, relation: "pre" }]);
+    expect((await api.synapse(synapse)).links).toMatchObject([{ node: end, relation: "pre", skeleton: ids[0] }, { node: other.nodes[0], relation: "post", skeleton: ids[1] }]);
+    // The node goes, and the link with it.
+    await e.remove();
+    expect(e.skeleton!.synapses).toEqual([]);
+    await session.undo();
+    expect(e.skeleton!.synapses).toHaveLength(1);
+    const text = await api.swc(ids[0]);
+    expect(text.split("\n").filter((l) => l !== "" && !l.startsWith("#"))).toHaveLength(before + 3);
+    await e.addFiles([new File([text], "a copy.swc")], 1);
+    expect(e.skeleton!.nodes.size).toBe(before + 3);
+    expect(e.skeleton!.id).not.toBe(ids[0]);
+    await vi.waitFor(() => expect(e.name).toBe("a copy"));
+    for (let i = 0; i < 4; ++i) await session.undo();
+    expect((await api.skeletons()).ids).toEqual(ids);
+    expect((await api.skeleton(ids[0])).nodes).toHaveLength(before);
+    expect(session.problem).toBeUndefined();
+  });
+
   it("traces, cuts, joins and undoes", async () => {
     const p = await open("skeletons");
     const { skeletons: e, session, api, f } = p;

@@ -172,6 +172,16 @@ The production polish: the work of an audit of every panel and plugin
 - Annotations has an **Angle** tool (three clicks), and tells the angle
   between two lines, in millimetres whatever the shape of the voxels.
 
+### Tracing neurons
+
+- **Trace**, in Proofreading: click further along a branch and the way there is
+  found from the image, with a radius for each node. A click on the right branch
+  corrects a wrong turn. Widths can be read for a whole skeleton.
+- **Worth a look** lists sharp turns, branches that come back to themselves,
+  long jumps and thin bridges.
+- **Synapses** can be placed and linked to skeletons, and SWC files read and
+  written. The service copies whole CATMAID projects.
+
 ### The views
 
 - The values under the mouse are shown beside its position.

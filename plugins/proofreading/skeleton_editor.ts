@@ -4,13 +4,28 @@
  * can be dragged, and the panel and the keys do the rest.
  */
 import type { ViewShapeHandle } from "@ngplatform/sdk";
-import type { Edit, EditResult, Step, Vec3 } from "./client.js";
+import { downloadBlob, safeFileName } from "@ngplatform/sdk/dom";
+import type { Edit, EditResult, Relation, Step, Synapse, Vec3 } from "./client.js";
 import { type Drawing, type Look, under } from "./overlay.js";
 import type { Session } from "./session.js";
-import { CLOSED, ENDS, Skeleton } from "./skeleton.js";
+import type { Traced, Tracer, TraceSettings } from "./tracer.js";
+import { CLOSED, distance, ENDS, type Node, Skeleton } from "./skeleton.js";
 import { labelOf } from "@ngplatform/sdk/selected_value";
+import { CHECKED, type Warning, warningsOf } from "./warnings.js";
 
-export type Mode = "off" | "select" | "add" | "insert" | "join";
+export type Mode = "off" | "select" | "add" | "trace" | "insert" | "join" | "synapse";
+
+/** A path found in the image, shown until it is kept. */
+export interface Trail {
+  /** The node it goes on from, and the places it goes through, the last its end (nm). */
+  from: number;
+  places: Vec3[];
+  found?: Traced;
+  problem?: string;
+}
+
+/** Nodes whose width is read at once at most. */
+export const WIDTHS = 5000;
 
 /** Nodes drawn at most: of a larger skeleton, those nearest to the selected node. */
 const DRAWN = 20_000;
@@ -28,7 +43,36 @@ export class SkeletonEditor {
   private loading = 0;
   private near: { skeleton: Skeleton; op: number; size: number; centre: number | undefined; nodes: ReturnType<Skeleton["shown"]> } | undefined;
 
-  constructor(private readonly session: Session) {}
+  trail: Trail | undefined;
+  /** The synapse that clicks link nodes to. */
+  synapse: number | undefined;
+  /** What the node a synapse is made from is to it. */
+  side: "pre" | "post" = "pre";
+  private readonly known = new Map<number, Synapse | undefined>();
+  readonly tracing: TraceSettings = {};
+  /** What is being read from the image, in words. */
+  reading: string | undefined;
+  private stop: AbortController | undefined;
+  private made: Promise<Tracer> | undefined;
+  private seen: { skeleton: Skeleton; op: number; warnings: Warning[] } | undefined;
+
+  constructor(
+    private readonly session: Session,
+    private readonly makeTracer?: () => Promise<Tracer>,
+  ) {}
+
+  private tracer(): Promise<Tracer> {
+    const { ctx } = this.session;
+    // Read when it is first used: most proofreading never reads an image here.
+    const make = this.makeTracer ?? (async () => new (await import("./tracer.js")).Tracer(ctx, () => this.session.space(), () => this.session.position()));
+    if (this.made === undefined) {
+      const made = make();
+      this.made = made;
+      // One that could not be read is tried again.
+      made.catch(() => this.made === made && (this.made = undefined));
+    }
+    return this.made;
+  }
 
   get mode(): Mode {
     return this.modeNow;
@@ -36,7 +80,9 @@ export class SkeletonEditor {
 
   set mode(mode: Mode) {
     if (mode === this.modeNow) return;
+    if (mode === "trace") void this.tracer().then((t) => t.warm(this.tracing), () => undefined);
     this.modeNow = mode;
+    if (mode !== "trace") this.drop();
     this.picker?.();
     this.picker = mode === "off" ? undefined : this.session.ctx.views.pick((at, view) => void this.click(at, view));
     this.placeHandle();
@@ -77,12 +123,15 @@ export class SkeletonEditor {
   /** Lets go of the skeleton: the next node added begins a new one. */
   clear(): void {
     ++this.loading;
+    this.drop();
     this.skeleton = undefined;
     this.name = "";
     this.select(undefined);
   }
 
   select(node: number | undefined, go = false): void {
+    if (this.trail !== undefined && this.trail.from !== node) this.drop();
+    if (node !== this.active) this.synapse = undefined;
     this.active = node;
     this.dragged = undefined;
     this.placeHandle();
@@ -143,14 +192,15 @@ export class SkeletonEditor {
   /** What `mode` does at a place. */
   async act(mode: Exclude<Mode, "off">, at: number[], view: "2d" | "3d"): Promise<void> {
     const { session } = this;
-    if (mode === "add" || mode === "insert") {
-      const on = this.hit(at, view, 7);
+    if (mode === "synapse") return this.toSynapse(at, view);
+    if (mode === "add" || mode === "insert" || mode === "trace") {
+      const on = this.trail === undefined ? this.hit(at, view, 7) : undefined;
       if (on !== undefined) return this.select(on);
       // In the 3-D view a click has the place of what is drawn there: never where a new node was meant.
       if (view === "3d") return session.ctx.ui.toast("Add nodes in a section: a place in the 3-D view has no depth of its own.");
       const nm = session.toNm(at);
       if (nm === undefined) return session.ctx.ui.toast("This scene has no x, y and z with a unit of length.", "error");
-      return mode === "add" ? this.add(nm) : this.insert(nm);
+      return mode === "add" ? this.add(nm) : mode === "insert" ? this.insert(nm) : this.trace(nm);
     }
     const found = await this.at(at, view);
     if (found === undefined) return;
@@ -192,6 +242,141 @@ export class SkeletonEditor {
       if (from === undefined && !starting) return undefined;
       return { do: "create", xyz, ...(from ? { parent: from.id, radius: from.radius } : {}) };
     });
+  }
+
+  // ----------------------------------------------- paths in the image
+
+  /**
+   * Finds the way from the selected node to a place, and shows it.  With one
+   * shown already, the place is one it should have gone through: it is found
+   * again by way of it.
+   */
+  async trace(xyz: Vec3): Promise<void> {
+    const { node, trail } = this;
+    // The first place of a new skeleton: there is nothing to go on from yet.
+    if (node === undefined) return this.skeleton === undefined ? this.add(xyz) : this.session.ctx.ui.toast("Select the node to go on from first.", "error");
+    if (trail === undefined) this.trail = { from: node.id, places: [xyz] };
+    else {
+      // Between the two places whose stretch of the path is nearest.
+      const stops = [node.xyz, ...trail.places];
+      const line = trail.found?.line ?? stops;
+      const nearest = (p: Vec3) => line.reduce((best, q, i) => (distance(p, q) < distance(p, line[best]) ? i : best), 0);
+      const at = nearest(xyz);
+      const after = trail.places.findIndex((p) => nearest(p) >= at);
+      const places = [...trail.places];
+      places.splice(after === -1 ? places.length - 1 : after, 0, xyz);
+      this.trail = { from: trail.from, places, found: trail.found };
+    }
+    await this.find(node.xyz, this.trail!);
+  }
+
+  private async find(from: Vec3, trail: Trail): Promise<void> {
+    this.stop?.abort();
+    const stop = (this.stop = new AbortController());
+    this.reading = "Finding the path…";
+    this.session.changed();
+    try {
+      const found = await (await this.tracer()).trace([from, ...trail.places], this.tracing, stop.signal);
+      if (this.trail === trail) Object.assign(trail, { found, problem: undefined });
+    } catch (e) {
+      if (stop.signal.aborted) return;
+      Object.assign(trail, { found: undefined, problem: (e as Error).message });
+    } finally {
+      if (this.stop === stop) [this.stop, this.reading] = [undefined, undefined];
+      this.session.changed();
+    }
+  }
+
+  /** Other settings: the path shown is found again. */
+  setTracing(settings: TraceSettings): void {
+    Object.assign(this.tracing, settings);
+    if (this.trail !== undefined && this.node !== undefined) void this.find(this.node.xyz, this.trail);
+    this.session.changed();
+  }
+
+  /** Lets go of the path shown. */
+  drop = (): void => {
+    if (this.trail === undefined) return;
+    this.stop?.abort();
+    this.stop = this.reading = this.trail = undefined;
+    this.session.changed();
+  };
+
+  /** Keeps the path shown, as nodes; its end is selected, to go on from. */
+  keep = async (): Promise<void> => {
+    const { trail } = this;
+    const nodes = trail?.found?.nodes;
+    // (It stays until the service has it: an edit that is refused loses nothing.)
+    if (trail === undefined || nodes === undefined) return this.session.ctx.ui.toast(this.reading ?? "There is no path to keep: click where the branch goes, with a click set to Trace.");
+    const had = this.skeleton?.nodes.get(trail.from)?.radius ?? 0;
+    // A width that could not be read is that of the node before.
+    let radius = had;
+    const steps = nodes.map((n, i): Step => ({ do: "create", xyz: n.xyz, parent: i === 0 ? trail.from : "last", radius: (radius = n.radius ?? radius) }));
+    await this.session.edit(
+      async (api) => (this.trail === trail ? api.edit("trace", steps) : undefined),
+      (r) => {
+        this.trail = undefined;
+        return this.open(r.skeleton!, r.node);
+      },
+    );
+  };
+
+  /** Finds the way to the mouse; one shown before is kept first. */
+  async traceOn(xyz: Vec3): Promise<void> {
+    if (this.trail?.found !== undefined) await this.keep();
+    await this.trace(xyz);
+  }
+
+  /** Reads the width of the selected node's branch from the image, or of every node. */
+  async measure(all: boolean): Promise<void> {
+    const { skeleton, node, session } = this;
+    if (skeleton === undefined || (!all && node === undefined)) return;
+    const nodes = all ? [...skeleton.nodes.values()] : [node!];
+    if (nodes.length > WIDTHS) return session.ctx.ui.toast(`This skeleton has ${nodes.length} nodes; at most ${WIDTHS} are read at once.`, "error");
+    this.stop?.abort();
+    const stop = (this.stop = new AbortController());
+    this.reading = "Reading widths…";
+    session.changed();
+    try {
+      const along = (n: Node): Vec3 => {
+        const a = skeleton.nodes.get(skeleton.children(n.id)[0]) ?? n;
+        const b = skeleton.nodes.get(n.parent) ?? n;
+        const size = distance(a.xyz, b.xyz);
+        return size === 0 ? [1, 0, 0] : (a.xyz.map((v, k) => (b.xyz[k] - v) / size) as Vec3);
+      };
+      const widths = await (await this.tracer()).widths(nodes.map((n) => ({ xyz: n.xyz, along: along(n) })), this.tracing, stop.signal, (done) => {
+        this.reading = `Reading widths: ${done} of ${nodes.length}`;
+        session.changed();
+      });
+      const steps = nodes.flatMap((n, i): Step[] => (widths[i] === undefined ? [] : [{ do: "set", id: n.id, radius: widths[i].radius }]));
+      if (steps.length === 0) return session.ctx.ui.toast("The image shows no edge there: is this the image the skeleton was traced in?", "error");
+      await session.edit(
+        (api) => api.edit("set radius", steps),
+        () => this.open(skeleton.id, this.active),
+      );
+      if (all && steps.length < nodes.length) session.ctx.ui.toast(`${nodes.length - steps.length} of ${nodes.length} nodes keep their radius: the image shows no edge there.`);
+    } catch (e) {
+      if (!stop.signal.aborted) session.ctx.ui.toast((e as Error).message, "error");
+    } finally {
+      if (this.stop === stop) [this.stop, this.reading] = [undefined, undefined];
+      session.changed();
+    }
+  }
+
+  images = async (): Promise<string[]> => (await this.tracer()).images();
+
+  /** What in the skeleton is worth a look; found again after each edit. */
+  warnings(): Warning[] {
+    const { skeleton } = this;
+    if (skeleton === undefined) return [];
+    if (this.seen?.skeleton !== skeleton || this.seen.op !== skeleton.lastOp) this.seen = { skeleton, op: skeleton.lastOp, warnings: warningsOf(skeleton) };
+    return this.seen.warnings;
+  }
+
+  /** Says that what is odd at a node is right. */
+  async check(node: number): Promise<void> {
+    this.select(node, true);
+    await this.tag(CHECKED, true);
   }
 
   /** A new node on the link nearest to a place. */
@@ -236,6 +421,93 @@ export class SkeletonEditor {
   tag = (label: string, on: boolean) => this.onNode(on ? "tag" : "untag", (id) => (label.trim() === "" ? undefined : { do: "tag", id, label: label.trim(), on }));
   toggleEnd = () => this.tag(ENDS, !this.node?.tags.includes(ENDS));
 
+  // --------------------------------------------------------- synapses
+
+  /** The first click puts a synapse in place, from the selected node; each after it links the node there to it. */
+  private async toSynapse(at: number[], view: "2d" | "3d"): Promise<void> {
+    const { session, node, synapse, side } = this;
+    const say = (text: string) => session.ctx.ui.toast(text, "error");
+    if (synapse === undefined) {
+      if (node === undefined) return say("Select the node that the synapse belongs to first.");
+      if (view === "3d") return say("Put it in a section: a place in the 3-D view has no depth of its own.");
+      const nm = session.toNm(at);
+      if (nm === undefined) return say("This scene has no x, y and z with a unit of length.");
+      return session.edit(
+        (api) => api.edit("add synapse", [{ do: "synapse", xyz: nm }, { do: "link", synapse: "last", node: node.id, relation: side }]),
+        async (r) => {
+          await this.linked();
+          if (this.active === node.id) this.synapse = r.synapse;
+        },
+      );
+    }
+    const found = await this.at(at, view);
+    if (found === undefined) return say("There is no node near that place to link to the synapse.");
+    return this.link(synapse, found.node, side === "pre" ? "post" : "pre");
+  }
+
+  private linked(): Promise<void> {
+    this.known.clear();
+    return this.reload();
+  }
+
+  link(synapse: number, node: number, relation: Relation, on = true): Promise<void> {
+    return this.session.edit(
+      (api) => api.edit(on ? "link synapse" : "unlink synapse", [{ do: on ? "link" : "unlink", synapse, node, relation }]),
+      () => this.linked(),
+    );
+  }
+
+  removeSynapse(id: number): Promise<void> {
+    return this.session.edit(
+      (api) => api.edit("delete synapse", [{ do: "delete_synapse", id }]),
+      () => {
+        if (this.synapse === id) this.synapse = undefined;
+        return this.linked();
+      },
+    );
+  }
+
+  /** A synapse with all its nodes; undefined until it is read. */
+  about(id: number): Synapse | undefined {
+    const { api } = this.session;
+    if (!this.known.has(id) && api !== undefined) {
+      this.known.set(id, undefined);
+      void api.synapse(id).then((s) => {
+        this.known.set(id, s);
+        this.session.changed();
+      }, () => {});
+    }
+    return this.known.get(id);
+  }
+
+  // ------------------------------------------------------------ files
+
+  /** Adds SWC files as new skeletons, an edit each, and shows the last. */
+  async addFiles(files: Iterable<File>, unitNm: number): Promise<void> {
+    for (const file of files) {
+      const text = await file.text();
+      const said = /^#.*\bin (nano|micro)met(re|er)s?\b/im.exec(text)?.[1].toLowerCase();
+      await this.session.edit(
+        (api) => api.addSwc(text, file.name.replace(/\.[^.]*$/, ""), said === "nano" ? 1 : said === "micro" ? 1000 : unitNm),
+        async (r) => {
+          await this.open(r.skeleton!, r.node);
+          this.go("here");
+        },
+      );
+    }
+  }
+
+  async save(): Promise<void> {
+    const { skeleton, session, name } = this;
+    if (skeleton === undefined || session.api === undefined) return;
+    try {
+      const text = await session.api.swc(skeleton.id);
+      downloadBlob(new Blob([text], { type: "text/plain" }), `${safeFileName(name || `skeleton ${skeleton.id}`)}.swc`);
+    } catch (e) {
+      session.ctx.ui.toast((e as Error).message, "error");
+    }
+  }
+
   async rename(name: string): Promise<void> {
     const { api } = this.session;
     if (api === undefined || this.skeleton === undefined) return;
@@ -264,10 +536,12 @@ export class SkeletonEditor {
 
   /** Others edited, or an edit was undone: what is held may be out of date. */
   outdated(edits: Edit[], all: boolean): void {
+    this.known.clear();
     if (this.skeleton !== undefined && (all || edits.some((e) => e.objects.includes(this.skeleton!.id)))) void this.reload();
   }
 
   async reverted(r: EditResult): Promise<void> {
+    this.known.clear();
     // What was undone is what to look at now.
     if (r.skeleton_removed) this.clear();
     else if (r.skeleton !== undefined) await this.open(r.skeleton, r.node);
@@ -309,7 +583,20 @@ export class SkeletonEditor {
     // The selected node last, over the others.
     const active = this.active === undefined ? undefined : row.get(this.active);
     if (active !== undefined) marks.push(marks[active]);
-    return { places, links, marks };
+    const add = (nm: Vec3) => places.push(space.toGlobal(nm, base)) - 1;
+    const thin: [number, number][] = [];
+    for (const s of skeleton.synapses) {
+      const of = row.get(s.node);
+      if (of === undefined) continue;
+      const at = add(s.xyz);
+      thin.push([of, at]);
+      marks.push({ at, look: s.relation === "post" ? "in" : "out", ...(s.synapse === this.synapse ? { label: "linking" } : {}) });
+    }
+    const { trail } = this;
+    if (trail === undefined) return { places, links, marks, thin };
+    // The places it was asked to go through, and the way found.
+    for (const p of trail.places) marks.push({ at: add(p), look: "tagged" });
+    return { places, links, marks, thin, trail: trail.found?.line.map(add) };
   }
 
   /** The selected node as a point that can be dragged. */
@@ -339,6 +626,8 @@ export class SkeletonEditor {
 
   dispose(): void {
     this.mode = "off";
+    this.stop?.abort();
+    void this.made?.then((t) => t.dispose(), () => undefined);
     this.handle?.dispose();
     this.handle = undefined;
     this.skeleton = undefined;

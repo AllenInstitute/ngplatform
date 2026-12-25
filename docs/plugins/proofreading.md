@@ -48,8 +48,10 @@ listed in the Project card.
 | Off | is the viewer's, as usual |
 | Select | picks a node, which you can then drag; on a skeleton, picks its nearest node |
 | Add | puts a node in the section, joined to the selected one; on a node, goes on from that node |
+| Trace | finds the way there from the selected node, along the branch in the image |
 | Insert | puts a node on a link |
 | Join | joins another skeleton, at that node, to the selected node |
+| Synapse | puts a synapse there, linked to the selected node; on a node, links it to that synapse |
 
 For the selected node, the panel sets the radius, the confidence and tags, and can cut
 the skeleton above it, make it the root, delete it, or mark the way from
@@ -61,12 +63,60 @@ The same can be done from the keyboard, at the mouse, in any mode:
 | Key | Does |
 |---|---|
 | Alt+A, Alt+I | Add a node; insert one on the nearest link |
+| Alt+T | Find the way along the branch to the mouse |
+| Alt+K, Alt+D | Keep the way found; drop it |
+| Alt+Y | Put a synapse at the mouse |
 | Alt+G, Alt+J | Select the nearest node; join the skeleton under the mouse |
 | Alt+X, Alt+Backspace | Cut above the selected node; delete it |
 | Alt+E | Mark the selected node as an end, or not |
 | Alt+[, Alt+] | Go to the last branch; to the next branch or end |
 | Alt+O, Alt+C | Go to the next open end; centre on the selected node |
 | Alt+Z, Alt+Shift+Z | Undo; redo |
+
+#### Trace along a branch
+
+1. Select the node to go on from and choose **Trace**.
+2. Click further along the same branch, a millimetre away if you like. The way
+   found is drawn dashed, with its length.
+3. Where it took a wrong turn, click the right branch there. The way then goes
+   through your click.
+4. **Keep** it (Alt+K). It becomes one edit, with a radius for each node, and
+   one undo takes it back.
+
+The way keeps to a branch as bright as the places you clicked. Another branch that
+touches it can still lead it off, most of all one that looks the same. On
+made-up images with noise, a way of 1.2 mm in voxels of 1 µm was right at once in
+three of six. Where a neighbour came within 2 µm it took one or two more clicks, and where
+one ran through the branch itself, four.
+
+#### Widths from the image
+
+**Radius from the image** measures the selected node, and **Read all widths from
+the image** all of them, up to 5,000 nodes. A node where the image shows
+no clear edge keeps the radius it had. In the same made-up images half the
+radii were within 0.1 of a voxel.
+
+#### Worth a look
+
+This card lists places that are often mistakes, the most striking of each kind
+first: sharp turns, a branch that comes back to itself, long jumps, and thin
+bridges between two thick parts. Click one to go there. Tick it when it is
+right, and nobody is shown it again: the node gets the tag `checked`.
+
+#### Synapses
+
+Select a node, choose **Synapse**, say whether the node is before or after it, and click
+the place. While the panel says *Linking*, clicks on nodes of other skeletons link them to the
+same synapse. **Done** ends that. The panel lists a node's synapses and the
+skeletons on the other side.
+
+#### SWC files and CATMAID
+
+**Save as SWC** writes the skeleton in micrometres. **Add SWC files…** adds each
+tree of a file as a new skeleton. Files that say no unit are read in the one
+beside the button. `zvtools proofread export --swc` writes a whole
+project, with tables of its synapses and tags, and `import-catmaid` copies one
+from a CATMAID server.
 
 ### Segments
 

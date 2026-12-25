@@ -6,7 +6,7 @@
 import type { PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { viewInk } from "@ngplatform/sdk/dom";
 
-export type Look = "node" | "open" | "tagged" | "active" | "red" | "blue" | "redPart" | "bluePart";
+export type Look = "node" | "open" | "tagged" | "active" | "red" | "blue" | "redPart" | "bluePart" | "out" | "in";
 
 export interface Drawing {
   /** Global positions. */
@@ -14,12 +14,16 @@ export interface Drawing {
   /** Pairs of places joined by a line. */
   links: [number, number][];
   marks: { at: number; look: Look; label?: string }[];
+  /** Places joined by a thin line: a synapse and its node. */
+  thin?: [number, number][];
+  /** A line not yet kept, dashed: places in their order. */
+  trail?: number[];
 }
 
 /** How far from a section something still shows in it, fading, in the section's own thickness. */
 const REACH = 12;
 
-const SIZE: Record<Look, number> = { node: 2, open: 3.5, tagged: 3, active: 5, red: 5, blue: 5, redPart: 1.75, bluePart: 1.75 };
+const SIZE: Record<Look, number> = { node: 2, open: 3.5, tagged: 3, active: 5, red: 5, blue: 5, redPart: 1.75, bluePart: 1.75, out: 4.5, in: 4.5 };
 /** The two sides of a split, as Neuroglancer's own multicut colours them. */
 export const RED = "#ff4d4d";
 export const BLUE = "#4d7dff";
@@ -113,18 +117,56 @@ export class Overlay {
       context.lineWidth = 1.5;
       context.stroke();
     }
-    const colours: Record<Look, string> = { node: ink.hover, open: ink.keyline, tagged: ink.accent, active: ink.hover, red: RED, blue: BLUE, redPart: RED, bluePart: BLUE };
+    if (d.thin !== undefined) {
+      context.globalAlpha = 0.8;
+      context.strokeStyle = ink.accent;
+      context.lineWidth = 1;
+      context.beginPath();
+      for (const [a, b] of d.thin) {
+        if (at[a] === undefined || at[b] === undefined || Math.max(alpha[a], alpha[b]) === 0) continue;
+        context.moveTo(at[a]!.x, at[a]!.y);
+        context.lineTo(at[b]!.x, at[b]!.y);
+      }
+      context.stroke();
+    }
+    if (d.trail !== undefined) {
+      context.globalAlpha = 1;
+      context.setLineDash([5, 3]);
+      for (const [colour, width_] of [[ink.keyline, 4.5], [ink.accent, 2]] as const) {
+        context.strokeStyle = colour;
+        context.lineWidth = width_;
+        context.beginPath();
+        for (let i = 1; i < d.trail.length; ++i) {
+          const [a, b] = [d.trail[i - 1], d.trail[i]];
+          if (at[a] === undefined || at[b] === undefined || Math.max(alpha[a], alpha[b]) === 0) continue;
+          context.moveTo(at[a]!.x, at[a]!.y);
+          context.lineTo(at[b]!.x, at[b]!.y);
+        }
+        context.stroke();
+      }
+      context.setLineDash([]);
+    }
+    const colours: Record<Look, string> = { node: ink.hover, open: ink.keyline, tagged: ink.accent, active: ink.hover, red: RED, blue: BLUE, redPart: RED, bluePart: BLUE, out: ink.accent, in: ink.keyline };
     for (const m of d.marks) {
       const p = at[m.at];
       if (p === undefined || alpha[m.at] === 0 || !inside(p.x, p.y)) continue;
       context.globalAlpha = alpha[m.at];
       context.beginPath();
       if (m.look === "tagged") context.rect(p.x - SIZE.tagged, p.y - SIZE.tagged, 2 * SIZE.tagged, 2 * SIZE.tagged);
+      else if (m.look === "out" || m.look === "in") {
+        // A diamond: full where the skeleton is before the synapse, empty where it is after it.
+        const r = SIZE[m.look];
+        context.moveTo(p.x, p.y - r);
+        context.lineTo(p.x + r, p.y);
+        context.lineTo(p.x, p.y + r);
+        context.lineTo(p.x - r, p.y);
+        context.closePath();
+      }
       else context.arc(p.x, p.y, SIZE[m.look], 0, 2 * Math.PI);
       context.fillStyle = colours[m.look];
       context.fill();
       if (m.look !== "node" && m.look !== "redPart" && m.look !== "bluePart") {
-        context.strokeStyle = m.look === "open" ? ink.hover : ink.keyline;
+        context.strokeStyle = m.look === "open" ? ink.hover : m.look === "in" ? ink.accent : ink.keyline;
         context.lineWidth = 1.5;
         context.stroke();
       }

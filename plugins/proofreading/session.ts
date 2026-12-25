@@ -83,6 +83,11 @@ export class Session {
     return this.info !== undefined && this.info.role === "edit" && !this.info.read_only;
   }
 
+  /** Whether the service is one that keeps synapses and takes files. */
+  get keepsSynapses(): boolean {
+    return this.info?.synapses !== undefined;
+  }
+
   // ------------------------------------------------------- connecting
 
   /** The project's layers cannot be read, though it can be edited. */
