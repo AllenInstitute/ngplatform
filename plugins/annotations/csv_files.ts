@@ -1,7 +1,7 @@
 /** Annotations saved as a CSV table and read back from one (its columns and rules: ./table.ts). */
-import type { PlatformContext } from "@ngplatform/sdk";
+import type { LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import { downloadBlob } from "@ngplatform/sdk/dom";
-import { csv } from "@ngplatform/sdk/format";
+import { csv, physicalText } from "@ngplatform/sdk/format";
 import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import type { Annotate } from "./annotate.js";
 import { drawnOver } from "./readings.js";
@@ -9,12 +9,17 @@ import { importCsv, type Row, tableCsv, type TableLayer } from "./table.js";
 import { fileName } from "./ui.js";
 import { emptyMeta, type Field, fieldsOf } from "./values.js";
 
+/** What one of a layer's coordinates is along each axis: "x 1 mm, y 1 mm, z 1.3 mm". */
+export function stepsOf(t: LayerTransform | undefined): string {
+  return (t?.input.names ?? []).map((n, i) => `${n} ${t!.input.units[i] === "m" ? physicalText(t!.input.scales[i] * 1000) : `${t!.input.scales[i]} ${t!.input.units[i]}`.trim()}`).join(", ");
+}
+
 /** Saves rows of these layers, with every field's column (and a record of the images shown, which they were drawn over). */
 export function saveCsv(ctx: PlatformContext, rows: Row[], layers: TableLayer[]): void {
   const titles = [...new Set(layers.flatMap((l) => fieldsOf(l.spec, l.meta)).map((f) => f.title))];
   const name = `${fileName(layers.length === 1 ? layers[0].spec.name : "annotations")}.csv`;
   const record = makeRecord(ctx, { tool: "Annotations: table", settings: { layers: layers.map((l) => l.spec.name), rows: rows.length }, images: drawnOver(ctx) });
-  downloadBlob(new Blob([csv(tableCsv(rows, titles))], { type: "text/csv" }), name);
+  downloadBlob(new Blob([csv(tableCsv(rows, titles, (layer) => stepsOf(ctx.viewer.layerTransform(layer))))], { type: "text/csv" }), name);
   void saveRecord(ctx, record, name);
 }
 

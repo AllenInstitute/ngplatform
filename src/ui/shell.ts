@@ -63,6 +63,7 @@ import { addStatusItem, statusItems } from "./statusbar.js";
 import { h, icon, iconButton, isMac, keyLabel, mark } from "./dom.js";
 import { closeSheet, confirmDialog, copyText, formDialog, offer, promptDialog, sheet, sheetIsOpen, showMenu, showPalette, showSheet, toast } from "./overlays.js";
 import { ActivityLog, type LogAction, WARNING_EVENT, warningLine } from "./panels/activity.js";
+import { changeType } from "./as_labels.js";
 import { layerTarget } from "./panels/layer.js";
 import { renderLayersPanel } from "./panels/layers.js";
 import { askToRunPlugins, renderJobsPanel, renderPluginsPanel } from "./panels/misc.js";
@@ -303,6 +304,7 @@ export class Shell {
     // The pointer's position after the position bar, with units.
     // …and what the layers hold there, the selected one's first.
     pointerReadout(this.engineHost.parentElement!, {
+      place: () => engine.pointerStep(),
       values: () => {
         const { values } = engine.cursor();
         const selected = engine.selectedLayer();
@@ -1129,6 +1131,18 @@ export class Shell {
         if (dataset === undefined) return;
         const value = name ?? (await promptDialog("Rename dataset", "Name", dataset.name));
         if (value !== undefined) store.renameDataset(dataset.id, value);
+      },
+    });
+    add({
+      id: "layer.type",
+      title: "Show the selected image as labels, or labels as an image",
+      group: "Datasets",
+      hint: "An atlas or a segmentation that opened as a picture: its values are then labels, each in a colour",
+      when: "selectedLayer",
+      args: { type: "object", properties: { layer: { type: "string" } } },
+      run: ({ layer }: { layer?: string }) => {
+        const name = layer ?? layerTarget(wb).layer?.name;
+        if (name !== undefined) changeType(wb, name);
       },
     });
     add({

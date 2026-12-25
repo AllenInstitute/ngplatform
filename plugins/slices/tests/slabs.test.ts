@@ -28,6 +28,19 @@ describe("slabs in the views", () => {
     expect(viewsOf(undefined, ["x", "y", "z"])).toBeUndefined();
   });
 
+  it("go by the file's names of its axes, not by their order", () => {
+    // A head stored front to back, top to bottom, left to right: y, z, x; Neuroglancer calls them x, y, z.
+    const names = ["x", "y", "z"];
+    const input = { names, scales: [1e-3, 1e-3, 1.3e-3], units: ["m", "m", "m"], bounds: { lower: [0, 0, 0], upper: [256, 250, 130] } };
+    const output = { names, scales: [1e-3, 1e-3, 1.3e-3], units: ["m", "m", "m"] };
+    const image = { rank: 3, input: { ...input, stored: ["y", "z", "x"] }, output, matrix: Float64Array.from([0, -1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0, 0, 0, 1]), defaultMatrix: new Float64Array(16) } as LayerTransform;
+    const of = (t: LayerTransform) => viewsOf(t, names)!.map((v) => [v.title, v.axis, v.count]);
+    expect(of(image)).toEqual([["y–z", "x", 130], ["x–z", "y", 256], ["x–y", "z", 250]]);
+    // The slab of it, computed in the order z, y, x: seen along the same axes.
+    const slab = { ...image, input: { ...input, scales: [1e-3, 1e-3, 1.3e-3], bounds: { lower: [0, 0, 0], upper: [250, 256, 130] }, stored: ["z", "y", "x"] }, matrix: Float64Array.from([0, 0, -1, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1]) } as LayerTransform;
+    expect(of(slab)).toEqual(of(image));
+  });
+
   it("are a whole, odd number of voxels thick, up to twice the image", () => {
     expect([0.1, 1, 2, 3, 4, 10, 21].map((mm) => voxelsFor(mm, 1, 100))).toEqual([1, 1, 3, 3, 5, 11, 21]);
     expect(voxelsFor(1000, 1, 5)).toBe(9);

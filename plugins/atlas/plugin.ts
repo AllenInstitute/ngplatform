@@ -332,12 +332,7 @@ export class AtlasPanel {
    * blending, rendering samples) let go; then chosen here.
    */
   private useAsSegmentation(name: string): void {
-    this.ctx.viewer.patchState((ng) => {
-      const layer = ((ng.layers as Record<string, unknown>[] | undefined) ?? []).find((l) => l.name === name);
-      if (layer === undefined) return;
-      layer.type = "segmentation";
-      for (const key of ["shader", "shaderControls", "blend", "volumeRendering", "volumeRenderingMode", "volumeRenderingDepthSamples", "volumeRenderingGain", "crossSectionRenderScale"]) delete layer[key];
-    });
+    void this.ctx.commands.invoke("layer.type", { layer: name });
     this.choose(name);
   }
 

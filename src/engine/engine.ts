@@ -43,6 +43,7 @@ import { addMomentum } from "./momentum.js";
 import { mountInspector, mountSource } from "./inspector/index.js";
 import { sizeMemoryLimits } from "./memory.js";
 import type { SourceSpace } from "../core/image_units.js";
+import { stepAt } from "../core/steps.js";
 import { isGrouped, settleLayout } from "../core/linked_scenes.js";
 import { VIEW_MARGIN, VIEW_OUTLINE } from "../core/view_defaults.js";
 import { ViewBackgrounds, type ViewGround } from "./backgrounds.js";
@@ -70,7 +71,7 @@ export interface GroupView {
 
 export interface LayerTransformInfo {
   rank: number;
-  input: { names: string[]; scales: number[]; units: string[] };
+  input: { names: string[]; scales: number[]; units: string[]; stored?: string[] };
   output: { names: string[]; scales: number[]; units: string[] };
   matrix: Float64Array;
   defaultMatrix: Float64Array;
@@ -276,7 +277,7 @@ async function packedColour(spec: Json): Promise<boolean> {
 interface LoadedSourceLike {
   transform?: WatchableTransformLike;
   /** An N5 volume's own attributes among its parts. */
-  dataSource?: { subsources?: { subsource?: { volume?: { multiscaleMetadata?: { attributes?: Json } } } }[] };
+  dataSource?: { subsources?: { subsource?: { volume?: { dataType?: number; multiscaleMetadata?: { attributes?: Json }; multiscale?: { scales?: { metadata?: { dimensionNames?: (string | null)[] } }[] } } } }[] };
 }
 
 /** A source's transform as plain data; `sized`: the user may have said how large its file's steps are. */
@@ -1589,7 +1590,29 @@ export class Engine {
   /** A layer's first source's transform (see the SDK's ViewerApi.layerTransform). */
   layerTransform(name: string): LayerTransformInfo | undefined {
     const loaded = this.loadedSource(name);
-    return loaded?.transform && transformInfo(loaded.transform, noUnitOf(loaded) !== undefined);
+    if (loaded?.transform === undefined) return undefined;
+    const info = transformInfo(loaded.transform, noUnitOf(loaded) !== undefined);
+    const stored = loaded.dataSource?.subsources?.[0]?.subsource?.volume?.multiscale?.scales?.[0]?.metadata?.dimensionNames;
+    if (stored?.length === info.rank && stored.every((n) => typeof n === "string" && n !== "")) info.input.stored = stored as string[];
+    return info;
+  }
+
+  /** The type of a layer's voxels ("uint16"), once it has loaded; undefined for one without voxels. */
+  voxelType(name: string): string | undefined {
+    const type = this.loadedSource(name)?.dataSource?.subsources?.[0]?.subsource?.volume?.dataType;
+    return type === undefined ? undefined : ["uint8", "int8", "uint16", "int16", "uint32", "int32", "uint64", "float32"][type];
+  }
+
+  /**
+   * The step the pointer is in along each global dimension, by the number of
+   * its middle: images of files have their voxels' middles at whole numbers
+   * (the space's bounds then end in a half), others their corners.
+   */
+  pointerStep(): { name: string; value: string }[] | undefined {
+    const { mouseState, coordinateSpace } = this.viewer;
+    const { rank, names, bounds } = coordinateSpace.value;
+    if (!mouseState.active || mouseState.position.length < rank) return undefined;
+    return Array.from({ length: rank }, (_, i) => ({ name: names[i], value: String(stepAt(mouseState.position[i], bounds.lowerBounds[i])) }));
   }
 
   /** Each loaded source of a layer: where it is put, and what its own file says of its axes (src/core/image_units.ts). */
@@ -1632,8 +1655,8 @@ export class Engine {
    * pyramid's levels (see the SDK's ViewerApi.layerBounds).  Read from each
    * loaded source's transform: its output space's bounds (the source's box
    * carried through the transform) and the transform's linear part, which
-   * relates physical lengths (a source voxel spans `|M[o, i]| *
-   * inputScale[i]` along output dimension o).
+   * relates physical lengths (a source voxel's side i is `M[o, i] *
+   * inputScale[i]` along each output dimension o).
    */
   layerBounds(name: string): LayerBounds | undefined {
     const layer = this.managed(name)?.layer;
@@ -1657,8 +1680,12 @@ export class Engine {
         const lo = bounds.lowerBounds[o] * k;
         const hi = bounds.upperBounds[o] * k;
         if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-        let step = 0;
-        for (let i = 0; i < r; ++i) step += Math.abs(transform[i * (r + 1) + o]) * (inputSpace.scales[i] ?? 0);
+        // The side of a voxel that lies nearest this dimension: its whole length, however the image is tilted.
+        const part = (i: number, k: number) => transform[i * (r + 1) + k] * (inputSpace.scales[i] ?? 0);
+        let near = 0;
+        for (let i = 1; i < r; ++i) if (Math.abs(part(i, o)) > Math.abs(part(near, o))) near = i;
+        const alike = Array.from({ length: r }, (_, k) => k).filter((k) => outputSpace.units[k] === outputSpace.units[o]);
+        const step = part(near, o) === 0 ? 0 : Math.hypot(...alike.map((k) => part(near, k)));
         lower[g] = Math.min(lower[g], lo);
         upper[g] = Math.max(upper[g], hi);
         if (step > 0) voxelSize[g] = Math.min(voxelSize[g], step);

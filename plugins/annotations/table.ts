@@ -231,8 +231,9 @@ export function parseComments(text: string): Comment[] {
 }
 
 /** The table as CSV rows: what each annotation is, its values, size, comments and coordinates (in its layer's). */
-export function tableCsv(rows: Row[], fieldTitles: string[]): (string | number)[][] {
-  const out: (string | number)[][] = [["layer", "id", "type", "description", "group", ...fieldTitles, "size", "unit", "comments", ...GEOMETRY]];
+/** (`steps`: what one of a layer's coordinates is along each axis, "x 1 mm, y 1 mm, z 1.3 mm".) */
+export function tableCsv(rows: Row[], fieldTitles: string[], steps: (layer: string) => string = () => ""): (string | number)[][] {
+  const out: (string | number)[][] = [["layer", "id", "type", "description", "group", ...fieldTitles, "size", "unit", "comments", ...GEOMETRY, "steps"]];
   for (const r of rows) {
     const a = r.annotation;
     const point = a.type === "point" ? a.point : undefined;
@@ -252,6 +253,7 @@ export function tableCsv(rows: Row[], fieldTitles: string[]): (string | number)[
       vector(a.center),
       vector(a.radii),
       a.points ? a.points.map(vector).join("; ") : "",
+      steps(r.layer),
     ]);
   }
   return out;
@@ -301,7 +303,7 @@ export interface ImportResult {
 }
 
 const TYPES: Record<string, string> = { point: "point", line: "line", polyline: "polyline", box: "axis_aligned_bounding_box", axis_aligned_bounding_box: "axis_aligned_bounding_box", ellipsoid: "ellipsoid" };
-const BUILTIN = new Set(["layer", "id", "type", "description", "group", "size", "unit", "comments", ...GEOMETRY]);
+const BUILTIN = new Set(["layer", "id", "type", "description", "group", "size", "unit", "comments", ...GEOMETRY, "steps"]);
 
 const parseVector = (s: string) => {
   const v = s.trim().split(/[\s,]+/).filter((x) => x !== "").map(Number);

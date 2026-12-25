@@ -360,7 +360,7 @@ function axesOf(shape: number[], attributes: Record<string, unknown>): AxisName[
 /** A side of a picture is at least this long. */
 const PICTURE = 16;
 
-async function arrays(h5: Hdf5, file: string): Promise<HdfPicture[]> {
+async function arrays(h5: Hdf5, file: string, labels: boolean): Promise<HdfPicture[]> {
   const found: (HdfPicture & { voxels: number })[] = [];
   for await (const path of objects(h5)) {
     const array = await h5.slices(path).catch(() => undefined);
@@ -371,7 +371,7 @@ async function arrays(h5: Hdf5, file: string): Promise<HdfPicture[]> {
     if (axes === undefined || (array.shape.length === 2 && Math.min(...array.shape) < 32)) continue;
     const own = path.split("/").pop()!;
     const whole = !array.type.startsWith("float");
-    const label = whole && (LABEL_NAME.test(own) || LABEL_NAME.test(file) || /simple segmentation|object identities|watershed/i.test(own));
+    const label = labels || (whole && (LABEL_NAME.test(own) || LABEL_NAME.test(file) || /simple segmentation|object identities|watershed/i.test(own)));
     // Voxel sizes slowest first in micrometres, as Fiji's HDF5 plugin and others write them.
     const um = listOf(attributes.element_size_um ?? attributes.spacing ?? attributes.voxel_size ?? attributes.resolution);
     const space = axes.filter((a) => "xyz".includes(a));
@@ -398,15 +398,15 @@ export const openHdf = (file: Blob, related: Record<string, File>): Promise<Hdf5
   });
 
 /** The images in a file, each to be opened by `open`. */
-export async function hdfPictures(file: Blob, name: string, related: Record<string, File> = {}): Promise<HdfPicture[]> {
+export async function hdfPictures(file: Blob, name: string, related: Record<string, File> = {}, labels = false): Promise<HdfPicture[]> {
   const h5 = await openHdf(file, related);
-  return (await imaris(h5, name)) ?? (await bigDataViewer(h5, name, related)) ?? (await neurodata(h5, name)) ?? arrays(h5, name);
+  return (await imaris(h5, name)) ?? (await bigDataViewer(h5, name, related)) ?? (await neurodata(h5, name)) ?? arrays(h5, name, labels);
 }
 
 /** An HDF5 file's image (its only or largest one), or the one a `.hdfimage` name says. */
-export async function openHdfImage(file: Blob & { name: string }, related: Record<string, File> = {}): Promise<VirtualStore & { name: string }> {
+export async function openHdfImage(file: Blob & { name: string }, related: Record<string, File> = {}, labels = false): Promise<VirtualStore & { name: string }> {
   const part = HDF_PART.exec(file.name);
-  const pictures = await hdfPictures(file, part?.[1] ?? file.name, related);
+  const pictures = await hdfPictures(file, part?.[1] ?? file.name, related, labels);
   const one = part === null ? pictures[0] : pictures.find((p) => partName(part[1], p.path) === file.name);
   if (one === undefined) throw new Error(part === null ? "the HDF5 file holds no image: no array in it has two sides of 16 or more" : `the HDF5 file has no image ${part[2].replaceAll("+", "/")}`);
   return one.open(file);

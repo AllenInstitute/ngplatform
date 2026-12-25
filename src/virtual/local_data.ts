@@ -31,7 +31,7 @@ import { MINC_FILE } from "./images/minc.js";
 import { MRC_FILE } from "./images/mrc.js";
 import { NPY_FILE } from "./images/npy.js";
 import { NRRD_FILE } from "./images/nrrd.js";
-import { LABEL_NAME, listingHtml, pairAsSingleFile, TIFF_FILE, VIRTUAL_FILE } from "./images/store.js";
+import { AS_LABELS, LABEL_NAME, listingHtml, pairAsSingleFile, TIFF_FILE, VIRTUAL_FILE } from "./images/store.js";
 import type { VirtualRequest } from "../sdk/virtual.js";
 import { ZARR_VECTORS_VIRTUAL } from "./vectors/formats.js";
 
@@ -539,6 +539,10 @@ export class LocalData {
 
   /** The file a virtual store is made from (an Analyze pair as one file), given its place. */
   private async virtualFile(id: string, virtual: { file: string; format: VirtualFormat }): Promise<File | undefined> {
+    if (AS_LABELS.test(virtual.file)) {
+      const base = await this.virtualFile(id, { ...virtual, file: virtual.file.replace(AS_LABELS, "") });
+      return base === undefined ? undefined : new File([base], `${base.name}~labels`, { lastModified: base.lastModified });
+    }
     const own = virtual.file.split("/").pop()!;
     if (virtual.format.folder?.test(own)) {
       // The folder it stands for, by name; its files are the ones the format asks for beside it.
@@ -575,6 +579,13 @@ export class LocalData {
     return undefined;
   }
 
+  /** Whether an address is of a store made here from an image file (not of a Zarr folder). */
+  readFrom(source: string): boolean {
+    const at = this.parse(source.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""));
+    const virtual = at && splitVirtual(`${at.path.replace(/\/$/, "")}/`, this.formats);
+    return virtual?.format.kind === "image" && virtual.key.replace(/\/$/, "") === "";
+  }
+
   /**
    * The file on this computer a dataset's source reads, when it is one read
    * as a virtual store (for exporting it), with its format.
@@ -584,7 +595,7 @@ export class LocalData {
     if (at === undefined) return undefined;
     const virtual = splitVirtual(`${at.path.replace(/\/$/, "")}/`, this.formats);
     if (virtual === undefined) return undefined;
-    const file = await this.virtualFile(at.id, virtual);
+    const file = await this.virtualFile(at.id, { ...virtual, file: virtual.file.replace(AS_LABELS, "") });
     return file === undefined ? undefined : { file, format: virtual.format };
   }
 
@@ -781,7 +792,8 @@ export class LocalData {
    * (handles to them, nothing read); found on the first request for its
    * store and kept for the visit.
    */
-  private related(id: string, path: string, format: VirtualFormat): Promise<Record<string, File>> {
+  private related(id: string, name: string, format: VirtualFormat): Promise<Record<string, File>> {
+    const path = name.replace(AS_LABELS, "");
     const key = `${id}/${path}`;
     let found = this.relatedFiles.get(key);
     if (found === undefined) {
@@ -1188,7 +1200,7 @@ export class LocalData {
 export function splitVirtual(path: string, formats: VirtualFormat[] = [NIFTI_FORMAT]): { file: string; key: string; format: VirtualFormat } | undefined {
   const parts = path.split("/");
   for (let i = 1; i < parts.length; ++i) {
-    const format = formats.find((f) => f.pattern.test(parts[i - 1]));
+    const format = formats.find((f) => f.pattern.test(parts[i - 1].replace(AS_LABELS, "")));
     if (format !== undefined) return { file: parts.slice(0, i).join("/"), key: parts.slice(i).join("/"), format };
   }
   return undefined;

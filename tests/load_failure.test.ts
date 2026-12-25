@@ -19,6 +19,13 @@ describe("why data did not load", () => {
     expect(await why(closed)).toMatch(/does not let other sites/);
   });
 
+  it("says what the reader of a file on this computer says", async () => {
+    const said = "scan.HEAD: scan.HEAD is only the description: its voxels are in scan.BRIK. Open the folder that holds both, or drop both files together";
+    const ask = (async () => new Response(said, { status: 500 })) as typeof fetch;
+    expect(await whyNotLoaded("zarr3://https://app.org/local/ab12/scan.HEAD/", NONE, ask)).toBe(said.slice("scan.HEAD: ".length));
+    expect(await whyNotLoaded("https://x.org/a.zarr/", NONE, ask)).toMatch(/error 500/);
+  });
+
   it("keeps a message that names the fault, and never asks for private or local data", async () => {
     const never = (() => { throw new Error("asked"); }) as unknown as typeof fetch;
     expect(await whyNotLoaded("https://x.org/a.zarr/", "Expected 3 axes, got 2", never)).toBeUndefined();

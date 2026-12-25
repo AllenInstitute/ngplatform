@@ -1,4 +1,5 @@
 /** Recognising data sources by their URL, for plugins (light: no readers). */
+import type { LayerTransform } from "./types.js";
 
 /** The http(s) URL, ending in "/", of a `precomputed://` source; undefined for other sources. */
 export function precomputedUrl(source: string | undefined): string | undefined {
@@ -98,4 +99,11 @@ export function meshSourceOf(source: string | undefined, base: string = defaultB
 function defaultBase(): string {
   const href = (globalThis as { location?: { href?: string } }).location?.href;
   return href === undefined ? "/" : new URL(".", href).href;
+}
+
+/** A layer's own axes by the names its file gives them, in Neuroglancer's order of them; by Neuroglancer's names where the file does not say which are x, y and z. */
+export function fileAxes({ input }: { input: Pick<LayerTransform["input"], "names" | "stored"> }): string[] {
+  const plain = (names: string[]) => names.map((n) => n.replace(/['^]$/, "").toLowerCase());
+  const stored = plain(input.stored ?? []);
+  return ["x", "y", "z"].every((n) => stored.includes(n)) ? stored : plain(input.names);
 }

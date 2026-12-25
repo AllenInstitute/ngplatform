@@ -6,6 +6,7 @@
  *
  * Offsets are in metres along the displayed dimensions, from the position.
  */
+import { fileAxes } from "@ngplatform/sdk/sources";
 import { framing, voxelOf, type Volume } from "./hierarchy.js";
 
 /** A section on screen: where the position shows (px), and how far a metre along each displayed dimension moves it. */
@@ -95,7 +96,7 @@ export interface Copy {
 /** The parts of a layer's transform the map needs (the SDK's LayerTransform). */
 export interface Placed {
   rank: number;
-  input: { names: string[]; scales: number[]; units: string[]; bounds?: { lower: number[]; upper: number[] } };
+  input: { names: string[]; scales: number[]; units: string[]; bounds?: { lower: number[]; upper: number[] }; stored?: string[] };
   output: { names: string[]; scales: number[]; units: string[] };
   matrix: ArrayLike<number>;
 }
@@ -104,12 +105,13 @@ const METRES: Record<string, number> = { m: 1, mm: 1e-3, µm: 1e-6, um: 1e-6, nm
 
 /**
  * From a global position to a voxel of a copy that fills the layer's box
- * (its x, y and z are the input dimensions of those names).  Undefined when
+ * (its x, y and z are the axes the file calls so).  Undefined when
  * the layer is not three-dimensional in the displayed dimensions.
  */
 export function voxelAt(t: Placed, size: readonly number[], names: string[], { position, display, scales }: Space): ((global: number[]) => number[]) | undefined {
   const bounds = t.input.bounds;
-  const inputs = ["x", "y", "z"].map((n) => t.input.names.findIndex((m) => m.toLowerCase() === n));
+  const own = fileAxes(t);
+  const inputs = ["x", "y", "z"].map((n) => own.indexOf(n));
   const outputs = display.map((d) => t.output.names.indexOf(names[d]));
   if (bounds === undefined || display.length !== 3 || inputs.includes(-1) || outputs.includes(-1)) return undefined;
   const metres = (space: Placed["input"], k: number) => space.scales[k] * (METRES[space.units[k]] ?? NaN);

@@ -583,8 +583,12 @@ export interface LookupTablesApi {
 
 export interface LayerTransform {
   rank: number;
-  /** The source's own space; `bounds` is its extent there, in input coordinates, when the source gives one. */
-  input: { names: string[]; scales: number[]; units: string[]; bounds?: { lower: number[]; upper: number[] } };
+  /**
+   * The source's own space; `bounds` is its extent there, in input coordinates, when the source gives one.
+   * Neuroglancer names a placed image's axes after the space it is placed in, by their order; `stored` is
+   * what the file itself calls them, which for an image stored y, z, x is another thing (`fileAxes`, ./sources.ts).
+   */
+  input: { names: string[]; scales: number[]; units: string[]; bounds?: { lower: number[]; upper: number[] }; stored?: string[] };
   output: { names: string[]; scales: number[]; units: string[] };
   matrix: Float64Array;
   /** The transform the source gives itself, in the same form (and output scales) as `matrix`. */

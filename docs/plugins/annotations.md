@@ -153,7 +153,7 @@ annotation keeps its value by name; a field's kind cannot be changed);
 - ++ctrl++ + right-click an annotation in a view selects it in the table
   too. Pointing at one shows its group, values and latest comments beside
   the pointer.
-- **Save CSV** writes the rows found, with coordinates and comments.
+- **Save CSV** writes the rows found, with coordinates and comments. Coordinates count in the image's own steps, which the last column (`steps`) states: `x 1 mm, y 1 mm, z 1.3 mm`.
   **Open CSV…** reads one back: rows naming an annotation of the scene update
   it, others are added (to the layer chosen, if theirs is not in the scene, or a
   new one if there is none);

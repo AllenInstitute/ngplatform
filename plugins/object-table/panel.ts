@@ -136,7 +136,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     const [layers, images] = [measuring.layers(), measuring.images()];
     const now = model.layer() ?? model.segmentations()[0];
     const layer = now !== undefined && layers.includes(now) ? now : layers[0];
-    if (layer === undefined) return status.error("No segmentation here has voxels to measure.");
+    if (layer === undefined) return status.error("No segmentation here has voxels to measure. An image of labels becomes one by its ⋯ menu under Layers: Show as labels.");
     asking = asking === undefined ? { layer, image: images[0], thickness: THICKNESS } : undefined;
     drawForm();
   };

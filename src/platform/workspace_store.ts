@@ -662,6 +662,29 @@ export class WorkspaceStore {
   }
 
   /**
+   * Shows a layer's image as labels, or labels as an image (`type`), its file
+   * read so where `source` says how: one undo step.  What only the other type
+   * of layer has goes; the dataset takes the new source when nothing else
+   * shows it as it was.
+   */
+  setLayerType(name: string, type: "image" | "segmentation", source: unknown, label: string): void {
+    if (this.settleTimer !== undefined) this.settle();
+    const ng = structuredClone(this.ng());
+    const layers = Array.isArray(ng.layers) ? (ng.layers as Json[]) : [];
+    const spec = layers.find((l) => l.name === name);
+    if (spec === undefined || (spec.type === type && JSON.stringify(spec.source) === JSON.stringify(source))) return;
+    const before = datasetKey(spec);
+    const kept = new Set(["name", "source", "visible", "archived", "localPosition", "localDimensions", "tab"]);
+    for (const key of Object.keys(spec)) if (!kept.has(key)) delete spec[key];
+    Object.assign(spec, { type, source });
+    const after = datasetKey(spec);
+    if (!layers.some((l) => l !== spec && datasetKey(l) === before)) this.platform = { ...this.platform, datasets: this.platform.datasets.map((d) => (d.key === before ? { ...d, source, key: after, kind: type } : d)) };
+    this.engine.setState(ng);
+    this.nextLabel = label;
+    this.settle();
+  }
+
+  /**
    * Points several layers at the same data read another way: one undo
    * step named `label` (a sign-in rule the user applies), or quiet,
    * amending the current step (a rule applied to layers as they appear, as

@@ -6,7 +6,7 @@
  * it would be the image smeared.
  */
 import type { ComputedPipeline, Disposer, LayerTransform, PlatformContext } from "@ngplatform/sdk";
-import { layerSourceUrl } from "@ngplatform/sdk/sources";
+import { fileAxes, layerSourceUrl } from "@ngplatform/sdk/sources";
 import { statePart } from "../annotations/scene.js";
 
 export type How = "max" | "min" | "mean";
@@ -38,7 +38,9 @@ export function viewsOf(t: LayerTransform | undefined, shown: readonly string[])
   if (t === undefined) return undefined;
   const { input, output, matrix, rank } = t;
   const extent = (i: number) => (input.bounds === undefined ? NaN : Math.round(input.bounds.upper[i] - input.bounds.lower[i]));
-  const axes = (["x", "y", "z"] as const).map((n) => input.names.indexOf(n));
+  // (By the file's names: those are what the slab is computed along.)
+  const own = fileAxes(t);
+  const axes = (["x", "y", "z"] as const).map((n) => own.indexOf(n));
   if (axes.includes(-1) || input.names.some((_, i) => !axes.includes(i) && extent(i) > 1)) return undefined;
   if (axes.some((i) => extent(i) <= 1)) return undefined;
   const rows = shown.map((n) => output.names.indexOf(n));

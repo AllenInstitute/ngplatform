@@ -103,9 +103,9 @@ export function npyAsNifti(h: NpyHeader, description = ""): NiftiHeader {
   };
 }
 
-export async function openNpy(file: Blob, name: string): Promise<NiftiStore> {
+export async function openNpy(file: Blob, name: string, options: { label?: boolean } = {}): Promise<NiftiStore> {
   const head = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer());
   const header = npyAsNifti(parseNpyHeader(head), `NumPy array: ${name}`);
   const whole = blobSource(file);
-  return new NiftiStore(header, () => Promise.resolve(whole), name, { cacheKey: cacheKeyOf(file) });
+  return new NiftiStore(header, () => Promise.resolve(whole), name, { ...options, cacheKey: cacheKeyOf(file) });
 }

@@ -14,7 +14,7 @@ import { NRRD_FILE, nrrdRaster } from "./nrrd.js";
 import { type Raster, rasterStore } from "./raster.js";
 import { FilteredStore, parseFilterName } from "./filters.js";
 import { SlideStore, slideOf } from "./slide.js";
-import { LABEL_NAME, type VirtualStore } from "./store.js";
+import { AS_LABELS, LABEL_NAME, type VirtualStore } from "./store.js";
 import { openTiff, TIFF_FILE } from "./tiff.js";
 import { BadData } from "../../sdk/data_problems.js";
 import { isWebPage } from "../../sdk/piece_bytes.js";
@@ -41,6 +41,11 @@ const SCANS: [pattern: RegExp, read: (file: Blob & { name: string }, related: Re
 ];
 
 export async function openImage(file: Blob & { name: string }, related: Record<string, File> = {}): Promise<VirtualStore & { name: string }> {
+  // Labels by the user's word: the file's own bytes, its overview not kept (it would be taken for the image's).
+  if (AS_LABELS.test(file.name)) {
+    const own = Object.assign(file.slice(), { name: file.name.replace(AS_LABELS, "") });
+    return HDF_FILE.test(own.name) || HDF_PART.test(own.name) ? openHdfImage(own, related, true) : openUnfiltered(own, related, true);
+  }
   // A Zarr hierarchy in a refkv vzip archive, its references read from the files beside it.
   if (VZIP_FILE.test(file.name)) return openVzip(file, related);
   if (HDF_FILE.test(file.name) || HDF_PART.test(file.name)) return openHdfImage(file, related);
@@ -55,14 +60,14 @@ export async function openImage(file: Blob & { name: string }, related: Record<s
   return openUnfiltered(file, related);
 }
 
-async function openUnfiltered(file: Blob & { name: string }, related: Record<string, File>): Promise<VirtualStore & { name: string }> {
-  const label = LABEL_NAME.test(file.name);
+async function openUnfiltered(file: Blob & { name: string }, related: Record<string, File>, asked = false): Promise<VirtualStore & { name: string }> {
+  const label = asked || LABEL_NAME.test(file.name);
   if (TIFF_FILE.test(file.name)) {
     const name = file.name.replace(/(\.ome)?\.\w+$/i, "");
-    const slide = await slideOf(file);
-    return slide === undefined ? openTiff(file, name) : new SlideStore(slide, name);
+    const slide = label ? undefined : await slideOf(file);
+    return slide === undefined ? openTiff(file, name, { label }) : new SlideStore(slide, name);
   }
-  if (NPY_FILE.test(file.name)) return openNpy(file, file.name.replace(NPY_FILE, ""));
+  if (NPY_FILE.test(file.name)) return openNpy(file, file.name.replace(NPY_FILE, ""), { label });
   if (MGH_FILE.test(file.name)) return openMgh(file, file.name.replace(MGH_FILE, ""), { label });
   for (const [pattern, read] of SCANS) {
     if (!pattern.test(file.name)) continue;

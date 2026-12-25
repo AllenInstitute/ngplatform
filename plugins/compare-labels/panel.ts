@@ -227,7 +227,7 @@ export function renderPanel(ctx: PlatformContext, comparing: Comparing, host: HT
     return "scores" in result ? scored(result) : combined(result);
   }, { class: "cl-result" });
 
-  const empty = emptyState("Two segmentations are needed: open them, or draw one with the Segmentation plugin.");
+  const empty = emptyState("Two segmentations are needed: open them, or draw one with the Segmentation plugin. One that opened as an image becomes labels by its ⋯ menu under Layers: Show as labels.");
   const body = el("div", { class: "cl" }, ask, el("div", { class: "cl-side" }, status, results));
   host.append(empty, body);
 

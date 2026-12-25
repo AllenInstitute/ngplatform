@@ -45,6 +45,6 @@
   },
   "neuroglancer": {
     "//": "The Neuroglancer commit the app is built against (file:../neuroglancer): scripts/neuroglancer_pin.mjs checks the sibling checkout against it; CI's FORK_SHA names the same commit.",
-    "commit": "6be6e4b31ef883444744c4fb3f1e77ec349d0c81"
+    "commit": "9c1f5e5119cf1f6d52364402461c2cb9c7f2f8e9"
   }
 }

@@ -53,6 +53,8 @@ function fakeWorkbench(datasets: { id: string; name: string; layers: string[] }[
   /** Each layer's settings mounted (in a card), and let go. */
   const unmount = vi.fn();
   const engine = {
+    voxelType: () => "uint8",
+    layerSpec: () => undefined,
     layers: () => [...layers.values()].map((l) => ({ ...l, type: "image", ready: true, sources: [`https://example.org/${l.name}`] })),
     selectedLayer: () => selected,
     onLayersChanged: off,

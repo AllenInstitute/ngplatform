@@ -14,6 +14,7 @@ const fmt = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(5))
 
 export function renderCurvePanel(ctx: PlatformContext, straightening: Straightening, host: HTMLElement): Disposer {
   let line = "";
+  let known: Set<string> | undefined;
   let image = "";
   let width: number | undefined;
   let turn = 0;
@@ -69,7 +70,10 @@ export function renderCurvePanel(ctx: PlatformContext, straightening: Straighten
   const current = () => {
     const lines = drawnLines(ctx);
     const images = readableImages(ctx);
-    if (!lines.some((l) => l.key === line)) line = lines[0]?.key ?? "";
+    // The last one drawn: when there is a new one, that.
+    const keys = lines.map((l) => l.key);
+    if (!keys.includes(line) || (known !== undefined && keys.length > known.size && !known.has(keys[0]))) line = keys[0] ?? "";
+    known = new Set(keys);
     if (!images.includes(image)) image = images.find((n) => ctx.viewer.layers().some((l) => l.name === n && l.visible)) ?? images[0] ?? "";
     return { lines, images, of: lines.find((l) => l.key === line) };
   };

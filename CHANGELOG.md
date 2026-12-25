@@ -231,6 +231,19 @@ The production polish: the work of an audit of every panel and plugin
 
 ### The views
 
+- **Show as labels**, in the menu of an image under **Layers**: an atlas or
+  a segmentation that opened as a picture becomes one, its file read as
+  labels (whole numbers, coarser levels picked rather than averaged).
+  Labels kept as floats are read too, and TIFF and NumPy labels no longer
+  show made-up numbers at coarser levels.
+- An image from a Zarr ends where its finest level ends. Its coarser levels
+  no longer show as large blocks past its edge.
+- Slabs, the filters' previews and the small map are right for images whose
+  file lists its axes in another order than x, y, z.
+- The position under the mouse names the voxel whose value is shown beside it.
+- The voxel size of a tilted scan is the scan's own.
+- A header opened without the file its voxels are in says which file that is.
+- The names of layers over the views no longer cover one another.
 - The values under the mouse are shown beside its position.
 
 ### A smaller start

@@ -17,7 +17,8 @@ of your own, and counts the cells in each region.
 1. Open a segmentation: a FreeSurfer `aparc+aseg.mgz` or `aseg.mgz`, a
    NIfTI label image, an OME-Zarr, N5 or precomputed segmentation. With
    none, the panel offers **Open data…**; an image layer that looks like
-   labels can be made a segmentation there. With several, choose the
+   labels can be made a segmentation there (any other, by **Show as
+   labels** in its **⋯** menu under **Layers**). With several, choose the
    **Layer**.
 2. **Which atlas is this?** shows when the layer has no table of names. The
    panel reads which values the image has, at a small level, and compares
