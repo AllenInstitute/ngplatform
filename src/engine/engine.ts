@@ -535,9 +535,16 @@ export class Engine {
    * the state keeps the opacity the layer had, and a change to it while
    * hidden (an undo, the opacity slider) becomes the opacity it returns to.
    * A segmentation layer's segments are shown as a temporary set naming no
-   * object instead (see `hiddenSegments`).
+   * object instead (see `hiddenSegments`), and an annotation layer, which
+   * has no opacity, is left out of the views (./wipe.ts).
    */
   hideDrawing(name: string, hide: boolean): void {
+    if (this.managed(name)?.layer?.type === "annotation" || (!hide && this.annotationsHidden.has(name))) {
+      if (hide) this.annotationsHidden.add(name);
+      else this.annotationsHidden.delete(name);
+      this.wipeLayer(name, hide ? "hidden" : undefined);
+      return;
+    }
     if (this.segmentationLayer(name) !== undefined || this.hiddenSegments.has(name)) {
       this.hideSegmentDrawing(name, hide);
       return;
@@ -572,6 +579,8 @@ export class Engine {
   /** Layers drawn only right of a line in the sections (./wipe.ts). */
   private readonly wipes = new Wipes((name) => (this.managed(name)?.layer?.renderLayers ?? []) as unknown as WipeTarget[]);
   private wipesFollowed = false;
+  /** Annotation layers a plugin hides. */
+  private readonly annotationsHidden = new Set<string>();
 
   /**
    * Draws a layer only from `at` (0 to 1 across each section) to the right,
@@ -579,7 +588,7 @@ export class Engine {
    * undefined.  Not saved in the link; by name, so it holds while the layer
    * is made afresh (its source changed).
    */
-  wipeLayer(name: string, at: number | undefined): void {
+  wipeLayer(name: string, at: number | "hidden" | undefined): void {
     if (!this.wipesFollowed) {
       this.wipesFollowed = true;
       this.viewer.display.updateStarted.add(() => {

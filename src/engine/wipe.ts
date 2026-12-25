@@ -8,6 +8,7 @@
  * (its SliceView.updateRendering).  A wiped layer's draw is run inside a
  * scissor box from the line to the view's right edge: no shader is changed,
  * so nothing is compiled or read again, and any layer kind can be wiped.
+ * A layer can also be left out of every view, the 3-D one too (`"hidden"`).
  */
 
 /** What of a Neuroglancer render layer this uses. */
@@ -19,8 +20,8 @@ export interface WipeTarget {
 }
 
 export class Wipes {
-  /** Where each wiped layer (by name) starts: a fraction of a view's width. */
-  private readonly at = new Map<string, number>();
+  /** Where each wiped layer (by name) starts: a fraction of a view's width, or not drawn at all. */
+  private readonly at = new Map<string, number | "hidden">();
   /** The render layers whose draw is wrapped, and the layer's name each was wrapped for. */
   private readonly wrapped = new Map<WipeTarget, string>();
 
@@ -31,12 +32,12 @@ export class Wipes {
     return this.at.size > 0;
   }
 
-  /** Draws `layer` only from `at` (0 to 1 across each section) rightwards; undefined: whole again. */
-  set(layer: string, at: number | undefined): void {
+  /** Draws `layer` only from `at` (0 to 1 across each section) rightwards, or nowhere; undefined: whole again. */
+  set(layer: string, at: number | "hidden" | undefined): void {
     if (at === undefined) {
       if (!this.at.delete(layer)) return;
     } else {
-      const within = Math.min(1, Math.max(0, at));
+      const within = at === "hidden" ? at : Math.min(1, Math.max(0, at));
       if (this.at.get(layer) === within) return;
       this.at.set(layer, within);
     }
@@ -61,6 +62,7 @@ export class Wipes {
       const draw = target.draw;
       target.draw = (context, ...rest) => {
         const at = this.at.get(this.wrapped.get(target) ?? "");
+        if (at === "hidden") return;
         const size = context.projectionParameters;
         if (at === undefined || context.sliceView === undefined || size === undefined) return draw.call(target, context, ...rest);
         const { gl } = target;

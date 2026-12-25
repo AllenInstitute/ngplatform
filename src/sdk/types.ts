@@ -439,7 +439,8 @@ export interface ViewerApi {
    * temporary set naming no object, and its notSelectedAlpha set to 0 (the
    * link keeps its own), so Neuroglancer neither draws nor reads its
    * chunks, while `visibleSegments` still says what it shows (a plugin's
-   * temporary set made meanwhile included, and its notSelectedAlpha).
+   * temporary set made meanwhile included, and its notSelectedAlpha).  An
+   * annotation layer is left out of every view, and cannot be pointed at.
    */
   hideLayerDrawing(layer: string, hidden: boolean): void;
   /**

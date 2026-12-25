@@ -44,17 +44,17 @@ export function trkSpace(info: StoreInfo): TrkSpace {
 }
 
 /** The `.trk` file of some curves (store coordinates, as the region worker gives them). */
-export function writeTrk(curves: { offsets: Uint32Array; positions: Float32Array }, space: TrkSpace): ArrayBuffer {
-  const header = trkHeader(space, curves.offsets.length - 1);
-  const body = trkBody(curves, space);
+export function writeTrk(curves: { offsets: Uint32Array; positions: Float32Array }, space: TrkSpace, value?: { name: string; at: ArrayLike<number> }): ArrayBuffer {
+  const header = trkHeader(space, curves.offsets.length - 1, value?.name);
+  const body = trkBody(curves, space, value?.at);
   const out = new Uint8Array(header.byteLength + body.byteLength);
   out.set(new Uint8Array(header), 0);
   out.set(new Uint8Array(body), header.byteLength);
   return out.buffer;
 }
 
-/** The 1000-byte TrackVis v2 header, for `tracks` streamlines. */
-export function trkHeader(space: TrkSpace, tracks: number): ArrayBuffer {
+/** The 1000-byte TrackVis v2 header, for `tracks` streamlines; `scalar`: the name of the value at each point, if there is one. */
+export function trkHeader(space: TrkSpace, tracks: number, scalar?: string): ArrayBuffer {
   const buffer = new ArrayBuffer(HEADER_BYTES);
   const view = new DataView(buffer);
   const ascii = (at: number, text: string) => {
@@ -63,6 +63,11 @@ export function trkHeader(space: TrkSpace, tracks: number): ArrayBuffer {
   ascii(0, "TRACK");
   space.dims.forEach((d, k) => view.setInt16(6 + 2 * k, d, true));
   space.voxelSize.forEach((v, k) => view.setFloat32(12 + 4 * k, v, true));
+  if (scalar !== undefined) {
+    view.setInt16(36, 1, true);
+    // Its field: 20 bytes, the last one 0.
+    ascii(38, scalar.replace(/[^\x20-\x7e]+/g, "_").slice(0, 19));
+  }
   // vox_to_ras, row-major: voxel centre (i, j, k) to RAS millimetres.
   const [vx, vy, vz] = space.voxelSize;
   const voxToRas = [vx, 0, 0, space.origin[0], 0, vy, 0, space.origin[1], 0, 0, vz, space.origin[2], 0, 0, 0, 1];
@@ -79,11 +84,12 @@ export function trkHeader(space: TrkSpace, tracks: number): ArrayBuffer {
 /**
  * The streamlines' records (a count, then x, y, z per point, in voxmm),
  * for appending after the header: a file can be written a batch at a time.
+ * `scalars`: one value a point, after its place.
  */
-export function trkBody(curves: { offsets: Uint32Array; positions: Float32Array }, space: TrkSpace): ArrayBuffer {
+export function trkBody(curves: { offsets: Uint32Array; positions: Float32Array }, space: TrkSpace, scalars?: ArrayLike<number>): ArrayBuffer {
   const tracks = curves.offsets.length - 1;
   const vertices = curves.positions.length / 3;
-  const buffer = new ArrayBuffer(4 * tracks + 12 * vertices);
+  const buffer = new ArrayBuffer(4 * tracks + (scalars === undefined ? 12 : 16) * vertices);
   const ints = new Int32Array(buffer);
   const floats = new Float32Array(buffer);
   const { positions, offsets } = curves;
@@ -99,6 +105,7 @@ export function trkBody(curves: { offsets: Uint32Array; positions: Float32Array 
       floats[at++] = positions[3 * v] * scale[0] + shift[0];
       floats[at++] = positions[3 * v + 1] * scale[1] + shift[1];
       floats[at++] = positions[3 * v + 2] * scale[2] + shift[2];
+      if (scalars !== undefined) floats[at++] = scalars[v];
     }
   }
   return buffer;

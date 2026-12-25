@@ -60,6 +60,7 @@ export function workspace() {
       onLayersChanged: none,
       onSegmentPropertiesChanged: none,
       segmentProperties: () => undefined,
+      hideLayerDrawing: () => {},
       setTemporaryVisibleSegments: () => {},
       setLayerVisible: (name: string, visible: boolean) => store.setLayerVisible(name, visible),
     },

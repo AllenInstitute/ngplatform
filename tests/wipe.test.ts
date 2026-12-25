@@ -39,6 +39,18 @@ describe("a layer wiped", () => {
     expect(layer.redraws).toBe(3);
   });
 
+  it("is drawn nowhere, the 3-D view too, while it is hidden", () => {
+    const layer = new Layer();
+    const wipes = new Wipes(() => [layer as unknown as WipeTarget]);
+    wipes.set("a", "hidden");
+    (layer as unknown as WipeTarget).draw(section);
+    (layer as unknown as WipeTarget).draw({ projectionParameters: section.projectionParameters });
+    expect(layer.calls).toEqual([]);
+    wipes.set("a", undefined);
+    layer.draw();
+    expect(layer.calls).toEqual(["draw"]);
+  });
+
   it("stays wiped when it is made afresh, and the old one is let go", () => {
     const [old, fresh] = [new Layer(), new Layer()];
     let now = old;

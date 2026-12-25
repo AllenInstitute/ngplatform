@@ -2,7 +2,7 @@
 
 ![The Filtering panel with three groups of the S-21-46 tractogram](../images/plugins/track-filtering.png)
 
-**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Filtering** panel in the Tools section, under *Vectors* ·
+**Kind:** tool · **Off by default** (turn it on in the Plugins panel) · the **Filtering** panel in the Tools section, under *Vectors*, and the **Tract values** panel in the dock at the bottom ·
 [Source and developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/track-filtering)
 
 Pick a tract out of a tractogram by pointing at it, and refine it until it is
@@ -87,6 +87,17 @@ sample's, and says so.
 - **Save .trk**, the density map and the list then hold the edited streamlines: what you see is what is saved. Groups saved into the store, and jobs on this computer, can only choose whole streamlines, so they refuse an edited bundle.
 - A bundle of up to about 8 million points can be edited.
 
+## Values along a bundle
+The **Tract values** panel, in the dock at the bottom, reads an image along the bundles, such as FA along the arcuate.
+
+- **Values along bundles**: choose the image and the bundles, then press **Read values**. The chart runs from one end of the bundle to the other in 100 steps, counted from its left, back or bottom end; **Turn round** counts from the other. The line is the mean of the streamlines there, those near the bundle's middle counting for more, and the band is one standard deviation. This is the rule pyAFQ uses.
+- **Save profiles** writes the chart as the table pyAFQ writes. **Save by streamline** gives each streamline's length and the image's mean, median, least and greatest value along it, as MRtrix3's tcksample does.
+- **Open profiles…** opens such tables, from here or from pyAFQ, to compare people. Each file is a group, unless it has a column named group. Show a line for each group, with the spread between its people, or a line for each person, and one of your own bundles beside them.
+- **Colour by it** adds the bundle again as a layer whose points hold the values. Choose them under Colour by in that layer's card.
+- **Sort a bundle into clusters** puts streamlines that run alike together. Tick the clusters to keep and press **Keep only the ticked** (a step under Edit streamlines, so it can be undone), or make a bundle of each.
+- **Compare two bundles** gives how much of the same space they pass through, whether they are dense in the same places, how far apart they run, and their volumes.
+- Values are read between voxel centres by linear interpolation. Points outside the image have no value, and the table says how much of each bundle lies inside it. A bundle of up to about 8 million points can be read.
+
 ## Saving
 
 - **Save .trk** (streamlines): the bundle's streamlines, whole, as TrackVis.
@@ -140,7 +151,8 @@ The plugin's files, for developers: see the
 [developer README](https://github.com/AllenInstitute/ngplatform/tree/main/plugins/track-filtering)
 for each (`plugin.ts`, `words.ts`, `filter.ts`, `roi*.ts`, `labels*.ts`,
 `annotation_regions.ts`, `density.ts`, `trk.ts`, `runner_job.ts`,
-`zv_groups.ts`). The runner's side of **Run on this computer** is
+`zv_groups.ts`, `edits.ts`, `editing.ts`, `bundles.ts`, `tract*.ts`,
+`profiles.ts`). The runner's side of **Run on this computer** is
 `runner/ngplatform_runner/tasks/filter.py`.
 
 ## Notes from users

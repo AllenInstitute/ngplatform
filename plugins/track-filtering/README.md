@@ -28,6 +28,10 @@ Vectors plugin. The user's guide is
 | `trk.ts` | TrackVis v2 writing, and streamlines' lengths |
 | `runner_job.ts` | A group as a filter job for the runner on this computer ("Run on this computer"): its regions and ranges as a zvf-predicate tree, masks as voxels, tags as the objects they choose |
 | `zv_groups.ts` | Groups written into a Zarr Vectors store's level 0, the new chunks beside the old and the zarr.json files swapped in last |
+| `edits.ts`, `editing.ts` | What each editing step does (pure, unit-tested), and its card |
+| `bundles.ts`, `tract_maths.ts` | The measures of bundles, and what the Tract values panel asks of them (pure, unit-tested); `tract_worker.ts` runs them off the page |
+| `profiles.ts` | Profiles as pyAFQ's table, written and read, and people's brought together (pure, unit-tested) |
+| `tracts.ts`, `tracts_panel.ts` | The Tract values panel: reading an image along bundles, saving, layers; what it shows. The plugin hands it bundles through `TractHost` |
 | `tests/` | `npm test` runs them; `fake_context.ts` is a context with a fake reader and files, `workspace.ts` one over the real workspace store (for undo steps) |
 
 On a tractogram opened from this computer, a group's own streamlines (the
@@ -56,4 +60,5 @@ pieces `.1`, `.2`. `bundles.ts` holds the measures of bundles, by the rules of
 DIPY 1.12, pyAFQ 3.4 and scilpy: on pyAFQ's example people the clusters of
 10,000 streamlines, the ones cleaning keeps, the streamlines a voxel, overlap
 and distance are the same as theirs, and values along streamlines are MRtrix3's
-`tcksample` within its printed rounding.
+`tcksample` within its printed rounding, both from given values and read by the
+panel from the image itself.

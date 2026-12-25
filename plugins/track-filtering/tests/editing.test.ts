@@ -163,7 +163,7 @@ describe("editing streamlines", () => {
     groups.dispose();
     const big = await opened({ edits: [{ op: "remove", lines: ["1"] }] }, { ...INFO, levels: [{ ...INFO.levels[0], vertexCount: 60e6 }] });
     await vi.advanceTimersByTimeAsync(500);
-    expect(dom.text(big.host)).toContain("Too many to edit here: about 30 million points");
+    expect(dom.text(big.host)).toContain("Too many to hold here: about 30 million points");
     expect(big.reader.editings).toEqual([]);
     await big.groups.saveTrk();
     expect(big.w.toasts.at(-1)!.message).toContain("its edits cannot be done here");
@@ -188,7 +188,10 @@ describe("editing streamlines", () => {
     expect(shown()).toBe(1);
     press("Remove one");
     expect(shown()).toBe(0);
+    // Their layer too, which draws a sphere as a solid in the 3-D view.
+    expect([...w.hidden]).toEqual(["tracts regions"]);
     press("Remove one");
     expect(shown()).toBe(1);
+    expect(w.hidden.size).toBe(0);
   });
 });

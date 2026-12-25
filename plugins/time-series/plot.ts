@@ -9,6 +9,28 @@
 import { svgEl } from "@ngplatform/sdk/dom";
 import { ticks } from "@ngplatform/sdk/format";
 
+/** The chart's styles and its key's, for whoever shows one. */
+export const PLOT_STYLE = `.ts-legend { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); align-items: center; flex: 1; min-width: 0; min-height: 24px; }
+.ts-key { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--muted); white-space: nowrap; }
+.ts-swatch { display: inline-block; width: 12px; height: 2px; vertical-align: middle; color: var(--text); flex: none; }
+.ts-plot-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.ts-plot { flex: 1; min-height: 0; width: 100%; display: block; color: var(--text); cursor: crosshair; touch-action: none; user-select: none; }
+.ts-plot .ts-grid { stroke: var(--line); stroke-width: 1; }
+.ts-plot .ts-axis { stroke: var(--line-strong); stroke-width: 1; }
+.ts-plot .ts-tick { fill: var(--faint); font: var(--fs-caption) var(--mono); }
+.ts-plot .ts-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.ts-plot .ts-passing { stroke-width: 1; opacity: 0.55; }
+.ts-plot .ts-block { fill: var(--text); opacity: 0.1; }
+.ts-plot .ts-note { fill: var(--muted); font: var(--fs-body) var(--ui); }
+.ts-plot .ts-band { stroke: none; opacity: 0.18; }
+.ts-plot .ts-coarse { stroke-dasharray: 5 3; }
+.ts-plot .ts-coarse-note { fill: var(--warn); }
+.ts-plot .ts-now { stroke: var(--warn); stroke-width: 1.5; }
+.ts-plot .ts-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
+.ts-plot .ts-dot { stroke: var(--ink-2); stroke-width: 2; }
+.ts-readout { flex: none; color: var(--muted); font: var(--fs-caption)/1.5 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+`;
+
 /** The range of the series' finite values, with a little room; [0, 1] when there are none. */
 export function valueRange(series: ArrayLike<number>[]): [number, number] {
   let lo = Infinity;
@@ -102,6 +124,8 @@ export interface PlotData {
   /** Each time point's time, in the unit shown. */
   times: ArrayLike<number>;
   unit: string;
+  /** What the x axis is, when it is not time ("point"). */
+  axis?: string;
   series: PlotSeries[];
   /** Times something was on (start and end, in the unit shown): shaded. */
   blocks?: [number, number][];
@@ -232,7 +256,7 @@ export class Plot {
     this.hovered = i;
     const d = this.drawn;
     if (d === undefined) return;
-    const { times, unit, series, valueUnit = "" } = this.data;
+    const { times, unit, axis, series, valueUnit = "" } = this.data;
     if (i === undefined || i >= times.length) {
       d.cross.setAttribute("visibility", "hidden");
       for (const dot of d.dots) dot.setAttribute("visibility", "hidden");
@@ -251,7 +275,7 @@ export class Plot {
         d.dots[k].setAttribute("cy", String(d.sy(v)));
       }
     });
-    const time = `${fmt(times[i])}${unit ? ` ${unit}` : ""} (${i})`;
+    const time = axis === undefined ? `${fmt(times[i])}${unit ? ` ${unit}` : ""} (${i})` : `${axis} ${fmt(times[i])}`;
     this.readout.replaceChildren(
       time,
       ...series.flatMap((s) => {
@@ -269,7 +293,7 @@ export class Plot {
     this.drawn = undefined;
     if (width < 40 || height < 40) return;
     root.setAttribute("viewBox", `0 0 ${width} ${height}`);
-    const { times, unit, series, blocks = [], empty, valueUnit = "" } = this.data;
+    const { times, unit, axis = "t", series, blocks = [], empty, valueUnit = "" } = this.data;
     const pad = { left: 52, right: 10, top: 8, bottom: 22 };
     const w = width - pad.left - pad.right;
     const h = height - pad.top - pad.bottom;
@@ -279,7 +303,7 @@ export class Plot {
     const sx = (x: number) => pad.left + ((x - x0) / (x1 - x0 || 1)) * w;
     const sy = (y: number) => pad.top + (1 - (y - lo) / (hi - lo)) * h;
     this.sx = sx;
-    root.setAttribute("aria-label", `${series.map((s) => s.label).join(", ") || "Nothing"} against time`);
+    root.setAttribute("aria-label", `${series.map((s) => s.label).join(", ") || "Nothing"} against ${axis === "t" ? "time" : axis}`);
     for (const [from, to] of blocks) {
       const a = Math.max(pad.left, sx(from));
       const b = Math.min(pad.left + w, sx(to));
@@ -302,7 +326,7 @@ export class Plot {
     root.append(svgEl("line", { x1: pad.left, x2: pad.left + w, y1: pad.top + h, y2: pad.top + h, class: "ts-axis" }));
     // The x axis's unit, under the y axis's ticks, clear of the time ticks.
     const unitLabel = svgEl("text", { x: pad.left - 8, y: pad.top + h + 14, class: "ts-tick", "text-anchor": "end" });
-    unitLabel.textContent = unit ? `t (${unit})` : "t";
+    unitLabel.textContent = unit ? `${axis} (${unit})` : axis;
     root.append(unitLabel);
     this.marker = svgEl("line", { y1: pad.top, y2: pad.top + h, class: "ts-now", visibility: "hidden" });
     root.append(this.marker);

@@ -71,7 +71,7 @@ function fakeWorkbench(datasets: { id: string; name: string; layers: string[] }[
   const localData = { base: "https://app/", parse: () => undefined, list: () => [], restored: false, has: () => false, onChange: off };
   const offers = { list: () => [], onChange: off };
   const signIns = { rules: { list: () => [] }, google: { accounts: () => [], defaultAccount: () => undefined }, auth: { list: () => [], sourceSignIns: () => [] } };
-  const wb = { store, engine, localData, offers, units: { about: () => undefined, onChanged: off }, run: vi.fn(), ...signIns } as unknown as Workbench;
+  const wb = { store, engine, localData, data: { of: () => [], about: () => undefined, list: () => [], onChange: off }, offers, units: { about: () => undefined, onChanged: off }, run: vi.fn(), ...signIns } as unknown as Workbench;
   return { wb, store, changed, layers, engine, unmount };
 }
 

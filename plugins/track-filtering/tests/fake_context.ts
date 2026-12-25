@@ -176,6 +176,8 @@ export interface World {
   datasets: unknown[];
   /** Layers the visible segments were set for, last value each. */
   visible: Map<string, BigUint64Array>;
+  /** Layers whose drawing is hidden. */
+  hidden: Set<string>;
   addLayer: ReturnType<typeof vi.fn>;
   jobs: { kind: string; args: Record<string, unknown> }[];
   /** The in-view tools: the regions' shapes, dragged as a person would. */
@@ -227,6 +229,7 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
   const closed: string[] = [];
   const datasets: unknown[] = [];
   const visible = new Map<string, BigUint64Array>();
+  const hidden = new Set<string>();
   const jobs: World["jobs"] = [];
   let derived = 0;
   const notifyViewer = () => listeners.viewer.forEach((f) => f());
@@ -296,6 +299,7 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
         set.add(f);
         return () => set.delete(f);
       },
+      hideLayerDrawing: (layer: string, on: boolean) => void (on ? hidden.add(layer) : hidden.delete(layer)),
       setTemporaryVisibleSegments: (layer: string, ids: BigUint64Array) => void visible.set(layer, ids),
       setLayerVisible: (name: string, shown: boolean) => {
         const spec = specs().find((l) => l.name === name);
@@ -336,6 +340,7 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
     closed,
     datasets,
     visible,
+    hidden,
     addLayer,
     jobs,
     views,

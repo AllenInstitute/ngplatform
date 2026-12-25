@@ -29,6 +29,27 @@ describe("track groups' undo steps", () => {
     groups.dispose();
   });
 
+  it("makes a group of each cluster, with their regions and layers, in one step", async () => {
+    const { engine, store, ctx } = workspace();
+    await wait();
+    const groups = new TrackGroups(ctx);
+    store.noteInput();
+    groups.addSphere();
+    await wait(20);
+    const steps = store.historyRows().length;
+    store.noteInput();
+    groups.tractHost().split(readSaved(ctx.state.get()).groups[0].id, 5, [0, 1, 2]);
+    await wait(20);
+    expect(readSaved(ctx.state.get()).groups.map((g) => g.layer)).toEqual(["Group 1", "Group 1 1", "Group 1 2", "Group 1 3"]);
+    expect(engine.layerSpec("Group 1 3")).toBeDefined();
+    expect(store.historyRows().length).toBe(steps + 1);
+    expect(store.undo()).toBe(true);
+    await wait(20);
+    expect(readSaved(ctx.state.get()).groups.map((g) => g.name)).toEqual(["Group 1"]);
+    expect(engine.layerSpec("Group 1 2")).toBeUndefined();
+    groups.dispose();
+  });
+
   it("does not make choosing a group to edit a step: the choice goes with the next change", async () => {
     const { store, ctx } = workspace();
     await wait();

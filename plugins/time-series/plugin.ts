@@ -28,7 +28,7 @@ import { type ReadPlan, SeriesClient, type SeriesInfo } from "./client.js";
 import { type Block, expected, MIN_POINTS, parseBlocks } from "./correlate.js";
 import { TIME_SERIES_PANEL } from "./manifest.js";
 import { CurveMap, CUTOFF, isMapSource, mapColour, type MapWanted } from "./map.js";
-import { Plot, type PlotSeries, swatch } from "./plot.js";
+import { PLOT_STYLE, Plot, type PlotSeries, swatch } from "./plot.js";
 import { describePlan, levelVoxel, MAP_BYTES, mapCost, mapLevels, movingPlan } from "./reader.js";
 import { type AnnotationJson, regionVoxels, shapeOf } from "./region.js";
 import { COLOURS, coordinateOf, formatTime, freeColour, indexAt, inputsOf, nextIndex, percentChange, percentChangeSpread, RATES, seriesCsv, stepIndex, type TimeAxis, timeAxis, timeOf, timesOf, voxelAt, voxelLabel } from "./series.js";
@@ -62,26 +62,7 @@ const STYLE = `
 .ts-of { color: var(--faint); margin-left: var(--sp-3); }
 .ts-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: var(--sp-3) var(--sp-5) var(--sp-2); }
 .ts-head { display: flex; align-items: flex-start; gap: var(--sp-5); flex: none; }
-.ts-legend { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); align-items: center; flex: 1; min-width: 0; min-height: 24px; }
-.ts-key { display: inline-flex; align-items: center; gap: var(--sp-3); color: var(--muted); white-space: nowrap; }
-.ts-swatch { display: inline-block; width: 12px; height: 2px; vertical-align: middle; color: var(--text); flex: none; }
-.ts-plot-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.ts-plot { flex: 1; min-height: 0; width: 100%; display: block; color: var(--text); cursor: crosshair; touch-action: none; user-select: none; }
-.ts-plot .ts-grid { stroke: var(--line); stroke-width: 1; }
-.ts-plot .ts-axis { stroke: var(--line-strong); stroke-width: 1; }
-.ts-plot .ts-tick { fill: var(--faint); font: var(--fs-caption) var(--mono); }
-.ts-plot .ts-line { fill: none; stroke-width: 2; stroke-linejoin: round; }
-.ts-plot .ts-passing { stroke-width: 1; opacity: 0.55; }
-.ts-plot .ts-block { fill: var(--text); opacity: 0.1; }
-.ts-plot .ts-note { fill: var(--muted); font: var(--fs-body) var(--ui); }
-.ts-plot .ts-band { stroke: none; opacity: 0.18; }
-.ts-plot .ts-coarse { stroke-dasharray: 5 3; }
-.ts-plot .ts-coarse-note { fill: var(--warn); }
-.ts-plot .ts-now { stroke: var(--warn); stroke-width: 1.5; }
-.ts-plot .ts-cross { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 2 2; }
-.ts-plot .ts-dot { stroke: var(--ink-2); stroke-width: 2; }
-.ts-readout { flex: none; color: var(--muted); font: var(--fs-caption)/1.5 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@container (max-width: 1000px) {
+${PLOT_STYLE}@container (max-width: 1000px) {
   .ts { height: auto; }
   .ts, .ts:not(:has(> .ts-map:not([hidden]))) { grid-template-columns: 264px minmax(0, 1fr); }
   .ts-side.ts-map { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }

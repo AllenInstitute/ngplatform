@@ -28,7 +28,7 @@ import { storeUrlOfSource } from "neuroglancer-zarr-vectors/source-url";
 import type { DatasetInfo, Disposer, Json, PlatformContext, PluginModule, RunnerJob, SegmentProperties, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
 import { type Attrs, button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, select, type Settable, slider, statusLine } from "@ngplatform/sdk/dom";
 import { mmText } from "@ngplatform/sdk/format";
-import { makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
+import { type ImageUse, makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
 import { annotationGeometry, annotationMeets } from "./annotation_regions.js";
@@ -50,13 +50,16 @@ import {
 } from "./filter.js";
 import { type Edit, type EditStep, readEdits } from "./edits.js";
 import { StreamlineEditing } from "./editing.js";
-import { FILTERING_PANEL } from "./manifest.js";
+import { FILTERING_PANEL, TRACTS_PANEL } from "./manifest.js";
 import { multiply, placement } from "../annotations/geometry.js";
 import { layerStore, readableImages } from "../annotations/voxels.js";
+import { PLOT_STYLE } from "../time-series/plot.js";
 import { groupMask, type MaskSource, type Roi, type RoiGeometry, type RoiOp, type RoiShape, rowIndex, rowMask } from "./roi.js";
 import { type Curves, type Dimensions, type EditedLines, previewLevel, RoiEngine, type RoiResult, type StoreInfo, toStore } from "./roi_client.js";
 import { groupPredicate, type JobRegion, safeName, usesTags, type ZvfDocument } from "./runner_job.js";
 import { fileName, millimetres, trkBody, trkHeader, trkSpace, writeTrk } from "./trk.js";
+import { type TractHost, Tracts } from "./tracts.js";
+import { renderTracts, TRACTS_STYLE } from "./tracts_panel.js";
 import { capital, counted, letter, nounsOf, type Nouns, regionName, type Role, roleOf, roleOptions, rolePatch, ruleText } from "./words.js";
 import { mergeGroups, type StoredGroup, writeGroups } from "./zv_groups.js";
 
@@ -637,11 +640,14 @@ export class TrackGroups {
   private passingAnnotations = new Map<string, [string, { type: string; points: number[][]; nm: number[] }][]>();
 
   private disposed = false;
+  /** The regions' layer, while it is not drawn. */
+  private regionsHidden: string | undefined;
 
   dispose(): void {
     this.disposed = true;
     this.stopPlacing();
     this.editor.dispose();
+    if (this.regionsHidden !== undefined) this.ctx.viewer.hideLayerDrawing(this.regionsHidden, false);
     for (const entry of this.editedBy.values()) entry.controller.abort();
     this.editedBy.clear();
     this.offs.forEach((off) => off());
@@ -1414,8 +1420,14 @@ export class TrackGroups {
    */
   private syncShapes(): void {
     const dims = this.dims();
+    // While clicks choose streamlines, the regions are out of their way (a large one covers them all): their layer too.
+    const hide = this.editor.waiting && this.currentDataset !== undefined ? this.roiLayerName(this.currentDataset) : undefined;
+    if (hide !== this.regionsHidden) {
+      if (this.regionsHidden !== undefined) this.ctx.viewer.hideLayerDrawing(this.regionsHidden, false);
+      if (hide !== undefined) this.ctx.viewer.hideLayerDrawing(hide, true);
+      this.regionsHidden = hide;
+    }
     const want = new Map<string, { shape: ViewShape; key: string }>();
-    // While clicks choose streamlines, the regions are out of their way: a large one covers them all.
     if (this.currentDataset !== undefined && dims !== undefined && !this.editor.waiting) {
       const scales = Object.values(dims)
         .slice(0, 3)
@@ -1966,12 +1978,18 @@ export class TrackGroups {
    */
   private maskSource(roi: Roi, dims: Dimensions, info: StoreInfo): MaskSource {
     const levels = this.maskLevelsOf(roi)!;
+    const m = roi.mask!;
     // The finest level within the budget; the coarsest when none is.
     const index = levels.findIndex((l) => l.size[0] * l.size[1] * l.size[2] <= MASK_VOXELS);
     const level = index === -1 ? levels[levels.length - 1] : levels[index];
+    return { store: this.maskStore(roi)!, level: levels.indexOf(level), storeToVoxel: this.storeToVoxel(m.layer, level.voxelToRas, dims, info), ...(m.threshold === undefined ? {} : { threshold: m.threshold }), ...(m.label === undefined ? {} : { label: m.label }) };
+  }
+
+  /** The map (rows of 4) from the store's coordinates to a layer's voxels, through the viewer's coordinates and the layer's placement there. */
+  private storeToVoxel(layer: string, voxelToRas: ArrayLike<number>, dims: Dimensions, info: StoreInfo): number[] {
     const globalSpace = { names: Object.keys(dims), scales: Object.values(dims).map((d) => d[0]), units: Object.values(dims).map((d) => d[1]) };
-    const placed = placement(this.ctx.viewer.layerTransform(roi.mask!.layer), level.voxelToRas, globalSpace);
-    if (placed === undefined) throw new Error(`${roi.mask!.layer} is not placed in x, y and z`);
+    const placed = placement(this.ctx.viewer.layerTransform(layer), Float64Array.from(voxelToRas), globalSpace);
+    if (placed === undefined) throw new Error(`${layer} is not placed in x, y and z`);
     // Store coordinates to the viewer's, in the rows of the placement's dimensions.
     const toGlobal = new Float64Array(16);
     toGlobal[15] = 1;
@@ -1983,8 +2001,7 @@ export class TrackGroups {
       toGlobal[4 * r + k] = 1 / factor;
       toGlobal[4 * r + 3] = (offset[k] ?? 0) / factor;
     });
-    const m = roi.mask!;
-    return { store: this.maskStore(roi)!, level: levels.indexOf(level), storeToVoxel: Array.from(multiply(placed.globalToVoxel, toGlobal)), ...(m.threshold === undefined ? {} : { threshold: m.threshold }), ...(m.label === undefined ? {} : { label: m.label }) };
+    return Array.from(multiply(placed.globalToVoxel, toGlobal));
   }
 
   /** A region in nanometres, from the viewer's coordinates. */
@@ -2149,7 +2166,7 @@ export class TrackGroups {
     if (!this.linesGeometry() || this.props === undefined || this.info === undefined || result === undefined || result.state !== "exact" || result.mask === undefined) return "Once its streamlines are counted.";
     if (result.count === 0) return "It has no streamlines yet.";
     const points = (result.count * (this.info.levels[0].vertexCount ?? 0)) / Math.max(1, this.props.ids.length);
-    if (points > GROUP_STORE_POINTS) return `Too many to edit here: about ${(points / 1e6).toFixed(0)} million points, and at most ${GROUP_STORE_POINTS / 1e6} million fit. Narrow the bundle first.`;
+    if (points > GROUP_STORE_POINTS) return `Too many to hold here: about ${(points / 1e6).toFixed(0)} million points, and at most ${GROUP_STORE_POINTS / 1e6} million fit. Narrow the bundle first.`;
     return undefined;
   }
 
@@ -2466,13 +2483,13 @@ export class TrackGroups {
   }
 
   /** The record of a file made from groups now: the tractogram, the level read, and each group's regions and filter. */
-  private record(what: string, groups: Group[], more: { level?: number; [setting: string]: unknown } = {}): Promise<ResultRecord> {
+  private record(what: string, groups: Group[], more: { level?: number; [setting: string]: unknown } = {}, images: ImageUse[] = []): Promise<ResultRecord> {
     const dataset = this.dataset();
     const { level, ...settings } = more;
     return makeRecord(this.ctx, {
       tool: `Track filtering: ${what}`,
       settings: { groups: groups.map(({ id, name, rois, filter, edits }) => ({ name, objects: this.exactCount(id), regions: rois, filter, ...(edits === undefined ? {} : { edits, streamlines_after_edits: this.knownLines(id)?.names.length }) })), ...settings },
-      images: dataset === undefined ? [] : [{ name: dataset.name, source: this.sourceOf(dataset), level }],
+      images: [...(dataset === undefined ? [] : [{ name: dataset.name, source: this.sourceOf(dataset), level }]), ...images],
     });
   }
 
@@ -2995,6 +3012,61 @@ export class TrackGroups {
     };
   }
 
+  /** The bundles for the Tract values panel: whole streamlines, after their edits. */
+  tractHost(): TractHost {
+    const groups = (ids: string[]) => this.saved.groups.filter((g) => ids.includes(g.id));
+    const opened = () => {
+      const { info } = this;
+      const dims = this.dims();
+      if (info === undefined || dims === undefined) throw new Error("the tractogram is still opening");
+      return { info, dims };
+    };
+    return {
+      ctx: this.ctx,
+      bundles: () => (this.linesGeometry() ? this.groups() : []).map(({ id, name, colour }) => ({ id, name, colour, version: this.versions.get(id) ?? 0, why: this.whyNotEdit(id) })),
+      onChanged: this.service().onChanged,
+      lines: (id) => this.editedLines(id),
+      toMm: (positions) => this.inRas(positions),
+      fromMm: (positions) => this.fromRas(positions),
+      toVoxel: (layer, voxelToRas) => {
+        const { info, dims } = opened();
+        return this.storeToVoxel(layer, voxelToRas, dims, info);
+      },
+      space: () => trkSpace(opened().info),
+      keepClusters: (id, mm, keep) => this.setEdits(id, [...(groups([id])[0]?.edits ?? []), { op: "cluster", mm, keep }]),
+      split: (id, mm, clusters) => {
+        const [group] = groups([id]);
+        if (group === undefined) return;
+        const taken = new Set([...this.saved.groups.map((g) => g.name), ...this.ctx.viewer.layers().map((l) => l.name)]);
+        const made = clusters.map((k, i): Group => {
+          let name = `${group.name} ${k + 1}`;
+          for (let n = 2; taken.has(name); ++n) name = `${group.name} ${k + 1} (${n})`;
+          taken.add(name);
+          return {
+            ...group,
+            id: `g${Date.now().toString(36)}c${k}`,
+            name,
+            // Named before it is made, so that all of them are one undo step.
+            layer: name,
+            rois: group.rois.map((roi, r) => ({ ...roi, id: `r${Date.now().toString(36)}c${k}r${r}` })),
+            colour: PALETTE[(this.saved.groups.length + i) % PALETTE.length],
+            edits: [...(group.edits ?? []), { op: "cluster", mm, keep: [k] }],
+          };
+        });
+        this.saved = { ...this.saved, groups: [...this.saved.groups, ...made] };
+        this.save();
+        for (const g of made) {
+          this.ensureLayer(g);
+          this.evaluateGroup(this.saved.groups.find((s) => s.id === g.id)!);
+        }
+        // Their regions are drawn in the same undo step.
+        this.writeAnnotations();
+        this.sync();
+      },
+      record: (made, ids, settings, images) => this.record(made, groups(ids), { level: 0, ...settings }, images),
+    };
+  }
+
   private groupCurves(id: string, maxPoints: number, signal?: AbortSignal) {
     const { props, engine, info } = this;
     const mask = this.results.get(id)?.mask;
@@ -3024,6 +3096,12 @@ export class TrackGroups {
     const positions = new Float32Array(from.length);
     for (let i = 0; i < positions.length; i += 3) for (let k = 0; k < 3; ++k) positions[i + k] = (from[i + k] + (offset[k] ?? 0)) * scale[k];
     return positions;
+  }
+
+  private fromRas(from: Float32Array): Float32Array {
+    const scale = millimetres(this.info!);
+    const offset = this.info!.coordinateOffset ?? [0, 0, 0];
+    return from.map((v, i) => v / scale[i % 3] - (offset[i % 3] ?? 0));
   }
 
   /** A group's streamlines at a level, read once and shared (see `curveCache`). */
@@ -3941,12 +4019,17 @@ export class TrackGroups {
 
 export const plugin: PluginModule = {
   activate(ctx) {
-    const style = el("style", {}, STYLE);
+    const style = el("style", {}, STYLE + PLOT_STYLE + TRACTS_STYLE);
     document.head.append(style);
     ctx.subscriptions.push(() => style.remove());
     const groups = new TrackGroups(ctx);
     ctx.subscriptions.push(() => groups.dispose());
     ctx.ui.panel(FILTERING_PANEL, (host) => groups.render(host));
+    // Its readers start when it is first shown.
+    let tracts: Tracts | undefined;
+    ctx.subscriptions.push(() => tracts?.dispose());
+    ctx.ui.panel(TRACTS_PANEL, (host) => renderTracts((tracts ??= new Tracts(groups.tractHost())), host));
+    ctx.commands.register("trackFiltering.tracts", () => ctx.ui.showPanel(TRACTS_PANEL));
     ctx.commands.register("trackFiltering.show", () => ctx.ui.showPanel(FILTERING_PANEL));
     ctx.commands.register("trackFiltering.pick", () => {
       ctx.ui.showPanel(FILTERING_PANEL);

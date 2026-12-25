@@ -117,6 +117,10 @@ The production polish: the work of an audit of every panel and plugin
   region, smooth, space points evenly, drop strays or short ones, keep the
   largest group. Each step can be undone, the file is not changed, and
   **Save .trk** writes what is shown.
+- **Tract values**: an image's values along each bundle and for each
+  streamline, saved as pyAFQ's table; tables of other people opened beside
+  them, by group or by person. Bundles sorted into clusters, and two bundles
+  compared: overlap, distance, volume.
 
 ### Segmentation
 

@@ -23,6 +23,17 @@ export const GUIDE = `Pick a tract out of a tractogram by pointing at it, and re
 - **Save .trk**, the density map and the list then hold the edited streamlines: what you see is what is saved. Groups saved into the store, and jobs on this computer, can only choose whole streamlines, so they refuse an edited bundle.
 - A bundle of up to about 8 million points can be edited.
 
+## Values along a bundle
+The **Tract values** panel, in the dock at the bottom, reads an image along the bundles, such as FA along the arcuate.
+
+- **Values along bundles**: choose the image and the bundles, then press **Read values**. The chart runs from one end of the bundle to the other in 100 steps, counted from its left, back or bottom end; **Turn round** counts from the other. The line is the mean of the streamlines there, those near the bundle's middle counting for more, and the band is one standard deviation. This is the rule pyAFQ uses.
+- **Save profiles** writes the chart as the table pyAFQ writes. **Save by streamline** gives each streamline's length and the image's mean, median, least and greatest value along it, as MRtrix3's tcksample does.
+- **Open profiles…** opens such tables, from here or from pyAFQ, to compare people. Each file is a group, unless it has a column named group. Show a line for each group, with the spread between its people, or a line for each person, and one of your own bundles beside them.
+- **Colour by it** adds the bundle again as a layer whose points hold the values. Choose them under Colour by in that layer's card.
+- **Sort a bundle into clusters** puts streamlines that run alike together. Tick the clusters to keep and press **Keep only the ticked** (a step under Edit streamlines, so it can be undone), or make a bundle of each.
+- **Compare two bundles** gives how much of the same space they pass through, whether they are dense in the same places, how far apart they run, and their volumes.
+- Values are read between voxel centres by linear interpolation. Points outside the image have no value, and the table says how much of each bundle lies inside it. A bundle of up to about 8 million points can be read.
+
 ## Saving
 - **Save .trk** writes the streamlines, whole, as a TrackVis file. **Save list** writes their ids and measures as a .csv table.
 - **Density map, files and jobs**: how many of the streamlines pass through each voxel, as an image layer and a NIfTI file; the same filter as a job on this computer, for a tractogram too large to save from the browser (with the runner paired in Settings → Compute); the groups written into a store opened from this computer.
