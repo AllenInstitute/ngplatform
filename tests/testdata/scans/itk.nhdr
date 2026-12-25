@@ -1,0 +1,67 @@
+NRRD0004
+# Complete NRRD file format specification at:
+# http://teem.sourceforge.net/nrrd/format.html
+type: short
+dimension: 3
+space: left-posterior-superior
+sizes: 13 11 9
+space directions: (-1.4095389322470315,-0.51303021205373289,0) (0.66909234739280854,-1.8383161753322368,-0.41582336414905563) (0.17777496551040314,-0.48843270470811717,2.4453690017274052)
+kinds: domain domain domain
+endian: little
+encoding: raw
+space origin: (12.5,-8.25,-30)
+data file: itk.raw
+ITK_FileNotes:=
+ITK_sform_corrected:=NO
+aux_file:=
+bitpix:=16
+cal_max:=0
+cal_min:=0
+datatype:=4
+descrip:=
+dim[0]:=3
+dim[1]:=13
+dim[2]:=11
+dim[3]:=9
+dim[4]:=1
+dim[5]:=1
+dim[6]:=1
+dim[7]:=1
+dim_info:=0
+intent_code:=0
+intent_name:=
+intent_p1:=0
+intent_p2:=0
+intent_p3:=0
+nifti_type:=1
+pixdim[0]:=0
+pixdim[1]:=1.5
+pixdim[2]:=2
+pixdim[3]:=2.5
+pixdim[4]:=1
+pixdim[5]:=1
+pixdim[6]:=1
+pixdim[7]:=1
+qfac:=0
+qform_code:=0
+qform_code_name:=NIFTI_XFORM_UNKNOWN
+qoffset_x:=0
+qoffset_y:=0
+qoffset_z:=0
+quatern_b:=0
+quatern_c:=0
+quatern_d:=0
+scl_inter:=0
+scl_slope:=1
+sform_code:=2
+sform_code_name:=NIFTI_XFORM_ALIGNED_ANAT
+slice_code:=0
+slice_duration:=0
+slice_end:=0
+slice_start:=0
+srow_x:=1.40954 -0.669092 -0.177775 -12.5
+srow_y:=0.51303 1.83832 0.488433 8.25
+srow_z:=0 -0.415823 2.44537 -30
+toffset:=0
+vox_offset:=352
+xyzt_units:=0

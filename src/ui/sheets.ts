@@ -132,7 +132,7 @@ export const nothingIn = (name: string, verb: string): string =>
   MICROSCOPE.test(name)
     ? `${name} is a microscope maker's file, which is converted first. Turn on the Outside tools plugin and choose “Microscope files to OME-Zarr”${/\.(czi|nd2|lif|ims)$/i.test(name) ? "" : " by Bio-Formats"}.`
     : `Nothing readable in ${name}. ${verb} a file or folder of: ${LOCAL_FORMATS}.`;
-const LOCAL_FORMATS = "NIfTI, DICOM scans, FreeSurfer .mgz/.mgh, NumPy .npy, TIFF stacks, pathology slides (.svs, .ndpi, tiled .tif), tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
+const LOCAL_FORMATS = "NIfTI, DICOM scans, FreeSurfer .mgz/.mgh, NRRD (.nrrd, .nhdr), MetaImage (.mha, .mhd), MRtrix .mif, AFNI (.HEAD with its .BRIK), MINC .mnc, NumPy .npy, TIFF stacks, pathology slides (.svs, .ndpi, tiled .tif), tractograms (.trk, .tck, .trx), meshes and surfaces (.obj, .stl, .ply, .gii, FreeSurfer), SWC neurons, point tables (.csv, .xyz) and LAS point clouds, OME-Zarr, zarr-vectors and precomputed";
 
 /** The datasets other scenes of the workspace show and this one does not, each added to this scene with a click. */
 function otherScenes(wb: Workbench): HTMLElement {

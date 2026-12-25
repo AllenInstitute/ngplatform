@@ -10,7 +10,7 @@ const HEADER = "x-ngplatform-problem";
 /** The header of an answer that says what is wrong. */
 export const problemHeader = (problem: unknown): Record<string, string> => (problem === undefined ? {} : { [HEADER]: encodeURIComponent(JSON.stringify(problem)) });
 
-const FILE = /^.*\/local\/[^/]+\/.*?\.(nii|nii\.gz|hdr|mg[hz]|npy|tiff?|vfilter)(?=\/)/i;
+const FILE = /^.*\/local\/[^/]+\/.*?\.(nii|nii\.gz|hdr|mg[hz]|npy|nrrd|nhdr|mh[ad]|mif|mif\.gz|mih|head|mnc|mnc\.gz|tiff?|vfilter)(?=\/)/i;
 
 /** The store made from a file on this computer that an address is of, or is in; undefined for any other. */
 export const madeFromFile = (address: string): string | undefined => FILE.exec(address.endsWith("/") ? address : `${address}/`)?.[0];

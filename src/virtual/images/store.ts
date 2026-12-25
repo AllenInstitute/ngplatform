@@ -104,9 +104,9 @@ export async function gunzipHead(blob: Blob, n: number): Promise<Uint8Array> {
  * otherwise, or where that is not allowed, it goes into a blob, which the
  * browser keeps on disk when it is large.
  */
-export function gunzipSource(blob: Blob, cacheKey?: string, cache: Promise<CacheDirectory | undefined> = opfsDirectory()): () => Promise<ByteSource> {
+export function gunzipSource(blob: Blob, cacheKey?: string, cache: Promise<CacheDirectory | undefined> = opfsDirectory(), packing: "gzip" | "deflate" = "gzip"): () => Promise<ByteSource> {
   let whole: Promise<ByteSource> | undefined;
-  const decompress = () => blob.stream().pipeThrough(new DecompressionStream("gzip"));
+  const decompress = () => blob.stream().pipeThrough(new DecompressionStream(packing));
   return () =>
     (whole ??= (async () => {
       const dir = cacheKey === undefined ? undefined : await cache.catch(() => undefined);

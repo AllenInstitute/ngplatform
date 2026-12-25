@@ -56,6 +56,10 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Files that open
 
+- Scans saved by 3D Slicer, ITK-SNAP, MRtrix3, AFNI and the MINC tools open
+  as they are, from this computer: NRRD (`.nrrd`, `.nhdr`), MetaImage
+  (`.mha`, `.mhd`), MRtrix (`.mif`, `.mih`), AFNI (`.HEAD` with its `.BRIK`)
+  and MINC 1 (`.mnc`), packed or not, each placed where its file says.
 - DICOM: a folder of scans or a single file, compressed ones too. The
   **DICOM** plugin searches an archive, reads outlines and reports, and
   Segmentation reads and writes DICOM segmentations.

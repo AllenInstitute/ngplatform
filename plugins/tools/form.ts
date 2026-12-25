@@ -20,7 +20,7 @@ const NIFTI = /\.nii(\.gz)?(?=$|[|?#/])/i;
 export const isNifti = (text: string): boolean => NIFTI.test(text);
 
 /** A file on this computer that opens here and that tools do not read: its ending. */
-export const unreadBy = (source: string): string | undefined => /\/local\/[^|]*?(\.(?:p?tiff?|svs|ndpi|npy|mg[hz]|dicom|dcm|ima|hdr))(?=\/?(?:$|[|?#]))/i.exec(source)?.[1].toLowerCase();
+export const unreadBy = (source: string): string | undefined => /\/local\/[^|]*?(\.(?:p?tiff?|svs|ndpi|npy|mg[hz]|nrrd|nhdr|mh[ad]|mif(?:\.gz)?|mih|head|mnc(?:\.gz)?|dicom|dcm|ima|hdr))(?=\/?(?:$|[|?#]))/i.exec(source)?.[1].toLowerCase();
 
 const base = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
 const folder = (path: string) => path.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]*$/, "");

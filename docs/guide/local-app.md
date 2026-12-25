@@ -111,5 +111,4 @@ These come in later steps of [the plan](https://github.com/AllenInstitute/ngplat
 - **Fully offline:** Pyodide, onnxruntime-web and the Draco decoder still
   load from a CDN when a feature needs them.
 - **FreeView-style layer options** (`t1.nii.gz:colormap=heat`).
-- **MGH and MGZ volumes.**
 - **A desktop icon.**

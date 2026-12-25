@@ -1,0 +1,11 @@
+mrtrix image
+dim: 13,11,9
+vox: 1.5,2,2.5
+layout: +0,+1,+2
+datatype: Int16LE
+transform: 0.939692621498021, -0.334546173696404, -0.0711099862041613, -12.5
+transform: 0.342020141369155, 0.919158087666118, 0.195373081883247, 8.25
+transform: 0, -0.207911682074528, 0.978147600690962, -30
+command_history: mrconvert -quiet -force scan.nii mr.mih  (version=3.0.8)
+mrtrix_version: 3.0.8
+file: mr.dat

@@ -185,8 +185,9 @@ Surfaces with values beside them stay one cell, as before.
 
 ## Large images: levels made in slabs, and kept within a budget
 
-An image store (`images/nifti.ts`, which also serves TIFF, MGH and NumPy
-through a NIfTI header) serves level 0 straight from the file and makes
+An image store (`images/nifti.ts`, which also serves TIFF, MGH, NumPy
+and, through `images/raster.ts`, NRRD, MetaImage, MRtrix, AFNI and MINC,
+each through a NIfTI header) serves level 0 straight from the file and makes
 each coarser level from the one below it. For a file of hundreds of GB
 this decides whether a zoomed-out view takes a minute or an hour, and how
 much disk the app takes, so it works as follows.

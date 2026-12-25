@@ -285,7 +285,7 @@ function timeUnit(h: NiftiHeader): string | undefined {
   return ({ 8: "second", 16: "millisecond", 24: "microsecond" } as Record<number, string>)[h.xyztUnits & 0x38];
 }
 
-type DType = "uint8" | "int8" | "uint16" | "int16" | "uint32" | "int32" | "uint64" | "int64" | "float32" | "float64";
+export type DType = "uint8" | "int8" | "uint16" | "int16" | "uint32" | "int32" | "uint64" | "int64" | "float32" | "float64";
 
 const NIFTI_TYPES = new Map<number, DType>([
   [2, "uint8"],
@@ -1356,6 +1356,11 @@ export class NiftiStore implements VirtualStore {
 /** A file on this computer, by its name, size and date (for the caches); none for data made in the page without a date. */
 export function cacheKeyOf(file: Blob): CacheKey | undefined {
   return file instanceof File ? { name: file.name, size: file.size, lastModified: file.lastModified } : undefined;
+}
+
+/** Stops, saying so, where a file has fewer bytes than its header asks for. */
+export function stopIfShort(size: number, needed: number): void {
+  if (size < needed) throw new BadData(tooShort(size, needed));
 }
 
 /** A NIfTI file as a store; reads only its header until a chunk is asked for. Throws {@link BadData} for one that cannot be read. */

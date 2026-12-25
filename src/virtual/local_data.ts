@@ -21,8 +21,13 @@
 import type { FoundSeries } from "./dicom_folder.js";
 import { idbRequest } from "../core/idb.js";
 import type { VirtualFormat } from "../sdk/types.js";
+import { AFNI_FILE } from "./images/afni.js";
+import { METAIMAGE_FILE } from "./images/metaimage.js";
 import { MGH_FILE } from "./images/mgh.js";
+import { MIF_FILE } from "./images/mif.js";
+import { MINC_FILE } from "./images/minc.js";
 import { NPY_FILE } from "./images/npy.js";
+import { NRRD_FILE } from "./images/nrrd.js";
 import { LABEL_NAME, listingHtml, pairAsSingleFile, TIFF_FILE, VIRTUAL_FILE } from "./images/store.js";
 import type { VirtualRequest } from "../sdk/virtual.js";
 import { ZARR_VECTORS_VIRTUAL } from "./vectors/formats.js";
@@ -60,6 +65,29 @@ export const NPY_FORMAT: VirtualFormat = {
   extensions: [".npy"],
   format: "NumPy array",
 };
+
+/**
+ * The files beside a header that names others for its voxels: any but the
+ * datasets that open by themselves.  Which of them it names is known only
+ * once it is read, in the worker.
+ */
+const besideHeader =
+  (header: RegExp): VirtualFormat["related"] =>
+  async (path, list) => {
+    const name = path.split("/").pop()!;
+    if (!header.test(name)) return [];
+    const dir = path.slice(0, path.length - name.length).replace(/\/$/, "");
+    return (await list(dir)).filter((f) => f !== name && !/\.(nii|nii\.gz|mg[hz]|nrrd|nhdr|mh[ad]|mif|mih|head|mnc|tiff?|dcm|tck|trk|trx)$/i.test(f));
+  };
+
+/** Other programs' scans, read by the same worker (images/raster.ts). */
+export const SCAN_FORMATS: VirtualFormat[] = [
+  { ...NIFTI_FORMAT, pattern: NRRD_FILE, extensions: [".nrrd", ".nhdr"], format: "NRRD image", related: besideHeader(/\.nhdr$/i) },
+  { ...NIFTI_FORMAT, pattern: METAIMAGE_FILE, extensions: [".mha", ".mhd"], format: "MetaImage", related: besideHeader(/\.mhd$/i) },
+  { ...NIFTI_FORMAT, pattern: MIF_FILE, extensions: [".mif", ".mif.gz", ".mih"], format: "MRtrix image", related: besideHeader(/\.mih$/i) },
+  { ...NIFTI_FORMAT, pattern: AFNI_FILE, extensions: [".HEAD"], format: "AFNI dataset", related: besideHeader(AFNI_FILE) },
+  { ...NIFTI_FORMAT, pattern: MINC_FILE, extensions: [".mnc", ".mnc.gz"], format: "MINC image" },
+];
 
 export const TIFF_FORMAT: VirtualFormat = {
   ...NIFTI_FORMAT,
@@ -173,7 +201,7 @@ export class LocalData {
   readonly base: string;
   private worker: Promise<ServiceWorker | undefined> | undefined;
   /** Files read as virtual stores, and the workers that serve them. */
-  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
+  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
   private readonly virtualWorkers = new Map<VirtualFormat, Worker>();
   /** Each file's related files (`VirtualFormat.related`), found once: by entry id and path. */
   private readonly relatedFiles = new Map<string, Promise<Record<string, File>>>();
