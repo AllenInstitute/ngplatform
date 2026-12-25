@@ -34,7 +34,7 @@ export const plugin: PluginModule = {
       }),
       ctx.state.onChanged(() => model.changed()),
     ];
-    model.link();
+    model.changed();
     ctx.subscriptions.push(() => {
       offs.forEach((off) => off());
       watched.forEach((off) => off());

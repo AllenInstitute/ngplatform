@@ -24,6 +24,13 @@ Each segment's colour, name, voxels and volume; the active one is marked. **+ Ne
 
 **3-D surface** makes the active segment's surface as triangles: closed, and with the volume of its voxels. **Show in 3-D** adds it to the scene as a layer of its own (make it again after an edit); **Save…** writes it as PLY, STL or OBJ in RAS millimetres.
 
+**Classify the rest** learns from a few strokes. Paint a little of each thing with a segment of its own, and a little of what is around them with another; tick **Show the answer as I paint** and paint more where it is wrong. **Classify the whole volume** makes a new segmentation of it, with maps of how likely each class is if you ask for them. **Save classifier…** keeps what was learnt for another image, or for one of any size with the block runner:
+
+\`\`\`
+import blockrunner as br
+br.classify_voxels("brain.ome.zarr", "classes.ome.zarr", "cells_classifier.json", level=1).run()
+\`\`\`
+
 **Probability map** keeps an image of how likely each voxel is to be the active segment (from **Compare labels**, a network, an atlas). **Set the border** makes the segment the voxels of that value or more; undo puts it back. The map moves with the labels, and is saved with them as OME-Zarr.
 
 ## Saving

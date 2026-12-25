@@ -51,6 +51,8 @@ The production polish: the work of an audit of every panel and plugin
   sort, colour, plot, save as CSV, with a table of your own beside them. It
   measures size, shape and brightness, in the page for small images and as a
   job for large ones.
+- **Class by example**: click a few objects of each class, and the others are
+  classed like them by their size, shape and brightness, with a score.
 - Large structures are told in millimetres, and a search may leave a column's
   unit out (`size>200`).
 
@@ -105,6 +107,10 @@ The production polish: the work of an audit of every panel and plugin
 - **3-D surface**: a painted segment's surface, shown in the 3-D view or saved
   as PLY, STL or OBJ. It is closed and holds the volume of the segment's
   voxels, however much it is smoothed.
+- **Classify the rest**: paint a few strokes of each thing, and a classifier
+  learned from them shows its answer over the views as you paint. It makes a
+  segmentation of the whole volume, with maps of how likely each class is, and
+  can be saved for other images and for the block runner.
 - **Probability map**: an image of how likely each voxel is to be a segment is
   kept with it. It moves with the labels, is saved with them as OME-Zarr, and
   can set the segment's border.

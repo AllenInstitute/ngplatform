@@ -7,6 +7,16 @@ export const STYLE = `
 .ob-measure { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp-3) 14px; padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
 .ob-measure .field { min-width: 180px; }
 .ob-measure .hint { flex-basis: 100%; order: 1; margin: 0; }
+.ob-classes { display: grid; gap: var(--sp-2); padding-bottom: var(--sp-3); border-bottom: 1px solid var(--line); }
+.ob-classes .hint { margin: 0; }
+.ob-classes .row { flex-wrap: wrap; }
+.ob-class { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.ob-class .text-input { width: 110px; height: 24px; }
+.ob-swatch { width: 10px; height: 10px; flex: none; }
+.ob-learnt { display: flex; flex-wrap: wrap; gap: var(--sp-1) 14px; max-height: 120px; overflow: auto; }
+.ob-rows .ob-give { padding: 0; }
+.ob-rows .ob-give button { width: 100%; height: 100%; padding: 0 var(--sp-2); border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ob-rows .ob-give button:hover { background: var(--hover); }
 .ob-body { display: grid; grid-template-columns: minmax(0, 1fr) 560px; gap: 10px; flex: 1; min-height: 0; }
 .ob-rows { overflow: auto; min-height: 0; }
 .ob-rows:focus-visible { outline: 1px solid var(--text); outline-offset: -1px; }

@@ -363,6 +363,16 @@ does not have yet.
 It also uses the volume view's reader (`../volume-view/volume_reader.ts`)
 and Registration's writers (`../registration/volume_io.ts`).
 
+## Classify the rest
+
+`features.ts` (what each voxel looks like: ilastik's features, with vigra's
+kernels) and `forest.ts` (a random forest) are pure; `classify_worker.ts` runs
+them, up to eight at once; `classifier.ts` gathers the examples, keeps the
+features of the tiles in view, draws the answer over the 2-D views and
+classifies the whole volume. The saved file (`taughtFile`) is read by the block
+runner's `classify.py`, which goes by the same rules: its test holds a file and
+an answer made here. Change one, change both.
+
 ## AI quick select (MobileSAM)
 
 **AI (MobileSAM)** is a quick select method registered by the editor

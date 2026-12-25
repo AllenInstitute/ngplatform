@@ -23,8 +23,11 @@ export function spanOf(c: TableColumn): [number, number] {
 
 export const mapSteps = (map: string, n = 256): [number, number, number][] => (colormapSamples(map, n) ?? colormapSamples("viridis", n)!).map((c) => c.map(byte) as [number, number, number]);
 
-/** Each name's colour, the commonest first in the palette, so that a filter does not change them. */
+export const classColour = (k: number) => groupPalette(k).map(byte) as [number, number, number];
+
+/** Each name's colour, the commonest first in the palette, so that a filter does not change them.  Classes given here keep theirs, however many objects each has. */
 export function nameColours(c: Extract<TableColumn, { kind: "text" }>): [number, number, number][] {
+  if (c.key.startsWith("class:")) return c.names.map((_n, k) => classColour(k));
   const out = c.names.map(() => NONE);
   const code = new Map(c.names.map((n, i) => [n, i]));
   let k = 0;

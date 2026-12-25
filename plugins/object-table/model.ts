@@ -8,6 +8,7 @@ import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { find, joined, matchIds, type ObjectTable, parseQuery, sortRows, tableCsv, type TableColumn, type Wanted } from "@ngplatform/sdk/table";
+import { type Classes, classed, exampleKey, learn, LEARNT, type Learnt } from "./classes.js";
 import { colouring } from "./colours.js";
 import { type Dimensions, globalPosition, layerTable } from "./sources.js";
 
@@ -29,6 +30,8 @@ export interface Look {
   unit?: string;
   /** The rows were measured here, in this way: whoever opens the link can measure them again. */
   measured?: { image?: string; level: number; imageLevel?: number; thickness: number };
+  /** Classes given by example. */
+  classes?: Classes;
   plot?: { kind: "values" | "scatter" | "boxes"; x?: string; y?: string };
 }
 
@@ -53,6 +56,12 @@ export class Objects {
   /** What the views were last given, so that it is given once. */
   private shown: { layer: string; rows: Uint32Array } | undefined;
   private coloured: { layer: string; table: ObjectTable; key: string } | undefined;
+  /** What was learnt from the examples: of which table, from which. */
+  learnt: (Learnt & { of: ObjectTable; key: string }) | undefined;
+  private learning: string | undefined;
+  /** An example was given and nothing is learnt yet: the first answer is shown in the views. */
+  private toShow = false;
+  private withClasses: { of: ObjectTable; classes: Classes; learnt: Learnt | undefined; table: ObjectTable } | undefined;
   /** The row last gone to. */
   current: number | undefined;
 
@@ -72,6 +81,7 @@ export class Objects {
     return () => void this.listeners.delete(f);
   }
   changed(): void {
+    this.teach();
     this.link();
     for (const f of [...this.listeners]) f();
   }
@@ -103,8 +113,18 @@ export class Objects {
     return table;
   }
 
-  /** The table shown: a file's with its layer's columns beside its own, or the layer's. */
+  /** The table shown, with the classes given and learnt here. */
   table(): ObjectTable | undefined {
+    const of = this.plain();
+    const { classes } = this.look;
+    if (of === undefined || classes === undefined) return of;
+    const learnt = this.learnt?.of === of && this.learnt.held.classes.length === classes.names.length ? this.learnt : undefined;
+    const last = this.withClasses;
+    if (last?.of !== of || last.learnt !== learnt || JSON.stringify(last.classes) !== JSON.stringify(classes)) this.withClasses = { of, classes, learnt, table: classed(of, classes, learnt) };
+    return this.withClasses!.table;
+  }
+  /** The table as it came: a file's with its layer's columns beside its own, or the layer's. */
+  plain(): ObjectTable | undefined {
     const { look } = this;
     const layer = look.layer ?? (look.file === undefined ? this.layers()[0] : undefined);
     const own = layer === undefined ? undefined : this.ownTable(layer);
@@ -137,12 +157,65 @@ export class Objects {
     const seg = this.segmentations();
     const layer = of?.layer ?? best?.layer ?? (chosen !== undefined && seg.includes(chosen) ? chosen : seg[0]);
     this.current = undefined;
-    this.set({ file: table.name, layer: table.ids === undefined ? undefined : layer, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: table.place?.unit, measured: of?.measured });
+    const [was, now] = [this.layer(), table.ids === undefined ? undefined : layer];
+    // Examples are of a layer's objects: another table of the same ones keeps them.
+    const classes = now !== undefined && now === was ? this.look.classes : undefined;
+    this.set({ file: table.name, layer: now, classes, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: table.place?.unit, measured: of?.measured });
   }
   choose(source: { file?: string; layer?: string }): void {
     this.current = undefined;
     const of = source.file === undefined ? undefined : this.ways.get(source.file);
-    this.set({ file: source.file, layer: source.layer, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: source.file === undefined ? undefined : this.files.get(source.file)?.place?.unit, measured: of });
+    const classes = source.layer !== undefined && source.layer === this.layer() ? this.look.classes : undefined;
+    this.set({ file: source.file, layer: source.layer, classes, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: source.file === undefined ? undefined : this.files.get(source.file)?.place?.unit, measured: of });
+  }
+
+  // ------------------------------------------------------------- classes
+
+  /** Gives a row a class, by its place among the names; the one it has already takes it back. */
+  give(row: number, k: number): void {
+    const { classes } = this.look;
+    const of = this.plain();
+    if (classes === undefined || of === undefined || k >= classes.names.length) return;
+    if (this.learnt === undefined || this.learnt.examples === 0) this.toShow = true;
+    const { [exampleKey(of, row)]: had, ...examples } = classes.examples;
+    this.set({ classes: { ...classes, examples: had === k ? examples : { ...examples, [exampleKey(of, row)]: k } } });
+  }
+  /** Takes a class away, with its examples; the last one takes the classes with it. */
+  dropClass(k: number): void {
+    const { classes } = this.look;
+    if (classes === undefined) return;
+    this.learnt = undefined;
+    const names = classes.names.filter((_n, i) => i !== k);
+    const examples = Object.fromEntries(Object.entries(classes.examples).filter(([, c]) => c !== k).map(([id, c]) => [id, c > k ? c - 1 : c]));
+    this.set(names.length === 0 ? this.unclassed() : { classes: { ...classes, names, examples } });
+  }
+  /** The state without the classes, and without what was asked of their columns. */
+  unclassed(): Partial<Look> {
+    const { ranges = {}, picks = {}, sort, colour, plot } = this.look;
+    const ours = (key: string | undefined) => key?.startsWith("class:") === true;
+    const rest = <T>(of: Record<string, T>) => Object.fromEntries(Object.entries(of).filter(([k]) => !ours(k)));
+    return { classes: undefined, ranges: rest(ranges), picks: rest(picks), sort: ours(sort?.key) ? undefined : sort, colour: ours(colour?.key) ? undefined : colour, plot: ours(plot?.x) || ours(plot?.y) ? undefined : plot };
+  }
+  /** Learns from the examples when they, or the table, are others than last time. */
+  private teach(): void {
+    const { classes } = this.look;
+    const of = classes === undefined ? undefined : this.plain();
+    if (classes === undefined || of === undefined) return void (this.learning = this.learnt = undefined);
+    // Their names do not matter to what is learnt.
+    const key = JSON.stringify([classes.names.length, classes.examples, classes.without]);
+    if (this.learning === key || (this.learnt?.of === of && this.learnt.key === key)) return;
+    this.learning = key;
+    void learn(of, classes, () => this.learning !== key).then((learnt) => {
+      if (this.learning !== key) return;
+      this.learning = undefined;
+      const { colour } = this.look;
+      this.learnt = { of, key, ...(learnt ?? { codes: new Uint8Array(0), sure: new Float64Array(0), examples: 0, held: { judged: 0, right: 0, classes: [] } }) };
+      if (learnt === undefined) return this.changed();
+      const show = this.toShow && colour === undefined;
+      this.toShow = false;
+      if (show) this.set({ colour: { key: LEARNT, map: "viridis" } });
+      else this.changed();
+    });
   }
 
   // ---------------------------------------------------------------- rows
@@ -209,6 +282,12 @@ export class Objects {
     }
     return rows.get(id);
   }
+  /** The row of the object at a place just clicked: what is under the mouse is known a moment after it moves, so that is waited for. */
+  async clicked(at: readonly number[]): Promise<number | undefined> {
+    const there = () => at.every((v, i) => !(Math.abs(v - this.ctx.viewer.cursor().position[i]) > 0.5));
+    for (let i = 0; i < 25 && !there(); ++i) await new Promise((done) => setTimeout(done, 20));
+    return this.underMouse();
+  }
   private places: WeakMap<ObjectTable, Map<bigint, number>> | undefined;
 
   /** Gives the views what the table says: only these objects, in these colours. */
@@ -263,5 +342,6 @@ export class Objects {
     if (this.shown) this.ctx.viewer.setTemporaryVisibleSegments(this.shown.layer, undefined);
     if (this.coloured) this.ctx.viewer.setTemporarySegmentColours?.(this.coloured.layer, undefined);
     this.shown = this.coloured = undefined;
+    this.learning = undefined;
   }
 }

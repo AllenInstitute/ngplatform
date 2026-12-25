@@ -470,6 +470,48 @@ coarser ones, and the panel says so.
 `SPACE=RAS`, and it follows that. Files that say `SPACE=LPS`, as Slicer's own
 do, are turned the right way round when opened here.
 
+## Classify the rest
+
+Paint a few strokes, and every other voxel is classed like them.
+
+1. Paint a little of one thing, for example two or three nuclei.
+2. Press **+ New segment** and paint a little of what is around them.
+3. Tick **Show the answer as I paint** under **Classify the rest**. The answer
+   lies over the sections in view, in the segments' colours. Paint more where
+   it is wrong; it learns again after each stroke.
+4. **Classify the whole volume** makes a new segmentation. Your strokes stay
+   as they are.
+
+What it looks at is what [ilastik](https://www.ilastik.org) looks at: how
+bright a voxel is, how steep, how grainy, and which way things run, at several
+sizes. A random forest of 100 trees learns from that. On 13 images of nuclei
+with known outlines, from the same strokes, the two did equally well (an
+overlap with the truth of 0.883 here and 0.884 in ilastik; on single images
+they differed by up to 0.025, either way).
+
+- **Looks** is how far round a voxel it looks. Further tells more by texture
+  and shape, and takes longer.
+- **Each section by itself** leaves out what is above and below, for sections
+  that do not line up.
+- **Leave empty** is the class that is only what is around the others.
+- **With a map of how likely each class is** adds an image for each class,
+  hidden, kept as the class's [probability map](#probability-map).
+- **Save classifier…** and **Use a saved one…** carry it to another image of
+  the same kind, with voxels of about the same size. It says so if they are
+  not.
+
+It learns from one image, or one channel of it. At most 40,000 of the painted
+voxels are used. It does not work on a segmentation edited in place.
+
+For an image of any size, the block runner uses the saved file and gives the
+same classes:
+
+```
+import blockrunner as br
+br.classify_voxels("brain.ome.zarr", "classes.ome.zarr", "cells_classifier.json", level=1).run()
+br.classify_voxels("brain.ome.zarr", "chance.ome.zarr", "cells_classifier.json", level=1, chance_of=1).run()
+```
+
 ## Probability map
 
 A segment can have an image of how likely each voxel is to be it, on any

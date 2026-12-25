@@ -11,12 +11,13 @@
  * by it), so a change to the segments does not redraw the tool's settings.
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
-import { button, card, checkbox, el, emptyState, field, icon, info, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
+import { button, card, checkbox, downloadBlob, el, emptyState, field, icon, info, numberInput, region, safeFileName, select, statusLine } from "@ngplatform/sdk/dom";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { voxelEdges, voxelVolume } from "../annotations/geometry.js";
 import { fmt, physical } from "../annotations/ui.js";
 import { layerStore, readableImages, type Voxels } from "../annotations/voxels.js";
 import { type Editor, fmtBytes, type ImageLevel, labelTypeOf, MAX_COPY, MAX_NIFTI, type SaveFormat } from "./editor.js";
+import { REACHES, readTaught, taughtFile } from "./classifier.js";
 import { CowVolume } from "./cow_volume.js";
 import { icon as drawnIcon, iconButton } from "./icons.js";
 import { age, type KeptInfo, keptBytes } from "./keep.js";
@@ -47,6 +48,8 @@ const ORGAN_INFO = `A 3-D mask of everything that is not background, from ${MOBI
 const MASK_INFO = `Shows an image only inside a segment, as Freeview does: in the sections, and in renders made in this browser. The rest is hidden, not deleted: untick it to see the whole image again. The image keeps its name, colours and render settings, and the mask follows later edits of the segment. It can be any image that lies in the same place, not only the one drawn on.`;
 
 const MAP_INFO = "An image of how likely each voxel is to be this segment, from 0 to 1 (or any other scale): from Compare labels, a network or an atlas. It stays with the segment: it moves when the labels are moved, is remembered in the link, and is saved with them as OME-Zarr. It can set the segment's border, and set it again elsewhere.";
+
+const CLASSIFY_INFO = "Paint a little of each thing with a segment of its own, and a little of what is around them with another. A classifier (a random forest) learns what each looks like: how bright, how steep, how grainy, at several sizes. Its answer shows over the sections in view: paint more where it is wrong. The result is a new segmentation; your examples stay as they are.";
 
 const SURFACE_INFO = "The active segment as a closed surface of triangles: a layer of its own in the 3-D view, or a file for 3D Slicer, Blender, MeshLab or a 3-D printer. It holds the same volume as the segment's voxels, however much it is smoothed, and no point is moved by more than about half a voxel. It does not follow later edits: make it again.";
 
@@ -108,6 +111,7 @@ export class Panel {
     const maskBody = region(() => this.mask());
     const mapBody = region(() => (e.current ? this.map(e.current) : []));
     const surfaceBody = region(() => (e.current ? this.surface(e.current) : []));
+    const classifyBody = region(() => (e.current ? this.classify(e.current) : []));
     const segmentsBody = region(() => (e.current ? this.segmentList(e.current) : []));
     const tidyBody = region(() => (e.current ? this.tidy(e.current) : []));
     const valuesBody = region(() => (e.current ? this.intensity(e.current) : []));
@@ -116,11 +120,12 @@ export class Panel {
     const segmentsCard = card("segmentation.segments", "Segments", { open: true, badge: " " }, segmentsBody);
     const maskCard = card("segmentation.mask", "Use as a mask", { open: true, badge: " ", info: MASK_INFO }, maskBody);
     const surfaceCard = card("segmentation.surface", "3-D surface", { info: SURFACE_INFO }, surfaceBody);
+    const classifyCard = card("segmentation.classify", "Classify the rest", { info: CLASSIFY_INFO }, classifyBody);
     const mapCard = card("segmentation.map", "Probability map", { info: MAP_INFO }, mapBody);
     const tidyCard = card("segmentation.tidy", "Tidy up", {}, tidyBody);
     const valuesCard = card("segmentation.values", "Image values", { info: "Limits what is painted to a range of the image's values." }, valuesBody);
     const keptCard = card("segmentation.kept", "Kept in this browser", { badge: " ", info: "Copies of label volumes as drawn, kept by this browser so a reload or a closed tab does not lose them. They are not saved files: save a volume to keep it." }, keptBody);
-    host.append(el("div", { class: "sg" }, head, status, saveBody, start, newCard, workBody, segmentsCard, surfaceCard, mapCard, maskCard, tidyCard, valuesCard, keptCard));
+    host.append(el("div", { class: "sg" }, head, status, saveBody, start, newCard, workBody, segmentsCard, classifyCard, surfaceCard, mapCard, maskCard, tidyCard, valuesCard, keptCard));
     const badge = (c: HTMLElement, text: string) => (c.querySelector(".card-badge")!.textContent = text);
 
     const draw = () => {
@@ -138,6 +143,7 @@ export class Panel {
       for (const c of [saveBody, workBody, segmentsCard, valuesCard]) c.hidden = s === undefined;
       tidyCard.hidden = s === undefined || s.volume.chunkCount === 0;
       mapCard.hidden = s === undefined;
+      classifyCard.hidden = s === undefined || s.volume instanceof CowVolume;
       surfaceCard.hidden = tidyCard.hidden && !(s?.volume instanceof CowVolume);
       if (s !== undefined) {
         const rows = e.rows();
@@ -148,6 +154,8 @@ export class Panel {
         // A hash of the rows, not the rows: with 100k segments their text alone is megabytes.
         segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type, e.overlaps(s)]);
         mapBody.update([s.fileName, e.value, s.labels.get(e.value)?.name, e.maps.of(s, e.value), e.maps.images(), e.maps.border, e.maps.status]);
+        const c = e.classifier;
+        classifyBody.update([s.fileName, c.live === s, c.reach, c.flat, c.maps, c.background(s), c.status, c.far, c.opened, c.running !== undefined, c.why(s), c.taught !== undefined && c.taught.of === s.id && c.taught.counts, c.labels(s).map((v) => [v, s.labels.get(v)?.name])]);
         const { smooth, format, busy, said } = e.surfaces;
         surfaceBody.update([s.fileName, e.value, s.labels.get(e.value)?.name, e.surfaces.state(s, e.value), smooth, format, busy, said]);
         tidyBody.update([s.fileName, e.value, e.morphAmount, e.morphScope, e.smallPiece]);
@@ -714,6 +722,57 @@ export class Panel {
             set,
           ),
       maps.status ? el("p", { class: "hint", role: "status" }, maps.status) : null,
+    );
+  }
+
+  /** What is painted taken as examples: the answer in the views, and the whole volume classified. */
+  private classify(session: Session): HTMLElement {
+    const e = this.editor;
+    const { classifier: c } = e;
+    const why = c.why(session);
+    if (why !== undefined) return el("p", { class: "hint" }, why);
+    const labels = c.labels(session);
+    const name = (v: number) => session.labels.get(v)?.name || `Segment ${v}`;
+    const [running, opened, few] = [c.running !== undefined, c.opened !== undefined, labels.length < 2];
+    const live = c.live === session;
+    const file = el("input", { type: "file", accept: ".json", hidden: true, "aria-label": "A saved classifier" }) as HTMLInputElement;
+    file.addEventListener("change", () => {
+      const chosen = file.files?.[0];
+      if (chosen === undefined) return;
+      void chosen.text().then((t) => c.use(session, readTaught(t), chosen.name)).catch((err: Error) => this.ctx.ui.toast(`Could not use ${chosen.name}: ${err.message}.`, "error"));
+    });
+    const all = button("Classify the whole volume", () => void c.everything(session), "Makes a new segmentation of every voxel's class", "btn primary small");
+    all.disabled = few && !opened;
+    const save = button("Save classifier…", () => {
+      const taught = c.toSave(session);
+      if (taught === undefined) return;
+      downloadBlob(new Blob([taughtFile(taught)], { type: "application/json" }), `${safeFileName(session.layer, "segmentation")}_classifier.json`);
+    }, "What was learnt, as a file: for another image here, or for an image of any size with the block runner");
+    save.disabled = c.toSave(session) === undefined;
+    const size = c.otherSize(session);
+    const counts = c.taught !== undefined && c.taught.of === session.id && !opened ? c.taught.counts : [];
+    return el(
+      "div",
+      { class: "stack" },
+      opened
+        ? el("p", { class: "hint" }, `Classified by ${c.opened}, not by what is painted here.${size ? ` It was taught on voxels of ${fmt(size[0])} µm and these are ${fmt(size[1])} µm: expect mistakes.` : ""}`)
+        : few
+          ? el("p", { class: "hint" }, labels.length === 0 ? "Paint a little of one thing, then of another with a new segment." : `Only ${name(labels[0])} is painted: paint something else with a new segment, what is around it, say.`)
+          : null,
+      checkbox("Show the answer as I paint", live, (on) => c.show(on ? session : undefined)),
+      opened ? null : field("Looks", select(REACHES.map((r) => [r.id, r.label]), c.reach, (v) => c.set({ reach: v }), "How far round a voxel it looks"), { info: "The broader, the more it can tell by texture and shape, and the longer it takes." }),
+      opened || session.volume.size[2] === 1 ? null : checkbox("Each section by itself", c.flat, (on) => c.set({ flat: on })),
+      field("Leave empty", select([["", "Nothing"], ...labels.map((v): [string, string] => [String(v), name(v)])], String(c.background(session) ?? ""), (v) => c.setBackground(session, v === "" ? undefined : Number(v)), "The class left empty in the result"), { info: "The class that is only what is around the others: its voxels get no segment in the result." }),
+      checkbox("With a map of how likely each class is", c.maps, (on) => {
+        c.maps = on;
+        e.changed();
+      }),
+      el("div", { class: "row" }, running ? button("Stop", () => c.running?.abort()) : all),
+      el("div", { class: "row" }, save, opened ? button("Use my examples", () => c.letGoOfFile()) : button("Use a saved one…", () => file.click(), "A classifier saved before, here or on another image"), file),
+      c.status ? el("p", { class: "hint", role: "status" }, c.status) : null,
+      c.made !== undefined && c.made !== session.layer && !live && !running ? el("p", { class: "hint", role: "status" }, `Made “${c.made}”. To correct it by hand, choose it at the top of this panel.`) : null,
+      live && c.far && !c.status ? el("p", { class: "hint" }, "Only the middle of the view is classified: move closer to see it all.") : null,
+      counts.length > 0 && !c.status ? el("p", { class: "hint" }, `Learnt from ${labels.filter((_, i) => counts[i] > 0).map((v, i) => `${plural(counts[i], "voxel")} of ${name(v)}`).join(", ")}.`) : null,
     );
   }
 

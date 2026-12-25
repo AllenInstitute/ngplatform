@@ -1,11 +1,12 @@
 /** The object table's panel in the Activity dock: the rows, and beside them what colours the objects and a plot. */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
-import { button, downloadBlob, el, emptyState, field, icon, region, safeFileName, select, statusLine, toggle } from "@ngplatform/sdk/dom";
+import { button, downloadBlob, el, emptyState, field, icon, iconButton, region, safeFileName, select, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { COLOUR_BY_COLORMAPS } from "@ngplatform/sdk/colour_by";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { cellText, find, type ObjectTable, parseQuery, summary, type TableColumn, unknownColumn } from "@ngplatform/sdk/table";
 import { readTable, TABLE_FILES } from "@ngplatform/sdk/table_files";
-import { mapSteps, nameColours, NONE, spanOf } from "./colours.js";
+import { GIVEN, learnable, MOST_CLASSES } from "./classes.js";
+import { classColour, mapSteps, nameColours, NONE, spanOf } from "./colours.js";
 import { type Ask, levelFor, type Measuring, MOST_VOXELS } from "./measuring.js";
 import { THICKNESS } from "./measure.js";
 import type { Look, Objects } from "./model.js";
@@ -140,6 +141,100 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     drawForm();
   };
 
+  // ----------------------------------------------------------- by example
+  /** Which class a click gives, while the form is open. */
+  let teaching: number | undefined;
+  let picking: Disposer | undefined;
+  const setTeaching = (k: number | undefined) => {
+    teaching = k;
+    if ((k === undefined) !== (picking === undefined)) {
+      picking?.();
+      picking =
+        k === undefined
+          ? undefined
+          : ctx.views.pick(async (at) => {
+              const row = await model.clicked(at);
+              if (row === undefined || teaching === undefined || gone) return;
+              model.current = row;
+              model.give(row, teaching);
+            });
+    }
+    sync();
+  };
+  const openClasses = () => {
+    if (teaching !== undefined) return setTeaching(undefined);
+    if (model.plain() === undefined) return status.error("Measure the objects, or open a table of them, first.");
+    asking = undefined;
+    drawForm();
+    if (model.look.classes === undefined) model.set({ classes: { names: ["Class 1", "Class 2"], examples: {} } });
+    setTeaching(0);
+  };
+  const byExample = region((key: string) => {
+    const { classes } = model.look;
+    const table = model.plain();
+    if (key === "" || classes === undefined || table === undefined || teaching === undefined) return null;
+    const { names, examples, without = [] } = classes;
+    const of = names.map((_n, k) => Object.values(examples).filter((c) => c === k).length);
+    const learnt = model.learnt?.examples ? model.learnt : undefined;
+    const rename = (k: number, name: string) => name.trim() !== "" && model.set({ classes: { ...classes, names: names.map((n, i) => (i === k ? name.trim() : n)) } });
+    const columns = learnable(table);
+    const left = columns.filter((c) => !without.includes(c.key));
+    const share = (a: number, b: number) => `${a} of ${b}`;
+    return el(
+      "div",
+      { class: "ob-classes" },
+      el("p", { class: "hint" }, "Choose a class, then click a few objects of it: in the views, or under Example in the rows. A click on the same object again takes it back. In the rows, the keys 1 to 9 give the marked object a class."),
+      el(
+        "div",
+        { class: "row", role: "radiogroup", "aria-label": "The class a click gives" },
+        ...names.map((name, k) => {
+          const radio = el("input", { type: "radio", name: "ob-class", "aria-label": `Clicks give ${name}`, onchange: () => setTeaching(k) }) as HTMLInputElement;
+          radio.checked = k === teaching;
+          const box = el("input", { class: "text-input", type: "text", value: name, "aria-label": `Name of class ${k + 1}`, onchange: () => rename(k, box.value) }) as HTMLInputElement;
+          box.value = name;
+          return el("span", { class: "ob-class" }, radio, el("span", { class: "ob-swatch", style: `background: rgb(${classColour(k).join(",")})` }), box, el("span", { class: "ob-count faint" }, String(of[k])), iconButton("close", `Remove ${name} and its examples`, () => {
+            model.dropClass(k);
+            setTeaching(model.look.classes === undefined ? undefined : Math.min(teaching ?? 0, model.look.classes.names.length - 1));
+          }));
+        }),
+        names.length < MOST_CLASSES
+          ? button("Add a class", () => {
+              model.set({ classes: { ...classes, names: [...names, `Class ${names.length + 1}`] } });
+              setTeaching(names.length);
+            })
+          : null,
+      ),
+      el(
+        "p",
+        { class: "hint", role: "status" },
+        learnt === undefined
+          ? left.length === 0
+            ? "Nothing to learn from: tick a column below. A table of names only has to be measured first."
+            : "Two classes with an example each are needed to learn from."
+          : learnt.held.judged === 0
+            ? `Learnt from ${learnt.examples} examples.`
+            : `Learnt from ${learnt.examples} examples. Each judged by the trees that had not seen it: ${share(learnt.held.right, learnt.held.judged)} right (${learnt.held.classes.map((c, k) => (c.judged === 0 ? "" : `${names[k]} ${share(c.right, c.judged)}`)).filter((t) => t !== "").join(", ")}).`,
+      ),
+      el(
+        "details",
+        { open: shownColumns, ontoggle: (e: Event) => void (shownColumns = (e.currentTarget as HTMLDetailsElement).open) },
+        el("summary", {}, `Learns from ${left.length} of ${columns.length} columns`),
+        el("div", { class: "ob-learnt" }, ...columns.map((c) => toggle(c.title, !without.includes(c.key), (on) => model.set({ classes: { ...model.look.classes!, without: on ? without.filter((k) => k !== c.key) : [...without, c.key] } })))),
+      ),
+      el(
+        "div",
+        { class: "row" },
+        learnt === undefined ? null : button("Least sure first", () => model.set({ sort: { key: "class:sure", descending: false } }), "Sorts the rows so that those worth an example come first"),
+        button("Close", () => setTeaching(undefined), "The classes stay in the table"),
+        button("Remove the classes", () => {
+          model.set(model.unclassed());
+          setTeaching(undefined);
+        }),
+      ),
+    );
+  });
+  let shownColumns = false;
+
   // ------------------------------------------------------------- toolbar
   const search = el("input", { class: "text-input ob-search", type: "search", placeholder: "Find: text, or size>200, type=basket, -word", "aria-label": "Find objects", value: model.look.query ?? "" }) as HTMLInputElement;
   let waiting: ReturnType<typeof setTimeout> | undefined;
@@ -237,6 +332,14 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
           { "data-row": String(r), class: r === model.current ? "ob-current" : "", "aria-current": r === model.current ? "true" : undefined, onclick: () => go(r) },
           ...columns.map((c) => {
             const t = cellText(c, r, 5);
+            if (c.key === GIVEN && teaching !== undefined) {
+              const give = (e: Event) => {
+                e.stopPropagation();
+                model.current = r;
+                model.give(r, teaching!);
+              };
+              return el("td", { class: "ob-give" }, el("button", { type: "button", onclick: give, title: `Make it ${model.look.classes?.names[teaching]}, or take that back` }, t || "+"));
+            }
             return el("td", { class: c.kind === "text" ? "" : "num", ...(c.kind === "text" && t.length > 20 ? { title: t } : {}) }, t);
           }),
         ),
@@ -246,6 +349,12 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
   };
   rowsHost.addEventListener("scroll", () => drawRows(), { passive: true });
   rowsHost.addEventListener("keydown", (e) => {
+    const k = Number(e.key) - 1;
+    if (teaching !== undefined && k >= 0 && k < (model.look.classes?.names.length ?? 0) && model.current !== undefined && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      return model.give(model.current, k);
+    }
     if (e.target !== rowsHost) return;
     const by = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10 }[e.key];
     if (by === undefined) return;
@@ -384,12 +493,13 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
 
   const side = el("div", { class: "ob-side" }, el("div", {}, setup, kept), plot);
   const under = el("span", { class: "faint ob-count", role: "status" });
-  host.append(el("div", { class: "row ob-bar" }, source, search, total, only, el("span", { class: "spacer" }), under, ...(measuring === undefined ? [] : [button("Measure…", openForm, "Size, shape and brightness of every object")]), button("Open a table…", () => chooser.click(), "A CSV or Parquet file with a row for each object"), saveButton, chooser), status, note, form, el("div", { class: "ob-body" }, rowsHost, side));
+  host.append(el("div", { class: "row ob-bar" }, source, search, total, only, el("span", { class: "spacer" }), under, ...(measuring === undefined ? [] : [button("Measure…", openForm, "Size, shape and brightness of every object")]), button("Class by example…", openClasses, "Click a few objects of each class; the rest are classed like them"), button("Open a table…", () => chooser.click(), "A CSV or Parquet file with a row for each object"), saveButton, chooser), status, note, form, byExample, el("div", { class: "ob-body" }, rowsHost, side));
 
   // ------------------------------------------------------------- drawing
   let lastTable: ObjectTable | undefined;
+  let lastPlain: ObjectTable | undefined;
   let lastRows: Uint32Array | undefined;
-  let lastCurrent: number | undefined;
+  let lastCurrent: string | undefined;
   let lastHead = "";
   const sync = () => {
     if (gone || host.offsetParent === null) return;
@@ -406,14 +516,22 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
     if (table !== undefined) {
       const headKey = JSON.stringify(look.sort ?? null);
       if (table !== lastTable || headKey !== lastHead) drawHead(table);
-      if (table !== lastTable) rowsHost.scrollTop = 0;
-      drawRows(table !== lastTable || rows !== lastRows || model.current !== lastCurrent);
-      [lastTable, lastRows, lastCurrent, lastHead] = [table, rows, model.current, headKey];
+      // Classes learnt anew are the same rows: they stay where they are.
+      if (model.plain() !== lastPlain) rowsHost.scrollTop = 0;
+      const rowsKey = `${teaching ?? ""} ${model.current ?? ""}`;
+      drawRows(table !== lastTable || rows !== lastRows || rowsKey !== lastCurrent);
+      [lastTable, lastPlain, lastRows, lastCurrent, lastHead] = [table, model.plain(), rows, rowsKey, headKey];
     } else lastTable = undefined;
     const of = table === undefined ? "" : `${table.name} ${table.rows} ${table.columns.map((c) => c.key).join("\t")}`;
-    setup.update(JSON.stringify([of, look.file, model.layer(), model.segmentations(), look.unit, look.colour]));
+    setup.update(JSON.stringify([of, look.file, model.layer(), model.segmentations(), look.unit, look.colour, look.classes?.names]));
     kept.update(JSON.stringify({ ranges: look.ranges, picks: look.picks }));
-    plot.update(JSON.stringify([of, look.plot, look.query, look.ranges, look.picks, look.colour, model.layer()]));
+    // The classes may have gone by an undo, or with another table.
+    if (teaching !== undefined && (look.classes === undefined || table === undefined)) {
+      picking?.();
+      teaching = picking = undefined;
+    }
+    byExample.update(teaching === undefined ? "" : JSON.stringify([of, teaching, look.classes, model.learnt?.key]));
+    plot.update(JSON.stringify([of, look.plot, look.query, look.ranges, look.picks, look.colour, model.layer(), look.classes, model.learnt?.key]));
   };
   sync();
   const offs = [
@@ -432,6 +550,7 @@ export function renderPanel(ctx: PlatformContext, model: Objects, host: HTMLElem
   sized?.observe(rowsHost);
   return () => {
     gone = true;
+    picking?.();
     running?.abort();
     clearTimeout(waiting);
     offs.forEach((off) => off());

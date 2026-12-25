@@ -21,6 +21,16 @@ br.texture_objects("cells.ome.zarr", "brain.ome.zarr", "texture.csv", largest=60
 
 Both give the same numbers. A link holds how the objects were measured, not the numbers; whoever opens it can measure them again.
 
+## Classes by example
+**Class by example…** sorts the objects into classes of your own from a few that you point at. The table needs columns of numbers: press **Measure…** first if it has none.
+- Name the classes, choose one, and click a few objects of it: in the views, or under **Example** in the rows. A click on the same object again takes it back. In the rows, the keys 1 to 9 give the marked object a class.
+- As soon as two classes have an example, a random forest learns from the numbers, and every object has a **Class** and how **Sure** it is. The views show the classes' colours.
+- **Least sure first** puts those worth an example at the top.
+- The score is of your examples, each judged by the trees that had not seen it. It holds for the other objects only if the examples are like them: choose them from all over the image.
+- Where an object is (x, y, z) is not learnt from. Leave out other columns under **Learns from**.
+
+The classes are columns like any other: find, plot, colour and save them. The link holds your examples, not the answer, which is learnt again.
+
 ## Finding
 Type in the box: any word, or a column's name with a condition. Every word has to hold.
 - \`basket\`: the word anywhere in the row's text

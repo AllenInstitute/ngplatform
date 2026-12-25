@@ -29,7 +29,8 @@
  */
 import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { UNKNOWN_SIZE } from "@ngplatform/sdk/format";
-import { downloadBlob, el } from "@ngplatform/sdk/dom";
+import { downloadBlob, el, safeFileName } from "@ngplatform/sdk/dom";
+import { niftiFile } from "@ngplatform/sdk/volume_out";
 import type { DicomSource } from "@ngplatform/sdk/dicom";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { cleanAddress, type ImageUse, makerText, makeRecord, recordAttributes, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
@@ -42,6 +43,7 @@ import { type ImageLevel, layerStore, readableImages, type Voxels } from "../ann
 import { zipFiles } from "../registration/volume_io.js";
 import { originalSource } from "../volume-view/masked.js";
 import { storeOf, withoutStep } from "../volume-view/sources.js";
+import { VoxelClassifier } from "./classifier.js";
 import { ProbabilityMaps } from "./maps.js";
 import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
@@ -164,6 +166,8 @@ export class Editor implements LabelVolumes {
   readonly surfaces: SegmentSurfaces;
   /** Segments' probability maps, and the borders they set. */
   readonly maps: ProbabilityMaps;
+  /** What is painted taken as examples, and the rest classified by them. */
+  readonly classifier: VoxelClassifier;
   current: Session | undefined;
   /** The current volume is being edited: the tool bar shows and the tools' keys work. */
   editing = false;
@@ -286,6 +290,26 @@ export class Editor implements LabelVolumes {
     this.masks = new Masks(ctx, () => this.sessions, () => this.changed());
     this.surfaces = new SegmentSurfaces(ctx, () => this.changed());
     this.maps = new ProbabilityMaps(ctx, this.voxels, () => this.sessions);
+    this.classifier = new VoxelClassifier(ctx, {
+      current: () => this.current,
+      changed: () => this.changed(),
+      open: async (volume, like, classes) => {
+        const session = await Session.open(ctx, this.voxels, volume, volume.name);
+        session.setReference(like.reference);
+        for (const { value, name, colour } of classes) session.labels.set(value, { name, colour });
+        this.adopt(session, false);
+        session.changed(volume.keys());
+        return session;
+      },
+      back: (session) => this.setCurrent(session),
+      addMap: async (session, value, name, data) => {
+        const file = niftiFile({ data, size: [...session.volume.size], type: "float32", voxelToRas: session.volume.voxelToRas }, { window: [0, 1] });
+        const [found] = await ctx.workspace.local.open(new File([file as BlobPart], `${safeFileName(name, "chance")}.nii`), { derived: true });
+        const dataset = ctx.viewer.layers().find((l) => l.name === session.layer)?.dataset;
+        if (found === undefined || dataset === undefined) throw new Error(`${name} could not be added to the scene`);
+        this.maps.set(session, value, ctx.workspace.addLayer(dataset, { name, source: found.source, type: "image", visible: false }, { quiet: true }));
+      },
+    });
     this.painter = new Painter(ctx, {
       down: (p, e) => this.down(p, e),
       drag: (p) => this.drag(p),
@@ -483,6 +507,7 @@ export class Editor implements LabelVolumes {
     this.masks.dispose();
     this.surfaces.dispose();
     this.maps.dispose();
+    this.classifier.dispose();
     this.sam.dispose();
     this.medsam2.dispose();
     this.sammed3d.dispose();
@@ -1294,7 +1319,10 @@ export class Editor implements LabelVolumes {
 
   private adopt(session: Session, edit = true): void {
     this.sessions.push(session);
-    session.onEdited = (keys) => this.masks.edited(session, keys);
+    session.onEdited = (keys) => {
+      this.masks.edited(session, keys);
+      this.classifier.edited(session, keys);
+    };
     session.scene = this.sceneId();
     this.current = session;
     // What the last save said was of another volume.
@@ -1388,6 +1416,7 @@ export class Editor implements LabelVolumes {
     if (session.unsaved > 0 && !(await this.ctx.ui.confirm(`Close “${session.layer}” without saving its last ${session.unsaved} change${session.unsaved === 1 ? "" : "s"}?`))) return;
     if (this.organ?.session === session) this.endOrgan();
     this.masks.closed(session);
+    this.classifier.closed(session);
     session.dispose(true);
     this.sessions.splice(this.sessions.indexOf(session), 1);
     if (this.ctx.viewer.layers().some((l) => l.name === session.layer)) this.ctx.workspace.removeLayer(session.layer);

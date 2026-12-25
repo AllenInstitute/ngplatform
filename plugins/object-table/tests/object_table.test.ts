@@ -1,8 +1,10 @@
 /** The object table: tables from layers, places, colours, what it gives the views, and the panel. */
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform, PlatformContext, SegmentProperties } from "@ngplatform/sdk";
 import { cellText, find, joined, parseQuery, parseTable, tableOf, unknownColumn } from "@ngplatform/sdk/table";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
+import { classed, given as givenTo, learn, LEARNT } from "../classes.js";
 import { colouring, NONE, spanOf } from "../colours.js";
 import { measuredTable } from "../measuring.js";
 import { type Look, Objects } from "../model.js";
@@ -115,6 +117,7 @@ function setUp(look: Look = {}, properties: SegmentProperties | null = PROPERTIE
   let state: Look = look;
   const given = { visible: [] as (string[] | undefined)[], colours: [] as (number | undefined)[], shown: [] as bigint[], position: [] as number[][] };
   let cursor: (() => void) | undefined;
+  let picked: ((at: number[]) => unknown) | undefined;
   const values: Record<string, unknown> = {};
   const ctx = {
     viewer: {
@@ -129,12 +132,13 @@ function setUp(look: Look = {}, properties: SegmentProperties | null = PROPERTIE
       cursor: () => ({ active: true, position: [], names: [], units: [], values }),
       onCursorChanged: (f: () => void) => ((cursor = f), () => {}),
     },
+    views: { pick: (f: (at: number[]) => unknown) => ((picked = f), () => void (picked = undefined)) },
     workspace: { selectedLayer: () => "cells" },
     state: { get: () => state, set: (v: Look) => void (state = v) },
     ui: { toast: vi.fn() },
   } as unknown as PlatformContext;
   const model = new Objects(ctx);
-  return { ctx, model, given, look: () => state, hover: (v: unknown) => ((values.cells = v), cursor?.()) };
+  return { ctx, model, given, look: () => state, hover: (v: unknown) => ((values.cells = v), cursor?.()), click: async (v: unknown) => ((values.cells = v), await picked?.([1, 2])), picks: () => picked !== undefined };
 }
 
 describe("what the views are given", () => {
@@ -344,6 +348,124 @@ describe("the panel", () => {
         off();
       }
     }
+  });
+});
+
+describe("classes by example", () => {
+  /** Two sorts of object: by size, and by a column of no use. */
+  const made = (n: number, of = (i: number) => i % 3 === 0) => {
+    const r = (i: number) => ((Math.sin(i * 12.9898) * 43758.5453) % 1 + 1) % 1;
+    const rows = Array.from({ length: n }, (_v, i) => [i + 1, (of(i) ? 30 : 10) + 8 * r(i), r(i + 1000), i, i].join(","));
+    return parseTable("made", `label,size,noise,x,y\n${rows.join("\n")}\n`);
+  };
+  const settled = async (m: Objects) => {
+    for (let i = 0; i < 50 && (m.learnt === undefined || m.learnt.key !== JSON.stringify([m.look.classes!.names.length, m.look.classes!.examples, m.look.classes!.without])); ++i) await new Promise((r) => setTimeout(r, 5));
+  };
+
+  it("learns the others from a few, keeps what was given, and does not learn from places", async () => {
+    const t = made(300);
+    const examples = Object.fromEntries(Array.from({ length: 12 }, (_v, i) => [String(i + 1), i % 3 === 0 ? 1 : 0]));
+    const classes = { names: ["small", "large"], examples };
+    const l = (await learn(t, classes, () => false))!;
+    // One column of two is noise, so a few of 300 go wrong.
+    expect([...l.codes].filter((k, i) => k !== (i % 3 === 0 ? 1 : 0)).length).toBeLessThan(15);
+    expect(l.held.judged).toBe(12);
+    expect(l.held.right).toBeGreaterThanOrEqual(10);
+    const shown = classed(t, { ...classes, examples: { ...examples, 2: 1 } }, l);
+    expect(shown.columns.slice(0, 5).map((c) => c.title)).toEqual(["label", "Class", "Sure", "Example", "size"]);
+    expect(cellText(shown.columns[1], 1)).toBe("large");
+    expect(cellText(shown.columns[1], 4)).toBe("small");
+    expect(cellText(shown.columns[3], 50)).toBe("");
+    expect(shown.ids![7]).toBe(8n);
+    expect(await learn(t, { ...classes, examples: { 1: 1, 4: 1 } }, () => false)).toBeUndefined();
+    expect(await learn(t, { ...classes, without: ["size", "noise"].map((n) => t.columns.find((c) => c.title === n)!.key) }, () => false)).toBeUndefined();
+    expect(await learn(t, classes, () => true)).toBeUndefined();
+  });
+
+  it("goes on past values that are missing", async () => {
+    const t = parseTable("gaps", `label,size\n${Array.from({ length: 40 }, (_v, i) => `${i + 1},${i % 2 ? "" : i + 5}`).join("\n")}\n`);
+    const l = (await learn(t, { names: ["none", "some"], examples: { 2: 0, 4: 0, 6: 0, 1: 1, 3: 1, 39: 1 } }, () => false))!;
+    expect([...l.codes].every((k, i) => k === (i % 2 ? 0 : 1))).toBe(true);
+  });
+
+  it("are given by clicks in the views, coloured, saved, and go when removed", async () => {
+    const s = setUp();
+    const dom = fakeDocument();
+    try {
+      s.model.add(made(60), { layer: "cells", measured: undefined });
+      const host = dom.host();
+      const off = renderPanel(s.ctx, s.model, host);
+      dom.find(host, "button", "Class by example…").click();
+      expect(s.look().classes!.names).toEqual(["Class 1", "Class 2"]);
+      expect(dom.text(host)).toContain("Two classes with an example each are needed");
+      for (const id of [2, 3, 5, 6]) await s.click({ value: String(id) });
+      // A click on nothing, and one taken back.
+      await s.click(undefined);
+      await s.click({ value: "6" });
+      host.querySelectorAll<HTMLInputElement>("input").forEach((e) => e.getAttribute("aria-label") === "Clicks give Class 2" && dom.fire(e, "change"));
+      for (const id of [1, 4, 7]) await s.click({ value: String(id) });
+      expect(s.look().classes!.examples).toEqual({ 2: 0, 3: 0, 5: 0, 1: 1, 4: 1, 7: 1 });
+      await settled(s.model);
+      expect(s.look().colour).toEqual({ key: LEARNT, map: "viridis" });
+      expect(s.given.colours.at(-1)).toBe(60);
+      const c = s.model.table()!.column(LEARNT)!;
+      expect(Array.from({ length: 60 }, (_v, i) => cellText(c, i) === (i % 3 === 0 ? "Class 2" : "Class 1")).filter(Boolean).length).toBeGreaterThan(50);
+      expect(dom.text(host)).toMatch(/Learnt from 6 examples\. Each judged by the trees that had not seen it: \d of 6 right/);
+      expect(await s.model.csv()!.text()).toMatch(/^label,Class,Sure,Example,size/);
+      // In the rows: the example's own cell, and a key.
+      host.querySelectorAll<HTMLElement>(".ob-give")[9].querySelector<HTMLElement>("button")!.click();
+      expect(s.look().classes!.examples[10]).toBe(1);
+      dom.fire(host.querySelector(".ob-rows")!, "keydown", "1");
+      expect(s.look().classes!.examples[10]).toBe(0);
+      // The same objects measured again keep their examples; another layer's do not have them.
+      s.model.add(made(60), { layer: "cells", measured: undefined });
+      expect(Object.keys(s.look().classes!.examples).length).toBe(7);
+      expect(s.picks()).toBe(true);
+      s.model.dropClass(0);
+      expect(s.look().classes).toEqual({ names: ["Class 2"], examples: { 1: 0, 4: 0, 7: 0 } });
+      s.model.set({ colour: { key: LEARNT, map: "viridis" }, picks: { [LEARNT]: ["Class 2"] } });
+      dom.find(host, "button", "Remove the classes").click();
+      expect(s.look()).not.toHaveProperty("classes");
+      expect(s.look()).not.toHaveProperty("colour");
+      expect(s.look()).not.toHaveProperty("picks");
+      expect(s.picks()).toBe(false);
+      off();
+    } finally {
+      dom.restore();
+    }
+  });
+
+  it("a click waits for the value of the place clicked", async () => {
+    const s = setUp();
+    const cursor = { active: true, position: [5, 5], names: [], units: [], values: { cells: { value: "12" } } as Record<string, unknown> };
+    s.ctx.viewer.cursor = () => cursor as never;
+    // The mouse has just come from object 12 to object 13.
+    const row = s.model.clicked([40, 5]);
+    await new Promise((r) => setTimeout(r, 30));
+    Object.assign(cursor, { position: [40.1, 5], values: { cells: { value: "13" } } });
+    expect(await row).toBe(2);
+  });
+
+  it("does as well on real nuclei as it says of itself, from 50 clicks", async () => {
+    // Measures of 569 nuclei images and what each was found to be (Wisconsin, 1995; CC BY 4.0), every third column.
+    const { titles, rows, benign } = JSON.parse(readFileSync(new URL("./data/wisconsin_nuclei.json", import.meta.url), "utf8")) as { titles: string[]; rows: number[][]; benign: number[] };
+    const t = parseTable("nuclei", `label,${titles.join(",")}\n${rows.map((r, i) => `${i + 1},${r.join(",")}`).join("\n")}\n`);
+    // Eleven different fifties: one alone judges itself to within some 4 in a hundred.
+    let [said, was] = [0, 0];
+    for (let first = 0; first < 11; ++first) {
+      const examples = Object.fromEntries(Array.from({ length: 50 }, (_v, i) => i * 11 + first).map((i) => [String(i + 1), benign[i]]));
+      const classes = { names: ["malignant", "benign"], examples };
+      const l = (await learn(t, classes, () => false))!;
+      const by = givenTo(t, classes);
+      const others = benign.map((b, i) => (by[i] < 0 ? Number(l.codes[i] === b) : -1)).filter((v) => v >= 0);
+      const right = others.reduce((a, b) => a + b, 0) / others.length;
+      expect(others.length).toBe(519);
+      expect(right).toBeGreaterThan(0.88);
+      said += l.held.right / l.held.judged / 11;
+      was += right / 11;
+    }
+    expect(was).toBeGreaterThan(0.92);
+    expect(Math.abs(said - was)).toBeLessThan(0.02);
   });
 });
 
