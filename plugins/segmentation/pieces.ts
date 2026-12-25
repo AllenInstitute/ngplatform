@@ -204,6 +204,13 @@ export class Runs {
     return out;
   }
 
+  /** How many voxels they hold. */
+  get voxels(): number {
+    let n = 0;
+    for (let i = 0; i < this.count; ++i) n += this.to[i] - this.from[i];
+    return n;
+  }
+
   run(i: number): Run {
     return { from: this.from[i], to: this.to[i], v: this.v[i], w: this.w[i] };
   }

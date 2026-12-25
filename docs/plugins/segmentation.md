@@ -363,10 +363,17 @@ in its row.
   section**. Voxels hang together through their faces, as in SciPy's
   `ndimage.label`, and a hole is what no way through faces leads out of. Fill
   holes paints over what **Paint over** allows. Separate makes each piece a
-  segment of its own (at most 1,000); the largest keeps the number. In a
+  segment of its own (at most 100,000); the largest keeps the number. In a
   segmentation edited in place the segment is followed from where it was
   edited and from the middle of the views, through at most 2,048 chunks of
   64³ voxels; pieces that hang on neither are left as they are.
+- **Split touching** makes each object in the active segment a segment:
+  its pieces, and objects that touch, such as cells found by brightness and
+  drawn as one. Each voxel's distance to the edge is worked out; two middles
+  are two objects when the way from one to the other narrows by **By (mm)**
+  or more, and the cut is where scikit-image's `watershed` puts it. A smaller
+  distance cuts more. Each piece is done whole, so nothing is cut at a
+  chunk's border; the box round one piece can hold at most 33 million voxels.
 - A long list (a copied segmentation can have 100,000 segments) draws only
   the rows in view as it scrolls. A layer opened with more than 1,000
   segments keeps Neuroglancer's own colours for them, not one each in the

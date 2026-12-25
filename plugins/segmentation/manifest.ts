@@ -52,6 +52,7 @@ export const SEGMENTATION_MANIFEST: Manifest = {
       { id: "segmentation.fillHoles", title: "Fill the active segment's holes", group: "Segmentation", when: EDITING },
       { id: "segmentation.removeSmall", title: "Remove the active segment's small pieces", group: "Segmentation", when: EDITING },
       { id: "segmentation.keepLargest", title: "Keep only the active segment's largest piece", group: "Segmentation", when: EDITING },
+      { id: "segmentation.splitTouching", title: "Split the active segment into the objects that touch in it", group: "Segmentation", when: EDITING },
       { id: "segmentation.separateParts", title: "Make each piece of the active segment a segment", group: "Segmentation", when: EDITING },
       { id: "segmentation.undo", title: "Undo the last stroke or workspace change, whichever came last", group: "Segmentation", when: EDITING },
       { id: "segmentation.redo", title: "Redo a stroke or workspace change, in the order undone", group: "Segmentation", when: EDITING },

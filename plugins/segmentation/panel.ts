@@ -683,7 +683,7 @@ export class Panel {
             if (!(v > 0)) return;
             e.morphAmount = v;
             e.changed();
-          }, { min: voxel / 4, step: +(voxel / 2).toPrecision(2), "aria-label": "Grow, shrink or smooth by (mm)" }),
+          }, { min: voxel / 4, step: +(voxel / 2).toPrecision(2), "aria-label": "Grow, shrink, smooth or split by (mm)" }),
         ),
         field(
           "Where",
@@ -700,6 +700,7 @@ export class Panel {
         button("Fill holes", () => e.tidyPieces("holes"), `Paint what segment ${e.value} closes in on every side, ${where}; paints over what Paint over allows`),
         button("Keep largest", () => e.tidyPieces("largest"), `Remove every piece of segment ${e.value} but the largest, ${where}`),
         button("Separate", () => e.tidyPieces("separate"), `Make each piece of segment ${e.value} a segment of its own, ${where}; the largest keeps its number. Voxels hang together through their faces`),
+        button("Split touching", () => e.tidyPieces("split"), `Make each object in segment ${e.value} a segment of its own, ${where}: those that touch are cut apart where the segment is narrower between them, by the distance given or more`),
       ),
       el(
         "div",

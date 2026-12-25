@@ -44,6 +44,7 @@ import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
 import { follow, type Run, Runs } from "./pieces.js";
+import { Splitter } from "./split_client.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
 import { ballReach, ballShape, dabsBetween, fillOutline, floodFill, type ImageBlock, inRange, interpolate, type Paint, paintBall, relabel, sameLabel, type Vec3, voxelIndex } from "./kernels.js";
 import { discard, type KeptInfo, kept, restore, restoreInto, storageUse } from "./keep.js";
@@ -84,7 +85,7 @@ export const MAX_REACH_BYTES = 256 * 2 ** 20;
 /** Edited in place, a segment is followed through at most this many chunks to find its pieces (read a row at a time). */
 const MAX_FOLLOWED = 2048;
 /** The most pieces of a segment made segments of their own at once. */
-const MAX_PARTS = 1000;
+const MAX_PARTS = 100_000;
 
 const plural = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
 
@@ -214,6 +215,7 @@ export class Editor implements LabelVolumes {
   /** Grow, Shrink and Smooth: by this much (mm; σ for Smooth), in 3-D or in the section in view. */
   morphAmount = 1;
   morphScope: "3d" | "section" = "3d";
+  private readonly splitter = new Splitter();
   /** Pieces of fewer voxels than this are small ones. */
   smallPiece = 100;
   saveFormat: "nii.gz" | "zarr" = "nii.gz";
@@ -317,6 +319,7 @@ export class Editor implements LabelVolumes {
     c.register("segmentation.shrink", () => this.morph("shrink"));
     c.register("segmentation.smooth", () => this.morph("smooth"));
     c.register("segmentation.separateParts", () => this.tidyPieces("separate"));
+    c.register("segmentation.splitTouching", () => this.tidyPieces("split"));
     c.register("segmentation.keepLargest", () => this.tidyPieces("largest"));
     c.register("segmentation.removeSmall", () => this.tidyPieces("small"));
     c.register("segmentation.fillHoles", () => this.tidyPieces("holes"));
@@ -443,6 +446,7 @@ export class Editor implements LabelVolumes {
     clearTimeout(this.countsTimer);
     clearTimeout(this.samTimer);
     this.saver.dispose();
+    this.splitter.dispose();
   }
 
   // ------------------------------------------------------------ tools
@@ -1546,12 +1550,13 @@ export class Editor implements LabelVolumes {
   /**
    * The active segment's pieces (pieces.ts), in 3-D or in the section in view: each a segment of its own, the
    * largest kept as it is (`separate`); all but the largest taken away (`largest`), or those under `smallPiece`
-   * voxels (`small`); or what it closes in painted (`holes`), over what Paint over allows. One undoable stroke.
+   * voxels (`small`); every object in it a segment, those that touch cut apart where the segment is narrower
+   * between them by `morphAmount` mm (`split`, split.ts); or what it closes in painted (`holes`), over what Paint over allows. One undoable stroke.
    */
-  tidyPieces(what: "separate" | "largest" | "small" | "holes"): void {
+  tidyPieces(what: "separate" | "split" | "largest" | "small" | "holes"): void {
     const session = this.current;
     if (session === undefined) return;
-    const { value, smallPiece: least } = this;
+    const { value, smallPiece: least, morphAmount: neck } = this;
     const only = this.overwrite === "empty" ? 0 : undefined;
     const axis = this.morphScope === "section" ? this.axis : undefined;
     const placed = session.placement();
@@ -1585,21 +1590,28 @@ export class Editor implements LabelVolumes {
         await runs.paint(v, holes.runs, (x, y, z) => (only === undefined || v.get(x, y, z) === only) && stroke.set(x, y, z, value), ready);
         done = `Filled ${plural(holes.count, "hole")} of segment ${value}${where}: ${plural(stroke.changes, "voxel")}${only === 0 ? " (empty ones only)" : ""}.`;
       } else {
-        const { sizes, of } = runs.pieces();
+        if (what === "split" && runs.voxels > 2e6) say(`Splitting segment ${value}…`);
+        const objects = what === "split" ? await this.splitter.objects(runs, v.size, voxelEdges(v.voxelToRas), neck, section) : undefined;
+        const { sizes, of } = objects ?? runs.pieces();
+        if (sizes.length === 1 && what === "split") return say(`Segment ${value} is one object${where}: nothing in it is narrower than what it joins by ${neck} mm. Try a smaller distance.`);
         if (sizes.length === 1 && what !== "small") return say(`Segment ${value} is in one piece${where}.`);
         // What each piece becomes: undefined, as it is.
         const to: (number | undefined)[] = [];
-        if (what === "separate") {
+        if (what === "separate" || what === "split") {
           if (sizes.length > MAX_PARTS) return say(`Segment ${value} is in ${sizes.length.toLocaleString()} pieces${where}: remove the small ones first (at most ${MAX_PARTS.toLocaleString()} become segments).`);
           const numbers = nextSegments([...v.counts().keys(), ...session.labels.keys(), value, ...(inPlace ? [v.largestSeen] : [])], LABEL_MAX[v.type], sizes.length - 1);
           if (numbers === undefined) return say(`A ${v.type} label volume has no numbers left for ${plural(sizes.length - 1, "more segment")}: remove small pieces first.`);
           const name = session.labels.get(value)?.name ?? "";
           const added = new Map<number, { name: string; colour: string }>();
+          // Past what is named and coloured one by one, Neuroglancer's own colours (`Session.palette`).
+          const many = sizes.length > PALETTE_SEGMENTS;
           numbers.forEach((next, i) => {
             to[i + 1] = next;
+            if (many) return;
             added.set(next, { name: name && `${name} ${i + 2}`, colour: session.colour(next) });
           });
           give = () => {
+            if (many) session.palette = false;
             for (const [n, label] of added) session.labels.set(n, label);
             session.changed([]);
             session.applyColours([...added.keys()]);
@@ -1614,17 +1626,17 @@ export class Editor implements LabelVolumes {
         if (gone === 0) return say(`Segment ${value} has no piece under ${plural(least, "voxel")}${where}.`);
         const moved: Run[] = [];
         const becomes: number[] = [];
-        for (let i = 0; i < runs.count; ++i) {
+        for (let i = 0; i < of.length; ++i) {
           const t = to[of[i]];
           if (t === undefined) continue;
-          moved.push(runs.run(i));
+          moved.push(objects?.runs[i] ?? runs.run(i));
           becomes.push(t);
         }
         await runs.paint(v, moved, (x, y, z, i) => stroke.set(x, y, z, becomes[i]), ready);
         give?.();
         done =
-          what === "separate"
-            ? `Segment ${value} is ${sizes.length} segments now${where}: it keeps the largest piece, ${plural(sizes[0], "voxel")}.`
+          what === "separate" || what === "split"
+            ? `Segment ${value} is ${sizes.length.toLocaleString()} segments now${where}: it keeps the largest, ${plural(sizes[0], "voxel")}.`
             : `Removed ${plural(gone, "piece")} of segment ${value}${where}: ${plural(stroke.changes, "voxel")}. ${gone < sizes.length ? `${plural(sizes.length - gone, "piece")} left.` : "Nothing of it is left."}`;
       }
       say(done);

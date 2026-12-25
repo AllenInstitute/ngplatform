@@ -114,6 +114,28 @@ describe("a segment's pieces, tidied", () => {
     expect(await run("holes")).toContain("240 voxels");
   });
 
+  it("and touching objects cut apart, across a chunk's border", async () => {
+    // Two balls that overlap (their middles 64 apart from 0: in the first chunk and the second), and one alone.
+    const v = new LabelVolume([200, 80, 40], "uint8", PLACE, "t");
+    const ball = (cx: number, r: number) => {
+      const out: Boxes = [];
+      for (let z = 0; z < 40; ++z) for (let y = 0; y < 80; ++y) for (let x = cx - r; x <= cx + r; ++x) if ((x - cx) ** 2 + (y - 40) ** 2 + (z - 20) ** 2 <= r * r) out.push([[x, y, z], [x + 1, y + 1, z + 1], 3]);
+      return out;
+    };
+    for (const b of [ball(50, 12), ball(70, 12), ball(150, 9)]) fill(v, b);
+    const { editor, session, run } = await editing(v);
+    editor.morphAmount = 2;
+    expect(await run("split")).toContain("Segment 3 is 3 segments now");
+    const label = (x: number) => v.get(x, 40, 20);
+    expect(new Set([label(50), label(70), label(150)]).size).toBe(3);
+    // Cut half-way between, all the way across.
+    const [a, b] = [label(50), label(70)];
+    for (let x = 40; x <= 80; ++x) if (x !== 60) expect(label(x), String(x)).toBe(x < 60 ? a : b);
+    session.history.undo();
+    editor.morphAmount = 11;
+    expect(await run("split")).toContain("Segment 3 is 2 segments now");
+  });
+
   it("followed from the middle of the views in a segmentation edited in place", async () => {
     const original = drawn("uint32");
     const read = vi.fn(async (_level: number, lo: Vec3, size: Vec3) => {
