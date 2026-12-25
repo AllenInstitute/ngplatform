@@ -209,6 +209,23 @@ function screenSize(d: Drawn): number {
   return Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
 }
 
+interface TextBox { x: number; y: number; w: number; h: number }
+
+/** The top of the first line, from `box` down, where it covers none of `others`. */
+export function freeLine(box: TextBox, others: readonly TextBox[]): number {
+  let y = box.y;
+  for (let again = true; again; ) {
+    again = false;
+    for (const o of others) {
+      if (box.x < o.x + o.w && o.x < box.x + box.w && y < o.y + o.h && o.y < y + box.h) {
+        y = o.y + o.h;
+        again = true;
+      }
+    }
+  }
+  return y;
+}
+
 /** Whether the keyboard is in something that takes keys (a field, a menu), so the arrow keys are not the views'. */
 function typing(target: Element | null): boolean {
   if (target === null) return false;
@@ -530,7 +547,7 @@ export class ViewTools {
         if (drawn === undefined) continue;
         if (entry.shape.minSize !== undefined && screenSize(drawn) < entry.shape.minSize) continue;
         state.drawn.push(drawn);
-        this.paint(context, drawn, ink);
+        this.paint(context, drawn, ink, state.drawn);
       }
     }
     this.placeCard();
@@ -916,7 +933,7 @@ export class ViewTools {
     return out;
   }
 
-  private paint(context: CanvasRenderingContext2D, d: Drawn, ink: ViewInk): void {
+  private paint(context: CanvasRenderingContext2D, d: Drawn, ink: ViewInk, all: Drawn[]): void {
     const selected = d.entry.key === this.selectedKey;
     const hovered = this.hover?.key === d.entry.key;
     const colour = selected ? ink.accent : hovered ? ink.hover : (d.entry.shape.colour ?? ink.line);
@@ -982,8 +999,10 @@ export class ViewTools {
       const h = 14;
       // Kept in view, clear of Neuroglancer's axis labels at the panel's top left.
       const x = Math.max(CARD_AT.left, left);
-      const y = top - h - 2 >= 0 ? top - h - 2 : Math.max(top, 0) + CARD_AT.top;
-      d.caption = { x, y, w: textWidth + valueWidth, h };
+      // Of shapes that begin at one place, each on a line of its own.
+      const w = textWidth + valueWidth;
+      const y = freeLine({ x, y: top - h - 2 >= 0 ? top - h - 2 : Math.max(top, 0) + CARD_AT.top, w, h }, all.flatMap((o) => (o === d || o.caption === undefined ? [] : [o.caption])));
+      d.caption = { x, y, w, h };
       context.textBaseline = "middle";
       context.lineWidth = 3;
       context.strokeStyle = ink.keyline;
