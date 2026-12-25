@@ -49,6 +49,14 @@ export class SeriesClient {
     return answer.values ?? undefined;
   }
 
+  /** Each parcel's mean time course, one after another, in one pass over the image; `parcel` numbers the finest level's voxels from 1 (0: none). */
+  async parcels(url: string, what: { parcel: Uint16Array; count: number; at: number[] }, options: { progress?: (done: number, total: number) => void; signal?: AbortSignal; unread?: Unread } = {}): Promise<Float64Array> {
+    const { unread, ...rest } = options;
+    const answer = await this.request<{ values: Float64Array; unread: number }>({ type: "parcels", url, ...what }, { ...rest, transfer: [what.parcel.buffer] });
+    if (unread) unread.count += answer.unread;
+    return answer.values;
+  }
+
   /** Reads every voxel's curve at a level and keeps them, prepared, in the worker (in place of any kept before). */
   curves(url: string, what: { level: number; at: number[]; line: boolean }, options: { progress?: (done: number, total: number) => void; signal?: AbortSignal } = {}): Promise<Omit<LevelCurves, "parts">> {
     return this.request({ type: "curves", url, ...what }, options);

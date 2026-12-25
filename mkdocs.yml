@@ -58,6 +58,7 @@ nav:
       - Object table: plugins/object-table.md
       - Networks: plugins/networks.md
       - Compare labels: plugins/compare-labels.md
+      - Connections: plugins/connections.md
       - Segmentation: plugins/segmentation.md
       - "Drawing labels: a survey": plugins/segmentation-survey.md
       - Registration: plugins/registration.md

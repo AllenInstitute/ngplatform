@@ -122,6 +122,14 @@ The production polish: the work of an audit of every panel and plugin
   them, by group or by person. Bundles sorted into clusters, and two bundles
   compared: overlap, distance, volume.
 
+### Connections
+
+- **Connections**, a new plugin, shows how regions are connected: from
+  streamlines (how many join two regions, by MRtrix3's rules), from time
+  courses (correlation and partial correlation, as nilearn finds them) or
+  from a matrix in a file. It gives each region's measures and the network's,
+  and draws balls and sticks in the 3-D view.
+
 ### Segmentation
 
 - **3-D surface**: a painted segment's surface, shown in the 3-D view or saved
@@ -160,6 +168,9 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Data with something wrong
 
+- Label images opened from this computer, and other segmentations, were now
+  and then drawn with holes and their files called damaged when they were not:
+  the first pieces could be sent for packing before the packer had loaded.
 - Every image is checked against its own files as it opens. A wrong number
   type, compression, order of axes, or place for the numbers of a vector or a
   colour is put right when the files show plainly what is right, and a mark on

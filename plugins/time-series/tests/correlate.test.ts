@@ -108,6 +108,14 @@ describe("a level's curves", () => {
       expect(() => correlateWith(curves, 5, true)).toThrow("do not change (once the drift is taken off), or some are missing");
       expect(() => correlateWith(curves, new Float32Array(12).fill(3), false)).toThrow("that curve does not change");
       expect(() => correlateWith(curves, new Float32Array(12).fill(NaN), false)).toThrow("no value");
+      // The mean course of parcels, in one pass: those of a parcel with a gap are of what is there.
+      const parcel = Uint16Array.from({ length: 18 }, (_, i) => (i === 8 || i === 9 ? 1 : i === 0 ? 3 : 0));
+      const means = await reader.parcels(parcel, 3, [0, 1, 0, 0], new AbortController().signal);
+      for (let t = 0; t < 12; ++t) {
+        expect(means[t]).toBeCloseTo((value(t, 1, 1, 2) + value(t, 1, 1, 3)) / 2, 4);
+        expect(means[12 + t]).toBeNaN();
+        expect(means[24 + t]).toBeCloseTo(value(t, 1, 0, 0), 4);
+      }
       const stopped = new AbortController();
       stopped.abort();
       await expect(reader.curves(0, [0, 0, 0, 0], true, stopped.signal)).rejects.toThrow();
