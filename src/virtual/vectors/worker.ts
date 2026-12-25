@@ -15,9 +15,10 @@ import { openMeshStore } from "./mesh_cells.js";
 import { graphStore, parseEdgeList, parseGraphml, splitEdgeList } from "./graphs.js";
 import { parseLas, parsePointParquet, parsePointTable, parseSwc, parseSwcCollection } from "./point_files.js";
 import { openSpatial } from "./spatial_data.js";
-import { surfaceCompanions } from "./surfaces.js";
+import { ownValues, surfaceCompanions } from "./surfaces.js";
 import { pointStore, skeletonStore } from "./points.js";
-import { openTractogram } from "./tractograms.js";
+import { openTract, openTractogram } from "./tractograms.js";
+import { parseVtk, vtkMesh, vtkTract } from "./vtk.js";
 import { setSpillSettings, type SpillSettings } from "./spill.js";
 
 // The page's limits (Settings › Storage): memory for decoded cells, storage for a tractogram's spill.
@@ -26,6 +27,18 @@ self.addEventListener("message", (event: MessageEvent<{ type?: string; settings?
 });
 
 serveVirtualStores(async (file, related, progress) => {
+  if (/\.vt[kp]$/i.test(file.name)) {
+    const poly = await parseVtk(new Uint8Array(await file.arrayBuffer()));
+    const name = file.name.replace(/\.vt[kp]$/i, "");
+    const mesh = vtkMesh(poly, name);
+    if (mesh.triangles.length > 0) return openMeshStore(mesh, name, ownValues(mesh, file.name));
+    if (poly.lines.offsets.length > 1) return openTract(vtkTract(poly), name);
+    throw new Error("the VTK file holds neither lines nor a surface");
+  }
+  if (/\.mz3$/i.test(file.name)) {
+    const mesh = await parseMeshFile(new Uint8Array(await file.arrayBuffer()), file.name);
+    return openMeshStore(mesh, file.name.replace(/\.mz3$/i, ""), ownValues(mesh, file.name));
+  }
   if (/\.(obj|stl|ply|gii)$/i.test(file.name) || FREESURFER_SURFACE.test(file.name)) {
     const mesh = await parseMeshFile(new Uint8Array(await file.arrayBuffer()), file.name);
     // A surface's values on its vertices, from the files beside it.

@@ -186,10 +186,21 @@ export function parseBdvXml(text: string): Map<string, Setup> {
     const setup = out.get(/setup="(\d+)"/.exec(tag)?.[1] ?? "");
     if (setup === undefined) continue;
     let place: Row[] = IDENTITY;
+    let steps = [1, 1, 1];
     // The first in the list is the last applied.
     for (const [, affine] of body.matchAll(/<affine>([\s\S]*?)<\/affine>/g)) {
       const v = numbers(affine)!;
-      if (v.length === 12) place = times4(place, [v.slice(0, 4), v.slice(4, 8), v.slice(8, 12)] as Row[]);
+      if (v.length !== 12) continue;
+      place = times4(place, [v.slice(0, 4), v.slice(4, 8), v.slice(8, 12)] as Row[]);
+      steps = [v[0], v[5], v[10]];
+    }
+    // The last, the first applied, gives a voxel its size.  Some programs (BigStitcher, npy2bdv) count there in
+    // voxels, the smallest side 1 or every side 1, and give the size apart: that size is then put in.
+    const { voxel } = setup;
+    if (voxel?.length === 3 && voxel.every((s) => s > 0) && steps.every((s) => s > 0)) {
+      const ratio = voxel.map((s, a) => s / steps[a]);
+      const same = ratio.every((r) => Math.abs(r / ratio[0] - 1) < 0.01);
+      if (same || steps.every((s) => s === 1)) place = place.map((row, r) => row.map((v) => v * ratio[same ? 0 : r]) as Row);
     }
     setup.places.set(Number(/timepoint="(\d+)"/.exec(tag)?.[1] ?? 0), place);
   }

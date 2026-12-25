@@ -1,5 +1,5 @@
 /**
- * Tractogram files (.trk, .tck, .trx) as virtual zarr-vectors stores
+ * Tractogram files (.trk, .tck, .trx, .tt.gz, .niml.tract) as virtual zarr-vectors stores
  * (./streamlines.ts), read once when opened.  A large one is binned into a
  * spill file in the origin's private file system (./spill.ts), so memory
  * holds only an index; whole streamlines by id are read from the file.
@@ -8,6 +8,7 @@ import { currentSpillPlan, NeedsRunner, OpfsSpill, type SpillPlan } from "./spil
 import { CHECKPOINT, type StreamlineInput, StreamlineStore } from "./streamlines.js";
 import { parseTckHeader, readTck, readTckStreamlines } from "./tck.js";
 import { parseTrkHeader, readTrk, readTrkStreamlines, TRK_HEADER_SIZE } from "./trk.js";
+import { handOn, pick, readTract, type Tract, TRACT_FILE } from "./tracts.js";
 import { openTrxInfo, readTrx, readTrxStreamlines, trxInPlace } from "./trx.js";
 
 export { NeedsRunner, RUNNER_HINT } from "./spill.js";
@@ -108,9 +109,35 @@ export async function openTrx(file: Blob, name: string, progress?: Progress): Pr
   );
 }
 
-/** A tractogram by its name: .trk, .tck or .trx. */
-export function openTractogram(file: Blob, name: string, progress?: Progress): Promise<StreamlineStore> {
+/** A tractogram read whole (./tracts.ts, ./vtk.ts), as a store. */
+export function openTract(tract: Tract, name: string): Promise<StreamlineStore> {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < tract.points.length; ++i) {
+    lo[i % 3] = Math.min(lo[i % 3], tract.points[i]);
+    hi[i % 3] = Math.max(hi[i % 3], tract.points[i]);
+  }
+  const count = tract.offsets.length - 1;
+  if (count === 0) throw new Error("the file holds no streamlines");
+  return build(
+    {
+      read: (onBatch) => handOn(tract, onBatch),
+      streamlines: (ids) => Promise.resolve(pick(tract, ids)),
+      scalarNames: tract.scalarNames,
+      propertyNames: tract.propertyNames,
+      expectedCount: count,
+      extent: Math.max(...hi.map((h, k) => h - lo[k])),
+      bytes: tract.points.byteLength,
+      name,
+    },
+    tract.points.byteLength,
+  );
+}
+
+/** A tractogram by its name: .trk, .tck, .trx, .tt.gz or .niml.tract. */
+export async function openTractogram(file: Blob, name: string, progress?: Progress): Promise<StreamlineStore> {
   if (/\.tck$/i.test(name)) return openTck(file, name.replace(/\.tck$/i, ""), progress);
   if (/\.trx$/i.test(name)) return openTrx(file, name.replace(/\.trx$/i, ""), progress);
+  if (TRACT_FILE.test(name)) return openTract(await readTract(file, name), name.replace(TRACT_FILE, ""));
   return openTrk(file, name.replace(/\.trk$/i, ""), progress);
 }

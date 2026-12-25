@@ -40,7 +40,9 @@ describe("BigDataViewer", () => {
     for (const t of [0, 1]) every(await voxels(store, 0, [t]), (x, y, z) => made(x, y, z, 1, t));
     const coarse = await voxels(store, 1, [1]);
     expect(coarse.size).toEqual([26, 19, 20]);
+    // The writer counts places in voxels and gives the size apart: 0.5 × 0.5 × 2 µm, sheared by half a voxel a section.
     const { multiscales } = (await metadata(store)).ome;
+    expect(multiscales[0].coordinateTransformations[0].affine.slice(1)).toEqual([[0, 0.5, 0, 0.25, 1.5], [0, 0, 0.5, 0, -2], [0, 0, 0, 2, 10]]);
     expect(multiscales[0].datasets[1].coordinateTransformations[0].transformations).toEqual([{ type: "scale", scale: [1, 2, 2, 1] }, { type: "translation", translation: [0, 0.5, 0.5, 0] }]);
     expect(multiscales[0].coordinateSystems[0].axes[1]).toEqual({ name: "x", type: "space", unit: "micrometer" });
   });
@@ -48,6 +50,9 @@ describe("BigDataViewer", () => {
     const xml = `<SpimData><ViewSetup><id>0</id><name>a</name><voxelSize><unit>um</unit><size>0.5 0.5 2</size></voxelSize></ViewSetup><ViewRegistration timepoint="0" setup="0">
       <ViewTransform type="affine"><affine>1 0 0 10 0 1 0 0 0 0 1 0</affine></ViewTransform><ViewTransform type="affine"><affine>0.5 0 0 0 0 0.5 0 0 0 0 2 0</affine></ViewTransform></ViewRegistration></SpimData>`;
     expect(parseBdvXml(xml).get("0")!.places.get(0)).toEqual([[0.5, 0, 0, 10], [0, 0.5, 0, 0], [0, 0, 2, 0]]);
+    // BigStitcher: the smallest side counted as 1, moves in that unit too.
+    const stitched = xml.replace("0.5 0 0 0 0 0.5 0 0 0 0 2 0", "1 0 0 0 0 1 0 0 0 0 4 0");
+    expect(parseBdvXml(stitched).get("0")!.places.get(0)).toEqual([[0.5, 0, 0, 5], [0, 0.5, 0, 0], [0, 0, 2, 0]]);
   });
   it("follows its main file into the others, and says so when they are not there", async () => {
     every(await voxels(await openImage(file("split.h5"), beside("split-"))), (x, y, z) => made(x, y, z, 3));

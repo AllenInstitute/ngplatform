@@ -63,10 +63,11 @@ box that is.
 
 - **NIfTI** (`.nii`) says where the piece lies, so it opens in its place
   beside the whole image.
-- **TIFF stack** (`.tif`) opens in Fiji with its voxel size. A TIFF cannot say
-  where the piece lies: that is in the record beside it.
+- **TIFF stack** (`.tif`) opens in Fiji with its voxel size, and **OME-TIFF**
+  (`.ome.tif`) in QuPath, napari and others. A TIFF cannot say where the
+  piece lies: that is in the record beside it.
 
-Both keep the image's number type. Columns run across the section, rows down
+Each keeps the image's number type. Columns run across the section, rows down
 it and slices into the screen, so nothing is mirrored.
 
 A file ending `.record.json` is saved beside it: the image's address, its DOI

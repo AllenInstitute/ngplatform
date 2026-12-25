@@ -1,8 +1,9 @@
 /**
- * Writing geometry to files: tractograms as TrackVis .trk and MRtrix .tck,
+ * Writing geometry to files: tractograms as TrackVis .trk, TRX and MRtrix .tck,
  * meshes as OBJ, binary STL and binary PLY, points as CSV.  Coordinates are
  * RAS millimetres, as the platform's readers give them.
  */
+import { zipStore } from "../../core/zip.js";
 import type { MeshData } from "../vectors/mesh_files.js";
 
 export interface Curves {
@@ -10,7 +11,29 @@ export interface Curves {
   positions: Float32Array;
   /** Streamline i's points are [offsets[i], offsets[i + 1]). */
   offsets: Uint32Array;
+  /** Values at each point and of each streamline, side by side, with their names (a .tck has no place for them). */
+  scalarNames?: string[];
+  scalars?: Float32Array;
+  propertyNames?: string[];
+  properties?: Float32Array;
 }
+
+/** The 1 mm RAS grid that covers the points: where its first voxel is, and how many there are. */
+function gridOver(positions: Float32Array): { origin: number[]; dims: number[] } {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) {
+    for (let k = 0; k < 3; ++k) {
+      lo[k] = Math.min(lo[k], positions[i + k]);
+      hi[k] = Math.max(hi[k], positions[i + k]);
+    }
+  }
+  const origin = lo.map((v) => (Number.isFinite(v) ? Math.floor(v) : 0));
+  return { origin, dims: hi.map((v, k) => (Number.isFinite(v) ? Math.min(32767, Math.max(1, Math.ceil(v - origin[k]) + 1)) : 1)) };
+}
+
+/** A .trk names at most this many values of each kind, in 20 bytes each. */
+const TRK_VALUES = 10;
 
 const ascii = (view: DataView, at: number, text: string) => {
   for (let i = 0; i < text.length; ++i) view.setUint8(at + i, text.charCodeAt(i));
@@ -25,22 +48,21 @@ const ascii = (view: DataView, at: number, text: string) => {
 export function trkFile(curves: Curves): Uint8Array {
   const { positions, offsets } = curves;
   const n = offsets.length - 1;
-  const lo = [Infinity, Infinity, Infinity];
-  const hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < positions.length; i += 3) {
-    for (let k = 0; k < 3; ++k) {
-      lo[k] = Math.min(lo[k], positions[i + k]);
-      hi[k] = Math.max(hi[k], positions[i + k]);
-    }
-  }
-  const origin = lo.map((v) => (Number.isFinite(v) ? Math.floor(v) : 0));
-  const dims = hi.map((v, k) => (Number.isFinite(v) ? Math.min(32767, Math.max(1, Math.ceil(v - origin[k]) + 1)) : 1));
+  const { origin, dims } = gridOver(positions);
   const points = positions.length / 3;
-  const out = new Uint8Array(1000 + 4 * n + 12 * points);
+  const { scalarNames = [], scalars = [], propertyNames = [], properties = [] } = curves;
+  const [allScalars, allProperties] = [scalarNames.length, propertyNames.length];
+  const [ns, np] = [Math.min(TRK_VALUES, allScalars), Math.min(TRK_VALUES, allProperties)];
+  const out = new Uint8Array(1000 + 4 * n * (1 + np) + 4 * points * (3 + ns));
   const view = new DataView(out.buffer);
   ascii(view, 0, "TRACK");
   dims.forEach((d, k) => view.setInt16(6 + 2 * k, d, true));
   for (let k = 0; k < 3; ++k) view.setFloat32(12 + 4 * k, 1, true);
+  const name = (text: string) => text.replace(/[^\x20-\x7e]+/g, "_").slice(0, 19);
+  view.setInt16(36, ns, true);
+  scalarNames.slice(0, ns).forEach((t, i) => ascii(view, 38 + 20 * i, name(t)));
+  view.setInt16(238, np, true);
+  propertyNames.slice(0, np).forEach((t, i) => ascii(view, 240 + 20 * i, name(t)));
   // vox_to_ras: the grid's origin.
   const voxToRas = [1, 0, 0, origin[0], 0, 1, 0, origin[1], 0, 0, 1, origin[2], 0, 0, 0, 1];
   voxToRas.forEach((v, i) => view.setFloat32(440 + 4 * i, v, true));
@@ -57,9 +79,48 @@ export function trkFile(curves: Curves): Uint8Array {
     for (let p = first; p < last; ++p) {
       for (let k = 0; k < 3; ++k) view.setFloat32(at + 4 * k, positions[3 * p + k] - origin[k] + 0.5, true);
       at += 12;
+      for (let c = 0; c < ns; ++c, at += 4) view.setFloat32(at, scalars[allScalars * p + c], true);
     }
+    for (let c = 0; c < np; ++c, at += 4) view.setFloat32(at, properties[allProperties * s + c], true);
   }
   return out;
+}
+
+/**
+ * A TRX (https://github.com/tee-ar-ex/trx-spec): a zip of arrays, stored as
+ * they are so that it can be read in place: the points as they were read
+ * (RAS mm, float32), where each streamline starts and the last ends, and
+ * the values under their names.
+ */
+export async function trxFile(curves: Curves): Promise<Uint8Array> {
+  const { positions, offsets, scalarNames = [], scalars = [], propertyNames = [], properties = [] } = curves;
+  const { origin, dims } = gridOver(positions);
+  const header = {
+    DIMENSIONS: dims,
+    VOXEL_TO_RASMM: [[1, 0, 0, origin[0]], [0, 1, 0, origin[1]], [0, 0, 1, origin[2]], [0, 0, 0, 1]],
+    NB_VERTICES: positions.length / 3,
+    NB_STREAMLINES: offsets.length - 1,
+  };
+  const raw = (a: Float32Array | Uint32Array) => new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  const files = [
+    { name: "header.json", data: new TextEncoder().encode(JSON.stringify(header)) },
+    { name: "positions.3.float32", data: raw(positions) },
+    { name: "offsets.uint32", data: raw(offsets) },
+  ];
+  const add = (folder: string, names: string[], values: ArrayLike<number>) => {
+    const used = new Set<string>();
+    names.forEach((n, c) => {
+      // (A file's name: the dots in it part name, columns and type.)
+      const base = n.replace(/[^\w-]+/g, "_") || "value";
+      let own = base;
+      for (let i = 2; used.has(own); ++i) own = `${base}_${i}`;
+      used.add(own);
+      files.push({ name: `${folder}/${own}.float32`, data: raw(Float32Array.from({ length: values.length / names.length }, (_, i) => values[i * names.length + c])) });
+    });
+  };
+  add("dpv", scalarNames, scalars);
+  add("dps", propertyNames, properties);
+  return new Uint8Array(await new Blob(zipStore(files, undefined, "too large for a .trx written here (over 4 GB)")).arrayBuffer());
 }
 
 /** An MRtrix .tck: a text header, then each streamline's points (float32, RAS mm), NaNs between, infinities at the end. */

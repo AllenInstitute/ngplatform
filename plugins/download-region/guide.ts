@@ -16,7 +16,7 @@ Each row is a resolution the image is stored at, with the size of the file and o
 - **Upright, original voxels**: the box is set along the image's axes and its stored values are copied, nothing recalculated.
 
 ## The file
-NIfTI (\`.nii\`) or a TIFF stack (\`.tif\`, for Fiji). Both hold the image's own number type and the voxel size; the NIfTI also says where the piece lies, so it opens in its place beside the whole image. Columns run across the section, rows down it, and slices into the screen: not mirrored. What lies outside the image is 0, and the panel says how much of the box that is.
+NIfTI (\`.nii\`), a TIFF stack (\`.tif\`, for Fiji) or OME-TIFF (\`.ome.tif\`, for QuPath, napari and others). Each holds the image's own number type and the voxel size; the NIfTI also says where the piece lies, so it opens in its place beside the whole image. Columns run across the section, rows down it, and slices into the screen: not mirrored. What lies outside the image is 0, and the panel says how much of the box that is.
 
 A small file beside it, \`.record.json\`, says where the piece came from: the image's address, DOI and licence, the voxel size and the box. If the server refused some pieces of the image, the app says so, and so do the file and its record.
 

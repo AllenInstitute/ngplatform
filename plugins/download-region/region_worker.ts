@@ -21,15 +21,15 @@ import { VolumeReader } from "../volume-view/volume_reader.js";
 import { setDecodedCacheBytes } from "../zarr-vectors/src/util.js";
 import type { SaveGrid } from "./box.js";
 import { chunksMet, type Cost, MAX_DOWNLOAD, MAX_FILE, predictDownload, reachOf } from "./cost.js";
+import { tiffStart } from "@ngplatform/sdk/tiff_out";
 import { makeRegion, planBands, type Source } from "./region.js";
-import { tiffStart } from "./tiff_out.js";
 
 // zstd and the other codecs decode in the platform's async-computation worker.
 setAsyncComputationWorkerFactory(() => asyncComputationWorker(["org.ngplatform.zarr-vectors"]));
 // Each chunk is read once and kept by region.ts while it is needed: little else is.
 setDecodedCacheBytes(32 * 2 ** 20);
 
-export type Format = "nii" | "tif";
+export type Format = "nii" | "tif" | "ome.tif";
 
 export interface OpenedLevel {
   size: Vec3;
@@ -64,6 +64,8 @@ export interface SaveRequest {
   /** Values copied, not made between voxels. */
   nearest: boolean;
   format: Format;
+  /** The image's name, which an OME-TIFF holds. */
+  name: string;
   /** The file's voxel edges (mm). */
   voxel: Vec3;
   window: [number, number];
@@ -117,7 +119,7 @@ function start(msg: SaveRequest, type: VoxelType, missing: boolean): Uint8Array 
   const { size, voxelToShown } = msg.grid;
   return msg.format === "nii"
     ? niftiHeader({ size, type, voxelToRas: voxelToShown }, { window: msg.window, description })
-    : tiffStart({ size, voxel: msg.voxel, type, window: msg.window, description });
+    : tiffStart({ size, voxel: msg.voxel, type, window: msg.window, description, ...(msg.format === "ome.tif" ? { ome: { name: msg.name } } : {}) });
 }
 
 async function save(msg: SaveRequest, progress: (done: number, total: number) => void, signal: AbortSignal): Promise<{ unread: boolean; bytes?: Uint8Array }> {

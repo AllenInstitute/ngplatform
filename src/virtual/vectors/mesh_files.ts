@@ -2,11 +2,13 @@
  * Triangle meshes from files: Wavefront .obj (objects by `o`/`g`, polygons
  * fanned into triangles), STL (binary or ASCII; repeated corners merged),
  * PLY (ASCII or binary, either byte order), GIFTI surfaces and FreeSurfer
- * surfaces (lh.pial, …).  Coordinates are as the file stores them, except
+ * surfaces (lh.pial, …), Surf Ice's MZ3 and VTK's surfaces (./vtk.ts).
+ * Coordinates are as the file stores them, except
  * that anatomical GIFTI and FreeSurfer surfaces are moved into scanner RAS
  * as zarr-vectors-tools does (the GIFTI matrix to a named space; FreeSurfer's
  * c_ras), so they sit with the subject's volumes and tractography.
  */
+import { parseVtk, vtkMesh } from "./vtk.js";
 
 export interface MeshData {
   /** x y z per vertex. */
@@ -17,6 +19,8 @@ export interface MeshData {
   triangleObject: Uint32Array;
   /** Object names, in order. */
   objects: string[];
+  /** Values at each vertex that the file itself holds. */
+  values?: { name: string; values: Float32Array }[];
 }
 
 /** One object: every triangle is object 0. */
@@ -259,8 +263,8 @@ export function parseFreeSurfer(bytes: Uint8Array, name: string): MeshData {
   return single(positions, triangles, name);
 }
 
-async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate"));
+async function inflate(bytes: Uint8Array, format: CompressionFormat = "deflate"): Promise<Uint8Array> {
+  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream(format));
   return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
@@ -369,13 +373,47 @@ export async function parseGifti(text: string, name: string): Promise<MeshData> 
   return single(positions, triangles ?? new Uint32Array(0), name);
 }
 
-/** A mesh file by its name: .obj, .stl, .ply, .gii, or a FreeSurfer surface (lh.pial, …). */
+/**
+ * Surf Ice's and NiiVue's MZ3 (gzipped or not): a header of 16 bytes, some
+ * to skip, then what its flags say is there: triangles (1), vertices (2),
+ * colours (4), values as 32-bit (8) or 64-bit (16) floats.
+ * https://github.com/neurolabusc/surf-ice/tree/master/mz3
+ */
+export async function parseMz3(packed: Uint8Array, name: string): Promise<MeshData> {
+  const bytes = packed[0] === 0x1f && packed[1] === 0x8b ? await inflate(packed, "gzip") : packed;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 16 || view.getUint16(0, true) !== 0x5a4d) throw new Error("not an MZ3 file");
+  const has = view.getUint16(2, true);
+  const [faces, vertices, skip] = [4, 8, 12].map((at) => view.getUint32(at, true));
+  if ((has & 3) !== 3) throw new Error("an MZ3 file of values alone, without its surface, is not read");
+  let at = 16 + skip;
+  const need = at + 12 * faces + 12 * vertices + (has & 4 ? 4 * vertices : 0);
+  if (bytes.length < need) throw new Error("the MZ3 file ends before its data do: it was not copied whole");
+  const triangles = new Uint32Array(3 * faces);
+  for (let i = 0; i < triangles.length; ++i, at += 4) triangles[i] = view.getUint32(at, true);
+  const positions = new Float32Array(3 * vertices);
+  for (let i = 0; i < positions.length; ++i, at += 4) positions[i] = view.getFloat32(at, true);
+  if (has & 4) at += 4 * vertices;
+  const width = has & 8 ? 4 : has & 16 ? 8 : 0;
+  const values: { name: string; values: Float32Array }[] = [];
+  // As many maps as there are bytes for.
+  for (let m = 0; width > 0 && at + width * vertices <= bytes.length; ++m) {
+    const map = new Float32Array(vertices);
+    for (let i = 0; i < vertices; ++i, at += width) map[i] = width === 4 ? view.getFloat32(at, true) : view.getFloat64(at, true);
+    values.push({ name: m === 0 ? "value" : `value_${m + 1}`, values: map });
+  }
+  return { ...single(positions, triangles, name), ...(values.length > 0 ? { values } : {}) };
+}
+
+/** A mesh file by its name: .obj, .stl, .ply, .gii, .mz3, .vtk, .vtp, or a FreeSurfer surface (lh.pial, …). */
 export async function parseMeshFile(bytes: Uint8Array, fileName: string): Promise<MeshData> {
-  const name = fileName.replace(/\.(surf\.gii|gii|obj|stl|ply)$/i, "");
+  const name = fileName.replace(/\.(surf\.gii|gii|obj|stl|ply|mz3|vt[kp])$/i, "");
   if (/\.obj$/i.test(fileName)) return parseObj(new TextDecoder().decode(bytes), name);
   if (/\.stl$/i.test(fileName)) return parseStl(bytes, name);
   if (/\.ply$/i.test(fileName)) return parsePly(bytes, name);
   if (/\.gii$/i.test(fileName)) return parseGifti(new TextDecoder().decode(bytes), name);
+  if (/\.mz3$/i.test(fileName)) return parseMz3(bytes, name);
+  if (/\.vt[kp]$/i.test(fileName)) return vtkMesh(await parseVtk(bytes), name);
   if (FREESURFER_SURFACE.test(fileName)) return parseFreeSurfer(bytes, fileName);
-  throw new Error(`${fileName}: not a mesh file (.obj, .stl, .ply, .gii or a FreeSurfer surface)`);
+  throw new Error(`${fileName}: not a mesh file (.obj, .stl, .ply, .gii, .mz3, .vtk, .vtp or a FreeSurfer surface)`);
 }

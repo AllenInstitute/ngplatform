@@ -60,7 +60,7 @@ export const GIVES: Record<SettingsKind, string> = {
 export const RAS_AXES = ["left–right", "front–back", "up–down"];
 
 /** Streamline files the app reads into RAS millimetres, whatever they hold. */
-const RAS_FILES = /\.(trk|tck|trx)(\.gz)?(\/|\||$)/i;
+const RAS_FILES = /\.(trk|tck|trx|tt|niml\.tract)(\.gz)?(\/|\||$)/i;
 
 /**
  * What x, y and z are called, when it is known: the store says its

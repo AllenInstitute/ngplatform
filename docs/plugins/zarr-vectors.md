@@ -63,8 +63,8 @@ so objects can be searched, shown, hidden and coloured like any segments.
 | Data | Files or source | As | Notes |
 |---|---|---|---|
 | Zarr Vectors stores | a URL with `|zarr-vectors:`, or a folder | the store itself | Format 0.9.0 to 0.9.4: points, streamlines, polylines, skeletons, graphs, meshes. Codecs zstd, blosc, gzip, zlib, crc32c; sharded or not. Not yet: Draco-encoded vertices, 0.9.4's dense manifests (opens without objects), attribute-chunked levels. |
-| Tractograms | `.trk`, `.tck`, `.trx` | streamlines | In RAS+ mm, as nibabel reads them. A large file is copied into the browser's storage within a limit; past it, a sample (1 in 10, 100 …). |
-| Meshes | `.obj`, `.stl`, `.ply` | meshes | One object per `.obj` object, else per file. Over a million triangles: cells with simplified levels. |
+| Tractograms | `.trk`, `.tck`, `.trx`, `.tt.gz`, `.niml.tract`, and `.vtk` or `.vtp` with lines | streamlines | In RAS+ mm, as nibabel reads them, with the values at points and of streamlines that the file holds. A large file is copied into the browser's storage within a limit; past it, a sample (1 in 10, 100 …). |
+| Meshes | `.obj`, `.stl`, `.ply`, `.mz3`, and `.vtk` or `.vtp` with a surface | meshes | One object per `.obj` object, else per file; an MZ3 or VTK surface with the values at its points. Over a million triangles: cells with simplified levels. |
 | Surfaces | GIFTI `.gii`, FreeSurfer `lh.pial`, `rh.white` … | meshes with values | Placed in scanner RAS. Brings the curvature, thickness, `.mgh` overlays, `.annot` and `.label` files, and GIFTI shape and label files beside it. |
 | CIFTI | `.dscalar.nii`, `.dlabel.nii`, `.dtseries.nii`, beside a GIFTI surface | values on the surface | Each map, a parcellation's labels, or a time series' mean, SD and values at a time point (the Time series plugin steps through them). The surface's name must give its hemisphere. |
 | Neurons | `.swc`, or a folder of them | skeletons | One object per tree, in µm; radius, type, cable length and branch points. |

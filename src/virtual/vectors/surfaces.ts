@@ -10,6 +10,7 @@
  * each to check its vertex count when the store opens, a file's values when
  * that attribute is first asked for.
  */
+import type { MeshData } from "./mesh_files.js";
 import { CIFTI_FILE, CORTEX, CiftiSeries, ciftiMap, ciftiSeriesStats, parseCiftiHeader } from "./cifti.js";
 import { gunzipHead, isGzip } from "../images/store.js";
 import { MGH_HEADER } from "../images/mgh.js";
@@ -157,6 +158,19 @@ export interface SurfaceCompanions {
   series?: SurfaceSeries[];
   /** The surface's own file name. */
   fileName?: string;
+}
+
+/** The values a mesh file holds itself, as its maps. */
+export function ownValues(mesh: MeshData, fileName: string): SurfaceCompanions | undefined {
+  if (mesh.values === undefined) return undefined;
+  const used = new Set<string>();
+  const maps = mesh.values.map(({ name, values }): SurfaceMap => {
+    let own = attributeName(name);
+    for (let i = 2; used.has(own); ++i) own = `${attributeName(name)}_${i}`;
+    used.add(own);
+    return { name: own, source: fileName, parcellation: false, load: () => Promise.resolve({ values }) };
+  });
+  return { maps, surfaces: {}, skipped: [], fileName };
 }
 
 /**

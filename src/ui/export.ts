@@ -15,7 +15,7 @@ import type { Steps } from "../virtual/out/read_level.js";
 import { JobCancelled } from "../platform/jobs.js";
 import type { DatasetRecord } from "../core/workspace.js";
 import { pipelineCode } from "../virtual/computed.js";
-import { type ExportFormat, exportKind } from "../virtual/out/kinds.js";
+import { type ExportFormat, exportKind, exportKindOf } from "../virtual/out/kinds.js";
 import { zipFiles } from "../virtual/out/volume.js";
 import { safeFileName } from "../sdk/dom.js";
 import { formDialog, toast } from "./overlays.js";
@@ -31,10 +31,13 @@ const FORMATS: Record<NonNullable<ReturnType<typeof exportKind>>, Format[]> = {
     { label: "FreeSurfer, compressed (.mgz)", format: "mgz", suffix: ".mgz" },
     { label: "FreeSurfer (.mgh)", format: "mgh", suffix: ".mgh" },
     { label: "OME-Zarr (a folder)", format: "zarr", suffix: ".ome.zarr" },
+    { label: "TIFF stack, for Fiji (.tif)", format: "tif", suffix: ".tif" },
+    { label: "OME-TIFF (.ome.tif)", format: "ome.tif", suffix: ".ome.tif" },
   ],
   streamlines: [
     { label: "TrackVis (.trk)", format: "trk", suffix: ".trk" },
-    { label: "MRtrix (.tck)", format: "tck", suffix: ".tck" },
+    { label: "TRX (.trx)", format: "trx", suffix: ".trx" },
+    { label: "MRtrix, the lines alone (.tck)", format: "tck", suffix: ".tck" },
   ],
   mesh: [
     { label: "Wavefront (.obj)", format: "obj", suffix: ".obj" },
@@ -164,7 +167,7 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
   }
   // What the worker reads: the file, or the computed view's URL (its layers a mask or labels when it is a segmentation).
   const input = found !== undefined ? { file: found.file } : { url, title: dataset.name, label: dataset.kind === "segmentation" };
-  const kind = found !== undefined ? exportKind(found.file.name) : "image";
+  const kind = found !== undefined ? await exportKindOf(found.file) : "image";
   if (kind === undefined) return;
   const formats = FORMATS[kind];
   /** The record of what is exported, made once where to save is known (its code loaded then), and what keeps it; an export goes on without one. */
@@ -235,7 +238,7 @@ export async function exportDataset(wb: Workbench, dataset: DatasetRecord): Prom
       {
         type: "object",
         properties: {
-          format: { type: "string", title: "Format", enum: formats.map((f) => f.label), default: formats[0].label },
+          format: { type: "string", title: "Format", enum: formats.map((f) => f.label), default: formats[0].label, description: "A TIFF holds the voxel size, not where the image lies." },
           what: { type: "string", title: "What", enum: choices.map((c) => c.label), default: choices[0].label, ...(leftOut || placed ? { description: [placed ? "Sized and placed as in the scene, not as its file says." : "", leftOut ? DOWNLOAD_NOTE : ""].filter(Boolean).join(" ") } : {}) },
           ...Object.fromEntries(several.map(({ s, labels, shown }, k) => [`step${k}`, { type: "string", title: stepTitle(s), enum: labels, default: labels[shown], description: `The file holds one of ${s.size}. (Every level into a folder keeps them all.)` }])),
         },

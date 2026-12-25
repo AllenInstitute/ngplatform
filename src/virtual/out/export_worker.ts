@@ -32,41 +32,63 @@ import { parseLas, parsePointParquet, parsePointTable, parseSwc } from "../vecto
 import { parseTckHeader, readTck } from "../vectors/tck.js";
 import type { TrkBatch } from "../vectors/trk.js";
 import { parseTrkHeader, readTrk, TRK_HEADER_SIZE } from "../vectors/trk.js";
+import { handOn, readTract, TRACT_FILE } from "../vectors/tracts.js";
 import { openTrxInfo, readTrx } from "../vectors/trx.js";
+import { parseVtk, vtkTract } from "../vectors/vtk.js";
 import type { VirtualStore } from "../images/store.js";
-import { exportKind, type GeometryFormat, type ImageFormat } from "./kinds.js";
+import { exportKind, exportKindOf, type GeometryFormat, type ImageFormat } from "./kinds.js";
 import { readLevel, regionAround, storeLevels } from "./read_level.js";
-import { csvFile, type Curves, graphmlFile, objFile, plyFile, stlFile, tckFile, trkFile } from "./vectors.js";
+import { tiffStart } from "./tiff.js";
+import { csvFile, type Curves, graphmlFile, objFile, plyFile, stlFile, tckFile, trkFile, trxFile } from "./vectors.js";
 import { displayWindow, gzip, mghFile, niftiFile, omeZarrFiles } from "./volume.js";
 
-/** Every streamline of a tractogram file, RAS mm. */
+function joined(parts: Float32Array[]): Float32Array {
+  const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
+  parts.reduce((at, p) => (out.set(p, at), at + p.length), 0);
+  return out;
+}
+
+/** Every streamline of a tractogram file, RAS mm, with its values. */
 async function readCurves(file: Blob & { name: string }): Promise<Curves> {
   const points: Float32Array[] = [];
   const counts: number[] = [];
+  const scalars: Float32Array[] = [];
+  const properties: Float32Array[] = [];
   const take = (batch: TrkBatch) => {
     points.push(batch.points.slice());
+    scalars.push(batch.scalars.slice());
+    properties.push(batch.properties.slice());
     for (let i = 0; i + 1 < batch.offsets.length; ++i) counts.push(batch.offsets[i + 1] - batch.offsets[i]);
   };
+  /** The names of the values it has at points and of streamlines. */
+  let names: { scalarNames: string[]; propertyNames: string[] } = { scalarNames: [], propertyNames: [] };
   if (/\.tck$/i.test(file.name)) await readTck(file, parseTckHeader(new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer())), take);
-  else if (/\.trx$/i.test(file.name)) await readTrx(file, await openTrxInfo(file), take);
-  else await readTrk(file, parseTrkHeader(new Uint8Array(await file.slice(0, TRK_HEADER_SIZE).arrayBuffer())), take);
-  const positions = new Float32Array(points.reduce((a, p) => a + p.length, 0));
-  let at = 0;
-  for (const p of points) {
-    positions.set(p, at);
-    at += p.length;
+  else if (/\.trx$/i.test(file.name)) {
+    const info = await openTrxInfo(file);
+    names = { scalarNames: info.scalars.map((s) => s.name), propertyNames: info.properties.map((p) => p.name) };
+    await readTrx(file, info, take);
+  } else if (TRACT_FILE.test(file.name) || /\.vt[kp]$/i.test(file.name)) {
+    const tract = TRACT_FILE.test(file.name) ? await readTract(file, file.name) : vtkTract(await parseVtk(new Uint8Array(await file.arrayBuffer())));
+    names = tract;
+    await handOn(tract, take);
+  } else {
+    const header = parseTrkHeader(new Uint8Array(await file.slice(0, TRK_HEADER_SIZE).arrayBuffer()));
+    names = header;
+    await readTrk(file, header, take);
   }
+  const positions = joined(points);
   const offsets = new Uint32Array(counts.length + 1);
   counts.forEach((c, i) => (offsets[i + 1] = offsets[i] + c));
-  return { positions, offsets };
+  return { positions, offsets, scalarNames: names.scalarNames, scalars: joined(scalars), propertyNames: names.propertyNames, properties: joined(properties) };
 }
 
 /** A geometry file written in another format. */
 async function exportGeometry(file: Blob & { name: string }, format: GeometryFormat): Promise<Uint8Array> {
-  const kind = exportKind(file.name);
+  const kind = await exportKindOf(file);
   if (kind === "streamlines") {
     const curves = await readCurves(file);
     if (format === "trk") return trkFile(curves);
+    if (format === "trx") return trxFile(curves);
     if (format === "tck") return tckFile(curves);
   }
   if (kind === "mesh") {
@@ -301,6 +323,14 @@ self.onmessage = async (event: MessageEvent) => {
     } else if (format === "mgh" || format === "mgz") {
       const bytes = mghFile(volume);
       files = [[`image.${format}`, format === "mgz" ? await gzip(bytes) : bytes]];
+    } else if (format === "tif" || format === "ome.tif") {
+      const { size, voxelToRas: m, type, data } = volume;
+      const window = label ? undefined : displayWindow(data);
+      const start = tiffStart({ size, voxel: [0, 1, 2].map((k) => Math.hypot(m[k], m[4 + k], m[8 + k])), type, window, description: msg.maker ?? description, ...(format === "ome.tif" ? { ome: { name: store.name } } : {}) });
+      const bytes = new Uint8Array(start.length + data.byteLength);
+      bytes.set(start);
+      bytes.set(new Uint8Array(data.buffer, data.byteOffset, data.byteLength), start.length);
+      files = [[`image.${format}`, bytes]];
     } else {
       const bytes = niftiFile(volume, { label, window: label ? undefined : displayWindow(volume.data), description: msg.maker ?? description.slice(0, 79) });
       files = [[`image.${format}`, format === "nii.gz" ? await gzip(bytes) : bytes]];

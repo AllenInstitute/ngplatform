@@ -64,6 +64,9 @@ The production polish: the work of an audit of every panel and plugin
   any size: BigDataViewer's (`.h5` with its `.xml`), Imaris's (`.ims`), the
   recordings in NWB files, and plain arrays such as ilastik's exports. A
   file of several images lists each. MRC volumes and stacks open too.
+- Tracts from DSI Studio (`.tt.gz`), AFNI (`.niml.tract`) and VTK (`.vtk`,
+  `.vtp`) open, and surfaces from VTK and Surf Ice (`.mz3`), each with the
+  values the file holds.
 - DICOM: a folder of scans or a single file, compressed ones too. The
   **DICOM** plugin searches an archive, reads outlines and reports, and
   Segmentation reads and writes DICOM segmentations.
@@ -76,6 +79,9 @@ The production polish: the work of an audit of every panel and plugin
 - A local TIFF of several channels opens as a layer for each, and one whose
   pixel size is in centimetres or inches opens at its true size.
 - **Voxel size…**, in a dataset's ⋯ menu, corrects a size the file states wrongly.
+- **Export as…** and **Download region** write OME-TIFF, and Export a TIFF
+  stack for Fiji. A tract is saved as TRX too, and keeps the values at its
+  points and of its streamlines, which `.trk` lost.
 - **Export as…** writes the channel and time point you choose, at the size and
   place shown in the scene. It wrote the first channel without saying so.
 - DICOM scans opened from this computer can be exported too.

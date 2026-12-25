@@ -86,8 +86,9 @@ minutes a browser gives a service worker's answer does not fail the layer.
 
 ## Large tractograms: what is kept
 
-A tractogram (`vectors/tractograms.ts`; `.trk`, `.tck`, `.trx`) is read
-once, in batches, in the vectors worker. That pass bins every streamline
+A tractogram (`vectors/tractograms.ts`; `.trk`, `.tck`, `.trx`; `.tt.gz`,
+`.niml.tract` and VTK lines, read whole first by `tracts.ts` and `vtk.ts`) is
+read once, in batches, in the vectors worker. That pass bins every streamline
 into spatial cells and writes, as it goes, into a **spill**
 (`vectors/spill.ts`):
 

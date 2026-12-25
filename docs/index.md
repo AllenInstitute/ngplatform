@@ -23,7 +23,7 @@ ngplatform is that application, with Neuroglancer kept whole inside it:
   view of some datasets (a tab in the top bar). The link in the address bar
   holds the whole workspace, so sharing it shares everything.
 - **Your own files, without uploading them.** NIfTI, TIFF stacks,
-  tractograms (`.trk`, `.tck`, `.trx`), meshes, neurons (SWC) and point tables
+  tractograms (`.trk`, `.tck`, `.trx` and others), meshes, neurons (SWC) and point tables
   open straight from your computer. They are read in place and served to
   Neuroglancer as chunked, multiscale OME-Zarr or Zarr Vectors stores, made
   on the fly ("virtual" stores), so a large file is never loaded whole.

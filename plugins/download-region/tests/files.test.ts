@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { niftiHeader, type VoxelType } from "@ngplatform/sdk/volume_out";
 import type { Vec3 } from "@ngplatform/sdk/mat4";
-import { tiffStart } from "../tiff_out.js";
+import { tiffStart } from "@ngplatform/sdk/tiff_out";
 
 /** A TIFF's pages: each tag's values (the text and fractions followed). */
 function pages(bytes: Uint8Array): Map<number, number | string | [number, number]>[] {
@@ -51,6 +51,20 @@ describe("a TIFF stack", () => {
     expect(text).toMatch(/^ImageJ=/);
     for (const line of ["images=3", "slices=3", "unit=micron", "spacing=16", "min=100", "max=9000", "Made by ngplatform"]) expect(text.split("\n")).toContain(line);
     expect(text.endsWith("\0")).toBe(true);
+    // Signed 16-bit values are counted from the lowest one there, as Fiji reads them.
+    expect((pages(stack("int16"))[0].get(270) as string).split("\n")).toEqual(expect.arrayContaining(["min=32868", "max=41768"]));
+  });
+
+  it("as OME-TIFF, says its size, number type and voxel size in OME's XML, whole however long the text", () => {
+    for (const description of ["Made by ngplatform", "A & B <x> ".repeat(500)]) {
+      const start = stack("float32", { ome: { name: 'a "brain"' }, description });
+      expect(start.length).toBe(stack("float32").length);
+      const text = pages(start)[0].get(270) as string;
+      expect(text).toMatch(/^<\?xml/);
+      expect(text.trimEnd().replace(/\s*\0$/, "")).toMatch(/<\/OME>$/);
+      for (const part of ['Name="a &quot;brain&quot;"', 'Type="float"', 'SizeX="5" SizeY="4" SizeZ="3"', 'PhysicalSizeX="8.01"', 'PhysicalSizeZ="16"']) expect(text).toContain(part);
+      expect(text).not.toMatch(/&(?!amp;|lt;|gt;|quot;)/);
+    }
   });
 
   it("states each number type, and is as long whatever the text", () => {

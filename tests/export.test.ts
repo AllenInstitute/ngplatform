@@ -7,12 +7,13 @@ import { describe, expect, it } from "vitest";
 import { openMgh } from "../src/virtual/images/mgh.js";
 import { openNifti } from "../src/virtual/images/nifti.js";
 import { readLevel, regionAround, storeLevels } from "../src/virtual/out/read_level.js";
-import { csvFile, objFile, plyFile, stlFile, tckFile, trkFile } from "../src/virtual/out/vectors.js";
+import { csvFile, objFile, plyFile, stlFile, tckFile, trkFile, trxFile } from "../src/virtual/out/vectors.js";
 import { mghFile, niftiFile } from "../src/virtual/out/volume.js";
 import { parseMeshFile } from "../src/virtual/vectors/mesh_files.js";
 import { parsePointTable } from "../src/virtual/vectors/point_files.js";
 import { parseTckHeader, readTck } from "../src/virtual/vectors/tck.js";
-import { parseTrkHeader, readTrk } from "../src/virtual/vectors/trk.js";
+import { parseTrkHeader, readTrk, type TrkBatch } from "../src/virtual/vectors/trk.js";
+import { openTrxInfo, readTrx } from "../src/virtual/vectors/trx.js";
 
 const DIR = new URL("./testdata/mgh/", import.meta.url);
 const expected = JSON.parse(readFileSync(new URL("expected.json", DIR), "utf8"));
@@ -79,6 +80,29 @@ describe("export of geometry", () => {
       const back = await curvesOf(bytes, name);
       expect(back.lengths, name).toEqual(original.lengths);
       back.points.forEach((v, i) => expect(v, `${name} ${i}`).toBeCloseTo(original.points[i], 3));
+    }
+  });
+
+  it("keeps the values at points and of streamlines in .trk and .trx, and the points in a .trx to the last bit", async () => {
+    const source = new Uint8Array(readFileSync(new URL("oblique.trk", TRACTS)));
+    const original = await curvesOf(source, "oblique.trk");
+    const offsets = new Uint32Array(original.lengths.length + 1);
+    original.lengths.forEach((n, i) => (offsets[i + 1] = offsets[i] + n));
+    const positions = Float32Array.from(original.points);
+    const points = positions.length / 3;
+    const curves = { positions, offsets, scalarNames: ["FA", "mean curvature"], scalars: Float32Array.from({ length: 2 * points }, (_, i) => i / 8), propertyNames: ["bundle"], properties: Float32Array.from(original.lengths, (_, i) => i + 0.5) };
+    const trk = trkFile(curves);
+    const header = parseTrkHeader(trk);
+    expect([header.scalarNames, header.propertyNames]).toEqual([["FA", "mean curvature"], ["bundle"]]);
+    const trx = new Blob([(await trxFile(curves)) as BlobPart]);
+    const info = await openTrxInfo(trx);
+    expect([info.count, info.vertices, info.scalars.map((s) => s.name), info.properties.map((s) => s.name)]).toEqual([original.lengths.length, points, ["FA", "mean_curvature"], ["bundle"]]);
+    for (const read of [(take: (b: TrkBatch) => void) => readTrk(new Blob([trk as BlobPart]), header, take), (take: (b: TrkBatch) => void) => readTrx(trx, info, take)]) {
+      const back: { points: number[]; scalars: number[]; properties: number[] } = { points: [], scalars: [], properties: [] };
+      await read((b) => (back.points.push(...b.points), back.scalars.push(...b.scalars), back.properties.push(...b.properties)));
+      expect(Math.max(...back.points.map((v, i) => Math.abs(v - positions[i])))).toBeLessThan(0.001);
+      expect(back.scalars).toEqual([...curves.scalars]);
+      expect(back.properties).toEqual([...curves.properties]);
     }
   });
 

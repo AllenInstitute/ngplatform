@@ -18,7 +18,6 @@ User guide: [docs/plugins/download-region.md](../../docs/plugins/download-region
 | `box.ts` | Pure: the box lined up with a section, set along the image's axes, the grid it is saved on, the share outside the image. |
 | `cost.ts` | Pure: the chunks a grid meets, what they take to download, and every limit. |
 | `region.ts` | The voxels, made in bands so that memory goes by a cross-section of the box. |
-| `tiff_out.ts` | What comes before the voxels in a TIFF stack. |
 | `region_worker.ts` | The worker: opens the store, answers the cost, writes the file. |
 
 ## How it works

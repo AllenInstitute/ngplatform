@@ -77,7 +77,8 @@ class RegionClient implements RegionWorker {
 
 const FORMATS: Record<Format, { label: string; description: string; mime: string }> = {
   nii: { label: "NIfTI (.nii)", description: "NIfTI", mime: "application/octet-stream" },
-  tif: { label: "TIFF stack (.tif)", description: "TIFF stack", mime: "image/tiff" },
+  tif: { label: "TIFF stack, for Fiji (.tif)", description: "TIFF stack", mime: "image/tiff" },
+  "ome.tif": { label: "OME-TIFF (.ome.tif)", description: "OME-TIFF", mime: "image/tiff" },
 };
 const VALUES: [Values, string][] = [
   ["tilted", "Tilted (values recalculated)"],
@@ -486,7 +487,7 @@ export class DownloadRegion {
       },
       images: [{ layer: image.name, level, voxelSize: voxelSizeOf(own.voxelToRas) }],
     });
-    const request: SaveRequest = { store: image.store, level, grid, nearest: values === "upright", format, voxel, window: opened.window, maker: makerText("Download region"), file };
+    const request: SaveRequest = { store: image.store, level, grid, nearest: values === "upright", format, name: image.name, voxel, window: opened.window, maker: makerText("Download region"), file };
     try {
       const { unread, bytes } = await this.worker().request<{ unread: boolean; bytes?: Uint8Array }>(
         { type: "save", ...request },
@@ -519,7 +520,8 @@ export class DownloadRegion {
   }
 
   private format(): Format {
-    return this.ctx.settings.get<Format>("format") === "tif" ? "tif" : "nii";
+    const saved = this.ctx.settings.get<Format>("format");
+    return saved !== undefined && saved in FORMATS ? saved : "nii";
   }
 
   // ------------------------------------------------------------ the panel

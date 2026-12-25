@@ -141,6 +141,38 @@ export const ZARR_VECTORS_VIRTUAL: VirtualFormat[] = [
     worker,
   },
   {
+    pattern: /\.tt(\.gz)?$/i,
+    extensions: [".tt.gz", ".tt"],
+    format: "DSI Studio tractogram",
+    kind: "auto",
+    source: (url) => `${url}/|zarr-vectors:`,
+    worker,
+  },
+  {
+    pattern: /\.niml\.tract$/i,
+    extensions: [".niml.tract"],
+    format: "AFNI tractogram",
+    kind: "auto",
+    source: (url) => `${url}/|zarr-vectors:`,
+    worker,
+  },
+  {
+    pattern: /\.vt[kp]$/i,
+    extensions: [".vtk", ".vtp"],
+    format: "VTK lines or surface",
+    kind: "auto",
+    source: (url) => `${url}/|zarr-vectors:`,
+    worker,
+  },
+  {
+    pattern: /\.mz3$/i,
+    extensions: [".mz3"],
+    format: "MZ3 surface",
+    kind: "auto",
+    source: (url) => `${url}/|zarr-vectors:`,
+    worker,
+  },
+  {
     // Surfaces only: shape, functional and label files are values on one (see `related`).
     pattern: /^(?!.*\.(shape|func|label|time)\.gii$).*\.gii$/i,
     extensions: [".gii"],
