@@ -27,6 +27,7 @@ import type {
   PluginModule,
   RunnerApi,
   ViewerApi,
+  SharedBox,
   ViewToolsApi,
   WorkspaceApi,
 } from "../sdk/types.js";
@@ -144,6 +145,8 @@ export interface HostServices {
   workspace: WorkspaceApi;
   viewer: ViewerApi;
   /** Shapes with handles over the views (../ui/view_tools.ts): one plugin's API, its disposers owned by it; none (tests): not drawn. */
+  /** The boxes in the scene's annotation layers (tests: none). */
+  annotationBoxes?(): (SharedBox & { from: string })[];
   viewTools?: { api(owner: string, own: (dispose: Disposer) => Disposer): ViewToolsApi };
   slices: {
     /** The data stored under `key`; undefined when none, or when stored by a version newer than `version`. */
@@ -192,6 +195,8 @@ const MAX_ERRORS = 3;
 
 export class PluginHost {
   private plugins = new Map<string, Entry>();
+  /** The boxes each plugin offers the others. */
+  private boxes = new Set<{ owner: string; from: string; boxes: () => SharedBox[] }>();
   private listeners = new Set<() => void>();
 
   constructor(private readonly services: HostServices) {}
@@ -545,6 +550,24 @@ export class PluginHost {
         },
       },
       views: s.viewTools === undefined ? noViewTools() : s.viewTools.api(owner, own),
+      boxes: {
+        offer: (boxes) => {
+          const offered = { owner, from: manifest.name, boxes };
+          this.boxes.add(offered);
+          return own(() => this.boxes.delete(offered));
+        },
+        list: () => {
+          const theirs = [...this.boxes].flatMap((o) => {
+            let held: SharedBox[] = [];
+            // One plugin's fault does not take the others' boxes away.
+            void this.guard(this.plugins.get(o.owner) ?? entry, () => void (held = o.boxes()));
+            return held.map((b) => ({ ...b, from: o.from, own: o.owner === owner }));
+          });
+          // A region kept in an annotation layer too is the plugin's.
+          const known = new Set(theirs.map((b) => b.id));
+          return [...(s.annotationBoxes?.() ?? []).filter((b) => !known.has(b.id)), ...theirs.filter((b) => !b.own).map(({ own: _, ...b }) => b)];
+        },
+      },
       state: {
         get: <T>() => {
           if (slice === undefined) throw new PluginError(`${owner} declares no appState`);

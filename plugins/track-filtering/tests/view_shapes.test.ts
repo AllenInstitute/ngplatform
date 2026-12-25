@@ -6,6 +6,7 @@
  * numbers and deletes it.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { boxBetween } from "@ngplatform/sdk/boxes";
 import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import type { ViewShape } from "@ngplatform/sdk";
 import { type Saved, TrackGroups } from "../plugin.js";
@@ -50,6 +51,20 @@ describe("regions in the views", () => {
     w.views.drag("g1r", { centre: [3, 4, 6], radii: [8, 8, 8] }, true);
     expect(w.writes.length).toBe(writes + 1);
     expect(w.writes.at(-1)!.groups[0].rois[0]).toMatchObject({ center: [3, 4, 6], radius: 8 });
+    groups.dispose();
+  });
+
+  it("takes a copy of a box drawn elsewhere as a region, and offers its own boxes", async () => {
+    const { w, groups } = await shown({ groups: [sphereGroup()], editing: "g1" });
+    expect(groups.shared()).toEqual([]);
+    groups.takeBox(boxBetween("a", "Tumour", [0, 0, 0], [2, 4, 6]));
+    const roi = w.writes.at(-1)!.groups[0].rois.at(-1)!;
+    expect(roi).toMatchObject({ shape: "box", center: [1, 2, 3], size: [2, 4, 6] });
+    expect(groups.shared()).toEqual([{ ...boxBetween(roi.id, "Box B · Group 1", [0, 0, 0], [2, 4, 6]) }]);
+    // A flat one is no region.
+    const writes = w.writes.length;
+    groups.takeBox(boxBetween("b", "Flat", [0, 0, 0], [2, 4, 0]));
+    expect(w.writes.length).toBe(writes);
     groups.dispose();
   });
 

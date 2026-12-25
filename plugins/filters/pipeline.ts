@@ -313,6 +313,8 @@ export function stepsOf(ops: Record<string, unknown>[] | undefined): Step[] | un
 export interface SavedFilters {
   image?: string;
   steps?: Partial<Record<keyof Step, unknown>>[];
+  /** The part of the image filtered (./box.ts); none: all of it. */
+  within?: unknown;
 }
 
 /** Steps kept in the workspace, read back (each setting checked, a missing one the default). */

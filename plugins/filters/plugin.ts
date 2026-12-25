@@ -16,9 +16,12 @@
  * so a change of state never closes a select or takes a value from under
  * the person typing it.
  */
-import type { LayerTransform, PlatformContext, PluginModule } from "@ngplatform/sdk";
+import type { Json, LayerTransform, PlatformContext, PluginModule, SharedBox } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, runsOn, select, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { mmText } from "@ngplatform/sdk/format";
+import { globalSpace } from "@ngplatform/sdk/space";
+import { boxPicker } from "@ngplatform/sdk/boxes";
+import { lengthsOf, readWithin, type Within, withinOf } from "./box.js";
 import { Compare } from "./compare.js";
 import { FILTERS_PANEL } from "./manifest.js";
 import {
@@ -147,6 +150,8 @@ interface FilteredView {
   visible: boolean;
   labels: boolean;
   steps: Step[];
+  /** The part of the image it is kept to; none: all of it. */
+  within?: Within;
   /** The image layer it filters, while that is in the scene. */
   image?: string;
 }
@@ -226,13 +231,15 @@ class Filters {
   private views: FilteredView[] = [];
   /** The filtered layer the panel shows and changes. */
   target: string | undefined;
+  /** The part of the image filtered: a box's; none: all of it. */
+  within: Within | undefined;
   /** The address of the layer whose steps the panel shows. */
   private shownUrl: string | undefined;
   private selected: string | undefined;
   /** An image was chosen in the panel since: the layer selected does not say what is shown. */
   private chosenHere = false;
   private tracing = 0;
-  private readonly pipelines = new Map<string, Promise<{ steps: Step[]; source: string } | undefined>>();
+  private readonly pipelines = new Map<string, Promise<{ steps: Step[]; source: string; within?: Within } | undefined>>();
   private sync?: () => void;
   /** A setting being tried (a slider dragged): its picture only. */
   private tryOut: (step: Step) => void = () => {};
@@ -273,12 +280,13 @@ class Filters {
     // A filtered layer's own steps come before those kept beside it.
     this.shownUrl = undefined;
     this.pick();
+    this.within = readWithin(saved?.within);
     this.aim();
   }
 
   /** Keeps the panel's image and steps in the workspace, after a change. */
-  private save(image = this.image, steps = this.steps): void {
-    const saved: SavedFilters = { image, steps: steps.map((s) => ({ ...s })) };
+  private save(image = this.image, steps = this.steps, within = this.within): void {
+    const saved: SavedFilters = { image, steps: steps.map((s) => ({ ...s })), ...(within ? { within } : {}) };
     // NaN (an empty setting) is kept as null, which JSON can hold.
     const json = JSON.stringify(saved, (_, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v));
     if (json === this.kept) return;
@@ -290,6 +298,18 @@ class Filters {
   private show(steps: Step[]): void {
     this.steps = filled(steps);
     this.remember();
+  }
+
+  /** Keeps the filter to a box drawn in the scene (a copy of it), or takes it to the whole image again. */
+  keepTo(box: SharedBox | undefined): void {
+    if (box === undefined) this.within = undefined;
+    else {
+      const found = withinOf(box, this.ctx.viewer.layerTransform(this.image), globalSpace({ dimensions: (this.ctx.viewer.getState() as Json).dimensions } as Json));
+      if (typeof found === "string") return void this.ctx.ui.toast(found, "error");
+      this.within = found.within;
+      if (found.turned) this.ctx.ui.toast("The box is turned. A filter is kept to a box along the image, so this is the box round it.");
+    }
+    this.changed();
   }
 
   /** Keeps a purpose's settings for when it is pressed again. */
@@ -327,7 +347,10 @@ class Filters {
   }
 
   private pick(): void {
+    const before = this.image;
     this.image = this.images.includes(this.chosen) ? this.chosen : (this.images[0] ?? "");
+    // A box is a part of one image.
+    if (before !== "" && this.image !== before) this.within = undefined;
   }
 
   /** The layer whose source a filtered pipeline reads. */
@@ -342,13 +365,13 @@ class Filters {
   }
 
   /** The steps a filtered layer's address carries, and the image's; undefined when it is not one this panel makes. */
-  private pipelineAt(url: string): Promise<{ steps: Step[]; source: string } | undefined> {
+  private pipelineAt(url: string): Promise<{ steps: Step[]; source: string; within?: Within } | undefined> {
     let found = this.pipelines.get(url);
     if (found === undefined) {
       found = this.ctx.workspace.computed.pipelineOf(url).then(
         (spec) => {
           const steps = stepsOf(spec?.ops);
-          return spec === undefined || steps === undefined ? undefined : { steps, source: spec.source };
+          return spec === undefined || steps === undefined ? undefined : { steps, source: spec.source, within: readWithin(spec.within) };
         },
         () => undefined,
       );
@@ -367,7 +390,7 @@ class Filters {
       layers.map(async ({ name, type, visible, url }): Promise<FilteredView | undefined> => {
         if (url === undefined || !computedSource(url)) return undefined;
         const p = await this.pipelineAt(url);
-        return p && { name, url, visible, labels: type === "segmentation", steps: p.steps, image: this.imageOf(p.source) };
+        return p && { name, url, visible, labels: type === "segmentation", steps: p.steps, within: p.within, image: this.imageOf(p.source) };
       }),
     );
     if (asked !== this.tracing) return;
@@ -390,6 +413,7 @@ class Filters {
       this.target = view?.name;
       if (view !== undefined && view.url !== this.shownUrl) {
         this.show(view.steps);
+        this.within = view.within;
         this.problem = "";
       }
       if (view?.url !== this.shownUrl) this.ownSteps = false;
@@ -460,6 +484,7 @@ class Filters {
   run(add = false): Promise<void> {
     const image = this.image;
     const steps = this.steps.map((s) => ({ ...s }));
+    const { within } = this;
     const source = this.sourceOf(image);
     if (source === undefined || steps.length === 0) return this.pending;
     const missing = steps.findIndex((s) => blankSetting(s));
@@ -475,8 +500,8 @@ class Filters {
       try {
         if (!add && asked !== this.asked) return;
         const range = steps.length === 1 ? await this.rangeFor(image, steps[0]) : undefined;
-        const url = await this.ctx.workspace.computed.url({ source, ops: opsOf(steps), chunk: CHUNK });
-        const name = `${image} (${steps.map(describe).join(", ")})`;
+        const url = await this.ctx.workspace.computed.url({ source, ops: opsOf(steps), chunk: CHUNK, ...(within ? { within } : {}) });
+        const name = `${image} (${steps.map(describe).join(", ")}${within ? ", in a box" : ""})`;
         // The layer as it is now: it may have been taken away meanwhile.
         const into = add || this.target === undefined || this.ctx.viewer.layerSpec(this.target) === undefined ? undefined : this.target;
         this.target = this.place(into, { url, name, image, steps, look: displayOf(steps, original, range) });
@@ -484,7 +509,7 @@ class Filters {
         this.selected = this.ctx.workspace.selectedLayer();
         this.chosenHere = false;
         // With the layer: one undo step for both.
-        this.save(image, steps);
+        this.save(image, steps, within);
         this.problem = "";
       } catch (e) {
         this.problem = `Could not filter ${image}: ${(e as Error).message}`;
@@ -710,6 +735,9 @@ class Filters {
       "Where the pieces of filtered views are computed, for every filtered view: in this browser, or on a computer you are paired with whose runner has the filter service. The result and the link are the same.",
     );
     const placeWhy = el("p", { class: "hint" });
+    const boxed = region((says: string | null) =>
+      says === null ? boxPicker(this.ctx, (box) => this.keepTo(box)) : el("div", { class: "row" }, el("span", {}, says), el("span", { class: "spacer" }), button("Whole image", () => this.keepTo(undefined))),
+    );
     let placeAsked = 0;
 
     // A picture for each purpose, of what is at the views' centre.
@@ -776,7 +804,7 @@ class Filters {
     const apply = button("Add filtered view", () => void this.run(), undefined, "btn primary small");
     const addNew = button("Add as a new view", () => void this.run(true), "Keep this filtered view, and change a copy of it from now on");
     const actions = el("div", { class: "row" }, addStep, apply, addNew);
-    const body = el("div", { class: "stack" }, imageField, placeField, placeWhy, grid, el("div", { class: "filters-says" }, where, status), settingsCard, stepCards, hidden, compareRow, actions);
+    const body = el("div", { class: "stack" }, imageField, boxed, placeField, placeWhy, grid, el("div", { class: "filters-says" }, where, status), settingsCard, stepCards, hidden, compareRow, actions);
     host.append(style, empty, body, skipped);
 
     // ------------------------------------------------------ the pictures
@@ -889,12 +917,14 @@ class Filters {
       const computers = computed.computers();
       const on = computed.computeOn();
       placeField.update(computers, on);
+      const lengths = this.within && lengthsOf(this.within, this.ctx.viewer.layerTransform(this.image));
+      boxed.update(this.within === undefined ? null : `Only in a box${lengths && this.ctx.viewer.hasUnit?.([this.image]) !== false ? `, ${lengths.map(mmText).join(" × ")}` : ""}`);
       // Chosen, but not for this view: said, since the browser then does the work.
       const source = this.sourceOf(this.image);
       const asked = ++placeAsked;
       if (on === undefined || source === undefined) placeWhy.hidden = true;
       else
-        void computed.placeOf({ source, ops: opsOf(this.steps), chunk: CHUNK }).then(({ why }) => {
+        void computed.placeOf({ source, ops: opsOf(this.steps), chunk: CHUNK, ...(this.within ? { within: this.within } : {}) }).then(({ why }) => {
           if (asked !== placeAsked) return;
           placeWhy.hidden = why === undefined;
           placeWhy.textContent = why === undefined ? "" : `This view is computed in this browser: ${why}.`;

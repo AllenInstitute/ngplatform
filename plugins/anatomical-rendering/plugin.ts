@@ -7,10 +7,11 @@
  * (at half size while the camera moves), and draws the frames it sends
  * back as they refine (./draw.ts).
  */
-import type { Disposer, Frame3d, JobControl, LayerInfo, PlatformContext, PluginModule, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
+import type { Disposer, Frame3d, JobControl, LayerInfo, PlatformContext, PluginModule, SharedBox, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
 import { button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, runsOn, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { type ColourByLook, colormapSamples, layerColourLook, lookAttributes } from "@ngplatform/sdk/colour_by";
 import { mmText } from "@ngplatform/sdk/format";
+import { boxBetween, boxPicker, uprightOf } from "@ngplatform/sdk/boxes";
 import { type Distance, hostLink, type Link, type MovieInfo, type ObjectsSpec, type PresetInfo, refusal, RenderService, ServiceError, type ServiceInfo, serviceText, type SessionInfo, type ViewSpec, type VolumeMeta } from "./client.js";
 import { invert4, PictureDrawer } from "./draw.js";
 import { dropJob, finished, type JobKind, type JobRecord, jobProgress, jobText, putJob, readJobs } from "./jobs.js";
@@ -888,6 +889,7 @@ class AnatomicalRendering {
   constructor(private readonly ctx: PlatformContext) {
     this.saved = readSaved(ctx.state.get());
     this.host = { name: ctx.settings.get<HostSetting>(HOST_KEY)?.name || undefined };
+    ctx.subscriptions.push(ctx.boxes.offer(() => this.sharedBoxes()));
     this.jobs = readJobs(ctx.settings.get(JOBS_KEY));
     this.drawer.onFrame = (frame) => this.onFrame(frame);
     this.drawer.onFading = () => this.handle?.redraw();
@@ -2136,6 +2138,41 @@ class AnatomicalRendering {
     const change = (x: Saved) => editCrops(x, scope, (c) => void (c.boxes[i] = { ...c.boxes[i], ...patch }));
     if (done) this.save(change);
     else this.preview(change);
+  }
+
+  /** Takes a copy of a box drawn elsewhere: what is inside it is kept. */
+  private takeBox(box: SharedBox): void {
+    const frame = this.lastFrame;
+    const held = this.saved.on && frame !== undefined ? this.levelFrame(frame) : undefined;
+    if (frame === undefined || held === undefined) return void this.ctx.ui.toast("Switch Render on and wait for the image, then use the box.", "error");
+    const scope = this.ownScope();
+    const list = cropsOf(this.saved, scope).boxes;
+    if (list.length >= LIMITS.maxBoxes) return void this.ctx.ui.toast(`An image has ${LIMITS.maxBoxes} boxes at most. Remove one first.`, "error");
+    const { lower, upper, turned } = uprightOf(box);
+    const [lo, hi] = [lower, upper].map((v) => this.toDisplay(v, frame.dimensions.names));
+    const whole = cropToDisplay({ lo: [0, 0, 0], hi: [1, 1, 1] }, held.size, held.axes);
+    if (lo.some((v, k) => v >= whole.upper[k] || hi[k] <= whole.lower[k])) return void this.ctx.ui.toast("This box is outside the image. Choose one that overlaps it.", "error");
+    const part = displayToCrop(lo, hi, held.size, held.axes);
+    this.save((x) => editCrops(x, scope, (c) => void c.boxes.push({ name: box.name, on: true, keep: true, lo: [...part.lo], hi: [...part.hi] })));
+    this.syncShapes();
+    this.ctx.views.select(shapeId("box", scope, list.length));
+    if (turned) this.ctx.ui.toast("The box is turned. A cut lies along the image, so this is the box round it.");
+  }
+
+  /** The boxes that cut the image shown, for the other tools. */
+  private sharedBoxes(): SharedBox[] {
+    const frame = this.lastFrame;
+    const held = frame && this.levelFrame(frame);
+    if (frame === undefined || held === undefined) return [];
+    const { names } = frame.dimensions;
+    const global = Object.keys((this.ctx.viewer.getState() as { dimensions?: Record<string, unknown> }).dimensions ?? {});
+    return this.cropRows("boxes").flatMap(({ scope, i }) => {
+      const b = cropsOf(this.saved, scope).boxes[i];
+      const f = this.boxShown(scope, b);
+      if (f === undefined) return [];
+      const box = cropToDisplay(f, held.size, held.axes);
+      return [boxBetween(shapeId("box", scope, i), b.name, this.toGlobal(box.lower, names), this.toGlobal(box.upper, names), names.slice(0, 3).map((n) => global.indexOf(n)))];
+    });
   }
 
   /** Moves a camera plane or box between the image's own and all layers' (each layer rendered is then cut by it). */
@@ -4595,7 +4632,8 @@ class AnatomicalRendering {
       maskNote,
       more("anatomical.cuts", "More planes and boxes",
         cropsNote,
-        el("div", { class: "row" }, addPlane, addBox, toCursor)),
+        el("div", { class: "row" }, addPlane, addBox, toCursor),
+        boxPicker(ctx, (box) => this.takeBox(box))),
     );
 
     // -------------------------------------------------------------- Output

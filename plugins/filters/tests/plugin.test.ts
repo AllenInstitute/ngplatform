@@ -7,7 +7,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComputedPipeline, LayerTransform, PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
+import { boxBetween } from "@ngplatform/sdk/boxes";
+import { type FakeDom, fakeDocument, fakeBoxes } from "@ngplatform/sdk/testing";
 import { newStep, type Step } from "../pipeline.js";
 import { displayOf, plainFailure, plugin, shownRange, sizeText, uniqueName, unfilterable } from "../plugin.js";
 
@@ -119,6 +120,8 @@ function fakeContext() {
   const panels = new Map<string, (host: HTMLElement) => (() => void) | void>();
   let datasets = 0;
   let added = "";
+  const boxes = fakeBoxes();
+  const toasts: string[] = [];
   const places = { computers: [] as { name: string; ready: boolean }[], on: undefined as string | undefined, why: undefined as string | undefined, asked: [] as ComputedPipeline[] };
   const ctx = {
     subscriptions: [] as (() => void)[],
@@ -182,11 +185,14 @@ function fakeContext() {
     },
     settings: { get: (key: string) => settings.get(key), set: (key: string, v: unknown) => void settings.set(key, v) },
     commands: { invoke: async (id: string) => void invoked.push(id) },
-    ui: { panel: (id: string, render: (host: HTMLElement) => (() => void) | void) => (panels.set(id, render), () => panels.delete(id)) },
+    boxes: boxes.boxes,
+    ui: { toast: (text: string) => void toasts.push(text), panel: (id: string, render: (host: HTMLElement) => (() => void) | void) => (panels.set(id, render), () => panels.delete(id)) },
   };
   return {
     ctx: ctx as unknown as PlatformContext,
     ng,
+    boxes,
+    toasts,
     wiped,
     hidden,
     patches,
@@ -321,6 +327,35 @@ describe("the Filters panel", () => {
     tile(host, "Smooth noise").click();
     await settle();
     expect(f.patches.length).toBe(1);
+  });
+
+  it("is kept to a box drawn in the scene, and to the whole image again", async () => {
+    const f = fakeContext();
+    const space = { names: ["x", "y", "z"], scales: [1, 1, 1], units: ["m", "m", "m"] };
+    f.image("brain", { ...VOLUME, output: space, rank: 3, matrix: Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]) } as unknown as LayerTransform);
+    (f.ng as unknown as Record<string, unknown>).dimensions = { x: [1, "m"], y: [1, "m"], z: [1, "m"] };
+    f.boxes.there.push({ ...boxBetween("a", "Tumour", [0, 0, 0], [50, 25, 40]), from: "marks" }, { ...boxBetween("b", "Far", [200, 0, 0], [250, 25, 40]), from: "marks" });
+    const { host } = await f.open(dom);
+    const use = (name: string) => {
+      dom.find(host, "button", "Use a box…").click();
+      [...host.querySelectorAll<HTMLButtonElement>("button.box-pick")].find((b) => dom.text(b).startsWith(name))!.click();
+    };
+    use("Far");
+    expect(f.toasts.at(-1)).toContain("outside the image");
+    tile(host, "Smooth noise").click();
+    await settle();
+    use("Tumour");
+    await settle();
+    const now = () => f.pipelines.get(String(f.ng.layers[1].source))!;
+    expect(now().within).toEqual({ x: [0, 0.5], y: [0, 0.25], z: [0, 0.5] });
+    expect(f.ng.layers.map((l) => l.name)).toEqual(["brain", "brain (gaussian σ 1, in a box)"]);
+    expect(dom.text(host)).toContain("Only in a box");
+    expect((saved(f) as { within?: unknown }).within).toEqual(now().within);
+    dom.find(host, "button", "Whole image").click();
+    await settle();
+    expect(now().within).toBeUndefined();
+    expect(f.ng.layers[1].name).toBe("brain (gaussian σ 1)");
+    expect(dom.text(host)).toContain("Use a box…");
   });
 
   it("changes the view in place with another picture and with its settings, one undo step each", async () => {

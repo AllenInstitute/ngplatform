@@ -2,6 +2,7 @@
  * The plugin host against fake services: manifests, lazy activation,
  * ownership, failure isolation.  These fixture plugins exist only here.
  */
+import { boxBetween } from "../src/sdk/boxes.js";
 import { describe, expect, it } from "vitest";
 import { CommandRegistry } from "../src/core/commands.js";
 import { KeybindingTable } from "../src/core/keybindings.js";
@@ -12,7 +13,7 @@ import { type DockTabSpec, type HostServices, PluginError, PluginHost } from "..
 import { ExampleRegistry, OpenHandlerRegistry } from "../src/platform/registries.js";
 import { ServiceRegistry } from "../src/platform/services.js";
 import { checkManifest } from "../src/sdk/manifest.js";
-import type { Manifest, PluginModule, ViewerApi, WorkspaceApi } from "../src/sdk/types.js";
+import type { Manifest, PlatformContext, PluginModule, ViewerApi, WorkspaceApi } from "../src/sdk/types.js";
 
 function services() {
   const tabs: DockTabSpec[] = [];
@@ -160,6 +161,25 @@ describe("PluginHost", () => {
     const host = new PluginHost(s);
     host.register(manifest, counterPlugin({ n: 0 }));
     expect(s.commands.get("panel.counter.panel")?.title).toMatch(/^Show /);
+  });
+
+  it("lists every plugin's boxes and the scene's for the others, each once, and lets them go with the plugin", async () => {
+    const { s } = services();
+    const drawn = [{ ...boxBetween("a", "Drawn", [0, 0, 0], [1, 1, 1]), from: "marks" }, { ...boxBetween("r", "Kept twice", [0, 0, 0], [1, 1, 1]), from: "regions" }];
+    const host = new PluginHost({ ...s, annotationBoxes: () => drawn });
+    const contexts: PlatformContext[] = [];
+    const eager = (id: string): Manifest => ({ ...manifest, id, name: id.split(".").at(-1)!, activation: ["onStartup"], contributes: {} });
+    for (const id of ["org.example.one", "org.example.two"]) {
+      host.register(eager(id), async () => ({ activate: (ctx) => void contexts.push(ctx) }));
+      await host.activate(id);
+    }
+    const [one, two] = contexts;
+    one.boxes.offer(() => [boxBetween("r", "Region", [0, 0, 0], [1, 1, 1])]);
+    const off = two.boxes.offer(() => [boxBetween("t", "Cut", [0, 0, 0], [1, 1, 1])]);
+    expect(one.boxes.list().map((b) => [b.name, b.from])).toEqual([["Drawn", "marks"], ["Cut", "two"]]);
+    expect(two.boxes.list().map((b) => [b.name, b.from])).toEqual([["Drawn", "marks"], ["Region", "one"]]);
+    off();
+    expect(one.boxes.list().map((b) => b.name)).toEqual(["Drawn"]);
   });
 
   it("lists a switched-off plugin without declaring anything or loading it", async () => {

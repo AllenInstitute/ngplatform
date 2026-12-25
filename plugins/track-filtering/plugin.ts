@@ -25,7 +25,7 @@
  * It uses only the plugin API and the Zarr Vectors package's reader.
  */
 import { storeUrlOfSource } from "neuroglancer-zarr-vectors/source-url";
-import type { DatasetInfo, Disposer, Json, PlatformContext, PluginModule, RunnerJob, SegmentProperties, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
+import type { DatasetInfo, Disposer, Json, PlatformContext, PluginModule, RunnerJob, SegmentProperties, SharedBox, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
 import { type Attrs, button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, select, type Settable, slider, statusLine } from "@ngplatform/sdk/dom";
 import { mmText } from "@ngplatform/sdk/format";
 import { type ImageUse, makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
@@ -33,6 +33,7 @@ import { labelOf } from "@ngplatform/sdk/selected_value";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
 import { asJob } from "@ngplatform/sdk/work";
 import { FollowSelection } from "@ngplatform/sdk/follow";
+import { boxBetween, boxPicker, uprightOf } from "@ngplatform/sdk/boxes";
 import { annotationGeometry, annotationMeets } from "./annotation_regions.js";
 import { addDensity, defaultVoxel, densityGrid, displayMax, niftiFile } from "./density.js";
 import type { NmRegion } from "./labels.js";
@@ -1306,6 +1307,23 @@ export class TrackGroups {
     this.updateAll();
   }
 
+  /** A copy of a box drawn elsewhere, as a region of the edited group (a new one without). */
+  takeBox(box: SharedBox): void {
+    const { lower, upper, turned } = uprightOf(box);
+    const lengths = [0, 1, 2].map((k) => upper[k] - lower[k]) as Roi["size"];
+    if (lengths.some((v) => !(v > 0))) return this.ctx.ui.toast("This box is flat. Give it a depth first.", "error");
+    this.stopPlacing();
+    this.addRoi("box", [0, 1, 2].map((k) => (lower[k] + upper[k]) / 2) as Roi["center"], this.editing() === undefined, undefined, lengths);
+    if (turned) this.ctx.ui.toast("The box is turned. Regions here lie along x, y and z, so this is the box round it.");
+  }
+
+  /** The boxes among the regions, for the other tools. */
+  shared(): SharedBox[] {
+    return this.groups().flatMap((g) =>
+      g.rois.flatMap((roi, i) => (roi.shape === "box" ? [boxBetween(roi.id, `${regionName(roi, i)} · ${g.name}`, roi.center.map((c, k) => c - Math.abs(roi.size[k]) / 2), roi.center.map((c, k) => c + Math.abs(roi.size[k]) / 2))] : [])),
+    );
+  }
+
   /** Waits for a click no more. */
   private stopPlacing(): void {
     if (this.placing === undefined) return;
@@ -1347,7 +1365,7 @@ export class TrackGroups {
    * mouse was last over in a view, or the views' centre), selected so it can
    * be dragged at once; in the group being edited, or (`fresh`) a new one.
    */
-  private addRoi(shape: RoiShape, center = this.lookingAt(), fresh = false, label?: Roi["mask"]): void {
+  private addRoi(shape: RoiShape, center = this.lookingAt(), fresh = false, label?: Roi["mask"], lengths?: Roi["size"]): void {
     // A mask needs an image to be one: the label volume added last, else the image added last.
     const image = shape === "mask" ? (label?.layer ?? readableImages(this.ctx, ["segmentation"]).at(-1) ?? readableImages(this.ctx).at(-1)) : undefined;
     if (shape === "mask" && image === undefined) {
@@ -1371,7 +1389,7 @@ export class TrackGroups {
       shape,
       center: center.map((v) => tidy(v, size)) as Roi["center"],
       radius: size,
-      size: [size * 2, size * 2, size * 2],
+      size: lengths ?? [size * 2, size * 2, size * 2],
       op: "and",
       // A disk lies across z (an axial plane) until another axis is chosen.
       ...(shape === "disk" ? { axis: 2, radius: size * 2 } : {}),
@@ -3461,7 +3479,7 @@ export class TrackGroups {
       hint.hidden = waiting === undefined;
       hint.textContent = waiting === "label" ? "Click an area of the label image, in a section. Escape stops." : "Click where it should go, in any view. Escape stops; the button again takes the views' centre.";
     });
-    return [el("div", { class: "row tf-add" }, el("span", { class: "muted" }, "Add"), ...buttons, mask ? button("Mask", () => this.addRoi("mask"), "Every voxel of an image that is not 0, or at or above a value; or every label") : null), hint];
+    return [el("div", { class: "row tf-add" }, el("span", { class: "muted" }, "Add"), ...buttons, mask ? button("Mask", () => this.addRoi("mask"), "Every voxel of an image that is not 0, or at or above a value; or every label") : null), hint, boxPicker(this.ctx, (box) => this.takeBox(box))];
   }
 
   /** Said when the regions hold nothing, with what may mend it. */
@@ -4060,6 +4078,7 @@ export const plugin: PluginModule = {
     ctx.commands.register("trackFiltering.densityMap", () => void groups.densityMap());
     ctx.commands.register("trackFiltering.runOnComputer", () => void groups.runOnComputer());
     ctx.commands.register("trackFiltering.exportStatistics", () => groups.exportStatistics());
+    ctx.subscriptions.push(ctx.boxes.offer(() => groups.shared()));
     ctx.subscriptions.push(ctx.services.provide("trackFiltering.groups", groups.service()));
   },
 };

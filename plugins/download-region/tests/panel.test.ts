@@ -6,7 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakePanel, fakeViewTools, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
+import { boxBetween } from "@ngplatform/sdk/boxes";
+import { type FakeDom, fakeDocument, fakePanel, fakeViewTools, fakeJobs, fakeSelection, fakeBoxes } from "@ngplatform/sdk/testing";
 import { MAX_DOWNLOAD } from "../cost.js";
 import { DownloadRegion, type RegionWorker, type Saved, sectionNames } from "../plugin.js";
 import type { CostRequest, Opened, SaveRequest } from "../region_worker.js";
@@ -50,12 +51,14 @@ async function open(options: { download?: (level: number) => number; save?: (r: 
   const settings = new Map<string, unknown>();
   const toast = vi.fn();
   const panel = fakePanel();
+  const boxes = fakeBoxes();
   const names = ["x", "y", "z"];
   const space = { names, scales: [MM, MM, MM], units: ["m", "m", "m"] };
   const transform = { rank: 3, input: space, output: space, matrix: Float64Array.from(ONE), defaultMatrix: Float64Array.from(ONE) } as unknown as LayerTransform;
   const parts: Record<string, unknown> = { dimensions: { x: [MM, "m"], y: [MM, "m"], z: [MM, "m"] }, position };
   const ctx = {
     views,
+    boxes: boxes.boxes,
     viewer: {
       layers: () => [{ name: "heart", type: "image", visible: true }],
       layerSpec: () => ({ type: "image", source: options.source ?? "zarr://https://data.test/heart.ome.zarr" }),
@@ -99,7 +102,7 @@ async function open(options: { download?: (level: number) => number; save?: (r: 
     dom.find(host, "button", text).click();
     await settle();
   };
-  return { tool, host, close, ctx, panel, toast, asked, views, settle, radios, pick, press, saved: () => state as Saved, text: () => dom.text(host), chosen: () => radios().find((r) => r.checked)!.value, go: () => dom.find(host, "button", "Download…") as unknown as HTMLButtonElement };
+  return { tool, host, close, ctx, boxes, panel, toast, asked, views, settle, radios, pick, press, saved: () => state as Saved, text: () => dom.text(host), chosen: () => radios().find((r) => r.checked)!.value, go: () => dom.find(host, "button", "Download…") as unknown as HTMLButtonElement };
 }
 
 describe("the panel", () => {
@@ -131,6 +134,31 @@ describe("the panel", () => {
     await p.pick("2");
     expect(p.saved().box).toBeDefined();
     expect(p.saved().level).toBe(2);
+    p.close();
+  });
+
+  it("takes a box drawn elsewhere, turned or not, and offers its own once it is set", async () => {
+    const p = await open();
+    expect(p.boxes.offered()).toEqual([]);
+    const s = Math.SQRT1_2;
+    p.boxes.there.push(
+      { ...boxBetween("a", "Tumour", [4, 5, 6], [8, 7, 10]), from: "marks" },
+      { id: "b", name: "Tilted", from: "marks", centre: [8, 8, 8], axes: [[2 * s, 2 * s, 0], [-s, s, 0], [0, 0, -1]] },
+    );
+    const use = async (name: string) => {
+      await p.press("Use a box…");
+      [...p.host.querySelectorAll<HTMLButtonElement>("button.box-pick")].find((b) => dom.text(b).startsWith(name))!.click();
+      await p.settle();
+    };
+    await use("Tumour");
+    expect(p.saved().box).toEqual({ centre: [6, 6, 8], axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], size: [4, 2, 4] });
+    expect(p.tool.shared()).toEqual([{ id: "download-region", name: "The part to save", centre: [6, 6, 8], axes: [[2, 0, 0], [0, 1, 0], [0, 0, 2]] }]);
+    await use("Tilted");
+    const { box, values } = p.saved();
+    expect(values).toBe("tilted");
+    expect(box!.size.map((v) => Number(v.toFixed(6)))).toEqual([4, 2, 2]);
+    // Its third direction is turned round, so that the file is not mirrored.
+    expect(box!.axes[2].map((v) => v + 0)).toEqual([0, 0, 1]);
     p.close();
   });
 

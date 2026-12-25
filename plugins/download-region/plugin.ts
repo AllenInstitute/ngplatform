@@ -9,7 +9,7 @@
  * (its layer's transform included), so it stays where it is when the voxel
  * size changes, and a file lies where the box was seen.
  */
-import type { Disposer, LayerTransform, PlatformContext, PluginModule, ViewFrameChange, ViewPanelInfo, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
+import type { Disposer, LayerTransform, PlatformContext, PluginModule, SharedBox, ViewFrameChange, ViewPanelInfo, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
 import { button, checkbox, clear, downloadBlob, el, emptyState, field, info, numberInput, region, safeFileName, select, slider, type StatusLine, statusLine } from "@ngplatform/sdk/dom";
 import { bytesText, mmText } from "@ngplatform/sdk/format";
 import { identity4, type Mat4, multiply4, type Vec3 } from "@ngplatform/sdk/mat4";
@@ -18,13 +18,14 @@ import { makerText, makeRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { asJob } from "@ngplatform/sdk/work";
+import { boxPicker } from "@ngplatform/sdk/boxes";
 import { FollowSelection } from "@ngplatform/sdk/follow";
 import { globalSpace, mmOf, placement } from "../annotations/geometry.js";
 import { axisOrder, eulerOf, rotationOf } from "../registration/manual.js";
 import { sectionOf } from "../scale-navigator/locator.js";
 import { withSharedChunks } from "../volume-view/chunk_host.js";
 import { storeOf } from "../volume-view/sources.js";
-import { type Box, edgesOf, gridFor, isStraight, lineUp, type PlacedLevel, type SaveGrid, type Section, shareOutside, straighten, type Values } from "./box.js";
+import { type Box, edgesOf, gridFor, isStraight, lineUp, type PlacedLevel, type SaveGrid, type Section, shareOutside, straighten, unit, type Values } from "./box.js";
 import { type Cost, costly, MAX_FILE, MAX_IN_MEMORY, tooLarge } from "./cost.js";
 import { DOWNLOAD_REGION_PANEL } from "./manifest.js";
 import type { CostRequest, Format, Opened, SaveRequest } from "./region_worker.js";
@@ -332,6 +333,41 @@ export class DownloadRegion {
     return this.dragged ?? this.saved.box;
   }
 
+  /** Takes a copy of a box drawn elsewhere: turned or not, where it is. */
+  private takeBox(taken: SharedBox): void {
+    const image = this.source();
+    const levels = typeof image === "object" ? this.levels(image) : undefined;
+    if (typeof image !== "object" || levels === undefined) return this.problem(typeof image === "string" && image !== "" ? image : "The image is still being read. Try again in a moment.");
+    const mm = (g: number[]) => image.dims.map((d, k) => g[d] * image.step[k]) as Vec3;
+    const edges = taken.axes.map(mm);
+    const size = edges.map((e) => 2 * Math.hypot(...e)) as Vec3;
+    if (size.some((v) => !(v > 0))) return this.problem("This box is flat. Give it a depth first.");
+    const axes = edges.map(unit) as Box["axes"];
+    // Across, down and through in the order a file has them, not mirrored.
+    const [a, b, c] = axes;
+    if (c[0] * (a[1] * b[2] - a[2] * b[1]) + c[1] * (a[2] * b[0] - a[0] * b[2]) + c[2] * (a[0] * b[1] - a[1] * b[0]) < 0) axes[2] = c.map((v) => -v) as Vec3;
+    let box: Box = { centre: mm(taken.centre), axes, size };
+    const along = isStraight(box, levels[0]);
+    if (along) box = straighten(box, levels[0]);
+    this.panel?.status.clear();
+    this.save({ layer: image.name, box, level: undefined, slice: false, ...(along ? {} : { values: "tilted" }) });
+  }
+
+  /** The box saved, for the other tools. */
+  shared(): SharedBox[] {
+    const image = this.source();
+    // (Not the one only proposed: nobody drew it.)
+    const box = this.proposed === undefined ? this.saved.box : undefined;
+    if (box === undefined || typeof image !== "object") return [];
+    const global = (mm: Vec3, at: number[]) => {
+      const out = [...at];
+      image.dims.forEach((d, k) => (out[d] = mm[k] / image.step[k]));
+      return out;
+    };
+    const position = this.part<number[]>("position") ?? [];
+    return [{ id: "download-region", name: "The part to save", centre: global(box.centre, position), axes: box.axes.map((a, k) => global(a.map((v) => (v * box.size[k]) / 2) as Vec3, position.map(() => 0))) as SharedBox["axes"] }];
+  }
+
   /** The box in the views while the panel is on screen. */
   private syncFrame(): void {
     const image = this.source();
@@ -586,6 +622,7 @@ export class DownloadRegion {
       { class: "row" },
     );
     const lineUpLabel = el("span", { class: "hint", id: `${group}-views` }, "Line up with the view at the:");
+    const taken = boxPicker(this.ctx, (box) => this.takeBox(box));
     const straightenButton = button("Straighten", () => {
       const image = this.source();
       const levels = typeof image === "object" ? this.levels(image) : undefined;
@@ -656,6 +693,7 @@ export class DownloadRegion {
         { class: "stack" },
         el("div", { class: "section-title" }, "Box", info("The piece to save. Lining it up with a view puts it where that section is: its middle slice is what the view shows. Edit in views (or a click on its outline) gives it handles: drag it to move it, its ring to turn it, its corners to size it.", "About the box")),
         el("div", { class: "dr-views", role: "group", "aria-labelledby": lineUpLabel.id }, lineUpLabel, views),
+        taken,
         el("div", { class: "dr-sizes" }, ...["Across, mm", "Down, mm", "Thick, mm"].map((name, k) => field(name, sizes[k]))),
         slice,
         el("div", { class: "row" }, edit, straightenButton),
@@ -822,6 +860,7 @@ export const plugin: PluginModule = {
     document.head.append(style);
     ctx.subscriptions.push(() => style.remove());
     const tool = new DownloadRegion(ctx);
+    ctx.subscriptions.push(ctx.boxes.offer(() => tool.shared()));
     ctx.ui.panel(DOWNLOAD_REGION_PANEL, (host) => tool.render(host));
     ctx.commands.register<{ layer?: string } | undefined>("downloadRegion.open", (args) => tool.open(args?.layer));
     ctx.commands.register("downloadRegion.lineUp", () => {

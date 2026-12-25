@@ -559,3 +559,13 @@ export function fakeSelection(selected?: string): { workspace: Pick<PlatformCont
     },
   };
 }
+
+/** The scene's boxes, for a stand-in context: `there` is what the others drew, `offered()` what the plugin offers. */
+export function fakeBoxes(...there: ReturnType<PlatformContext["boxes"]["list"]>): { boxes: PlatformContext["boxes"]; there: ReturnType<PlatformContext["boxes"]["list"]>; offered(): ReturnType<Parameters<PlatformContext["boxes"]["offer"]>[0]> } {
+  const offers = new Set<Parameters<PlatformContext["boxes"]["offer"]>[0]>();
+  return {
+    there,
+    boxes: { offer: (f) => (offers.add(f), () => offers.delete(f)), list: () => there },
+    offered: () => [...offers].flatMap((f) => f()),
+  };
+}

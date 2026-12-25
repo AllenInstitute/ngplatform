@@ -25,6 +25,7 @@ import type { Ask, PipelineView as EnginePipeline } from "chunkmirage-web/types"
 import { Cancelled, ComputeHost, Unanswered } from "./compute_host.js";
 import type { EnginePlacement } from "./engine_placement.js";
 import { ChainWarp, FieldWarp, fitTps, mmPerUnit, type Tps, type Vec3, type Warp, warpChunk } from "./warp.js";
+import { cutLevels, cutPiece, type Within } from "./within.js";
 
 /** A buffer the engine read as numbers of its dtype. */
 function typed(dtype: string, buffer: ArrayBuffer): ArrayLike<number> {
@@ -63,7 +64,7 @@ export interface FieldWarpSpec {
  * pairs (a thin-plate spline from the fixed points, mm, to the moving ones,
  * the source's mm), or through a displacement field.
  */
-export type PipelineView = EnginePipeline & { warp?: { kind: "tps"; fixed: number[][]; moving: number[][] } | FieldWarpSpec | { kind: "fields"; parts: FieldWarpSpec[] } };
+export type PipelineView = EnginePipeline & { within?: Within } & { warp?: { kind: "tps"; fixed: number[][]; moving: number[][] } | FieldWarpSpec | { kind: "fields"; parts: FieldWarpSpec[] } };
 
 /**
  * A displacement field's axes from its group's metadata (zarr.json's
@@ -257,6 +258,8 @@ export class ComputedImages {
   private listeners = new Set<() => void>();
   /** Views whose group metadata is the engine's placed as the source is (./engine_placement.ts), by the view's name. */
   private placed = new Map<string, EnginePlacement>();
+  /** Views kept to a box (`within`): the whole computed image each is cut from, and the voxel each level starts at. */
+  private cut = new Map<string, { whole: string; from: number[][]; chunk: number[] }>();
   /** What the engine leaves out of a source's placement, asked once a source. */
   private placings = new Map<string, Promise<EnginePlacement | undefined>>();
   private message = "";
@@ -419,6 +422,7 @@ export class ComputedImages {
   /** Why only this browser can compute `spec`, whatever computer is chosen; undefined when `on` can. */
   private onlyHere(spec: PipelineView, on: string): string | undefined {
     if (spec.warp !== undefined) return "warped images are computed in the browser";
+    if (spec.within !== undefined) return "a filter kept to a box is computed in the browser";
     const source = engineSource(spec.source).replace(/^precomputed:\/\//, "");
     if (/^(gs\+google|s3\+aws):\/\//.test(source)) return "it is read with your sign-in, which stays in this browser";
     if (!/^(https?|gs|s3):\/\//.test(source) || [this.base + "local/", this.base + "virtual/"].some((at) => source.startsWith(at))) return "only this browser can read it";
@@ -566,8 +570,10 @@ export class ComputedImages {
         await this.consent(code, spec);
         const name = `p${await digest(code)}`;
         const source = /^[a-z][a-z0-9+.-]*:\/\//i.test(spec.source) ? spec.source : new URL(spec.source, this.base).href;
-        const view = { [name]: { ...spec, source: readableSource(source, this.base) } };
+        const { within, ...whole } = spec;
+        const view = { [name]: { ...whole, source: readableSource(source, this.base) } };
         if (spec.warp !== undefined) {
+          if (within !== undefined) throw new Error("a warped image cannot be kept to a box");
           await this.serveWarp(name, view[name]);
           return name;
         }
@@ -584,12 +590,58 @@ export class ComputedImages {
           this.restart();
           await add(await this.start(), view);
         }
-        return name;
+        return within === undefined ? name : this.serveWithin(name, spec.chunk, within);
       })();
       this.served.set(code, served);
       served.catch(() => this.served.delete(code));
     }
     return served;
+  }
+
+  /**
+   * The computed image `whole` kept to a box: a view of its own, with each
+   * level cut to the box, whose pieces are cut from `whole`'s as they are
+   * asked for (`replyCut`).
+   */
+  private async serveWithin(whole: string, chunk: number[], within: Within): Promise<string> {
+    const engine = await this.start();
+    const info = engine.infos[whole];
+    const names = info.axes.map((a) => a.name);
+    if (info.lead > 0 || (info.added?.length ?? 0) > 0 || (["x", "y", "z"] as const).some((k) => !names.includes(k))) throw new Error("this image cannot be kept to a box: it has more than x, y and z");
+    const name = `${whole}b`;
+    const { levels, from } = cutLevels(info.levels, names, within);
+    engine.serve(name, { ...info, levels }, chunk, () => Promise.reject(new Error("cut from the whole image instead")));
+    this.cut.set(name, { whole, from, chunk });
+    const placed = this.placed.get(whole);
+    if (placed !== undefined) this.placed.set(name, placed);
+    return name;
+  }
+
+  /** A whole answer of the engine's for one path of a view. */
+  private answered(engine: Engine, ask: Ask, view: string, path: string): Promise<{ status: number; body?: string | ArrayBuffer; type?: string } | null> {
+    return new Promise((resolve, reject) => {
+      const channel = new MessageChannel();
+      let head: { status: number; type?: string } | undefined;
+      channel.port1.onmessage = ({ data }: MessageEvent<any>) => {
+        if (data?.stream === true) return void (head = data);
+        channel.port1.close();
+        if (data?.error !== undefined) reject(new Error(data.error));
+        else resolve(head === undefined ? data : { ...head, body: data.body });
+      };
+      void (engine as unknown as Replier).reply({ ...ask, range: null, path: `/virtual/${engine.page}/${view}/${path}` }, channel.port2);
+    });
+  }
+
+  /** Answers for one piece of an image kept to a box. */
+  private async replyCut(engine: Engine, ask: Ask, view: string, level: number, index: number[], port: MessagePort): Promise<void> {
+    const { whole, from, chunk } = this.cut.get(view)!;
+    const { shape } = engine.infos[view].levels[level];
+    const body = await cutPiece(index, chunk, shape, from[level], async (at) => {
+      const got = await this.answered(engine, ask, whole, `${level}/c/${at.join("/")}`);
+      return got?.status === 200 && got.body instanceof ArrayBuffer ? got.body : undefined;
+    });
+    if (body === undefined) port.postMessage({ status: 404, body: "", type: "text/plain" });
+    else port.postMessage({ status: 200, body, type: "application/octet-stream" }, [body]);
   }
 
   /**
@@ -690,6 +742,7 @@ export class ComputedImages {
     this.engine = undefined;
     this.served.clear();
     this.placed.clear();
+    this.cut.clear();
   }
 
   private async reply(ask: Ask, port: MessagePort): Promise<void> {
@@ -707,17 +760,12 @@ export class ComputedImages {
       const view = await this.view(code);
       const engine = await this.start();
       const relayed = { ...ask, path: `/virtual/${engine.page}/${view}/${rest.join("/")}` };
+      const piece = this.cut.has(view) ? /^(\d+)\/c\/(\d+)\/(\d+)\/(\d+)$/.exec(rest.join("/")) : null;
+      if (piece !== null) return await this.replyCut(engine, ask, view, Number(piece[1]), piece.slice(2).map(Number), port);
       const placed = this.placed.get(view);
       if (placed !== undefined && rest.join("/") === "zarr.json") {
         // The group's metadata: placed as the source is (its affine to the world, its levels' scales).
-        const answer = await new Promise<{ status: number; body?: string | ArrayBuffer; type?: string } | null>((resolve) => {
-          const channel = new MessageChannel();
-          channel.port1.onmessage = (e) => {
-            channel.port1.close();
-            resolve(e.data);
-          };
-          void (engine as unknown as Replier).reply(relayed, channel.port2);
-        });
+        const answer = await this.answered(engine, ask, view, "zarr.json");
         if (answer?.status === 200 && answer.body !== undefined) {
           const text = typeof answer.body === "string" ? answer.body : new TextDecoder().decode(answer.body);
           port.postMessage({ status: 200, body: JSON.stringify((await import("./engine_placement.js")).placeOutput(JSON.parse(text), placed)), type: "application/json" });

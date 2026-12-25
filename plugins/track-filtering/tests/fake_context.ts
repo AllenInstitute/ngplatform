@@ -6,7 +6,7 @@
  */
 import { vi } from "vitest";
 import type { Json, LayerInfo, PlatformContext, RunnerJob, SegmentProperties } from "@ngplatform/sdk";
-import { type FakeViewTools, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
+import { type FakeViewTools, fakeViewTools, fakeJobs, fakeBoxes } from "@ngplatform/sdk/testing";
 import type { LabelsEngine } from "../labels_client.js";
 import type { Engines, Saved } from "../plugin.js";
 import type { RoiGeometry } from "../roi.js";
@@ -182,6 +182,7 @@ export interface World {
   jobs: { kind: string; args: Record<string, unknown> }[];
   /** The in-view tools: the regions' shapes, dragged as a person would. */
   views: FakeViewTools;
+  boxes: ReturnType<typeof fakeBoxes>;
   setState(saved: unknown): void;
   /** Tells the plugin a layer's segment properties changed (a layer replaced: undo). */
   propertiesChanged(layer: string): void;
@@ -197,6 +198,7 @@ export interface World {
 export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; holdOpens?: boolean; runner?: boolean; data?: boolean; props?: SegmentProperties; info?: StoreInfo } = {}): World {
   let state: unknown = { groups: [], ...saved };
   const writes: Saved[] = [];
+  const boxes = fakeBoxes();
   const listeners = { state: new Set<() => void>(), workspace: new Set<() => void>(), viewer: new Set<() => void>(), runner: new Set<() => void>() };
   const propsListeners = new Map<string, Set<() => void>>();
   const groupLayers = (saved.groups ?? []).filter((g) => g.layer !== undefined).map((g) => ({ name: g.layer!, type: "segmentation", source: { url: SOURCE, subsources: { objects: false, meshes: false } } }));
@@ -244,6 +246,7 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
   const views = fakeViewTools({ centre: () => ng.position as number[] });
   const ctx = {
     views,
+    boxes: boxes.boxes,
     state: {
       get: () => state,
       set: (value: unknown) => {
@@ -347,6 +350,7 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
     addLayer,
     jobs,
     views,
+    boxes,
     setState(next) {
       state = next;
       listeners.state.forEach((f) => f());

@@ -311,6 +311,12 @@ export interface ComputedPipeline {
   /** Non-spatial axes pinned: {c: 1, t: 0}. */
   select?: Record<string, number>;
   /**
+   * Kept to a box of the source: from and to along x, y and z, as shares (0
+   * to 1) of its length.  The computed image is that part alone.  Not with
+   * `warp`.
+   */
+  within?: { x: [number, number]; y: [number, number]; z: [number, number] };
+  /**
    * The source warped by landmark pairs instead of ops: a thin-plate spline
    * from the fixed points (mm, the global space) to the moving ones (mm, the
    * source's own space); the output keeps the source's grid and levels.
@@ -1080,6 +1086,32 @@ export interface HostsApi {
   pick(options?: { gpu?: boolean; service?: string }): Host | undefined;
 }
 
+/**
+ * A box somebody drew, in the scene's global coordinates (as `position`
+ * is): its middle, and from there to the middle of three of its faces,
+ * square to one another.  It may be turned.
+ */
+export interface SharedBox {
+  id: string;
+  name: string;
+  centre: number[];
+  axes: [number[], number[], number[]];
+}
+
+/**
+ * The scene's boxes, for every tool: those in annotation layers, and those
+ * the other plugins that are on hold (a region of Track filtering, a cut).
+ * A tool that works in a box offers its own with `offer` and takes one with
+ * `boxPicker` (./boxes.ts).  What is taken is a copy: moving one box later
+ * does not move the other.
+ */
+export interface BoxesApi {
+  /** Offers this plugin's boxes to the others: called each time somebody looks for one. */
+  offer(boxes: () => SharedBox[]): Disposer;
+  /** The boxes there are now, this plugin's own left out, each with where it is from (an annotation layer, or a plugin's name). */
+  list(): (SharedBox & { from: string })[];
+}
+
 export interface PlatformContext {
   readonly plugin: { id: string; version: string; manifest: Manifest };
   commands: {
@@ -1154,6 +1186,8 @@ export interface PlatformContext {
   viewer: ViewerApi;
   /** Shapes with handles in the 2-D and 3-D views (regions, crops, cut planes, landmarks); removed when the plugin deactivates. */
   views: ViewToolsApi;
+  /** The boxes drawn in the scene, whichever tool drew them (see BoxesApi). */
+  boxes: BoxesApi;
   /**
    * This plugin's slice of the workspace state: undoable, in the link.
    * State saved by an older version of the plugin (its manifest's

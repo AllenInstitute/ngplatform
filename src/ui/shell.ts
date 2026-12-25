@@ -25,6 +25,7 @@ import { ImageUnits } from "../platform/image_units.js";
 import { RunnerService } from "../platform/runner.js";
 import { fetchRemoteState } from "../platform/deadline.js";
 import { downloadBlob } from "../sdk/dom.js";
+import { annotationBoxes } from "../sdk/boxes.js";
 import { visitStorage } from "../sdk/visit_storage.js";
 import { type PieceNotes, PIECES_MESSAGE } from "../sdk/pieces.js";
 import { readAt } from "../engine/kept.js";
@@ -436,6 +437,7 @@ export class Shell {
       workspace: apis.workspace,
       viewer: apis.viewer,
       viewTools: apis.views,
+      annotationBoxes: () => annotationBoxes(apis.viewer.getState(), (layer) => apis.viewer.layerTransform(layer)),
       slices: {
         get: (key, version) => store.rawSlice(key, version),
         set: (key, version, value) => store.setRawSlice(key, version, value),
