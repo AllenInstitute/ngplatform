@@ -60,6 +60,8 @@ interface Made {
   layers: string[];
   /** A template's images, which can be shown bent onto it. */
   bend?: { layer: string; path: string }[];
+  /** The images as they were, hidden while they are shown bent. */
+  hidden?: string[];
 }
 
 export class Fits {
@@ -173,7 +175,10 @@ export class Fits {
       bend: names.map((layer, i) => ({ layer, path: `${folder}/${String(i + 1).padStart(2, "0")}_${stem(images[i].replace(/[\\/]+$/, "").split(/[\\/]/).pop()!)}_warp.nii.gz` })),
     };
     const label = stem(output.split(/[\\/]/).pop()!);
+    const before = new Set(this.host.images());
     await this.ctx.runner.open(output, { name: label, show: "image" });
+    // An average is not one of the images of the next.
+    for (const name of this.host.images()) if (!before.has(name)) this.without.add(name);
     this.ctx.ui.toast(`${tool.title}: added ${label}`);
   }
 
@@ -192,6 +197,10 @@ export class Fits {
           const file = await this.ctx.runner.read(path);
           // The template lies where its file says, so only the image has a place of its own.
           made.layers.push((await this.warps.bendBy({ name: file.name, file }, { moving, fixed: identity4() }, layer, { quiet: made.layers.length > 0 })).name);
+          if (this.ctx.viewer.layers().find((l) => l.name === layer)?.visible) {
+            this.ctx.viewer.setLayerVisible(layer, false);
+            (made.hidden ??= []).push(layer);
+          }
         } catch (e) {
           failed.push(`${layer}: ${(e as Error).message}`);
         }
@@ -207,7 +216,8 @@ export class Fits {
   private takeOff(run: ToolRun<Made>, made: Made): void {
     const here = new Set(this.ctx.viewer.layers().map((l) => l.name));
     for (const name of made.layers) if (here.has(name)) this.ctx.workspace.removeLayer(name);
-    run.made = run === this.fit ? undefined : { ...made, layers: [] };
+    for (const name of made.hidden ?? []) if (here.has(name)) this.ctx.viewer.setLayerVisible(name, true);
+    run.made = run === this.fit ? undefined : { ...made, layers: [], hidden: [] };
     this.update();
   }
 

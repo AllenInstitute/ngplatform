@@ -36,6 +36,7 @@ describe("bending with a tool of this computer", () => {
   function setUp(options: { tools?: InstalledTools; paired?: boolean; layers?: typeof IMAGES; choose?: (string | undefined)[]; pairs?: { fixed: Vec3; moving: Vec3 }[]; end?: Partial<RunnerJob> } = {}) {
     const layers = (options.layers ?? IMAGES).map((l) => ({ ...l }));
     const added: any[] = [];
+    const hidden = new Set<string>();
     const opened: File[] = [];
     const asked: { title: string; suggested?: string }[] = [];
     const answers = [...(options.choose ?? ["/data/out.nii.gz"])];
@@ -49,7 +50,7 @@ describe("bending with a tool of this computer", () => {
       start: vi.fn(async (_kind: string, _args: Record<string, unknown>) => job({})),
       wait: vi.fn(async (_id: string, on: (j: RunnerJob) => void) => (on(job({ progress: 0.5, message: "Level 2 of 4" })), job({ state: "done", message: "bends by 3 mm", ...options.end }))),
       cancel: vi.fn(async () => {}),
-      open: vi.fn(async () => "d9"),
+      open: vi.fn(async (path: string, { name }: { name: string }) => (layers.push({ name, type: "image", source: `nifti://http://127.0.0.1:8765/stores/d${path}`, dataset: "d9" }), "d9")),
       read: vi.fn(async (path: string) => new File([WARP], path.split("/").pop()!)),
     };
     const ctx = {
@@ -60,7 +61,8 @@ describe("bending with a tool of this computer", () => {
       ui: { toast: vi.fn() },
       commands: { invoke: vi.fn(async () => {}) },
       viewer: {
-        layers: () => layers.map((l) => ({ name: l.name, type: l.type, visible: true, dataset: l.dataset })),
+        layers: () => layers.map((l) => ({ name: l.name, type: l.type, visible: !hidden.has(l.name), dataset: l.dataset })),
+        setLayerVisible: (name: string, on: boolean) => void hidden[on ? "delete" : "add"](name),
         layerSpec: (name: string) => layers.find((l) => l.name === name),
         layerTransform: () => {
           const names = ["x", "y", "z"];
@@ -101,7 +103,7 @@ describe("bending with a tool of this computer", () => {
     const { element } = fits.render();
     document.body.append(element);
     const press = (label: string) => dom.find<HTMLButtonElement>(element, "button", label);
-    return { ctx, runner, fits, element, press, asked, added, opened, host, warpPart, layers, settled: () => vi.waitFor(() => expect(element.textContent).not.toContain("Asking which")) };
+    return { ctx, runner, fits, element, press, asked, added, hidden, opened, host, warpPart, layers, settled: () => vi.waitFor(() => expect(element.textContent).not.toContain("Asking which")) };
   }
 
   it("begins a fit where the views show the two images", () => {
@@ -163,7 +165,7 @@ describe("bending with a tool of this computer", () => {
   });
 
   it("makes a template in the views' space, then shows each image bent onto it", async () => {
-    const f = setUp({ choose: ["/data/group.nii.gz"] });
+    const f = setUp({ choose: ["/data/group.nii.gz", "/data/group2.nii.gz"] });
     await f.settled();
     await f.fits.average();
     expect(f.runner.start).toHaveBeenCalledWith("template", { tool: "ants-template", images: ["/data/head.nii.gz", "/data/mni.nii.gz"], output: "/data/group.nii.gz", starts: [Array.from(invert4(M)), Array.from(invert4(F))], settings: {} });
@@ -173,6 +175,14 @@ describe("bending with a tool of this computer", () => {
     expect(f.runner.read.mock.calls.map(([p]) => p)).toEqual(["/data/group_warps/01_head_warp.nii.gz", "/data/group_warps/02_mni_warp.nii.gz"]);
     const mover = new PointMover(await readWarpBlob(f.opened[0]));
     for (const p of PLACES) mover.toMoving(p).forEach((v, k) => expect(v).toBeCloseTo(apply4(M, truth(p))[k], 3));
+    // The images as they were are hidden meanwhile, not left shining through.
+    await vi.waitFor(() => expect(f.press("Take off again")).toBeDefined());
+    expect([...f.hidden]).toEqual(["head", "mni"]);
+    f.press("Take off again").click();
+    expect([...f.hidden]).toEqual([]);
+    // The average is no image of the next one.
+    await f.fits.average();
+    expect(f.runner.start.mock.calls.at(-1)![1].images).toEqual(["/data/head.nii.gz", "/data/mni.nii.gz"]);
   });
 
   it("says why it cannot, and leaves the scene alone when it fails or is cancelled", async () => {
