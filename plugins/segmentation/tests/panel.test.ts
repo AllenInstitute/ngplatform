@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeSelection } from "@ngplatform/sdk/testing";
 import type { Editor } from "../editor.js";
 import { age, forgetPersist, type KeptInfo, keptBytes, persist } from "../keep.js";
 import { LabelVolume } from "../label_volume.js";
@@ -29,6 +29,7 @@ function fakeContext(images: string[] = [], segmentations: string[] = []) {
     viewer: { layers: () => layers, layerSpec: (name: string) => layers.some((l) => l.name === name) ? { name, source: `zarr3://http://x/${name}` } : undefined },
     ui: { toast: vi.fn(), confirm: vi.fn(async () => true), showPanel: vi.fn() },
     commands: { invoke: vi.fn(async () => undefined) },
+    workspace: fakeSelection().workspace,
     log: { info: vi.fn(), error: vi.fn() },
   };
   return { ctx: ctx as unknown as PlatformContext, raw: ctx };

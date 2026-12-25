@@ -405,7 +405,7 @@ The runtime is ONNX Runtime Web 1.30.0, the version chunkmirage's ONNX
 stage is built against (`vendor/chunkmirage/web/package.json`); it is not
 installed here, so the worker imports it from jsDelivr at that pinned
 version when the method first runs (as the Python console loads Pyodide),
-and points its `wasmPaths` there too. With a GPU adapter (and **Run on**
+and points its `wasmPaths` there too. With a GPU adapter (and **Runs on**
 left at Auto or set to WebGPU) it loads the WebGPU build
 (`ort.webgpu.bundle.min.mjs` and its 27 MB runtime) and builds the
 sessions on WebGPU, falling back to WASM if they fail; otherwise the WASM

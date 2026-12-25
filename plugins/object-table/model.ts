@@ -8,6 +8,7 @@ import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { find, joined, matchIds, type ObjectTable, parseQuery, sortRows, tableCsv, type TableColumn, type Wanted } from "@ngplatform/sdk/table";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { type Classes, classed, exampleKey, learn, LEARNT, type Learnt } from "./classes.js";
 import { colouring } from "./colours.js";
 import { type Dimensions, globalPosition, layerTable } from "./sources.js";
@@ -65,13 +66,29 @@ export class Objects {
   /** The row last gone to. */
   current: number | undefined;
 
-  constructor(private readonly ctx: PlatformContext) {}
+  private readonly selection: FollowSelection;
+
+  constructor(private readonly ctx: PlatformContext) {
+    this.selection = new FollowSelection(ctx, (name) => this.layers().includes(name), () => this.changed());
+  }
+
+  /** The layer shown when no file is: the one selected since, while nothing set on the table would be lost by it; else the one kept, else the first. */
+  private own(look: Look): string | undefined {
+    if (look.file !== undefined) return look.layer;
+    const selected = this.selection.layer();
+    const kept = look.layer ?? this.layers()[0];
+    const { layer: _layer, ...set } = look;
+    return selected !== undefined && Object.keys(set).length === 0 ? selected : kept;
+  }
 
   get look(): Look {
     return this.ctx.state.get<Look>() ?? {};
   }
   set(change: Partial<Look>): void {
-    const next = { ...this.look, ...change } as Record<string, unknown>;
+    // A change made on the layer followed is kept with that layer.
+    const { look } = this;
+    const followed = look.file === undefined && this.selection.layer() !== undefined ? { layer: this.own(look) } : {};
+    const next = { ...look, ...followed, ...change } as Record<string, unknown>;
     for (const [k, v] of Object.entries(next)) if (v === undefined || v === "" || v === false || (typeof v === "object" && v !== null && Object.keys(v).length === 0)) delete next[k];
     this.ctx.state.set(next);
     this.changed();
@@ -126,7 +143,7 @@ export class Objects {
   /** The table as it came: a file's with its layer's columns beside its own, or the layer's. */
   plain(): ObjectTable | undefined {
     const { look } = this;
-    const layer = look.layer ?? (look.file === undefined ? this.layers()[0] : undefined);
+    const layer = this.own(look);
     const own = layer === undefined ? undefined : this.ownTable(layer);
     if (look.file === undefined) return own;
     const file = this.files.get(look.file);
@@ -137,7 +154,7 @@ export class Objects {
   /** The layer whose objects the rows are. */
   layer(): string | undefined {
     const { look } = this;
-    const layer = look.layer ?? (look.file === undefined ? this.layers()[0] : undefined);
+    const layer = this.own(look);
     return layer !== undefined && this.segmentations().includes(layer) ? layer : undefined;
   }
 
@@ -163,6 +180,7 @@ export class Objects {
     this.set({ file: table.name, layer: now, classes, query: undefined, sort: undefined, ranges: undefined, picks: undefined, only: undefined, colour: undefined, plot: undefined, unit: table.place?.unit, measured: of?.measured });
   }
   choose(source: { file?: string; layer?: string }): void {
+    this.selection.chosen();
     this.current = undefined;
     const of = source.file === undefined ? undefined : this.ways.get(source.file);
     const classes = source.layer !== undefined && source.layer === this.layer() ? this.look.classes : undefined;
@@ -339,6 +357,7 @@ export class Objects {
   }
 
   dispose(): void {
+    this.selection.dispose();
     if (this.shown) this.ctx.viewer.setTemporaryVisibleSegments(this.shown.layer, undefined);
     if (this.coloured) this.ctx.viewer.setTemporarySegmentColours?.(this.coloured.layer, undefined);
     this.shown = this.coloured = undefined;

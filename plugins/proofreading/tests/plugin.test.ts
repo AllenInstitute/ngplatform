@@ -429,3 +429,40 @@ describe("segments", () => {
     expect(segments.ends).toEqual([]);
   });
 });
+
+describe("Ctrl+Z", () => {
+  it("takes back whichever came last, the person's edit or the workspace's change, as one history", async () => {
+    const { f, service, session } = await open("skeletons");
+    const undo = async () => {
+      f.commands.get("proofreading.undo")!();
+      await settle();
+    };
+    const redo = async () => {
+      f.commands.get("proofreading.redo")!();
+      await settle();
+    };
+    const asked = () => service.asked.filter((a) => a.path === "v1/trial/undo" || a.path === "v1/trial/redo").length;
+    await session.edit((api) => api.edit("add", [{ do: "create", xyz: [1, 2, 3], parent: 1 }]), () => {});
+    const op = service.log[0].op;
+    // A layer was hidden after the edit: that is taken back first.
+    f.steps.undo = { label: "Hide", time: Date.now() + 1000 };
+    await undo();
+    expect(f.raw.commands.invoke).toHaveBeenLastCalledWith("edit.undo");
+    expect(asked()).toBe(0);
+    // Then the edit.
+    f.steps.undo = { label: "Add layer", time: 1 };
+    f.steps.redo = { label: "Hide", time: Date.now() + 1000 };
+    service.answers.undo = { op: op + 1, undone: op, kind: "add" };
+    await undo();
+    expect(asked()).toBe(1);
+    // Redo: the one made first comes back first.
+    service.answers.redo = { op: op + 2, redone: op, kind: "add" };
+    await redo();
+    expect(asked()).toBe(2);
+    await redo();
+    expect(f.raw.commands.invoke).toHaveBeenLastCalledWith("edit.redo");
+    f.steps.undo = f.steps.redo = undefined;
+    await redo();
+    expect(f.toasts().at(-1)).toBe("Nothing to redo.");
+  });
+});

@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { saveProfile, saveStatistics } from "../readings.js";
 import { Statistics } from "../statistics_panel.js";
 import { type ImageLevel, Voxels } from "../voxels.js";
@@ -82,6 +82,8 @@ describe("beside the numbers", () => {
   const axes = { names: AXES, scales: [1e-3, 1e-3, 1e-3], units: ["m", "m", "m"] };
   const state = { dimensions: Object.fromEntries(AXES.map((n) => [n, [1e-3, "m"]])), position: [0, 0, 0], layers };
   const ctx = {
+    workspace: fakeSelection().workspace,
+    jobs: fakeJobs().jobs,
     viewer: {
       getState: () => state,
       layers: () => layers.map((l) => ({ name: l.name, type: l.type, visible: true, sources: [] })),

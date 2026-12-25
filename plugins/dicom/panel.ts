@@ -2,6 +2,7 @@
 import type { PlatformContext } from "@ngplatform/sdk";
 import { isDicom, readDicom } from "@ngplatform/sdk/dicom";
 import { button, card, downloadBlob, el, emptyState, field, region, safeFileName, select, statusLine } from "@ngplatform/sdk/dom";
+import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import type { Series, Study } from "./archive.js";
 import { readReport, type ReportLine } from "./report.js";
 import { type ArchiveSession, archiveUrl } from "./session.js";
@@ -201,7 +202,11 @@ class Reports {
     return [
       ...(names.length > 1 ? [select(names.map((n, i) => [String(i), n.replace("\n", " · ")]), String(shown), (v) => ((this.shown = Number(v)), this.sync()), "Report")] : [el("span", { class: "hint" }, `${report.name} · ${report.from}`)]),
       el("div", { class: "dicom-report", tabindex: "0", role: "region", "aria-label": "The report" }, ...report.lines.map(line)),
-      el("div", { class: "row" }, button("Save as text", () => downloadBlob(new Blob([reportText(report.lines)], { type: "text/plain" }), `${safeFileName(report.name, "report")}.txt`))),
+      el("div", { class: "row" }, button("Save as text", () => {
+        const name = `${safeFileName(report.name, "report")}.txt`;
+        downloadBlob(new Blob([reportText(report.lines)], { type: "text/plain" }), name);
+        void saveRecord(this.ctx, makeRecord(this.ctx, { tool: "DICOM: report as text", settings: { report: report.name, read_from: report.from } }), name);
+      })),
     ];
   }
 }

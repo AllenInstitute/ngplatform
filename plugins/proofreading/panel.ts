@@ -7,7 +7,7 @@ import { readRelease, releaseUrl, roleText, showRelease, showStore } from "./rel
 import type { Session } from "./session.js";
 import { CLOSED } from "./skeleton.js";
 import type { SkeletonEditor, Mode as SkeletonMode } from "./skeleton_editor.js";
-import { lengthText } from "./space.js";
+import { mmText } from "@ngplatform/sdk/format";
 
 export interface Parts {
   session: Session;
@@ -197,7 +197,7 @@ function skeletonPart(session: Session, e: SkeletonEditor): Node[] {
     card(
       "proofreading.edit",
       "Skeleton",
-      { open: true, info: "Keys: Alt+A add a node at the mouse, Alt+I insert one, Alt+G select the nearest, Alt+J join what is under the mouse, Alt+X cut above the node, Alt+Backspace delete it, Alt+E mark an end, Alt+[ and Alt+] go to the last and next branch, Alt+O to the next open end, Alt+C centre on the node, Alt+Z undo, Alt+Shift+Z redo." },
+      { open: true, info: "Keys: Alt+A add a node at the mouse, Alt+I insert one, Alt+G select the nearest, Alt+J join what is under the mouse, Alt+X cut above the node, Alt+Backspace delete it, Alt+E mark an end, Alt+[ and Alt+] go to the last and next branch, Alt+O to the next open end, Alt+C centre on the node. Ctrl+Z undoes and Ctrl+Y redoes, your edits and the workspace's changes as one history." },
       titled("A click", live(mode, () => (mode.sync(), said.replaceChildren(does[e.mode])))),
       said,
       undoRow(session),
@@ -209,7 +209,7 @@ function skeletonPart(session: Session, e: SkeletonEditor): Node[] {
 }
 
 const undoRow = (session: Session) =>
-  el("div", { class: "row" }, button("Undo", () => void session.undo(), "Your last edit (Alt+Z)"), button("Redo", () => void session.redo(), "Alt+Shift+Z"));
+  el("div", { class: "row" }, button("Undo", () => void session.undo(), "Your last edit"), button("Redo", () => void session.redo(), "Your last edit undone"));
 
 function aboutSkeleton(session: Session, e: SkeletonEditor): Node[] {
   const { skeleton } = e;
@@ -222,7 +222,7 @@ function aboutSkeleton(session: Session, e: SkeletonEditor): Node[] {
     el(
       "div",
       { class: "readout" },
-      `${skeleton.nodes.size} nodes, ${lengthText(skeleton.length())}, ${open} open end${open === 1 ? "" : "s"}, ${Math.round((100 * skeleton.reviewed.size) / skeleton.nodes.size)}% reviewed`,
+      `${skeleton.nodes.size} nodes, ${mmText(skeleton.length() / 1e6)}, ${open} open end${open === 1 ? "" : "s"}, ${Math.round((100 * skeleton.reviewed.size) / skeleton.nodes.size)}% reviewed`,
     ),
     el("div", { class: "row" }, button("Next open end", () => e.go("open"), "Alt+O"), button("New skeleton", () => (e.clear(), (e.mode = "add")), "The next node you add begins one")),
   ];
@@ -336,7 +336,7 @@ function segmentPart(session: Session, e: SegmentEditor): Node[] {
     card(
       "proofreading.edit",
       "Segments",
-      { open: true, info: "Click in a section or on a surface. Neuroglancer's own merge and multicut tools, in the layer's Graph tab, work on the same service, and their edits are in the history below. Alt+Z undoes your last edit, Alt+Shift+Z makes it again." },
+      { open: true, info: "Click in a section or on a surface. Neuroglancer's own merge and multicut tools, in the layer's Graph tab, work on the same service, and their edits are in the history below. Ctrl+Z undoes your last edit or change to the workspace, whichever came last, and Ctrl+Y makes it again." },
       titled("A click", live(mode, () => mode.sync())),
       live(tool, () => tool.update([e.mode, e.ends, e.side, e.red, e.blue, e.preview?.links, e.path?.length, session.mayEdit, session.pending > 0])),
       undoRow(session),
@@ -382,7 +382,7 @@ function toolPart(session: Session, e: SegmentEditor): Node[] {
     case "path":
       return [
         el("div", { class: "hint" }, "Click two places on a segment to see the way it joins them."),
-        el("div", { class: "readout" }, e.path === undefined ? places : `${lengthText(e.path.length)} along it`),
+        el("div", { class: "readout" }, e.path === undefined ? places : `${mmText(e.path.length / 1e6)} along it`),
         el("div", { class: "row" }, clear(e.ends.length > 0)),
       ];
   }

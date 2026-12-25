@@ -8,7 +8,7 @@
  * back as they refine (./draw.ts).
  */
 import type { Disposer, Frame3d, JobControl, LayerInfo, PlatformContext, PluginModule, ViewShape, ViewShapeHandle } from "@ngplatform/sdk";
-import { button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
+import { button, card, checkbox, type Child, downloadBlob, el, emptyState, field, iconButton, info, numberInput, region, runsOn, safeFileName, select, type Settable, type Slider, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { type ColourByLook, colormapSamples, layerColourLook, lookAttributes } from "@ngplatform/sdk/colour_by";
 import { mmText } from "@ngplatform/sdk/format";
 import { type Distance, hostLink, type Link, type MovieInfo, type ObjectsSpec, type PresetInfo, refusal, RenderService, ServiceError, type ServiceInfo, serviceText, type SessionInfo, type ViewSpec, type VolumeMeta } from "./client.js";
@@ -4037,30 +4037,31 @@ class AnatomicalRendering {
           this.update();
         } }, name),
       }));
-      return names.length < 2 ? null : el("ul", { class: "ar-layers", "aria-label": "What is rendered" }, ...layerRows.map((q) => el("li", {}, q.on, q.pick)));
+      if (names.length === 1) return el("p", { class: "ar-one" }, names[0]);
+      return names.length === 0 ? null : el("ul", { class: "ar-layers", "aria-label": "What is rendered" }, ...layerRows.map((q) => el("li", {}, q.on, q.pick)));
     });
     const status = statusLine();
     const simpleNote = el("p", { class: "hint", hidden: true }, "No graphics card is used here (or the browser may not use it), so the view is drawn simply and a picture can take many minutes. Try Quick first.");
     const empty = emptyState("No OME-Zarr or N5 image in this scene.", openData);
 
     // -------------------------------------------------------------- Remote
-    const where = select([["browser", "This browser (WebGPU)"], ["host", "A render computer's GPU (CUDA)"]], saved().where, (v) => {
-      this.save((x) => (x.where = v as Saved["where"]));
+    const where = runsOn((computer) => {
+      if (computer !== undefined) {
+        this.host = { name: computer };
+        ctx.settings.set(HOST_KEY, this.host);
+      }
+      const place = computer === undefined ? "browser" : "host";
+      if (this.saved.where !== place) this.save((x) => (x.where = place));
       this.update();
-    }, "Where");
-    const computer = choices((v) => {
-      this.host = { name: v || undefined };
-      ctx.settings.set(HOST_KEY, this.host);
-      void this.connect();
-    }, "Computer");
+      if (computer !== undefined) void this.connect();
+    }, () => void ctx.commands.invoke(COMPUTE_SETTINGS.command, COMPUTE_SETTINGS.args), "In this browser, on this computer's graphics card (WebGPU); or on a paired computer with an NVIDIA GPU whose runner has the render service, which holds the image at full detail.");
     const gpu = onHost(el("p", { class: "readout" }));
     const reconnect = button("Reconnect", () => void this.connect());
     // Last: this browser (WebGPU) renders unless a render computer is chosen here.
-    const remote = card("anatomical.remote", "Where it renders", {},
-      field("Where", where),
-      onHost(field("Computer", computer)),
+    const remote = card("anatomical.remote", "Runs on", {},
+      where,
       gpu,
-      onHost(el("div", { class: "row" }, button("Pair a computer…", () => void ctx.commands.invoke(COMPUTE_SETTINGS.command, COMPUTE_SETTINGS.args)), reconnect)),
+      onHost(el("div", { class: "row" }, reconnect)),
     );
 
     // ----------------------------------------------------------- Rendering
@@ -4813,12 +4814,12 @@ class AnatomicalRendering {
       const connected = !onHost_ || this.serviceInfo !== undefined;
       if (!connected && wasConnected && this.connecting === undefined) remote.open = true;
       wasConnected = connected || this.connecting !== undefined;
-      where.set(s.where);
       const hosts = this.renderHosts();
       const using = this.link()?.label;
-      computer.update(
-        [["", `Automatic${!this.host.name && using ? `: ${using}` : ""}`], ...hosts.map((h): [string, string] => [h.name, `${h.name}${h.info?.hostname && h.info.hostname !== h.name ? ` (${h.info.hostname})` : ""}${h.available ? "" : ": not answering"}`])],
-        hosts.some((h) => h.name === this.host.name) ? this.host.name! : "",
+      // None chosen by name (a link that renders on a computer): the one it found.
+      where.update(
+        hosts.map((h) => ({ name: h.name, label: `${h.name}${h.info?.hostname && h.info.hostname !== h.name ? ` (${h.info.hostname})` : ""}`, ready: h.available })),
+        onHost_ ? (hosts.some((h) => h.name === this.host.name) ? this.host.name! : (using ?? hosts[0]?.name ?? "A render computer")) : undefined,
       );
       const g = this.serviceInfo?.gpu;
       gpu.textContent = this.serviceInfo === undefined ? "" : serviceText(this.serviceInfo);

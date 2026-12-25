@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform, PlatformContext, SegmentProperties } from "@ngplatform/sdk";
 import { cellText, find, joined, parseQuery, parseTable, tableOf, unknownColumn } from "@ngplatform/sdk/table";
-import { type FakeDom, fakeDocument, fakeJobs } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { classed, given as givenTo, learn, LEARNT } from "../classes.js";
 import { colouring, NONE, spanOf } from "../colours.js";
 import { measuredTable } from "../measuring.js";
@@ -133,7 +133,7 @@ function setUp(look: Look = {}, properties: SegmentProperties | null = PROPERTIE
       onCursorChanged: (f: () => void) => ((cursor = f), () => {}),
     },
     views: { pick: (f: (at: number[]) => unknown) => ((picked = f), () => void (picked = undefined)) },
-    workspace: { selectedLayer: () => "cells" },
+    workspace: fakeSelection("cells").workspace,
     state: { get: () => state, set: (v: Look) => void (state = v) },
     ui: { toast: vi.fn() },
     jobs: fakeJobs().jobs,

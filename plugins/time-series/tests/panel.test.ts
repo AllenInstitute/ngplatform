@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, PlatformContext } from "@ngplatform/sdk";
 import type { VirtualStore } from "@ngplatform/sdk/virtual";
-import { type FakeDom, fakeDocument, fakeJobs } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { openNifti } from "../../../src/virtual/images/nifti.js";
 import { correlateWith, type LevelCurves } from "../correlate.js";
 import { notRead, type SeriesSource, TimeSeries } from "../plugin.js";
@@ -119,7 +119,7 @@ function fakeContext() {
     jobs: fakeJobs().jobs,
     commands: { invoke: async (id: string) => void invoked.push(id) },
     workspace: {
-      selectedLayer: () => "bold",
+      ...fakeSelection("bold").workspace,
       selectLayer: vi.fn(),
       addLayer: vi.fn((_dataset: string, l: { name: string; source: { url: string } }, _options?: { quiet?: boolean }) => {
         layers.push({ name: l.name, source: l.source.url, transform: stillTransform() });

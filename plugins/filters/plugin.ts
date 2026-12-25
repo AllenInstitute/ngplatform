@@ -17,7 +17,7 @@
  * the person typing it.
  */
 import type { LayerTransform, PlatformContext, PluginModule } from "@ngplatform/sdk";
-import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, select, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
+import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, runsOn, select, slider, statusLine, toggle } from "@ngplatform/sdk/dom";
 import { mmText } from "@ngplatform/sdk/format";
 import { Compare } from "./compare.js";
 import { FILTERS_PANEL } from "./manifest.js";
@@ -704,11 +704,11 @@ class Filters {
     const skipped = region((rows: [string, string][]) => (rows.length === 0 ? [] : [el("p", { class: "hint" }, `Not offered: ${rows.map(([n, why]) => `${n} (${why})`).join(", ")}.`)]));
     const imageField = field("Image", image);
     const computed = workspace.computed;
-    const place = select([], "", (v) => computed.setComputeOn(v === "" ? undefined : v), "Compute on");
-    let places = "";
-    const placeField = field("Compute on", place, {
-      info: "Where the pieces of filtered views are computed, for every filtered view: in this browser, or on a computer you are paired with whose runner has the filter service. The result and the link are the same.",
-    });
+    const placeField = runsOn(
+      (computer) => computed.setComputeOn(computer),
+      () => void this.ctx.commands.invoke("settings.open", { section: "compute" }),
+      "Where the pieces of filtered views are computed, for every filtered view: in this browser, or on a computer you are paired with whose runner has the filter service. The result and the link are the same.",
+    );
     const placeWhy = el("p", { class: "hint" });
     let placeAsked = 0;
 
@@ -888,17 +888,11 @@ class Filters {
       image.set(this.image);
       const computers = computed.computers();
       const on = computed.computeOn();
-      placeField.hidden = computers.length === 0;
-      const listed = JSON.stringify(computers);
-      if (listed !== places) {
-        places = listed;
-        place.replaceChildren(el("option", { value: "" }, "This browser"), ...computers.map((c) => el("option", { value: c.name }, c.ready ? c.name : `${c.name} (not answering)`)));
-      }
-      place.set(on ?? "");
+      placeField.update(computers, on);
       // Chosen, but not for this view: said, since the browser then does the work.
       const source = this.sourceOf(this.image);
       const asked = ++placeAsked;
-      if (on === undefined || placeField.hidden || source === undefined) placeWhy.hidden = true;
+      if (on === undefined || source === undefined) placeWhy.hidden = true;
       else
         void computed.placeOf({ source, ops: opsOf(this.steps), chunk: CHUNK }).then(({ why }) => {
           if (asked !== placeAsked) return;

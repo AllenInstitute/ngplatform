@@ -341,7 +341,7 @@ export function renderPanel(host: HTMLElement, act: PanelActions): { sync(): voi
     none.update(m.other ?? null);
     on.set(m.on);
     setOptions(image, m.images.map((n): [string, string] => [n, n]), m.image ?? "");
-    imageField.hidden = m.images.length < 2;
+    imageField.hidden = m.images.length === 0;
     const { reading } = m;
     what.textContent = reading === undefined ? "" : `${reading.what}, ${reading.how}.${reading.assumed.length > 0 ? ` Assumed, as the file does not say: ${listed(reading.assumed)}.` : ""}`;
     what.hidden = reading === undefined;

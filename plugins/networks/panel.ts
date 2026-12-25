@@ -10,7 +10,7 @@ import { NETWORK_FILES } from "./files.js";
 import { type ColourBy, type Look, LOOK, namesColours, type SizeBy } from "./look.js";
 import type { Networks } from "./model.js";
 import { guessId, guessLinks } from "./network.js";
-import { exampleFile, saveCsv, saveGraphml, saveLayer } from "./save.js";
+import { exampleFile, saveCsv, saveGraphml, saveLayer, savePicture } from "./save.js";
 import type { Forces } from "./simulation.js";
 import { Timeline } from "./timeline.js";
 
@@ -323,7 +323,7 @@ export function renderPanel(ctx: PlatformContext, model: Networks, host: HTMLEle
   const saving = el(
     "div",
     { class: "stack" },
-    el("div", { class: "row nw-wrap" }, button("Picture (.png)", attempt(() => model.view.save(model.data?.name ?? "network"))), button("Points (.csv)", attempt(() => saveCsv(model)), "The points shown in full, with where they are"), button("Network (.graphml)", attempt(() => saveGraphml(model)))),
+    el("div", { class: "row nw-wrap" }, button("Picture (.png)", attempt(() => savePicture(ctx, model))), button("Points (.csv)", attempt(() => saveCsv(ctx, model)), "The points shown in full, with where they are"), button("Network (.graphml)", attempt(() => saveGraphml(ctx, model)))),
     el("div", { class: "row nw-wrap" }, button("Add to the scene", attempt(() => saveLayer(ctx, model)), "As a Zarr Vectors layer, where the points are now, one unit of the layout to one micrometre")),
   );
 

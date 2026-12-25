@@ -7,6 +7,7 @@
  */
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, card, checkbox, el, emptyState, field, icon, iconButton, info, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { askUnit } from "@ngplatform/sdk/units";
 import { asJob } from "@ngplatform/sdk/work";
@@ -67,17 +68,20 @@ export class MainPanel {
   /** Statistics of every shape being saved. */
   private saving: { control: AbortController; text: string } | undefined;
   private redraw: (() => void) | undefined;
+  private readonly selection: FollowSelection;
 
   constructor(
     private readonly ctx: PlatformContext,
     private readonly parts: PanelParts,
   ) {
+    this.selection = new FollowSelection(ctx, (name) => readableImages(ctx).includes(name), () => this.redraw?.());
     this.model = parts.model;
     this.drawing = parts.drawing;
     this.labels = parts.labels;
   }
 
   dispose(): void {
+    this.selection.dispose();
     clearTimeout(this.timer);
     this.reader?.abort();
     this.saving?.control.abort();
@@ -504,6 +508,11 @@ export class MainPanel {
   /** The images whose voxels can be read; the one shown last chosen when there is a choice to make. */
   private images(): string[] {
     const images = readableImages(this.ctx);
+    const selected = this.selection.layer();
+    if (selected !== undefined && selected !== this.image && images.includes(selected)) {
+      this.image = selected;
+      this.level = undefined;
+    }
     if (!images.includes(this.image)) {
       const visible = new Set(this.ctx.viewer.layers().filter((l) => l.visible).map((l) => l.name));
       this.image = images.find((n) => visible.has(n)) ?? images[0] ?? "";
@@ -561,6 +570,7 @@ export class MainPanel {
       images.length === 1
         ? el("span", { class: "faint an-item-name" }, this.image)
         : select(images.map((n) => [n, n]), this.image, (v) => {
+            this.selection.chosen();
             this.image = v;
             this.level = undefined;
             this.redraw?.();

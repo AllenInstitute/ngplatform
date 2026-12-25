@@ -15,6 +15,7 @@
  */
 import type { Disposer, Frame3d, LayerInfo, PlatformContext, PluginModule, ViewPanelInfo } from "@ngplatform/sdk";
 import { mmText } from "@ngplatform/sdk/format";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { omeZarrUrl, withStepOf } from "../volume-view/sources.js";
 import type { CheckResult } from "./check.js";
 import { OrientationClient } from "./client.js";
@@ -108,12 +109,17 @@ export class Orientations {
   /** Image layers' metadata looked at, by URL (undefined: being read; null: no axis of values). */
   private readonly probed = new Map<string, Probe | null | undefined>();
 
+  private readonly selection: FollowSelection;
+
   constructor(
     private readonly ctx: PlatformContext,
     private readonly makeClient: () => Client = () => new OrientationClient(),
   ) {
     this.saved = readSaved(ctx.state.get());
+    // (An image without directions, selected to look at it, leaves the glyphs on the one drawn.)
+    this.selection = new FollowSelection(ctx, (name) => this.candidates().some((l) => l.name === name && this.probe(omeZarrUrl(l.sources[0])!)?.directions === true), () => this.update());
     this.offs.push(
+      () => this.selection.dispose(),
       ctx.state.onChanged(() => {
         const next = readSaved(ctx.state.get());
         if (JSON.stringify(next) === JSON.stringify(this.saved)) return;
@@ -282,12 +288,14 @@ export class Orientations {
   private chosen: string | undefined;
 
   /**
-   * The layer drawn: the one chosen in the panel, else the first whose
+   * The layer drawn: the one selected since (when it holds directions), the one chosen in the panel, else the first whose
    * image plausibly holds directions; and when glyphs were switched on by
    * hand, failing that, the first with an axis of values at all.
    */
   private target(): LayerInfo | undefined {
     const candidates = this.candidates();
+    const selected = candidates.find((l) => l.name === this.selection.layer());
+    if (selected !== undefined) return selected;
     const named = candidates.find((l) => l.name === this.saved.layer);
     if (named !== undefined) return named;
     const kept = candidates.find((l) => l.name === this.chosen);

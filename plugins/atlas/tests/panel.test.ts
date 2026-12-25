@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, LookupTableInfo, PlatformContext } from "@ngplatform/sdk";
 import { parseLookupTable } from "@ngplatform/sdk/lookup";
-import { type FakeDom, fakeDocument, fakeViewTools } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeSelection, fakeViewTools } from "@ngplatform/sdk/testing";
 import { type Counted, LargeImage } from "../label_client.js";
 import { countingLevel, LabelCounter } from "../labels.js";
 import { labelOf } from "@ngplatform/sdk/selected_value";
@@ -138,6 +138,7 @@ function fakeContext() {
   const fire = (set: Set<() => void>) => [...set].forEach((f) => f());
   let cursorValue: unknown;
   const jobs: { title: string; cancelled: boolean }[] = [];
+  const selection = fakeSelection();
   const views = fakeViewTools();
   /** A view the tests click in. */
   const view = { element: undefined as unknown as HTMLElement };
@@ -196,6 +197,7 @@ function fakeContext() {
       },
     },
     views,
+    workspace: selection.workspace,
     commands: { invoke: vi.fn(async () => undefined) },
     ui: { toast: vi.fn() },
     subscriptions,
@@ -208,6 +210,7 @@ function fakeContext() {
     catalogue,
     ng,
     jobs,
+    select: selection.select,
     add(name: string, o: { type?: string; source?: string; table?: string } = {}) {
       layers.push({ name, type: "segmentation", source: `zarr://https://example.org/${name}.ome.zarr`, ...o });
       fire(listeners.layers);

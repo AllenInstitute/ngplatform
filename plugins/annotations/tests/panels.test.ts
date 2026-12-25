@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeViewTools, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { Annotate } from "../annotate.js";
 import { AnnotatePanel } from "../annotate_panel.js";
 import type { Summary } from "../statistics.js";
@@ -60,7 +60,7 @@ function fakeContext() {
       set: (v: unknown) => ((state = JSON.parse(JSON.stringify(v))), fire(listeners.state)),
       onChanged: (f: () => void) => (listeners.state.add(f), () => listeners.state.delete(f)),
     },
-    workspace: { scenes: () => [{ id: "s1", active: true }], selectLayer: vi.fn() },
+    workspace: { ...fakeSelection().workspace, selectLayer: vi.fn() },
     services: { get: () => new Promise(() => {}) },
     context: { set: vi.fn() },
     views,

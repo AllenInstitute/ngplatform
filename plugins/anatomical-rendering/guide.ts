@@ -15,7 +15,7 @@ A look's bar is its colourmap, from the lowest value it shows to where the colou
 - **Picture**: also movies (from keyframes, or a turn about the position) and a 3-D copy for the web.
 - **Detail**: how much of the image is held and drawn, and Multiscale.
 
-## Where it renders
-In this browser, on this computer's graphics card, unless you choose a computer under **Where it renders**: one with an NVIDIA GPU running the runner's **render** service (\`--service render="python -m ngplatform_render.server"\`), this one or another reached over SSH (Settings › Compute). That one holds the image at full detail, and also has region colours and splats. Without a graphics card the view is drawn simply, and a picture can take many minutes.
+## Where it runs
+In this browser, on this computer's graphics card, unless you choose a computer under **Runs on**: one with an NVIDIA GPU running the runner's **render** service (\`--service render="python -m ngplatform_render.server"\`), this one or another reached over SSH (Settings › Compute). That one holds the image at full detail, and also has region colours and splats. Without a graphics card the view is drawn simply, and a picture can take many minutes.
 
 Rendering is for looking, teaching and figures, not for reading values.`;

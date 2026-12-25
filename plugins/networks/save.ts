@@ -3,6 +3,8 @@ import type { PlatformContext } from "@ngplatform/sdk";
 import { downloadBlob, safeFileName } from "@ngplatform/sdk/dom";
 import { type NumberColumn, tableCsv } from "@ngplatform/sdk/table";
 import { graphmlFile } from "@ngplatform/sdk/graph_out";
+import { makeRecord, pngWithRecord, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
+import { savedLook } from "./look.js";
 import type { Networks } from "./model.js";
 
 const axis = (k: number, at: Float32Array): NumberColumn => ({ key: `layout:${"xyz"[k]}`, title: `layout ${"xyz"[k]}`, kind: "number", values: Float32Array.from({ length: at.length / 3 }, (_, i) => at[3 * i + k]) });
@@ -13,10 +15,22 @@ function placed(model: Networks) {
   return { data: model.data, at, name: safeFileName(model.data.name, "network") };
 }
 
-export function saveCsv(model: Networks): void {
+/** What the network was read from, and how it was laid out and shown. */
+function record(ctx: PlatformContext, model: Networks, what: string): Promise<ResultRecord> {
+  const { data, look } = model;
+  return makeRecord(ctx, {
+    tool: `Networks: ${what}`,
+    settings: { network: data?.name, points: data?.points.rows, links: data === undefined ? undefined : data.links.length / 2, look: savedLook(look) },
+    images: look.layer === undefined ? undefined : [{ layer: look.layer.name, level: look.layer.level }],
+  });
+}
+
+export function saveCsv(ctx: PlatformContext, model: Networks): void {
   const { data, at, name } = placed(model);
   const table = data.points.with([0, 1, ...(model.look.dimensions === 3 ? [2] : [])].map((k) => axis(k, at)));
-  downloadBlob(new Blob(tableCsv(table, model.shownPoints()), { type: "text/csv" }), `${name} points.csv`);
+  const file = `${name} points.csv`;
+  downloadBlob(new Blob(tableCsv(table, model.shownPoints()), { type: "text/csv" }), file);
+  void saveRecord(ctx, record(ctx, model, "points"), file);
 }
 
 function graphml(model: Networks): { bytes: Uint8Array; name: string } {
@@ -25,9 +39,16 @@ function graphml(model: Networks): { bytes: Uint8Array; name: string } {
   return { bytes: graphmlFile(at, data.links, columns.filter((c) => !/^[xyz]$/i.test(c.name))), name };
 }
 
-export function saveGraphml(model: Networks): void {
+export function saveGraphml(ctx: PlatformContext, model: Networks): void {
   const { bytes, name } = graphml(model);
   downloadBlob(new Blob([bytes as BlobPart]), `${name}.graphml`);
+  void saveRecord(ctx, record(ctx, model, "layout"), `${name}.graphml`);
+}
+
+/** The picture as shown, with its record inside. */
+export async function savePicture(ctx: PlatformContext, model: Networks): Promise<void> {
+  const png = await model.view.picture();
+  if (png !== undefined) downloadBlob(await pngWithRecord(png, await record(ctx, model, "picture")), `${safeFileName(model.data?.name ?? "", "network")}.png`);
 }
 
 export async function saveLayer(ctx: PlatformContext, model: Networks): Promise<void> {

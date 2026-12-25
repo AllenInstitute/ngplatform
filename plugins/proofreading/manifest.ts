@@ -41,14 +41,16 @@ export const PROOFREADING_MANIFEST: Manifest = {
     contextKeys: [EDITING, SKELETONS],
     appState: { key: "proofreading", version: 1 },
     commands: [
-      { id: "proofreading.undo", title: "Undo your last proofreading edit", group: "Proofreading", when: EDITING },
-      { id: "proofreading.redo", title: "Redo the proofreading edit you undid", group: "Proofreading", when: EDITING },
+      { id: "proofreading.undo", title: "Undo the last change or proofreading edit", group: "Proofreading", when: EDITING },
+      { id: "proofreading.redo", title: "Redo the change or proofreading edit undone", group: "Proofreading", when: EDITING },
       { id: "proofreading.nextTask", title: "Next proofreading task", group: "Proofreading", when: EDITING },
       ...SKELETON_COMMANDS.map(([id, title]) => ({ id: `proofreading.${id}`, title, group: "Proofreading", when: SKELETONS })),
     ],
     keybindings: [
-      { key: "alt+z", command: "proofreading.undo", when: EDITING },
-      { key: "alt+shift+z", command: "proofreading.redo", when: EDITING },
+      // One history with the workspace's, as in Segmentation.
+      { key: "mod+z", command: "proofreading.undo", when: EDITING },
+      { key: "mod+y", command: "proofreading.redo", when: EDITING },
+      { key: "mod+shift+z", command: "proofreading.redo", when: EDITING },
       ...SKELETON_COMMANDS.map(([id, , key]) => ({ key, command: `proofreading.${id}`, when: SKELETONS })),
     ],
   },

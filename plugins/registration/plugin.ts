@@ -47,6 +47,7 @@ import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { askUnit } from "@ngplatform/sdk/units";
 import { asJob } from "@ngplatform/sdk/work";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { storeOf } from "../volume-view/sources.js";
 import { neuroglancer } from "../annotations/geometry.js";
 import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
@@ -315,11 +316,14 @@ export class Registration {
   /** Sets the box's card in place. */
   private frameCardSync: (() => void) | undefined;
 
+  private readonly selection: FollowSelection;
+
   constructor(
     private readonly ctx: PlatformContext,
     private readonly makeWorker: () => SaveWorker = () => new SaveClient(),
   ) {
     this.saved = readSaved(ctx.state.get());
+    this.selection = new FollowSelection(ctx, (name) => this.candidates().includes(name), () => this.panelUpdate?.());
     // The file formats chosen last, in this browser.
     const formats = ctx.settings.get<{ transform?: string; image?: string }>("formats") ?? {};
     if (formats.transform === "lta" || formats.transform === "itk" || formats.transform === "plain") this.transformFormat = formats.transform;
@@ -329,6 +333,7 @@ export class Registration {
     let seen = JSON.stringify(ctx.state.get() ?? null);
     let readBack: ReturnType<typeof setTimeout> | undefined;
     ctx.subscriptions.push(
+      () => this.selection.dispose(),
       ctx.state.onChanged(() => {
         const now = JSON.stringify(ctx.state.get() ?? null);
         if (now === seen) return;
@@ -383,7 +388,7 @@ export class Registration {
 
   private save(patch: Partial<Saved>): void {
     // The first change made with the default moving layer keeps it chosen, so a layer added later does not take its place.
-    if (this.saved.layer === undefined && !("layer" in patch)) patch = { ...patch, layer: this.layer() };
+    if ((this.saved.layer === undefined || this.followed() !== undefined) && !("layer" in patch)) patch = { ...patch, layer: this.layer() };
     this.saved = { ...this.saved, ...patch };
     this.ctx.state.set(this.saved);
   }
@@ -400,8 +405,17 @@ export class Registration {
       .filter((name) => name !== FIXED_LAYER && name !== MOVING_LAYER && this.ctx.viewer.layerTransform(name)?.rank === 3);
   }
 
+  /** The layer selected since, while there is no work on another (choosing another starts afresh). */
+  private followed(): string | undefined {
+    const { base, pairs, marks, start } = this.saved;
+    const started = base !== undefined || pairs.length > 0 || marks !== undefined || start !== undefined || this.aligning !== undefined || this.saving !== undefined;
+    return started ? undefined : this.selection.layer();
+  }
+
   private layer(): string | undefined {
     const candidates = this.candidates();
+    const followed = this.followed();
+    if (followed !== undefined) return followed;
     if (this.saved.layer === undefined) {
       const images = this.ctx.viewer.layers().filter((l) => l.type === "image").map((l) => l.name);
       return defaultMoving(candidates, images);
@@ -1565,6 +1579,7 @@ export class Registration {
     };
     const stays = select([], "", (v) => choose({ stays: v }), "Image that stays");
     const layer = select([], "", (v) => {
+      this.selection.chosen();
       choose({ layer: v || undefined, base: undefined, pairs: [], marks: undefined, start: undefined, manual: identityManual(this.saved.manual.around) });
     }, "Moving layer");
     const skipped = region((text: string) => (text ? el("p", { class: "hint" }, `Only 3-D layers can be moved: ${text}.`) : null), { class: "rg-wide" });

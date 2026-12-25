@@ -5,6 +5,7 @@
  * ./segment_editor.ts) work through it.
  */
 import type { LayerInfo, PlatformContext } from "@ngplatform/sdk";
+import { chooseUndo } from "@ngplatform/sdk/undo";
 import { type About, type Edit, type EditResult, type Place, placeText, ProofreadClient, type ProjectClient, type ProjectInfo, SERVICE, ServiceError, signInWindow, type Task, Tokens, type Vec3, type Windows } from "./client.js";
 import { type Dimensions, type Space, spaceOf } from "./space.js";
 
@@ -210,6 +211,7 @@ export class Session {
     ++this.batch;
     this.api = this.info = this.task = undefined;
     this.history = [];
+    this.made = this.unmade = [];
     this.tasks = [];
     this.pending = 0;
   }
@@ -344,7 +346,43 @@ export class Session {
     return done;
   }
 
+  /** This person's edits since the project was opened, and those of them undone, with when each was made. */
+  private made: { op: number; time: number }[] = [];
+  private unmade: { op: number; time: number }[] = [];
+
+  private keepTime({ op, undone, redone }: EditResult): void {
+    const move = (from: { op: number; time: number }[], to: { op: number; time: number }[], which: number) => {
+      const i = from.findIndex((e) => e.op === which);
+      if (i !== -1) to.push(...from.splice(i, 1));
+    };
+    if (undone !== undefined) move(this.made, this.unmade, undone);
+    else if (redone !== undefined) move(this.unmade, this.made, redone);
+    else {
+      this.made.push({ op, time: Date.now() });
+      this.unmade = [];
+    }
+  }
+
+  /**
+   * Ctrl+Z and Ctrl+Y: takes back whichever came last, this person's last
+   * edit or the workspace's last change (redo: the one undone first).  An
+   * edit made before the project was opened here is older than any change
+   * since.
+   */
+  async undoLast(redo: boolean): Promise<void> {
+    // After the edits asked for before it.
+    await this.queue;
+    const earlier = !redo && this.history.some((e) => e.user === this.info?.user && !e.undone && e.kind !== "undo" && e.kind !== "redo");
+    const own = redo ? this.unmade.at(-1)?.time : (this.made.at(-1)?.time ?? (earlier ? 0 : undefined));
+    const steps = this.ctx.workspace.undoSteps();
+    const which = chooseUndo(own, (redo ? steps.redo : steps.undo)?.time, redo);
+    if (which === "own") return redo ? this.redo() : this.undo();
+    if (which === "workspace") return void (await this.ctx.commands.invoke(redo ? "edit.redo" : "edit.undo"));
+    this.ctx.ui.toast(redo ? "Nothing to redo." : "Nothing to undo.");
+  }
+
   private edited(result: EditResult): void {
+    this.keepTime(result);
     if (result.divided?.length || result.kind === "divide" || result.redone !== undefined) this.reload();
     // With an edit of somebody else in between, the next look at the log finds both.
     if (result.op === this.lastOp + 1) this.lastOp = result.op;

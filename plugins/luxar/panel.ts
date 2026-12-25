@@ -78,7 +78,7 @@ export function renderPanel(host: HTMLElement, model: PanelModel): { sync(): voi
   // ---- Which layer, and whether it is drawn here.
   let chooser: Settable<HTMLSelectElement, string> | undefined;
   const choose = region((names: string[]) => {
-    if (names.length < 2) return (chooser = undefined);
+    if (names.length === 0) return (chooser = undefined);
     chooser = select(
       names.map((n) => [n, n]),
       model.editing ?? names[0],
@@ -169,7 +169,6 @@ export function renderPanel(host: HTMLElement, model: PanelModel): { sync(): voi
     empty.hidden = names.length > 0;
     head.hidden = names.length === 0;
     choose.update(names);
-    choose.hidden = names.length < 2;
     if (model.editing !== undefined) chooser?.set(model.editing);
     draw.set(on);
     gives.hidden = on;

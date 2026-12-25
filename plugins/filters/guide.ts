@@ -21,7 +21,7 @@ Sigma goes up to 10 voxels (6 for a difference of Gaussians) and a radius to 15,
 Code with \`apply(block)\`, run on each block (a NumPy array, z, y, x); its \`#halo\` and \`#output\` lines say the context it needs and what it returns.
 
 ## On another computer
-With a computer paired whose runner has the filter service, **Compute on** has the pieces computed there instead (the values and the link are the same). The panel says when a view is computed in this browser all the same: an image only this browser can read, or a filter that service does not have. Python of your own runs there only if its service was started with \`--allow-code\`.
+With a computer paired whose runner has the filter service, **Runs on** has the pieces computed there instead (the values and the link are the same). The panel says when a view is computed in this browser all the same: an image only this browser can read, or a filter that service does not have. Python of your own runs there only if its service was started with \`--allow-code\`.
 
 ## Keeping a view
 The filtered layer's link carries its steps, so it opens wherever the image can be read. **Add as a new view** keeps the view and changes a copy of it from then on. Select a filtered layer to change that one. To save one as a file, use the Layers panel: the row's ⋯, **Export as…**.

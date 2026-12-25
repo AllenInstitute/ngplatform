@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Json, LayerTransform, PlatformContext, ViewShape } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeViewTools, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { notOffered, Registration, type Saved, type SaveWorker } from "../plugin.js";
 import { finestThatFits, saveBytes } from "../volume_io.js";
 
@@ -57,6 +57,7 @@ function fakeContext() {
   const invoked: string[] = [];
   const subscriptions: (() => void)[] = [];
   const views = fakeViewTools({ centre: () => ng.position });
+  const selection = fakeSelection();
   const ctx = {
     views,
     viewer: {
@@ -116,12 +117,13 @@ function fakeContext() {
     },
     log: { info: vi.fn(), error: vi.fn() },
     jobs: fakeJobs().jobs,
-    workspace: { computed: { url: vi.fn(async () => "computed://warped") }, addDataset: vi.fn() },
+    workspace: { ...selection.workspace, computed: { url: vi.fn(async () => "computed://warped") }, addDataset: vi.fn() },
     subscriptions,
   };
   return {
     ctx: ctx as unknown as PlatformContext,
     raw: ctx,
+    select: selection.select,
     ng,
     views,
     panels,
@@ -627,6 +629,25 @@ describe("the Registration panel", () => {
     levels: { fixed: { level: 1, of: 3, voxelSize: 1 }, moving: { level: 0, of: 1, voxelSize: 2 } },
   });
   const pressed = (host: HTMLElement, label: string) => button(host, label).getAttribute("aria-pressed") === "true";
+
+  it("moves the layer selected, until there is work that choosing another would lose", async () => {
+    const f = fakeContext();
+    f.add("fixed");
+    f.add("brain");
+    f.add("other");
+    const { worker } = fakeWorker(async () => answered());
+    const { host } = await open(f, worker);
+    const moving = () => dom.find<HTMLSelectElement>(host, 'select[aria-label="Moving layer"]').value;
+    f.select("other");
+    expect(moving()).toBe("other");
+    // A selection is not a change to the workspace.
+    expect(f.saved()?.layer).toBeUndefined();
+    button(host, "Align").click();
+    await settle();
+    expect(f.saved().layer).toBe("other");
+    f.select("brain");
+    expect(moving()).toBe("other");
+  });
 
   it("aligns one image to the other: one change, shown before and after, undone by the state put back", async () => {
     const f = fakeContext();

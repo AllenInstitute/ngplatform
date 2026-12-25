@@ -13,6 +13,7 @@
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, card, checkbox, downloadBlob, el, emptyState, field, icon, info, numberInput, region, safeFileName, select, statusLine } from "@ngplatform/sdk/dom";
 import { incomplete } from "@ngplatform/sdk/pieces";
+import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { voxelEdges, voxelVolume } from "../annotations/geometry.js";
 import { fmt, physical } from "../annotations/ui.js";
 import { layerStore, readableImages, type Voxels } from "../annotations/voxels.js";
@@ -91,6 +92,7 @@ export class Panel {
   private levels: { store: string; levels: ImageLevel[] } | undefined;
   /** The image a job starts on (undefined: the editor's own choice), and the segmentation to correct. */
   private startOn: string | undefined;
+  private startSelected: string | undefined;
   private correct: string | undefined;
 
   constructor(
@@ -237,6 +239,8 @@ export class Panel {
     if (images.length === 0 && segmentations.length === 0) {
       return el("div", { class: "stack" }, emptyState("Open an image first: then find an organ in it, pick out a structure, or paint.", { label: "Open data…", run: () => void this.ctx.commands.invoke("dataset.add") }), cancel);
     }
+    // Picked here, it stays until another layer is selected.
+    if (this.startOn !== undefined && this.ctx.workspace.selectedLayer() !== this.startSelected) this.startOn = undefined;
     const chosen = this.startOn !== undefined && images.includes(this.startOn) ? this.startOn : undefined;
     const usual = e.defaultImage();
     const image = chosen ?? (usual !== undefined && images.includes(usual) ? usual : images[0]);
@@ -249,14 +253,16 @@ export class Panel {
       b.disabled = e.starting;
       return b;
     };
-    const correct = this.correct !== undefined && segmentations.includes(this.correct) ? this.correct : segmentations[0];
+    const selected = this.ctx.workspace.selectedLayer();
+    const correct = this.correct !== undefined && segmentations.includes(this.correct) ? this.correct : (segmentations.find((s) => s === selected) ?? segmentations[0]);
     return el(
       "div",
       { class: "stack" },
       el("div", { class: "row" }, el("span", { class: "sg-ask" }, "What do you want to do?"), el("span", { class: "spacer" }), e.starting ? el("span", { class: "muted", role: "status" }, "Starting…") : null, cancel),
-      images.length > 1
+      images.length > 0
         ? field("In", select(images.map((n) => [n, n]), image, (v) => {
             this.startOn = v;
+            this.startSelected = this.ctx.workspace.selectedLayer();
             e.changed();
           }, "Image"))
         : null,
@@ -746,7 +752,10 @@ export class Panel {
     const save = button("Save classifier…", () => {
       const taught = c.toSave(session);
       if (taught === undefined) return;
-      downloadBlob(new Blob([taughtFile(taught)], { type: "application/json" }), `${safeFileName(session.layer, "segmentation")}_classifier.json`);
+      const name = `${safeFileName(session.layer, "segmentation")}_classifier.json`;
+      downloadBlob(new Blob([taughtFile(taught)], { type: "application/json" }), name);
+      const image = session.reference?.layer;
+      void saveRecord(this.ctx, makeRecord(this.ctx, { tool: "Segmentation: classifier", settings: { labels: session.layer, sizes: taught.sizes, flat: taught.flat, voxel_um: taught.voxel_um }, images: image === undefined ? undefined : [{ layer: image }] }), name);
     }, "What was learnt, as a file: for another image here, or for an image of any size with the block runner");
     save.disabled = c.toSave(session) === undefined;
     const size = c.otherSize(session);
@@ -1225,7 +1234,7 @@ export class Panel {
       "div",
       { class: "grid-2 sg-wide" },
       box,
-      field("Run on", select([["auto", "WebGPU if there is a GPU, else WASM"], ["webgpu", "WebGPU"], ["wasm", "WASM (the CPU)"]], m.provider, (v) => m.setProvider(v as Provider), "Run on")),
+      field("Runs on", select([["auto", "This browser"], ["webgpu", "This browser: GPU only"], ["wasm", "This browser: CPU only"]], m.provider, (v) => m.setProvider(v as Provider), "Runs on"), { info: "The graphics card (WebGPU) when the browser may use one, else the processor (WASM)." }),
       field("Context (voxels)", numberInput(e.quickContext, (v) => {
         e.quickContext = Math.max(32, Math.min(2048, Math.round(v)));
         e.changed();

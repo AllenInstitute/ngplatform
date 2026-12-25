@@ -5,7 +5,7 @@
  * panel in place; against the SDK's stand-in document.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { card, checkbox, emptyState, field, info, numberInput, readout, region, select, slider, statusLine, stepText, toggle } from "../src/sdk/dom.js";
+import { card, checkbox, emptyState, field, info, numberInput, readout, region, runsOn, select, slider, statusLine, stepText, toggle } from "../src/sdk/dom.js";
 import { type FakeDom, fakeDocument } from "../src/sdk/testing.js";
 
 let dom: FakeDom;
@@ -290,6 +290,31 @@ describe("statusLine", () => {
     expect(s.hidden).toBe(true);
     expect(s.querySelector("button")).toBeNull();
     expect(dom.text(s)).toBe("");
+  });
+});
+
+describe("runsOn", () => {
+  it("lists this browser and the paired computers, and pairing another is not a choice", () => {
+    const [chose, pair] = [vi.fn(), vi.fn()];
+    const e = runsOn(chose, pair);
+    const choose = e.querySelector<HTMLSelectElement>("select")!;
+    const pick = (value: string) => {
+      choose.value = value;
+      dom.fire(choose, "change");
+    };
+    e.update([{ name: "lab", label: "lab (gpu01)", ready: true }], undefined);
+    expect([...choose.children].map((o) => o.textContent)).toEqual(["This browser", "lab (gpu01)", "Pair a computer…"]);
+    pick("on lab");
+    expect(chose).toHaveBeenLastCalledWith("lab");
+    e.update([{ name: "lab", ready: true }], "lab");
+    pick("pair");
+    expect(pair).toHaveBeenCalledTimes(1);
+    expect(choose.value).toBe("on lab");
+    pick("");
+    expect(chose).toHaveBeenLastCalledWith(undefined);
+    // One chosen that is no longer paired is still named.
+    e.update([], "lab");
+    expect([...choose.children].map((o) => o.textContent)).toContain("lab (not answering)");
   });
 });
 

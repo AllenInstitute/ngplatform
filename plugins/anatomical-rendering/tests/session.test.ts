@@ -42,8 +42,9 @@ describe("the session on the render computer", () => {
   it("closes the session on the computer it was opened on when another is chosen", async () => {
     const { f, host } = await started(dom, ["workstation", "cluster"]);
     const a = f.services.get("workstation")!, b = f.services.get("cluster")!;
-    const computer = host.querySelector<HTMLSelectElement>("select[aria-label=Computer]")!;
-    computer.value = "cluster";
+    const computer = host.querySelector<HTMLSelectElement>('select[aria-label="Runs on"]')!;
+    expect(dom.text(computer)).toContain("This browser");
+    computer.value = "on cluster";
     dom.fire(computer, "change");
     await vi.waitFor(() => expect(b.asked("POST", /^render\/sessions$/)).toHaveLength(1));
     // The old session went to the old computer, not the new one.

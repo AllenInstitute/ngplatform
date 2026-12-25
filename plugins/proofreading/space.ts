@@ -28,9 +28,3 @@ export function spaceOf(dimensions: Dimensions | undefined): Space | undefined {
     },
   };
 }
-
-/** A length in nm, in the unit that suits it. */
-export function lengthText(nm: number): string {
-  const [value, unit] = Math.abs(nm) >= 1e6 ? [nm / 1e6, "mm"] : Math.abs(nm) >= 1e3 ? [nm / 1e3, "µm"] : [nm, "nm"];
-  return `${value >= 100 || unit === "nm" ? value.toFixed(0) : value.toPrecision(3)} ${unit}`;
-}

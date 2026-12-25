@@ -254,6 +254,8 @@ export function world(saved: Partial<Saved> = {}, options: { tags?: boolean; hol
       onChanged: (f: () => void) => (listeners.state.add(f), () => listeners.state.delete(f)),
     },
     workspace: {
+      scenes: () => [],
+      selectedLayer: () => undefined,
       sceneDatasets: () => (options.data === false ? [] : [{ id: "d1", name: "tracts", source: SOURCE, kind: "segmentation", visible: true, layers: layers() }]),
       selectedDataset: () => undefined,
       addLayer,

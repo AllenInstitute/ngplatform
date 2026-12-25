@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayerTransform, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument, fakePanel, fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakePanel, fakeViewTools, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { MAX_DOWNLOAD } from "../cost.js";
 import { DownloadRegion, type RegionWorker, type Saved, sectionNames } from "../plugin.js";
 import type { CostRequest, Opened, SaveRequest } from "../region_worker.js";
@@ -68,7 +68,7 @@ async function open(options: { download?: (level: number) => number; save?: (r: 
     },
     state: { get: () => state, set: (v: unknown) => ((state = JSON.parse(JSON.stringify(v))), heard.forEach((f) => f())), onChanged: (f: () => void) => (heard.add(f), () => heard.delete(f)) },
     settings: { get: (k: string) => settings.get(k), set: (k: string, v: unknown) => settings.set(k, v) },
-    workspace: { local: { locate: () => (options.local ? { writable: false } : undefined) }, computed: { pipelineOf: () => undefined } },
+    workspace: { ...fakeSelection().workspace, local: { locate: () => (options.local ? { writable: false } : undefined) }, computed: { pipelineOf: () => undefined } },
     ui: { toast, showPanel: vi.fn(), ...panel.ui },
     commands: { invoke: vi.fn() },
     log: { info: vi.fn(), error: vi.fn() },

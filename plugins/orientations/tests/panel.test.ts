@@ -10,7 +10,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlatformContext } from "@ngplatform/sdk";
-import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
+import { type FakeDom, fakeDocument, fakeSelection } from "@ngplatform/sdk/testing";
 import { computeGlyphs } from "../glyphs.js";
 import { CONTEXT_LOST } from "../overlay.js";
 import { type Client, OPEN_ATTEMPTS, OPEN_WAIT_MS, Orientations, plugin } from "../plugin.js";
@@ -130,7 +130,7 @@ function fakeContext() {
     },
     services: { provide: vi.fn() },
     commands: { register: () => () => {}, invoke: async (id: string) => void invoked.push(id) },
-    workspace: { local: { send: vi.fn(async () => Promise.reject(new Error("not local"))) } },
+    workspace: { ...fakeSelection().workspace, local: { send: vi.fn(async () => Promise.reject(new Error("not local"))) } },
     log: { info: vi.fn() },
     subscriptions,
   };

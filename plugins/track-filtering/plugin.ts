@@ -32,6 +32,7 @@ import { type ImageUse, makeRecord, makerText, type ResultRecord, saveRecord } f
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { precomputedUrl } from "@ngplatform/sdk/sources";
 import { asJob } from "@ngplatform/sdk/work";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { annotationGeometry, annotationMeets } from "./annotation_regions.js";
 import { addDensity, defaultVoxel, densityGrid, displayMax, niftiFile } from "./density.js";
 import type { NmRegion } from "./labels.js";
@@ -605,6 +606,8 @@ export class TrackGroups {
         this.updateAll();
       },
     });
+    this.selection = new FollowSelection(ctx, (name) => this.candidates().some((d) => d.layers.some((l) => l.name === name)), () => this.refresh());
+    this.offs.push(() => this.selection.dispose());
     this.offs.push(
       ctx.state.onChanged(() => {
         // Undo, redo, a link: the groups changed from outside.
@@ -636,6 +639,7 @@ export class TrackGroups {
     this.refresh();
   }
 
+  private readonly selection: FollowSelection;
   private annotationsSeen = "";
   /** For precomputed annotations: each group's passing annotations (id, type, points in the source's units, nm per unit). */
   private passingAnnotations = new Map<string, [string, { type: string; points: number[][]; nm: number[] }][]>();
@@ -688,6 +692,8 @@ export class TrackGroups {
 
   /** Saves now: one undo step. */
   private save(patch: Partial<Saved> = {}): void {
+    // A dataset followed from the selection is kept with the first change made on it.
+    if (this.selection.layer() !== undefined && !("dataset" in patch)) patch = { ...patch, dataset: this.dataset()?.id };
     this.saved = { ...this.saved, ...patch };
     this.notify();
     if (this.commitTimer !== undefined) clearTimeout(this.commitTimer);
@@ -762,7 +768,8 @@ export class TrackGroups {
 
   private dataset(): DatasetInfo | undefined {
     const candidates = this.candidates();
-    const chosen = candidates.find((d) => d.id === this.saved.dataset);
+    const followed = this.selection.layer();
+    const chosen = (followed !== undefined ? candidates.find((d) => d.layers.some((l) => l.name === followed)) : undefined) ?? candidates.find((d) => d.id === this.saved.dataset);
     if (chosen !== undefined) return chosen;
     const selected = this.ctx.workspace.selectedDataset();
     return candidates.find((d) => d.id === selected?.id) ?? candidates[0];
@@ -3400,7 +3407,10 @@ export class TrackGroups {
   /** Makes a group: the one thing to press, what to do next, and how the rest shows beside the groups. */
   private startControls(nouns: Nouns, choices: [string, string][], on: (update: () => void) => void): Child[] {
     const lines = nouns.group === "bundle";
-    const choose = select(choices, this.currentDataset?.id ?? "", (id) => this.save({ dataset: id }), "What to choose from");
+    const choose = select(choices, this.currentDataset?.id ?? "", (id) => {
+      this.selection.chosen();
+      this.save({ dataset: id });
+    }, "What to choose from");
     on(() => choose.set(this.currentDataset?.id ?? ""));
     const pick = button(`Pick a ${nouns.group}`, () => this.place("sphere", true), undefined, "btn primary small");
     const blank = button(`Empty ${nouns.group}`, () => this.newGroup(), `A ${nouns.group} with no region: choose by measures, stored groups, or regions added after`);
@@ -3432,7 +3442,7 @@ export class TrackGroups {
       const direction = this.byDirection();
       colours.forEach((b, i) => b.setAttribute("aria-pressed", String((i === 1) === direction)));
     });
-    return [choices.length > 1 ? field("From", choose) : null, el("div", { class: "row" }, pick, blank), hint, colour, rest];
+    return [field("From", choose), el("div", { class: "row" }, pick, blank), hint, colour, rest];
   }
 
   /** Another region for the edited group: press a shape, click where it goes. */

@@ -543,3 +543,19 @@ export function fakeJobs(): { jobs: PlatformContext["jobs"]; run: { title: strin
     },
   };
 }
+
+/** The selection of `ctx.workspace`, for a tool that follows it: `select(name)` as a click in Layers. */
+export function fakeSelection(selected?: string): { workspace: Pick<PlatformContext["workspace"], "selectedLayer" | "onChanged" | "scenes">; select(name: string | undefined): void } {
+  const heard = new Set<() => void>();
+  return {
+    workspace: {
+      selectedLayer: () => selected,
+      onChanged: (f) => (heard.add(f), () => heard.delete(f)),
+      scenes: () => [{ id: "scene", name: "Scene", active: true } as ReturnType<PlatformContext["workspace"]["scenes"]>[number]],
+    },
+    select(name) {
+      selected = name;
+      heard.forEach((f) => f());
+    },
+  };
+}

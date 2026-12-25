@@ -38,6 +38,7 @@ import type { PageServer } from "@ngplatform/sdk/page_store";
 import { makeRecord, saveRecord } from "@ngplatform/sdk/record";
 import { gcsReadable } from "@ngplatform/sdk/sources";
 import type { VirtualStore } from "@ngplatform/sdk/virtual";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 
 const STYLE = `
 .dock-pane.ts-host { padding: 0; height: 100%; container-type: inline-size; }
@@ -238,6 +239,7 @@ export function notRead(images: ImageLayer[], noTime = true): string {
 
 export class TimeSeries {
   private saved: Saved;
+  private readonly selection: FollowSelection;
   /** Image layers with a time dimension, and time series on surface layers. */
   private candidates: Candidate[] = [];
   /** Each local surface store's time series, from its header, once read. */
@@ -304,6 +306,8 @@ export class TimeSeries {
     this.rate = ctx.settings.get<number>("rate") ?? 2;
     this.loop = ctx.settings.get<boolean>("loop") ?? true;
     this.change = ctx.settings.get<boolean>("change") ?? false;
+    this.selection = new FollowSelection(ctx, (name) => this.candidates.some((c) => c.layer === name), () => void this.refresh());
+    this.offs.push(() => this.selection.dispose());
     this.curveMap = new CurveMap(
       ctx,
       client,
@@ -364,6 +368,8 @@ export class TimeSeries {
   }
 
   private save(patch: Partial<Saved>): void {
+    // What is kept is of the image shown: one followed from the selection is kept with it.
+    if (this.selection.layer() !== undefined && !("layer" in patch)) patch = { ...patch, layer: this.layer() };
     this.saved = { ...this.saved, ...patch };
     this.ctx.state.set(this.saved);
   }
@@ -437,7 +443,11 @@ export class TimeSeries {
 
   /** The candidate chosen: the saved one when it is still there, else the first. */
   private chosen(): Candidate | undefined {
-    return this.candidates.find((c) => c.id === this.saved.layer) ?? this.candidates[0];
+    const saved = this.candidates.find((c) => c.id === this.saved.layer);
+    // The layer selected since, unless it is one of its series that was chosen.
+    const selected = this.selection.layer();
+    if (selected !== undefined && saved?.layer !== selected) return this.candidates.find((c) => c.layer === selected) ?? saved ?? this.candidates[0];
+    return saved ?? this.candidates[0];
   }
 
   /** The layers, the chosen image, and its metadata, after any change to them. */
@@ -501,6 +511,7 @@ export class TimeSeries {
   }
 
   private choose(layer: string): void {
+    this.selection.chosen();
     this.save({ layer });
     void this.refresh();
   }

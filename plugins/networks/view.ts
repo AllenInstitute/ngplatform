@@ -3,7 +3,7 @@
  * the mouse and keys do.  What is shown comes from the model (`Shown`); what
  * is pointed at and chosen goes back to it.
  */
-import { downloadBlob, el } from "@ngplatform/sdk/dom";
+import { el } from "@ngplatform/sdk/dom";
 import { between, type Camera, camera, closer, fitted, moved, project, sight, type Sight, turned, under, type Vec3 } from "./camera.js";
 import { Drawing, HIDDEN, IMAGE_SIDE, type LinkLook, type PointLook, SHOWN, type Style } from "./drawing.js";
 import { type Forces, type Network, Simulation } from "./simulation.js";
@@ -360,9 +360,9 @@ export class NetworkView {
   }
 
   /** The picture as shown, labels and all. */
-  async save(name: string): Promise<void> {
+  async picture(): Promise<Blob | undefined> {
     const { sim, drawing } = this;
-    if (sim === undefined || drawing === undefined) return;
+    if (sim === undefined || drawing === undefined) return undefined;
     const s = this.sight();
     // Drawn now: the canvas keeps its picture only until the browser has shown it.
     drawing.draw(sim.positions, s, this.ratio(), this.far(s));
@@ -370,8 +370,7 @@ export class NetworkView {
     const context = out.getContext("2d")!;
     context.drawImage(this.canvas, 0, 0);
     context.drawImage(this.over, 0, 0);
-    const blob = await new Promise<Blob | null>((done) => out.toBlob(done, "image/png"));
-    if (blob !== null) downloadBlob(blob, `${name}.png`);
+    return (await new Promise<Blob | null>((done) => out.toBlob(done, "image/png"))) ?? undefined;
   }
 
   /** The picture alone, or beside the views again. */

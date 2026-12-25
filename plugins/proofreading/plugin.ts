@@ -62,8 +62,8 @@ export function start(ctx: PlatformContext, storage: Pick<Storage, "getItem" | "
   };
   const as = (mode: "add" | "insert" | "select" | "join") => here((at) => skeletons.act(mode, at, "2d"));
   const commands: Record<string, () => unknown> = {
-    undo: () => session.undo(),
-    redo: () => session.redo(),
+    undo: () => session.undoLast(false),
+    redo: () => session.undoLast(true),
     nextTask: async () => {
       if ((await session.nextTask()) !== undefined) await toTask(parts);
     },

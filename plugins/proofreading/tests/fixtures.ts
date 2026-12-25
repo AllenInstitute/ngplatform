@@ -20,6 +20,7 @@ export function fakeContext(state?: unknown) {
   const panels = new Map<string, (host: HTMLElement) => (() => void) | void>();
   const commands = new Map<string, () => unknown>();
   const settings = new Map<string, unknown>();
+  const steps: { undo?: { label: string; time: number }; redo?: { label: string; time: number } } = {};
   const context = new Map<string, unknown>();
   const subscriptions: (() => void)[] = [];
   const views = fakeViewTools({ centre: () => ng.position });
@@ -47,6 +48,7 @@ export function fakeContext(state?: unknown) {
       onRendered: () => () => {},
     },
     workspace: {
+      undoSteps: () => steps,
       addDataset: vi.fn((d: { source: string; name: string; kind: string }) => void ng.layers.push({ name: d.name, type: d.kind, source: d.source })),
     },
     state: {
@@ -65,7 +67,7 @@ export function fakeContext(state?: unknown) {
       toast: vi.fn(),
       overlay: () => ({ element: document.createElement("div"), dispose: () => {} }),
     },
-    commands: { register: (id: string, run: () => unknown) => (commands.set(id, run), () => commands.delete(id)) },
+    commands: { register: (id: string, run: () => unknown) => (commands.set(id, run), () => commands.delete(id)), invoke: vi.fn(async (id: string) => id) },
     hosts: { list: () => [], get: () => undefined, onChanged: () => () => {} },
     log: { error: vi.fn(), info: vi.fn() },
     subscriptions,
@@ -73,6 +75,8 @@ export function fakeContext(state?: unknown) {
   return {
     ctx: raw as unknown as PlatformContext,
     raw,
+    /** The ends of the workspace's own undo history. */
+    steps,
     ng,
     views,
     panels,

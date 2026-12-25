@@ -22,6 +22,7 @@ import { labelOf } from "@ngplatform/sdk/selected_value";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { Lru } from "@ngplatform/sdk/virtual";
 import { askUnit } from "@ngplatform/sdk/units";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { apply, globalSpace, placement } from "../annotations/geometry.js";
 import { storeOf } from "../volume-view/sources.js";
 import { Atlas, KIND_TEXT, type Region, type Side } from "./hierarchy.js";
@@ -198,13 +199,17 @@ export class AtlasPanel {
   private typed = { text: "", at: 0 };
   private parts?: ReturnType<AtlasPanel["build"]>;
 
+  private readonly selection: FollowSelection;
+
   constructor(
     private readonly ctx: PlatformContext,
     private readonly client: Counter = new LabelClient(),
   ) {
     this.catalogue = ctx.viewer.lookupTables.catalogue();
     this.layer = ctx.state.get<{ layer?: string }>()?.layer ?? "";
+    this.selection = new FollowSelection(ctx, (name) => ctx.viewer.layers().some((l) => l.name === name && l.type === "segmentation"), () => this.sync());
     ctx.subscriptions.push(
+      () => this.selection.dispose(),
       ctx.viewer.onLayersChanged(() => this.sync()),
       ctx.viewer.onStateChanged(() => {
         // A move of the view changes no layer.
@@ -241,6 +246,7 @@ export class AtlasPanel {
     const all = this.ctx.viewer.layers();
     this.layers = all.filter((l) => l.type === "segmentation").map((l) => l.name);
     this.labelImages = all.filter((l) => l.type === "image" && looksLikeLabels(l.name, l.sources)).map((l) => l.name);
+    this.layer = this.selection.layer() ?? this.layer;
     if (!this.layers.includes(this.layer)) this.layer = this.layers.find((l) => this.ctx.viewer.lookupTables.of(l) !== undefined) ?? this.layers[0] ?? "";
     const table = this.layer === "" ? undefined : this.ctx.viewer.lookupTables.of(this.layer);
     const store = this.storeOf(this.layer);
@@ -317,6 +323,7 @@ export class AtlasPanel {
   }
 
   private choose(layer: string): void {
+    this.selection.chosen();
     this.layer = layer;
     if (this.ctx.state.get<{ layer?: string }>()?.layer !== layer) this.ctx.state.set({ layer });
     this.sync();
@@ -978,9 +985,6 @@ export class AtlasPanel {
       p.layer.replaceChildren(...this.layers.map((name) => el("option", { value: name }, name)));
     }
     if (p.layer.value !== this.layer) p.layer.value = this.layer;
-    // One layer is no choice.
-    p.layerField.hidden = this.layers.length < 2;
-    p.head.className = this.layers.length < 2 ? "stack" : "grid-2";
     const custom = this.table !== undefined && !this.catalogue.some((t) => t.url === this.table);
     p.own.hidden = !custom;
     if (custom) {

@@ -47,7 +47,8 @@ import { VoxelClassifier } from "./classifier.js";
 import { ProbabilityMaps } from "./maps.js";
 import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
-import { chooseUndo, Stroke } from "./history.js";
+import { chooseUndo } from "@ngplatform/sdk/undo";
+import { Stroke } from "./history.js";
 import { cut, type Drawn, type Point } from "./cut.js";
 import { EdgeSelect } from "./edge_method.js";
 import { follow, type Run, Runs } from "./pieces.js";
@@ -396,7 +397,17 @@ export class Editor implements LabelVolumes {
     // own: a layer removed (or another scene shown) ends editing the volume
     // it showed, and the scene's first volume becomes the current one.  A
     // label layer whose volume went with a reload comes back from the browser.
+    // A label volume's layer selected in Layers is the volume shown here, unless another is being edited.
+    let selected = ctx.workspace.selectedLayer();
     this.offs.push(
+      ctx.workspace.onChanged(() => {
+        const now = ctx.workspace.selectedLayer();
+        if (now === selected) return;
+        selected = now;
+        const session = this.editing ? undefined : this.inScene().find((s) => s.layer === now);
+        if (session !== undefined && session !== this.current) this.setCurrent(session);
+        else this.changed();
+      }),
       ctx.viewer.onLayersChanged(() => {
         const here = this.inScene();
         // A label layer renamed (or shown under another name in this scene): the session follows its store.
@@ -2632,7 +2643,7 @@ export class Editor implements LabelVolumes {
     const steps = this.ctx.workspace.undoSteps();
     const workspace = redo ? steps.redo : steps.undo;
     const which = chooseUndo(redo ? h?.redoTime : h?.undoTime, workspace?.time, redo);
-    return which === "workspace" ? { kind: "workspace", label: workspace!.label } : which && { kind: which };
+    return which === "workspace" ? { kind: "workspace", label: workspace!.label } : which && { kind: "stroke" };
   }
 
   undo(redo: boolean): void {

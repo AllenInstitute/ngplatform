@@ -7,7 +7,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { openNifti } from "../../../src/virtual/images/nifti.js";
 import { LabelNumbers, VolumeReader } from "../../volume-view/volume_reader.js";
-import { chooseUndo, History, Stroke } from "../history.js";
+import { chooseUndo } from "@ngplatform/sdk/undo";
+import { History, Stroke } from "../history.js";
 import { ballReach, ballShape, dabsBetween, distance2d, fillOutline, floodFill, polygonRuns, type ImageBlock, inRange, interpolate, paintBall, relabel, sameLabel, type Vec3, voxelIndex } from "../kernels.js";
 import { badLabel } from "../editor.js";
 import { LabelVolume } from "../label_volume.js";
@@ -488,22 +489,22 @@ describe("undo and redo", () => {
     let workspace: { undo?: number; redo?: number } = { undo: 2000 };
     const undo = () => {
       const which = chooseUndo(history.undoTime, workspace.undo, false);
-      if (which === "stroke") history.undo();
+      if (which === "own") history.undo();
       else if (which === "workspace") workspace = { redo: workspace.undo };
       return which;
     };
     const redo = () => {
       const which = chooseUndo(history.redoTime, workspace.redo, true);
-      if (which === "stroke") history.redo();
+      if (which === "own") history.redo();
       else if (which === "workspace") workspace = { undo: workspace.redo };
       return which;
     };
-    expect([undo(), undo(), undo(), undo()]).toEqual(["stroke", "workspace", "stroke", undefined]);
-    expect([redo(), redo(), redo(), redo()]).toEqual(["stroke", "workspace", "stroke", undefined]);
+    expect([undo(), undo(), undo(), undo()]).toEqual(["own", "workspace", "own", undefined]);
+    expect([redo(), redo(), redo(), redo()]).toEqual(["own", "workspace", "own", undefined]);
     expect(history.undoTime).toBe(3000);
     // With no stroke, the workspace's; with no workspace step, the stroke's.
     expect(chooseUndo(undefined, 5, false)).toBe("workspace");
-    expect(chooseUndo(5, undefined, true)).toBe("stroke");
+    expect(chooseUndo(5, undefined, true)).toBe("own");
   });
 });
 

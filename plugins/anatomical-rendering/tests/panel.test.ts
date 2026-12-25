@@ -55,7 +55,7 @@ describe("the Anatomical panel", () => {
     expect(f.invoked).toEqual(["dataset.add"]);
     expect(host.querySelector<HTMLInputElement>("input.switch")!.disabled).toBe(true);
     const shown = cards(host).filter((d) => !d.hidden).map((d) => dom.text(d.querySelector(".card-title")!));
-    expect(shown).toEqual(["Where it renders"]);
+    expect(shown).toEqual(["Runs on"]);
   });
 
   it("is cards of SDK parts: every on/off control a toggle or a checkbox, what a person chooses first, where it renders last", async () => {
@@ -63,7 +63,7 @@ describe("the Anatomical panel", () => {
     const { host } = await open(dom, f);
     const titles = cards(host).map((d) => dom.text(d.querySelector(".card-title")!));
     // Last, where it renders: this browser renders unless a computer is chosen there.
-    expect(titles).toEqual(["Look", "Cut", "Light", "Picture", "Regions", "Objects", "Detail", "Where it renders"]);
+    expect(titles).toEqual(["Look", "Cut", "Light", "Picture", "Regions", "Objects", "Detail", "Runs on"]);
     const boxes = host.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
     expect(boxes.length).toBeGreaterThan(5);
     for (const b of boxes) {
@@ -113,7 +113,7 @@ describe("the Anatomical panel", () => {
     expect(cardOf(dom, host, "Regions").hidden).toBe(true);
     expect(dom.text(host)).not.toContain("Hide the jar");
     expect(dom.text(host)).not.toContain("Finer detail");
-    expect(dom.text(cardOf(dom, host, "Where it renders"))).not.toContain("Computer");
+    expect(cardOf(dom, host, "Runs on").querySelector<HTMLSelectElement>("select")!.value).toBe("");
   });
 
   it("checks the image's axes first: a 2-D image is not rendered, and says why", async () => {
@@ -178,7 +178,7 @@ describe("the Anatomical panel", () => {
       splats: { python: "/x/python", ready: true, gsplat: "1.5.0", pinned: "1.4.0", warning: "gsplat 1.5.0: the fit is written for 1.4.0 (pip install gsplat==1.4.0)" },
     };
     const { host } = await open(dom, f);
-    expect(dom.text(cardOf(dom, host, "Where it renders"))).toContain("Test GPU · GPU: 12.3 of 38 GB in use · 1 job running, 1 waiting");
+    expect(dom.text(cardOf(dom, host, "Runs on"))).toContain("Test GPU · GPU: 12.3 of 38 GB in use · 1 job running, 1 waiting");
     expect(dom.text(cardOf(dom, host, "3-D copy for the web (splat)"))).toContain("gsplat 1.5.0: the fit is written for 1.4.0");
   });
 

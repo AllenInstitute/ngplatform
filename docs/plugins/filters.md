@@ -100,7 +100,7 @@ node in an interactive job. It needs no GPU.
 2. Pair the app with it, over SSH if it is another computer
    ([how](../guide/local-jobs.md#a-gpu-on-another-computer)).
    It can be the computer you are on, too: leave out `--public-url`.
-3. **Compute on**, under the image in the Filters panel, now lists it. The
+3. **Runs on**, under the image in the Filters panel, now lists it. The
    choice holds for every filtered layer, in this browser.
 
 Only what is in view is computed, as before, and what you scroll away from

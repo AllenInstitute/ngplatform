@@ -150,17 +150,3 @@ export class History {
     this.undone = [];
   }
 }
-
-/**
- * Which undo Ctrl+Z (or Ctrl+Y, `redo`) takes while a label volume is
- * edited, from when the stroke and the workspace's change it could undo
- * were made: undo takes back whichever came last, and redo brings back
- * whichever of the two undone came first, so strokes and workspace
- * changes undo and redo as one history.  Undefined when neither can.
- */
-export function chooseUndo(stroke: number | undefined, workspace: number | undefined, redo: boolean): "stroke" | "workspace" | undefined {
-  if (stroke === undefined) return workspace === undefined ? undefined : "workspace";
-  if (workspace === undefined) return "stroke";
-  // A tie (the same millisecond) goes to the stroke: the tool bar is showing.
-  return (redo ? stroke <= workspace : stroke >= workspace) ? "stroke" : "workspace";
-}

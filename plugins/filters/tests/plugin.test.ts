@@ -265,15 +265,13 @@ describe("the Filters panel", () => {
     const f = fakeContext();
     f.image("brain");
     const { host } = await f.open(dom);
-    const on = host.querySelector<HTMLSelectElement>("select[aria-label=\"Compute on\"]")!;
-    // Nothing to choose from: not shown.
-    expect(dom.text(host)).not.toContain("Compute on");
+    const on = host.querySelector<HTMLSelectElement>("select[aria-label=\"Runs on\"]")!;
+    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "Pair a computer…"]);
     f.places.computers = [{ name: "workstation", ready: true }];
     f.tellPlaces();
-    expect(dom.text(host)).toContain("Compute on");
-    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "workstation"]);
+    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "workstation", "Pair a computer…"]);
     expect(on.value).toBe("");
-    on.value = "workstation";
+    on.value = "on workstation";
     on.dispatchEvent({ type: "change", bubbles: true } as unknown as Event);
     await settle();
     expect(f.places.on).toBe("workstation");
@@ -283,8 +281,8 @@ describe("the Filters panel", () => {
     f.places.computers = [{ name: "workstation", ready: false }];
     f.tellPlaces();
     await settle();
-    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "workstation (not answering)"]);
-    expect(on.value).toBe("workstation");
+    expect(Array.from(on.children).map((o) => o.textContent)).toEqual(["This browser", "workstation (not answering)", "Pair a computer…"]);
+    expect(on.value).toBe("on workstation");
     expect(dom.text(host)).toContain("This view is computed in this browser: only this browser can read it.");
     // Choosing writes nothing in the workspace: it is this browser's, not the link's.
     expect(f.patches).toEqual([]);

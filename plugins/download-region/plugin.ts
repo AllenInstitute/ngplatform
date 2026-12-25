@@ -18,6 +18,7 @@ import { makerText, makeRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { asJob } from "@ngplatform/sdk/work";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { globalSpace, mmOf, placement } from "../annotations/geometry.js";
 import { axisOrder, eulerOf, rotationOf } from "../registration/manual.js";
 import { sectionOf } from "../scale-navigator/locator.js";
@@ -143,6 +144,7 @@ function choice(name: string, value: string, chosen: (value: string) => void, ..
 
 export class DownloadRegion {
   private saved: Saved;
+  private readonly selection: FollowSelection;
   /**
    * The box put where the views are as the panel is first opened: shown, but
    * not in the workspace (nor its link) until the person changes something.
@@ -168,6 +170,11 @@ export class DownloadRegion {
     private readonly makeWorker: () => RegionWorker = () => new RegionClient(),
   ) {
     this.saved = readSaved(ctx.state.get());
+    // The box stays where it is; the voxel size is chosen afresh for the other image's levels.
+    this.selection = new FollowSelection(ctx, (name) => this.layers().includes(name), () => {
+      this.saved = { ...this.saved, level: undefined };
+      this.changed();
+    });
     const note = (e: Event) => {
       const at = { x: (e as MouseEvent).clientX, y: (e as MouseEvent).clientY };
       if (this.sections().some((p) => within(p, at))) this.used = at;
@@ -175,6 +182,7 @@ export class DownloadRegion {
     document.addEventListener("pointerdown", note, { capture: true, passive: true });
     document.addEventListener("wheel", note, { capture: true, passive: true });
     ctx.subscriptions.push(
+      () => this.selection.dispose(),
       ctx.state.onChanged(() => {
         this.saved = readSaved(ctx.state.get());
         if (this.saved.box === undefined) this.saved = { ...this.saved, ...this.proposed };
@@ -201,6 +209,7 @@ export class DownloadRegion {
   }
 
   private save(change: Partial<Saved>): void {
+    if (this.selection.layer() !== undefined && !("layer" in change)) change = { ...change, layer: this.layer() };
     this.proposed = undefined;
     this.saved = { ...this.saved, ...change };
     this.ctx.state.set(this.saved);
@@ -222,6 +231,8 @@ export class DownloadRegion {
 
   private layer(): string | undefined {
     const all = this.layers();
+    const followed = this.selection.layer();
+    if (followed !== undefined) return followed;
     if (this.saved.layer !== undefined && all.includes(this.saved.layer)) return this.saved.layer;
     const selected = this.part<{ layer?: string }>("selectedLayer")?.layer;
     return selected !== undefined && all.includes(selected) ? selected : all[0];
@@ -556,6 +567,7 @@ export class DownloadRegion {
 
   /** Opens the panel for an image; the box is lined up afresh, when it is another image or there is none. */
   open(layer?: string): void {
+    this.selection.chosen();
     if (layer !== undefined && layer !== this.layer()) this.save({ layer, box: undefined, level: undefined });
     this.ctx.ui.showPanel(DOWNLOAD_REGION_PANEL);
   }
@@ -565,7 +577,10 @@ export class DownloadRegion {
     const status = statusLine();
     const empty = emptyState("No image in this scene.", { label: "Open data…", run: () => void this.ctx.commands.invoke("dataset.add") });
     const cannot = el("p", { class: "empty" });
-    const layer = select([], "", (name) => this.save({ layer: name, box: undefined, level: undefined }));
+    const layer = select([], "", (name) => {
+      this.selection.chosen();
+      this.save({ layer: name, box: undefined, level: undefined });
+    });
     const views = region((names: (string | null)[]) =>
       names.map((name, i) => button(name === null ? "Line up with this view" : name, () => this.lineUp(this.sections()[i]), undefined, "btn outline small")),
       { class: "row" },

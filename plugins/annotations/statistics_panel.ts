@@ -10,6 +10,7 @@
 import type { Disposer, PlatformContext } from "@ngplatform/sdk";
 import { button, downloadBlob, el, emptyState, field, iconButton, numberInput, region, select, statusLine } from "@ngplatform/sdk/dom";
 import { csv } from "@ngplatform/sdk/format";
+import { FollowSelection } from "@ngplatform/sdk/follow";
 import { incomplete } from "@ngplatform/sdk/pieces";
 import { type ImageUse, makeRecord, saveRecord, uniqueUses } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
@@ -50,6 +51,7 @@ export class Statistics {
   private report: { kind: "progress" | "error"; text: string } | undefined;
   private running: AbortController | undefined;
   private update: (() => void) | undefined;
+  private readonly selection: FollowSelection;
   /** Label volumes drawn in the Segmentation plugin (none while it is off). */
   private volumes: LabelVolumes = { sessions: [] };
 
@@ -57,6 +59,7 @@ export class Statistics {
     private readonly ctx: PlatformContext,
     private readonly voxels: Voxels,
   ) {
+    this.selection = new FollowSelection(ctx, (name) => readableImages(ctx).includes(name), () => this.update?.());
     void ctx.services.get<LabelVolumes>("segmentation.labelVolumes").then((volumes) => {
       this.volumes = volumes;
       this.update?.();
@@ -64,6 +67,7 @@ export class Statistics {
   }
 
   dispose(): void {
+    this.selection.dispose();
     this.running?.abort();
   }
 
@@ -251,6 +255,8 @@ export class Statistics {
     const draw = () => {
       const images = readableImages(this.ctx);
       const regions = this.regions();
+      const selected = this.selection.layer();
+      if (selected !== undefined && images.includes(selected)) this.image = selected;
       if (!images.includes(this.image)) this.image = images[0] ?? "";
       if (!regions.some(([k]) => k === this.region)) this.region = regions[0]?.[0] ?? "";
       choices.update([images, regions, this.image, this.region, this.segValue, this.running !== undefined]);
@@ -279,7 +285,10 @@ export class Statistics {
     return el(
       "div",
       { class: "grid-2" },
-      field("Image", select(images.map((n) => [n, n]), this.image, (v) => (this.image = v), "Image")),
+      field("Image", select(images.map((n) => [n, n]), this.image, (v) => {
+        this.selection.chosen();
+        this.image = v;
+      }, "Image")),
       field("Label of", select(regions, this.region, (v) => {
         this.region = v;
         this.update?.();

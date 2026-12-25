@@ -4,7 +4,7 @@
  * along x, 1 mm voxels.
  */
 import type { Json, PlatformContext } from "@ngplatform/sdk";
-import { fakeViewTools, fakeJobs } from "@ngplatform/sdk/testing";
+import { fakeViewTools, fakeJobs, fakeSelection } from "@ngplatform/sdk/testing";
 import { WorkspaceStore } from "../../../src/platform/workspace_store.js";
 import { FakeEngine } from "../../../tests/fake_engine.js";
 import { FILTERING_STATE_KEY } from "../manifest.js";
@@ -42,6 +42,7 @@ export function workspace() {
       onChanged: (callback: () => void) => store.onSliceChanged(callback),
     },
     workspace: {
+      ...fakeSelection().workspace,
       sceneDatasets: () =>
         store.sceneDatasets().map((e) => ({ ...e.dataset, layers: layers().filter((l) => e.layers.includes(l.name)), visible: true })),
       selectedDataset: () => undefined,

@@ -39,7 +39,7 @@ Without a graphics card (or where the browser may not use it), the view
 is drawn simply, with no light followed through the tissue, and a picture
 can take many minutes: the panel says so. Try **Quick** first, small.
 
-It renders in one of two places, chosen in the **Where it renders** card:
+It renders in one of two places, chosen in the **Runs on** card:
 
 - **In this browser** (the default): on this computer's own GPU, through
   WebGPU (and WebGL for the object in the 3-D view, so it renders without
@@ -48,7 +48,7 @@ It renders in one of two places, chosen in the **Where it renders** card:
 - **On a host**: the runner's **render** service, on a computer with an
   NVIDIA GPU (CUDA): this computer, a workstation or a cluster node reached
   over SSH (see [Jobs on this computer](../guide/local-jobs.md)), chosen in
-  **Where it renders** with its computer. It holds the image at full detail, and
+  **Runs on** with its computer. It holds the image at full detail, and
   renders stills, movies and splats.
 
 ## Starting it
@@ -73,15 +73,14 @@ Organ Atlas serves most of its scans; on a host).
    refused, not drawn empty.
 2. Pair the app with that runner: its link, or **Settings › Compute**
    (**This computer**, or **Add a computer (SSH)…**; **Pair a computer…** in
-   the panel's **Where it renders** card opens it). Addresses and tokens are kept
+   the panel's **Runs on** card opens it). Addresses and tokens are kept
    there, for every function, not per image.
 3. Turn the plugin on and open the **Anatomical** panel in the Tools section. Switch on
    **Render** at the top (also in the 3-D view's **View** menu); the
    line under it shows work under way (the image loading), or the
-   error when something has gone wrong, with **Retry**. **Where it renders** picks the **Computer**:
-   **Automatic** (Compute's choice, else the first computer with the render
-   service ready) or one of the paired computers whose runner has the
-   render service.
+   error when something has gone wrong, with **Retry**. **Runs on** picks this browser
+   or one of the paired computers whose runner has the render service; a link that
+   renders on a computer uses Compute's choice, else the first that is ready.
 
 With more than one image or surface in the scene, a list at the top of the
 panel says which are rendered; press a name for its own look and cuts.
@@ -93,7 +92,7 @@ files), **Cut** (the usual cuts as pictures; **More planes and boxes**),
 light** has the numbers), **Picture** (size and quality; **Exact size and
 samples**, **Movie** and **3-D copy for the web (splat)**), **Regions** and
 **Objects** (on a computer), **Detail** (how much of the image the GPU
-holds, what is rendered now, **Multiscale**) and **Where it renders**.
+holds, what is rendered now, **Multiscale**) and **Runs on**.
 Each stays open or closed as you leave it.
 
 Before it opens an image, the panel checks its axes. A 2-D image is not
@@ -849,7 +848,7 @@ refined, without the picture jumping:
   nothing has asked about for 3 minutes is closed on the host all the same,
   and the page opens a new one if it is still there.
 - The render computer shares one GPU budget between every session and job
-  (all its tabs and users). **Where it renders** shows it, with the queue, as
+  (all its tabs and users). **Runs on** shows it, with the queue, as
   "GPU: 12.3 of 38 GB in use · 1 job running". When a new session (or a
   larger view) would not fit, the line says "The render computer's GPU is
   busy (needs 900 MB, 300 MB free). Retry, or close another view."; close

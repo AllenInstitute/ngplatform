@@ -272,7 +272,7 @@ Runtime Web.
 - The model sees the section round the prompt, at least **Context**
   voxels across (256; in the panel), with the image's values as its layer
   shows them (the layer's window).
-- **Run on** (in the panel): WebGPU when there is a GPU, else WASM (the
+- **Runs on** (in the panel): this browser, with WebGPU when there is a GPU, else WASM (the
   CPU); the panel shows which, and the last timings.
 - ++escape++ drops the clicks and the mask; ++enter++ paints it.
 

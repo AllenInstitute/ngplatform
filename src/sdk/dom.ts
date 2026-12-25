@@ -513,6 +513,58 @@ export function statusLine(): StatusLine {
   return e;
 }
 
+/** A computer some work can run on, as `runsOn()` lists it. */
+export interface RunsOnComputer {
+  name: string;
+  /** Shown in its place ("workstation (gpu01)"). */
+  label?: string;
+  ready: boolean;
+}
+
+/** Where some work runs (see `runsOn()`). */
+export type RunsOn = HTMLElement & {
+  /** The paired computers that can do it, and the one chosen (undefined: this browser). */
+  update(computers: RunsOnComputer[], on: string | undefined): void;
+};
+
+/**
+ * Where a tool's work runs: "Runs on", this browser or one of the paired
+ * computers by name, the same in every plugin.  The last line pairs another
+ * (`pair` opens Settings › Compute); it is not a choice, so the one before
+ * stays.
+ *
+ *     const where = runsOn((computer) => choose(computer), () => ctx.commands.invoke("settings.open", { section: "compute" }));
+ *     where.update(computers, chosen);
+ */
+export function runsOn(onchange: (computer: string | undefined) => void, pair: () => void, about?: string): RunsOn {
+  const PAIR = "pair";
+  let now: string | undefined;
+  let listed = "";
+  const value = (name: string | undefined) => (name === undefined ? "" : `on ${name}`);
+  const choose = select([], "", (v) => {
+    if (v === PAIR) {
+      choose.value = value(now);
+      pair();
+    } else onchange(v === "" ? undefined : v.slice(3));
+  }, "Runs on");
+  const e = field("Runs on", choose, about === undefined ? undefined : { info: about }) as RunsOn;
+  e.update = (computers, on) => {
+    now = on;
+    const all = on === undefined || computers.some((c) => c.name === on) ? computers : [...computers, { name: on, ready: false }];
+    const options: [string, string][] = [["", "This browser"], ...all.map((c): [string, string] => [value(c.name), `${c.label ?? c.name}${c.ready ? "" : " (not answering)"}`]), [PAIR, "Pair a computer…"]];
+    const key = JSON.stringify(options);
+    if (key !== listed) {
+      // (Drawn again only when they change, so an open select stays open.)
+      listed = key;
+      choose.replaceChildren(...options.map(([v, text]) => el("option", { value: v }, text)));
+      choose.value = value(on);
+    }
+    choose.set(value(on));
+  };
+  e.update([], undefined);
+  return e;
+}
+
 // --------------------------------------------------------------- files
 
 /**

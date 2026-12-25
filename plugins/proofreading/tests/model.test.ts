@@ -4,7 +4,7 @@ import { serviceUrl, Tokens } from "../client.js";
 import { under } from "../overlay.js";
 import { readSaved } from "../session.js";
 import { Skeleton } from "../skeleton.js";
-import { lengthText, spaceOf } from "../space.js";
+import { spaceOf } from "../space.js";
 import { labelOf } from "@ngplatform/sdk/selected_value";
 import { skeletonData, storage } from "./fixtures.js";
 
@@ -67,10 +67,6 @@ describe("places", () => {
     expect(spaceOf(undefined)).toBeUndefined();
     expect(spaceOf({ x: [1, ""], y: [1, ""], z: [1, ""] })).toBeUndefined();
     expect(spaceOf({ x: [1, "m"], y: [1, "m"] })).toBeUndefined();
-  });
-
-  it("are written in the unit that suits", () => {
-    expect([12.4, 1530, 25_000, 3.2e6].map(lengthText)).toEqual(["12 nm", "1.53 µm", "25.0 µm", "3.20 mm"]);
   });
 
   it("are found under a click in the view it was made in only", () => {

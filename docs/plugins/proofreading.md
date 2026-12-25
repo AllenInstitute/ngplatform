@@ -33,7 +33,7 @@ who made it, and can be undone.
    to the scene. The link keeps the project, so a colleague who opens it only
    has to sign in.
 4. **Next task** goes to a place that needs a look. **History** lists
-   everybody's edits. Undo one there, or your own last with **Alt+Z**.
+   everybody's edits. Undo one there, or your own last with **Ctrl+Z**.
 
 A computer paired in Settings → Compute can run the service too. Start its
 runner with `--service proofread='zvtools proofread serve FOLDER'`; it is then
@@ -66,7 +66,7 @@ The same can be done from the keyboard, at the mouse, in any mode:
 | Alt+E | Mark the selected node as an end, or not |
 | Alt+[, Alt+] | Go to the last branch; to the next branch or end |
 | Alt+O, Alt+C | Go to the next open end; centre on the selected node |
-| Alt+Z, Alt+Shift+Z | Undo; redo |
+| Ctrl+Z, Ctrl+Y | Undo; redo: your edits and the workspace's changes, whichever came last |
 
 ### Segments
 
