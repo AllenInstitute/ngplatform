@@ -47,6 +47,8 @@ export class LabelVolume {
   protected metadata: Map<string, Uint8Array> | undefined;
   /** Counts each change, for whoever caches what it read. */
   version = 0;
+  /** Segments no tool may change: not a voxel taken from them, nor given to them (`Stroke.set`). */
+  readonly locked = new Set<number>();
   /** The server refused pieces of what it was made from (labels copied, or an image a tool read), taken as empty: its volumes may be wrong. */
   unread = false;
 

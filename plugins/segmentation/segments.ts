@@ -23,6 +23,8 @@ export interface SegmentRow {
   colour: string;
   voxels: number;
   visible: boolean;
+  /** No tool changes it. */
+  locked: boolean;
 }
 
 /** What a segmentation layer's state says about its segments. */
@@ -96,9 +98,10 @@ export function segmentRows(
   labels: Map<number, { name: string; colour: string }>,
   colour: (value: number) => string,
   visible: (value: number) => boolean,
+  locked: ReadonlySet<number> = new Set(),
 ): SegmentRow[] {
   const values = [...new Set([...counts.keys(), ...labels.keys()])].filter((v) => v > 0).sort((a, b) => a - b);
-  return values.map((value) => ({ value, name: labels.get(value)?.name ?? "", colour: colour(value), voxels: counts.get(value) ?? 0, visible: visible(value) }));
+  return values.map((value) => ({ value, name: labels.get(value)?.name ?? "", colour: colour(value), voxels: counts.get(value) ?? 0, visible: visible(value), locked: locked.has(value) }));
 }
 
 /** A segment's name as the list shows it: its own, or "Segment <id>". */

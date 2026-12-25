@@ -50,14 +50,14 @@ export const volumeText = (mm3: number): string => (mm3 >= 1000 ? `${fmt(mm3 / 1
 
 const plural = (n: number, of: string) => `${n.toLocaleString()} ${of}${n === 1 ? "" : "s"}`;
 
-/** A hash of the segment rows (value, name, colour, voxels, shown): the list is drawn again when it changes. */
-export function rowsHash(rows: { value: number; name: string; colour: string; voxels: number; visible: boolean }[]): number {
+/** A hash of the segment rows (value, name, colour, voxels, shown, locked): the list is drawn again when it changes. */
+export function rowsHash(rows: { value: number; name: string; colour: string; voxels: number; visible: boolean; locked?: boolean }[]): number {
   let h = 0x811c9dc5;
   const mix = (n: number) => (h = Math.imul(h ^ n, 0x01000193) >>> 0);
   for (const r of rows) {
     mix(r.value);
     mix(r.voxels);
-    mix(r.visible ? 1 : 0);
+    mix((r.visible ? 1 : 0) + (r.locked ? 2 : 0));
     for (let i = 0; i < r.name.length; ++i) mix(r.name.charCodeAt(i));
     for (let i = 0; i < r.colour.length; ++i) mix(r.colour.charCodeAt(i));
   }
@@ -600,7 +600,8 @@ export class Panel {
         el("span", { class: "sg-count", title: this.volume(r.voxels, voxelMm3) }, r.voxels.toLocaleString()),
         el(
           "span",
-          { class: "sg-actions" },
+          { class: `sg-actions${r.locked ? " sg-locked" : ""}` },
+          iconButton(r.locked ? "lock" : "lockOpen", r.locked ? "Locked: no tool changes it. Unlock" : "Lock: no tool changes it", () => e.lock(r.value), r.locked),
           iconButton("goto", "Go to", () => e.goTo(r.value)),
           active ? null : iconButton("merge", `Merge into segment ${e.value} (the active one)`, () => e.merge(r.value)),
           iconButton("trash", "Delete: erase its voxels", () => void e.deleteSegment(r.value)),

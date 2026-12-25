@@ -6,6 +6,7 @@ import type { Voxels } from "../../annotations/voxels.js";
 import { CowVolume } from "../cow_volume.js";
 import { Editor } from "../editor.js";
 import { type LabelType, LabelVolume, type Vec3 } from "../label_volume.js";
+import { Stroke } from "../history.js";
 import { nextSegments } from "../segments.js";
 import { Session } from "../session.js";
 import { fakeContext, memoryStorage } from "./editor_context.js";
@@ -153,6 +154,32 @@ describe("a segment's pieces, tidied", () => {
     expect(await run("holes")).toBe("Segment 3 closes in no hole.");
     const away = await editing(new CowVolume([{ size: SIZE, voxelToRas: PLACE }], "uint32", { store: "s", layer: "o" }, read, "edited"), [199, 79, 7]);
     expect(await away.run("largest")).toContain("go to it first");
+  });
+});
+
+describe("a locked segment", () => {
+  it("neither loses nor gains a voxel, whatever the tool, until it is unlocked", async () => {
+    const v = drawn();
+    fill(v, [[[105, 14, 3], [107, 16, 4], 9]]);
+    const { editor, session, run } = await editing(v);
+    const s3 = counts(v)[3];
+    editor.lock(9);
+    editor.overwrite = "all";
+    expect(await run("holes")).toContain("476 voxels");
+    expect(counts(v)).toEqual({ 3: s3 + 476, 9: 4 });
+    editor.lock(3);
+    expect(editor.rows().map((r) => [r.value, r.locked])).toEqual([[3, true], [9, true]]);
+    expect(await run("separate")).toContain("Segment 3 is locked");
+    editor.merge(9, 3);
+    editor.morph("grow");
+    await editor.deleteSegment(3);
+    const stroke = new Stroke(v);
+    expect([stroke.set(0, 0, 0, 3), stroke.set(31, 11, 2, 0), stroke.set(0, 0, 0, 4), stroke.refused]).toEqual([false, false, true, 2]);
+    expect(counts(v)).toMatchObject({ 3: s3 + 476, 9: 4 });
+    session.history.undo();
+    editor.lock(3);
+    editor.lock(9);
+    expect(await run("largest")).toContain("Removed 2 pieces");
   });
 });
 

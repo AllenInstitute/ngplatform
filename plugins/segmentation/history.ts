@@ -13,6 +13,8 @@ export class Stroke {
   after: Map<number, LabelArray | undefined> | undefined;
   /** Voxels changed. */
   changes = 0;
+  /** Voxels left as they were, for a locked segment's sake. */
+  refused = 0;
   /** When it was kept for undo (ms since 1970). */
   time = 0;
   /** What else undo and redo put back besides voxels (a deleted segment's name and colour, say). */
@@ -23,13 +25,18 @@ export class Stroke {
 
   constructor(readonly volume: LabelVolume) {}
 
-  /** Sets a voxel (inside the volume); returns whether it changed. */
+  /** Sets a voxel (inside the volume); returns whether it changed.  A locked segment neither loses nor gains one: every tool writes here. */
   set(x: number, y: number, z: number, value: number): boolean {
     const v = this.volume;
     const key = v.key(x >> 6, y >> 6, z >> 6);
     const now = v.chunk(key);
     const at = LabelVolume.offset(x, y, z);
-    if ((now === undefined ? 0 : now[at]) === value) return false;
+    const was = now === undefined ? 0 : now[at];
+    if (was === value) return false;
+    if (v.locked.size > 0 && (v.locked.has(was) || v.locked.has(value))) {
+      ++this.refused;
+      return false;
+    }
     // Before: the volume's own copy (none: not there, or, edited in place, the original's).
     if (!this.before.has(key)) this.before.set(key, v.own(key)?.slice());
     // Written: the volume's own (edited in place, a copy of the original's made now).

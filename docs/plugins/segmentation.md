@@ -347,6 +347,9 @@ in its row.
 - **Go to** moves the views to the segment (its voxel nearest its centre).
 - **Merge** gives a segment's voxels to the active segment; **Delete**
   erases them. Both can be undone.
+- The padlock **locks** a segment: no tool takes a voxel from it or gives it
+  one, whatever **Paint over** says, until it is unlocked. Undo still takes
+  back what was done before. Locks are kept in this browser with the volume.
 - **Grow**, **Shrink** and **Smooth**, under **Tidy up**, change the active
   segment by **By (mm)**, in **3-D** or in **This section** (the section in
   view, across the view last drawn in). Grow (dilate) adds every voxel within

@@ -315,6 +315,7 @@ export class Editor implements LabelVolumes {
     c.register("segmentation.undo", () => this.undo(false));
     c.register("segmentation.redo", () => this.undo(true));
     c.register("segmentation.interpolate", () => this.interpolate());
+    c.register("segmentation.lock", () => this.lock(this.value));
     c.register("segmentation.grow", () => this.morph("grow"));
     c.register("segmentation.shrink", () => this.morph("shrink"));
     c.register("segmentation.smooth", () => this.morph("smooth"));
@@ -632,9 +633,9 @@ export class Editor implements LabelVolumes {
     // Edited in place: the original's names for its segments met in the edits.
     const names = s.theirs.size ? new Map([...[...s.counts.keys()].filter((v) => s.theirs.has(v)).map((v) => [v, s.theirs.get(v)!] as const), ...s.labels]) : s.labels;
     const colour = s.colours();
-    const rows = segmentRows(s.counts, names, colour, visible);
+    const rows = segmentRows(s.counts, names, colour, visible, s.volume.locked);
     if (!rows.some((r) => r.value === this.value)) {
-      rows.push({ value: this.value, name: "", colour: colour(this.value), voxels: 0, visible: visible(this.value) });
+      rows.push({ value: this.value, name: "", colour: colour(this.value), voxels: 0, visible: visible(this.value), locked: s.volume.locked.has(this.value) });
       rows.sort((a, b) => a.value - b.value);
     }
     return rows;
@@ -720,6 +721,23 @@ export class Editor implements LabelVolumes {
     s.labels.set(value, { name: name.trim(), colour: s.colour(value) });
     s.changed([]);
     this.changed();
+  }
+
+  /** Locks a segment, so that no tool changes it, or lets it go again. */
+  lock(value: number, on = !this.current?.volume.locked.has(value)): void {
+    const s = this.current;
+    if (s === undefined) return;
+    if (on) s.volume.locked.add(value);
+    else s.volume.locked.delete(value);
+    s.changed([]);
+    this.changed();
+  }
+
+  /** Whether one of these segments is locked; and then says so. */
+  private isLocked(session: Session, ...values: number[]): boolean {
+    const locked = values.find((v) => session.volume.locked.has(v));
+    if (locked !== undefined) this.ctx.ui.toast(`Segment ${locked} is locked: unlock it in the list of segments to change it.`);
+    return locked !== undefined;
   }
 
   recolour(value: number, colour: string): void {
@@ -875,7 +893,7 @@ export class Editor implements LabelVolumes {
   /** Erases a segment everywhere (undoable). */
   async deleteSegment(value: number): Promise<void> {
     const s = this.current;
-    if (s === undefined) return;
+    if (s === undefined || this.isLocked(s, value)) return;
     const n = s.counts.get(value) ?? 0;
     const inPlace = s.volume instanceof CowVolume;
     if (n > 0 && !(await this.ctx.ui.confirm(`Delete segment ${value}: erase its ${n.toLocaleString()} voxels${inPlace ? " in the edited chunks (the original's elsewhere stay)" : ""}? (Undo brings them back.)`))) return;
@@ -911,7 +929,7 @@ export class Editor implements LabelVolumes {
   /** Gives a segment's voxels to the active segment (undoable). */
   merge(from: number, into = this.value): void {
     const s = this.current;
-    if (s === undefined || from === into) return;
+    if (s === undefined || from === into || this.isLocked(s, from, into)) return;
     this.enqueue(async () => {
       const stroke = new Stroke(s.volume);
       const release = await s.volume.prepareKeys(s.volume.keys());
@@ -966,6 +984,7 @@ export class Editor implements LabelVolumes {
     if (info.original !== undefined) return this.reopenInPlace(info, replace);
     const volume = await restore(info);
     volume.unread = info.unread === true;
+    for (const v of info.locked ?? []) volume.locked.add(v);
     const session = await Session.open(this.ctx, this.voxels, volume, info.name, { id: info.id, replace });
     session.palette = info.palette;
     session.copyOf = info.copyOf;
@@ -980,6 +999,7 @@ export class Editor implements LabelVolumes {
   private async reopenInPlace(info: KeptInfo, replace?: string): Promise<void> {
     const volume = await this.overOriginal(info.original!, info.name, info.size);
     volume.unread = info.unread === true;
+    for (const v of info.locked ?? []) volume.locked.add(v);
     const session = await Session.open(this.ctx, this.voxels, volume, info.name, { id: info.id, replace });
     for (const [value, label] of info.labels) session.labels.set(value, label);
     await restoreInto(volume, info);
@@ -1450,7 +1470,7 @@ export class Editor implements LabelVolumes {
   morph(op: MorphOp): void {
     const session = this.current;
     const placed = session?.placement();
-    if (session === undefined) return;
+    if (session === undefined || this.isLocked(session, this.value)) return;
     const value = this.value;
     const amount = this.morphAmount;
     const only = this.overwrite === "empty" ? 0 : undefined;
@@ -1555,7 +1575,7 @@ export class Editor implements LabelVolumes {
    */
   tidyPieces(what: "separate" | "split" | "largest" | "small" | "holes"): void {
     const session = this.current;
-    if (session === undefined) return;
+    if (session === undefined || this.isLocked(session, this.value)) return;
     const { value, smallPiece: least, morphAmount: neck } = this;
     const only = this.overwrite === "empty" ? 0 : undefined;
     const axis = this.morphScope === "section" ? this.axis : undefined;
@@ -1647,7 +1667,7 @@ export class Editor implements LabelVolumes {
   /** Fills the sections between those where the active segment is drawn, along the last view's axis. */
   interpolate(): void {
     const session = this.current;
-    if (session === undefined) return;
+    if (session === undefined || this.isLocked(session, this.value)) return;
     const value = this.value;
     const axis = this.axis;
     const only = this.overwrite === "empty" ? 0 : undefined;
@@ -1728,6 +1748,8 @@ export class Editor implements LabelVolumes {
   /** Ends a stroke: kept for undo, shown, counted. */
   private commit(stroke: Stroke, session = this.current, value = this.value): void {
     stroke.finish();
+    // Nothing done, and why.
+    if (session !== undefined && stroke.changes === 0 && stroke.refused > 0 && !this.isLocked(session, value)) this.ctx.ui.toast("Nothing changed: what is there is locked.");
     if (session === undefined || stroke.changes === 0) return;
     if (value > 0) {
       // Before the stroke is timed: a change of the user's still settling is recorded first, as its own step.

@@ -38,6 +38,8 @@ export interface KeptInfo {
   copyOf?: ImageUse;
   /** Whether its segments are coloured from the palette (see `Session.palette`). */
   palette?: boolean;
+  /** Segments no tool may change (`LabelVolume.locked`). */
+  locked?: number[];
   /** Pieces of what it was made from were refused (`LabelVolume.unread`). */
   unread?: boolean;
 }
@@ -70,7 +72,7 @@ async function write(dir: FileSystemDirectoryHandle, name: string, data: BufferS
  * it is at its `versionOf` given (`versions`, in the order of `keys`), so
  * the volume knows which writes are still current.
  */
-export async function keep(volume: LabelVolume, info: Omit<KeptInfo, "size" | "type" | "voxelToRas" | "time" | "chunks" | "unread">, keys: Iterable<number>, versions?: number[]): Promise<boolean> {
+export async function keep(volume: LabelVolume, info: Omit<KeptInfo, "size" | "type" | "voxelToRas" | "time" | "chunks" | "unread" | "locked">, keys: Iterable<number>, versions?: number[]): Promise<boolean> {
   const top = await root();
   if (top === undefined) return false;
   try {
@@ -86,7 +88,7 @@ export async function keep(volume: LabelVolume, info: Omit<KeptInfo, "size" | "t
       if (c === undefined) await dir.removeEntry(`c${key}`).catch(() => {});
       else await write(dir, `c${key}`, c.slice().buffer as ArrayBuffer);
     }
-    const kept: KeptInfo = { ...info, size: volume.size, type: volume.type, voxelToRas: Array.from(volume.voxelToRas), time: Date.now(), chunks: volume.chunkCount, ...(volume.unread ? { unread: true } : {}) };
+    const kept: KeptInfo = { ...info, size: volume.size, type: volume.type, voxelToRas: Array.from(volume.voxelToRas), time: Date.now(), chunks: volume.chunkCount, ...(volume.unread ? { unread: true } : {}), ...(volume.locked.size > 0 ? { locked: [...volume.locked] } : {}) };
     await write(dir, "volume.json", JSON.stringify(kept));
     return true;
   } catch {
