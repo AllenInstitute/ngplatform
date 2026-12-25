@@ -4,6 +4,7 @@
  * level within a bound in bytes, a worker that dies started again, and
  * conversion between the viewer's global coordinates and the store's.
  */
+import type { Edited, EditStep } from "./edits.js";
 import { type MaskSource, type MaskVolume, type Roi, type RoiGeometry, roiKey } from "./roi.js";
 import type { StoreInfo } from "./roi_worker.js";
 import type { TrkSpace } from "./trk.js";
@@ -26,6 +27,12 @@ export interface Curves {
   positions: Float32Array;
   level: number;
   ms: number;
+}
+
+/** A bundle after its edits: its streamlines, each one's length in mm, and the .trk file of them where asked for. */
+export interface EditedLines extends Edited {
+  lengths: Float32Array;
+  bytes?: ArrayBuffer;
 }
 
 /** Global dimensions as a Neuroglancer state writes them: name → [scale, unit]. */
@@ -334,6 +341,16 @@ export class RoiEngine {
     signal?.throwIfAborted();
     const msg = await this.request({ type: "call", op: "trk", offsets: c.offsets, positions: c.positions, space, file: type === "trk" }, { signal, transfer: [c.offsets.buffer, c.positions.buffer] });
     return msg.value;
+  }
+
+  /** `ids`' whole streamlines at a level after a bundle's edits (and as a .trk file, with `file`), worked out in the worker. */
+  async edited(ids: BigUint64Array, level: number, edits: EditStep[], space: TrkSpace, file: boolean, progress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<EditedLines> {
+    if (this.direct === undefined) {
+      return (await this.request({ type: "edited", level, ids, edits, space, file }, { signal, progress: progress && ((msg) => progress(msg.done, msg.total)) })).value;
+    }
+    const c = await this.direct(ids, level);
+    signal?.throwIfAborted();
+    return (await this.request({ type: "call", op: "edited", ids: c.ids, offsets: c.offsets, positions: c.positions, edits, space, file }, { signal, transfer: [c.offsets.buffer, c.positions.buffer] })).value;
   }
 
   /**

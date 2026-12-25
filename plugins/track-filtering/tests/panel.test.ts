@@ -49,7 +49,7 @@ describe("the Filtering panel", () => {
   it("is cards of the shared controls, with every on/off control the SDK's", async () => {
     const { host, card, groups } = await shown({ groups: [sphereGroup()], editing: "g1" });
     const visible = all(host, "details.card").filter((c) => !c.hidden);
-    expect(visible.map((c) => dom.text(c.querySelector(".card-title")!))).toEqual(["Bundles", "What is in Group 1", "Measures", "Density map, files and jobs", "Compare"]);
+    expect(visible.map((c) => dom.text(c.querySelector(".card-title")!))).toEqual(["Bundles", "What is in Group 1", "Measures", "Edit streamlines", "Density map, files and jobs", "Compare"]);
     // No tags in this store: no Stored groups card.
     expect(card("Stored groups").hidden).toBe(true);
     const boxes = all(host, "input[type=checkbox]");

@@ -10,7 +10,8 @@ import { type FakeViewTools, fakeViewTools } from "@ngplatform/sdk/testing";
 import type { LabelsEngine } from "../labels_client.js";
 import type { Engines, Saved } from "../plugin.js";
 import type { RoiGeometry } from "../roi.js";
-import type { Curves, RoiEngine, RoiResult, StoreInfo } from "../roi_client.js";
+import { edited, type EditStep } from "../edits.js";
+import type { Curves, EditedLines, RoiEngine, RoiResult, StoreInfo } from "../roi_client.js";
 import { curveLengths, type TrkSpace, writeTrk } from "../trk.js";
 
 /** The tractogram: a store on this computer, so its groups can be written into it. */
@@ -127,6 +128,14 @@ export class FakeRoiEngine {
   /** Lengths alone (a store of one level): read as `trk` is. */
   async lengths(ids: BigUint64Array, level: number, space: TrkSpace, signal?: AbortSignal): Promise<Float32Array> {
     return (await this.trk(ids, level, space, signal)).lengths;
+  }
+
+  /** Edits done at once, as the worker does them. */
+  readonly editings: EditStep[][] = [];
+  async edited(ids: BigUint64Array, level: number, edits: EditStep[], space: TrkSpace, file: boolean): Promise<EditedLines> {
+    this.editings.push(edits);
+    const out = await edited({ ...curvesOf(ids, level), names: Array.from(ids, String) }, edits, space.scale);
+    return { ...out, lengths: curveLengths(out, space.scale), ...(file ? { bytes: writeTrk(out, space) } : {}) };
   }
 
   async objectIds(segmentIds: BigUint64Array): Promise<{ objectIds: BigUint64Array; missing: number }> {

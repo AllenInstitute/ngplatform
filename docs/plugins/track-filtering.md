@@ -77,6 +77,16 @@ says "about … in a sample". The mean length is measured along the bundle's
 streamlines, in mm. For a bundle too large to read whole in the page it is a
 sample's, and says so.
 
+## Editing its streamlines
+**Edit streamlines** does steps to the bundle's streamlines, one after the other, once its regions have chosen them. The file itself is never changed.
+
+- **Remove one**, then click a streamline in any view; every click takes one out until you press Escape. **Cut one** cuts it where you click, and each half can then be removed.
+- **Trim** keeps what is inside, or outside, one of the bundle's spheres, boxes or masks, cut exactly at its border. It uses the region as it is at that moment; moving the region later does not change the trim.
+- **Smooth over** evens out a jagged path and leaves its two ends where they are. **A point every** sets an even step. **Length** drops what is shorter or longer, such as scraps left by a trim. **Odd ones out** drops those far from the middle of the bundle or much longer than the rest, by the rule pyAFQ uses.
+- Each step is listed with what it did. Its cross undoes that step alone, whichever it is, and Ctrl+Z undoes the last.
+- **Save .trk**, the density map and the list then hold the edited streamlines: what you see is what is saved. Groups saved into the store, and jobs on this computer, can only choose whole streamlines, so they refuse an edited bundle.
+- A bundle of up to about 8 million points can be edited.
+
 ## Saving
 
 - **Save .trk** (streamlines): the bundle's streamlines, whole, as TrackVis.

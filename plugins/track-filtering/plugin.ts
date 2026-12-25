@@ -48,13 +48,15 @@ import {
   statisticsCsv,
   toCsv,
 } from "./filter.js";
+import { type Edit, type EditStep, readEdits } from "./edits.js";
+import { StreamlineEditing } from "./editing.js";
 import { FILTERING_PANEL } from "./manifest.js";
 import { multiply, placement } from "../annotations/geometry.js";
 import { layerStore, readableImages } from "../annotations/voxels.js";
 import { groupMask, type MaskSource, type Roi, type RoiGeometry, type RoiOp, type RoiShape, rowIndex, rowMask } from "./roi.js";
-import { type Curves, type Dimensions, previewLevel, RoiEngine, type RoiResult, type StoreInfo, toStore } from "./roi_client.js";
+import { type Curves, type Dimensions, type EditedLines, previewLevel, RoiEngine, type RoiResult, type StoreInfo, toStore } from "./roi_client.js";
 import { groupPredicate, type JobRegion, safeName, usesTags, type ZvfDocument } from "./runner_job.js";
-import { fileName, millimetres, trkBody, trkHeader, trkSpace } from "./trk.js";
+import { fileName, millimetres, trkBody, trkHeader, trkSpace, writeTrk } from "./trk.js";
 import { capital, counted, letter, nounsOf, type Nouns, regionName, type Role, roleOf, roleOptions, rolePatch, ruleText } from "./words.js";
 import { mergeGroups, type StoredGroup, writeGroups } from "./zv_groups.js";
 
@@ -84,6 +86,8 @@ export interface Group {
   layer?: string;
   /** The dataset it filters, as sourceKey(source); none: any dataset (older states). */
   source?: string;
+  /** What is done to its streamlines afterwards, in turn. */
+  edits?: Edit[];
 }
 
 export interface Saved {
@@ -202,6 +206,7 @@ export function readSaved(raw: unknown): Saved {
         filter: { ...emptyFilter(), ...(g.filter ?? {}) },
         layer: g.layer,
         ...(typeof g.source === "string" ? { source: g.source } : {}),
+        ...((edits) => (edits.length > 0 ? { edits } : {}))(readEdits(g.edits)),
       })),
     };
   }
@@ -359,6 +364,11 @@ const STYLE = `
 .tf-hist .all { fill: var(--ink-4); }
 .tf-hist .pass { fill: var(--accent); }
 .tf-values { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--sp-2) var(--sp-4); }
+.tf-edits { margin: 0; padding-left: var(--sp-6); display: grid; gap: var(--sp-1); }
+.tf-edits li { display: list-item; }
+.tf-edits li > .muted { margin-left: var(--sp-2); }
+.tf-edits li > .btn { float: right; }
+.tf-trim > select.text-input { width: auto; }
 .tf-tags { max-height: 220px; overflow: auto; }
 `;
 
@@ -422,11 +432,34 @@ export function annotationsKey(list: unknown): string {
 /** A streamline group's own store: the answer it holds, the work making it, and the store once open. */
 interface GroupStore {
   mask: Uint8Array | undefined;
+  /** The edits done to it, as `editsKey` writes them. */
+  edits: string;
   /** The answer's streamlines measured: how many (fewer than the answer's from a sample level), and their mean length in mm; null: too many to read here. */
   lengths?: { n: number; mean: number } | null;
   controller: AbortController;
   timer?: ReturnType<typeof setTimeout>;
   source?: string;
+}
+
+/** Some of the streamlines, by their place in the list. */
+export function someOf({ offsets, positions }: { offsets: Uint32Array; positions: Float32Array }, which: ArrayLike<number>): { offsets: Uint32Array; positions: Float32Array } {
+  const out = new Uint32Array(which.length + 1);
+  for (let i = 0; i < which.length; ++i) out[i + 1] = out[i] + offsets[which[i] + 1] - offsets[which[i]];
+  const p = new Float32Array(3 * out[which.length]);
+  for (let i = 0; i < which.length; ++i) p.set(positions.subarray(3 * offsets[which[i]], 3 * offsets[which[i] + 1]), 3 * out[i]);
+  return { offsets: out, positions: p };
+}
+
+/** A group's edits, to compare. */
+const editsKey = (group: Group): string => JSON.stringify(group.edits ?? []);
+
+/** A bundle's streamlines after its edits: worked out, or being so. */
+interface EditedEntry {
+  mask: Uint8Array;
+  key: string;
+  controller: AbortController;
+  promise: Promise<EditedLines>;
+  lines?: EditedLines;
 }
 
 /** Whether two answers choose the same objects. */
@@ -503,6 +536,8 @@ export class TrackGroups {
   /** Set while a group's layer is being pointed at its store, so showing it does not start over. */
   private attaching = false;
   private groupStores = new Map<string, GroupStore>();
+  private readonly editedBy = new Map<string, EditedEntry>();
+  private readonly editor: StreamlineEditing;
   private curveCache = new Map<string, { promise: Promise<Curves>; controller: AbortController; waiting: number; progress: Set<(done: number, total: number) => void> }>();
   /** The .trk save in progress, if any. */
   private saving: { groupId: string; done: number; total: number; controller: AbortController; what?: string } | undefined;
@@ -549,6 +584,20 @@ export class TrackGroups {
     private readonly engines: Engines = WORKERS,
   ) {
     this.saved = readSaved(ctx.state.get());
+    this.editor = new StreamlineEditing({
+      ctx,
+      group: () => {
+        const group = this.editing();
+        return group && { id: group.id, name: group.name, rois: group.rois, edits: group.edits ?? [] };
+      },
+      setEdits: (id, edits) => this.setEdits(id, edits),
+      lines: (id) => this.editedLines(id),
+      known: (id) => this.knownLines(id),
+      whyNot: (id) => this.whyNotEdit(id),
+      place: (at) => this.placeInStore(at),
+      stopOthers: () => this.stopPlacing(),
+      updated: () => this.updateAll(),
+    });
     this.offs.push(
       ctx.state.onChanged(() => {
         // Undo, redo, a link: the groups changed from outside.
@@ -589,6 +638,9 @@ export class TrackGroups {
   dispose(): void {
     this.disposed = true;
     this.stopPlacing();
+    this.editor.dispose();
+    for (const entry of this.editedBy.values()) entry.controller.abort();
+    this.editedBy.clear();
     this.offs.forEach((off) => off());
     for (const { handle } of this.shapes.values()) handle.dispose();
     this.shapes.clear();
@@ -1028,6 +1080,8 @@ export class TrackGroups {
     const regions = this.currentDataset === undefined || this.groups().length > 1 ? undefined : this.roiLayerName(this.currentDataset);
     if (regions !== undefined && this.layerInfo(regions) !== undefined) this.ctx.workspace.removeLayer(regions);
     this.results.delete(group.id);
+    this.editedBy.get(group.id)?.controller.abort();
+    this.editedBy.delete(group.id);
     this.dropGroupStore(group.id);
     // Its answers still being worked out are dropped when they come (a new token), its timers cleared.
     const exact = this.exactTimers.get(group.id);
@@ -1192,6 +1246,7 @@ export class TrackGroups {
       return;
     }
     const waiting = this.placing;
+    this.editor.stop();
     this.stopPlacing();
     if (waiting?.what === what && waiting.fresh === fresh) {
       if (what !== "label") this.addRoi(what, this.viewCentre(), fresh);
@@ -2060,19 +2115,118 @@ export class TrackGroups {
     return this.linesGeometry() && (this.info?.levels.length ?? 0) > 1;
   }
 
+  /** Whether this group is: also one whose streamlines are edited, as they are not in the file. */
+  private drawsOwnStore(id: string): boolean {
+    return this.drawsOwnStores() || (this.linesGeometry() && this.edits(id).length > 0);
+  }
+
+  // -------------------------------------------------- edited streamlines
+
+  private edits(id: string): Edit[] {
+    return this.saved.groups.find((g) => g.id === id)?.edits ?? [];
+  }
+
+  private setEdits(id: string, edits: Edit[]): void {
+    this.updateGroup(id, ({ edits: _, ...g }) => (edits.length === 0 ? g : { ...g, edits }));
+    // What others read of it (the volume view, the values along it) is out of date.
+    this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
+    this.saved_.delete(id);
+    this.saved_.delete(`${id} map`);
+    this.densities.delete(id);
+    const group = this.saved.groups.find((g) => g.id === id);
+    if (group !== undefined && this.results.get(id)?.state === "exact") this.scheduleGroupStore(group, 0);
+    this.notify();
+    this.sync();
+  }
+
+  /** Why a group's streamlines cannot be edited (or read whole) here now. */
+  private whyNotEdit(id: string): string | undefined {
+    const result = this.results.get(id);
+    if (!this.linesGeometry() || this.props === undefined || this.info === undefined || result === undefined || result.state !== "exact" || result.mask === undefined) return "Once its streamlines are counted.";
+    if (result.count === 0) return "It has no streamlines yet.";
+    const points = (result.count * (this.info.levels[0].vertexCount ?? 0)) / Math.max(1, this.props.ids.length);
+    if (points > GROUP_STORE_POINTS) return `Too many to edit here: about ${(points / 1e6).toFixed(0)} million points, and at most ${GROUP_STORE_POINTS / 1e6} million fit. Narrow the bundle first.`;
+    return undefined;
+  }
+
+  /** Edits as the worker does them: regions in the store's own coordinates. */
+  private async editSteps(edits: Edit[]): Promise<EditStep[]> {
+    const { info, engine } = this;
+    const dims = this.dims();
+    if (info === undefined || engine === undefined || dims === undefined) throw new Error("the tractogram is still opening");
+    for (const e of edits) if (e.op === "trim" && e.region.shape === "mask" && this.maskLevelsOf(e.region) === undefined) await this.loadMaskLevels(e.region, engine);
+    return edits.map((e): EditStep => (e.op !== "trim" ? e : { ...e, region: { ...toStore(e.region, dims, info), ...(e.region.shape === "mask" ? { maskSource: this.maskSource(e.region, dims, info) } : {}) } }));
+  }
+
+  private editedEntry(id: string): EditedEntry | undefined {
+    const entry = this.editedBy.get(id);
+    const group = this.saved.groups.find((g) => g.id === id);
+    const mask = this.results.get(id)?.mask;
+    return entry !== undefined && group !== undefined && entry.key === editsKey(group) && sameAnswer(entry.mask, mask) ? entry : undefined;
+  }
+
+  private knownLines(id: string): EditedLines | undefined {
+    return this.editedEntry(id)?.lines;
+  }
+
+  /** A group's streamlines, whole, after its edits (if any): in the store's coordinates, worked out once for each state of it. */
+  private editedLines(id: string): Promise<EditedLines> {
+    const known = this.editedEntry(id);
+    if (known !== undefined) return known.promise;
+    const why = this.whyNotEdit(id);
+    if (why !== undefined) return Promise.reject(new Error(why));
+    const group = this.saved.groups.find((g) => g.id === id)!;
+    const mask = this.results.get(id)!.mask!;
+    const { props, info, engine } = this;
+    this.editedBy.get(id)?.controller.abort();
+    const controller = new AbortController();
+    const edits = group.edits ?? [];
+    const promise = this.editSteps(edits).then((steps) => {
+      controller.signal.throwIfAborted();
+      return engine!.edited(passingIds(props!, mask), 0, steps, trkSpace(info!), edits.length > 0, undefined, controller.signal);
+    });
+    const entry: EditedEntry = { mask, key: editsKey(group), controller, promise };
+    this.editedBy.set(id, entry);
+    // A few bundles' worth: the oldest are read again when wanted.
+    for (const [old, e] of this.editedBy) {
+      if (this.editedBy.size <= 6) break;
+      if (old !== id && e.lines !== undefined) this.editedBy.delete(old);
+    }
+    promise.then(
+      (lines) => {
+        entry.lines = lines;
+        this.updateAll();
+      },
+      () => {
+        if (this.editedBy.get(id) === entry) this.editedBy.delete(id);
+      },
+    );
+    return promise;
+  }
+
+  /** A click's place in the store's coordinates, and how near it a streamline has to be: a hundredth of the tractogram's size. */
+  private placeInStore(at: number[]) {
+    const dims = this.dims();
+    const { info } = this;
+    if (dims === undefined || info === undefined) return undefined;
+    const scale = millimetres(info);
+    const geometry = toStore({ id: "", shape: "sphere", center: [at[0], at[1], at[2]], radius: 1, size: [1, 1, 1], op: "and" }, dims, info);
+    return { at: geometry.center, scale, reach: Math.hypot(...[0, 1, 2].map((k) => (info.bounds.upper[k] - info.bounds.lower[k]) * scale[k])) / 100 };
+  }
+
   /** Measures a group's streamlines, and makes its own store where it has one, once its exact answer has stayed a moment. */
-  private scheduleGroupStore(group: Group): void {
+  private scheduleGroupStore(group: Group, after = GROUP_STORE_DELAY_MS): void {
     if (!this.linesGeometry()) return;
     const mask = this.results.get(group.id)?.mask;
     const current = this.groupStores.get(group.id);
     // The same objects as the store being made or shown (a region moved within them, say): kept.
-    if (current !== undefined && sameAnswer(current.mask, mask)) {
+    if (current !== undefined && current.edits === editsKey(group) && sameAnswer(current.mask, mask)) {
       current.mask = mask;
       return;
     }
     current?.controller.abort();
     if (current?.timer !== undefined) clearTimeout(current.timer);
-    const entry: GroupStore = { mask, controller: new AbortController(), source: current?.source };
+    const entry: GroupStore = { mask, edits: editsKey(group), controller: new AbortController(), source: current?.source };
     this.groupStores.set(group.id, entry);
     entry.timer = setTimeout(() => {
       entry.timer = undefined;
@@ -2081,7 +2235,7 @@ export class TrackGroups {
         // Not a failure when the dataset changed meanwhile (its reader was closed).
         if (!entry.controller.signal.aborted && this.engine === engine) this.ctx.log.error(`Could not draw ${group.name}'s streamlines whole: ${(e as Error).message}`);
       });
-    }, GROUP_STORE_DELAY_MS);
+    }, after);
   }
 
   private async buildGroupStore(id: string, entry: GroupStore): Promise<void> {
@@ -2107,7 +2261,35 @@ export class TrackGroups {
       entry.lengths = { n: lengths.length, mean: sum / Math.max(1, lengths.length) };
       this.updateAll();
     };
+    if (this.edits(id).length > 0) {
+      const why = this.whyNotEdit(id);
+      if (why !== undefined) {
+        this.sizeNotes.set(id, `Its edits are not done. ${why}`);
+        this.useGroupStore(id, entry, undefined);
+        this.updateAll();
+        return;
+      }
+      if (this.sizeNotes.delete(id)) this.updateAll();
+      const lines = await this.editedLines(id);
+      signal.throwIfAborted();
+      const group = this.saved.groups.find((g) => g.id === id);
+      if (group === undefined) return;
+      measured(lines.lengths);
+      if (lines.names.length === 0) {
+        // Nothing is left: an empty layer, not the dataset's own streamlines.
+        this.useGroupStore(id, entry, undefined);
+        return;
+      }
+      const bytes = lines.bytes ?? writeTrk(lines, trkSpace(info));
+      // The file holds them from here on.
+      delete lines.bytes;
+      const [found] = await this.ctx.workspace.local.open(new File([bytes], fileName(group.name, ".trk")), { derived: true });
+      this.useGroupStore(id, entry, found?.source);
+      return;
+    }
     if (!this.drawsOwnStores()) {
+      // Drawn from the dataset itself again, where it was edited before.
+      if (entry.source !== undefined) this.useGroupStore(id, entry, undefined);
       if (fits === undefined) entry.lengths = null;
       else measured(await engine.lengths(ids, level, trkSpace(info), signal));
       return;
@@ -2202,7 +2384,7 @@ export class TrackGroups {
     if (layer === undefined || result === undefined) return;
     const ownStore = this.groupStores.get(group.id)?.source;
     const pointsAtOwn = JSON.stringify(this.ctx.viewer.layerSpec(layer)?.source ?? "").includes("/local/derived-");
-    if (ownStore !== undefined && !pointsAtOwn && this.drawsOwnStores()) {
+    if (ownStore !== undefined && !pointsAtOwn && this.drawsOwnStore(group.id)) {
       // Undo went back past the change to its own store: point at it again.
       this.attachGroupStore(group.id);
       return;
@@ -2248,7 +2430,9 @@ export class TrackGroups {
       return;
     }
     if (result.mask === undefined || this.props === undefined) return;
-    this.ctx.viewer.setTemporaryVisibleSegments(layer, this.counts.passingIds(this.props, result.mask));
+    // Every one edited away: none shown.
+    const none = this.edits(group.id).length > 0 && this.knownLines(group.id)?.names.length === 0;
+    this.ctx.viewer.setTemporaryVisibleSegments(layer, none ? new BigUint64Array(0) : this.counts.passingIds(this.props, result.mask));
   }
 
   /**
@@ -2283,7 +2467,7 @@ export class TrackGroups {
     const { level, ...settings } = more;
     return makeRecord(this.ctx, {
       tool: `Track filtering: ${what}`,
-      settings: { groups: groups.map(({ id, name, rois, filter }) => ({ name, objects: this.exactCount(id), regions: rois, filter })), ...settings },
+      settings: { groups: groups.map(({ id, name, rois, filter, edits }) => ({ name, objects: this.exactCount(id), regions: rois, filter, ...(edits === undefined ? {} : { edits, streamlines_after_edits: this.knownLines(id)?.names.length }) })), ...settings },
       images: dataset === undefined ? [] : [{ name: dataset.name, source: this.sourceOf(dataset), level }],
     });
   }
@@ -2300,6 +2484,7 @@ export class TrackGroups {
       this.ctx.ui.toast("Wait for the exact count, then export.", "error");
       return;
     }
+    if ((group.edits?.length ?? 0) > 0) return void this.exportEditedCsv(group);
     const name = fileName(group.name, ".csv");
     const record = this.record("a group's objects", [group]);
     if (result.ids !== undefined) {
@@ -2311,6 +2496,55 @@ export class TrackGroups {
     downloadBlob(new Blob([toCsv(this.props!, result.mask!)], { type: "text/csv" }), name);
     this.ctx.log.info(`Exported ${countPassing(result.mask!).toLocaleString()} objects of ${group.name} as CSV.`);
     void saveRecord(this.ctx, record, name);
+  }
+
+  /** An edited group's list: a row for each streamline and piece left, by the name it has here, with its length now. */
+  private async exportEditedCsv(group: Group): Promise<void> {
+    if (this.cannotUseEdits(group)) return;
+    try {
+      const { names, lengths, offsets } = await this.editedLines(group.id);
+      const name = fileName(group.name, ".csv");
+      const rows = names.map((n, i) => `${n},${lengths[i]},${offsets[i + 1] - offsets[i]}`);
+      downloadBlob(new Blob([["id,length_mm,points", ...rows].join("\n") + "\n"], { type: "text/csv" }), name);
+      this.ctx.log.info(`Exported ${names.length.toLocaleString()} streamlines of ${group.name}, after its edits, as CSV.`);
+      void saveRecord(this.ctx, this.record("a group's streamlines after its edits", [group]), name);
+    } catch (e) {
+      this.ctx.ui.toast(`Could not save the list: ${(e as Error).message}`, "error");
+    }
+  }
+
+  /**
+   * A group's streamlines, whole, about 4 M points (48 MB of a .trk) at a time; after its edits, if it has any, all at
+   * once.  `saving` is told how far it is, and stops it.
+   */
+  private async *batches(group: Group, ids: BigUint64Array, level: number, saving: { done: number; total: number; controller: AbortController }): AsyncGenerator<{ curves: { offsets: Uint32Array; positions: Float32Array }; from: number }> {
+    const { signal } = saving.controller;
+    if ((group.edits?.length ?? 0) > 0) {
+      const curves = await this.editedLines(group.id);
+      signal.throwIfAborted();
+      yield { curves, from: 0 };
+      return;
+    }
+    const levels = this.info!.levels;
+    const perObject = (levels[level]?.vertexCount ?? levels[0].vertexCount ?? 0) / Math.max(1, this.props!.ids.length);
+    const batch = Math.max(1, Math.floor(BATCH_POINTS / Math.max(1, perObject)));
+    for (let from = 0; from < ids.length; from += batch) {
+      signal.throwIfAborted();
+      const part = ids.subarray(from, Math.min(ids.length, from + batch));
+      const progress = (done: number, chunks: number) => {
+        saving.done = from + Math.round((done / Math.max(1, chunks)) * part.length);
+        saving.total = ids.length;
+        this.updateSoon();
+      };
+      yield { curves: part.length === ids.length ? await this.readCurves(group.id, ids, level, progress, signal) : await this.engine!.curves(part, level, progress, signal), from };
+    }
+  }
+
+  /** Why a group's edited streamlines cannot be saved now, told; false when they can (or it has no edits). */
+  private cannotUseEdits(group: Group): boolean {
+    const why = (group.edits?.length ?? 0) === 0 ? undefined : this.whyNotEdit(group.id);
+    if (why !== undefined) this.ctx.ui.toast(`${group.name} is edited, and its edits cannot be done here. ${why}`, "error");
+    return why !== undefined;
   }
 
   /**
@@ -2339,6 +2573,9 @@ export class TrackGroups {
       this.ctx.ui.toast(`${group.name} has no streamlines to save.`, "error");
       return;
     }
+    if (this.cannotUseEdits(group)) return;
+    // Edits are done to whole streamlines, not to a sample of them.
+    if ((group.edits?.length ?? 0) > 0) level = 0;
     const target = await saveTarget(fileName(`${dataset.name} ${group.name}${level > 0 ? ` level ${level}` : ""}`, ".trk"), "TrackVis tracks", ".trk");
     if (target === undefined) return;
     if (!target.streams) {
@@ -2357,12 +2594,8 @@ export class TrackGroups {
     const record = this.record("streamlines", [group], { level });
     const started = performance.now();
     const space = trkSpace(info);
-    // Batches of about 4 M points (48 MB of the file) at a time, written as
-    // they come, so memory stays the same whatever the group's size.  The
+    // A batch at a time, written as they come, so memory stays the same whatever the group's size.  The
     // header's streamline count is written last.
-    const total = info.levels[level]?.vertexCount ?? info.levels[0].vertexCount ?? 0;
-    const perObject = total / Math.max(1, props.ids.length);
-    const batch = Math.max(1, Math.floor(BATCH_POINTS / Math.max(1, perObject)));
     let stream: Awaited<ReturnType<SaveTarget["open"]>> | undefined;
     try {
       stream = await target.open();
@@ -2370,18 +2603,7 @@ export class TrackGroups {
       let tracks = 0;
       let points = 0;
       let bytes = 1000;
-      for (let from = 0; from < ids.length; from += batch) {
-        controller.signal.throwIfAborted();
-        const part = ids.subarray(from, Math.min(ids.length, from + batch));
-        const progress = (done: number, chunks: number) => {
-          saving.done = from + Math.round((done / Math.max(1, chunks)) * part.length);
-          saving.total = ids.length;
-          this.updateSoon();
-        };
-        const curves =
-          part.length === ids.length
-            ? await this.readCurves(group.id, ids, level, progress, controller.signal)
-            : await engine.curves(part, level, progress, controller.signal);
+      for await (const { curves } of this.batches(group, ids, level, saving)) {
         const body = trkBody(curves, space);
         await stream.write(body);
         tracks += curves.offsets.length - 1;
@@ -2441,6 +2663,8 @@ export class TrackGroups {
       this.ctx.ui.toast(`${group.name} has no streamlines to map.`, "error");
       return;
     }
+    if (this.cannotUseEdits(group)) return;
+    if ((group.edits?.length ?? 0) > 0) level = 0;
     let grid: ReturnType<typeof densityGrid>;
     try {
       grid = densityGrid(info, voxel);
@@ -2457,21 +2681,10 @@ export class TrackGroups {
     const voxels = grid.dims[0] * grid.dims[1] * grid.dims[2];
     const counts = new Float32Array(voxels);
     const stamp = new Int32Array(voxels);
-    const total = info.levels[level]?.vertexCount ?? info.levels[0].vertexCount ?? 0;
-    const perObject = total / Math.max(1, props.ids.length);
-    const batch = Math.max(1, Math.floor(BATCH_POINTS / Math.max(1, perObject)));
+    let lines = 0;
     try {
-      for (let from = 0; from < ids.length; from += batch) {
-        controller.signal.throwIfAborted();
-        const part = ids.subarray(from, Math.min(ids.length, from + batch));
-        const progress = (done: number, chunks: number) => {
-          saving.done = from + Math.round((done / Math.max(1, chunks)) * part.length);
-          this.updateSoon();
-        };
-        const curves =
-          part.length === ids.length
-            ? await this.readCurves(group.id, ids, level, progress, controller.signal)
-            : await engine.curves(part, level, progress, controller.signal);
+      for await (const { curves, from } of this.batches(group, ids, level, saving)) {
+        lines += curves.offsets.length - 1;
         addDensity(curves, grid, counts, stamp, from);
       }
       const name = `${dataset.name} ${group.name} density`;
@@ -2493,7 +2706,7 @@ export class TrackGroups {
         );
       }
       const seconds = (performance.now() - started) / 1000;
-      const message = `Density map of ${ids.length.toLocaleString()} streamlines on a ${grid.dims.join(" × ")} grid of ${grid.voxel} mm voxels, in ${seconds.toFixed(1)} s.`;
+      const message = `Density map of ${lines.toLocaleString()} streamlines on a ${grid.dims.join(" × ")} grid of ${grid.voxel} mm voxels, in ${seconds.toFixed(1)} s.`;
       this.densities.set(group.id, { file, record });
       this.saved_.set(`${group.id} map`, message);
       this.ctx.log.info(`${group.name}: ${message}`);
@@ -2542,6 +2755,10 @@ export class TrackGroups {
     if (group === undefined) return;
     if (!runner.available()) {
       toast("Pair the runner on this computer first: Settings → Compute.", "error");
+      return;
+    }
+    if ((group.edits?.length ?? 0) > 0) {
+      toast(`${group.name} is edited, and the job on this computer only chooses whole streamlines. Save .trk writes it with its edits.`, "error");
       return;
     }
     const dataset = this.currentDataset;
@@ -2695,9 +2912,12 @@ export class TrackGroups {
       this.ctx.ui.toast("The dataset is still opening: try again in a moment.", "error");
       return;
     }
-    const groups = this.groups().filter((g) => this.results.get(g.id)?.state === "exact");
+    const answered = this.groups().filter((g) => this.results.get(g.id)?.state === "exact");
+    // A stored group is a list of the file's own streamlines: edited ones are not among them.
+    const groups = answered.filter((g) => (g.edits?.length ?? 0) === 0);
+    const left = answered.filter((g) => !groups.includes(g)).map((g) => g.name);
     if (groups.length === 0) {
-      this.ctx.ui.toast("No group has its exact answer yet.", "error");
+      this.ctx.ui.toast(left.length > 0 ? `${left.join(", ")}: edited, and the store's groups can only list whole streamlines. Save .trk keeps the edits.` : "No group has its exact answer yet.", "error");
       return;
     }
     try {
@@ -2727,7 +2947,7 @@ export class TrackGroups {
         },
         merged,
       );
-      const message = `Wrote ${mine.length} group${mine.length === 1 ? "" : "s"} into ${stored.levelPath}/groups (${merged.length} in the store)${missing ? `; ${missing} objects had no object id and were left out` : ""}.`;
+      const message = `Wrote ${mine.length} group${mine.length === 1 ? "" : "s"} into ${stored.levelPath}/groups (${merged.length} in the store)${missing ? `; ${missing} objects had no object id and were left out` : ""}.${left.length > 0 ? ` Not ${left.join(", ")}: edited, which only Save .trk keeps.` : ""}`;
       this.ctx.log.info(message);
       this.ctx.ui.toast(message);
       await this.ctx.commands.invoke("view.reloadLayers");
@@ -2781,15 +3001,25 @@ export class TrackGroups {
     const perObject = total / Math.max(1, props.ids.length);
     const estimate = (l: StoreInfo["levels"][number]) => ids.length * perObject * ((l.vertexCount ?? total) / Math.max(1, total));
     const level = info.levels.find((l) => estimate(l) <= maxPoints)?.index ?? info.levels[info.levels.length - 1].index;
-    const scale = millimetres(info);
-    const offset = info.coordinateOffset ?? [0, 0, 0];
-    return this.readCurves(id, ids, level, undefined, signal).then((c) => {
-      const positions = new Float32Array(c.positions.length);
-      for (let i = 0; i < positions.length; i += 3) {
-        for (let k = 0; k < 3; ++k) positions[i + k] = (c.positions[i + k] + (offset[k] ?? 0)) * scale[k];
-      }
-      return { positions, offsets: c.offsets, level, streamlines: c.ids.length };
-    });
+    if (this.edits(id).length > 0) {
+      return this.editedLines(id).then((lines) => {
+        signal?.throwIfAborted();
+        // Past the most asked for: every so many of them.
+        const every = Math.ceil(lines.positions.length / 3 / maxPoints);
+        const c = every <= 1 ? lines : someOf(lines, lines.names.flatMap((_, i) => (i % every === 0 ? [i] : [])));
+        return { positions: this.inRas(c.positions), offsets: c.offsets, level: every <= 1 ? 0 : 1, streamlines: c.offsets.length - 1 };
+      });
+    }
+    return this.readCurves(id, ids, level, undefined, signal).then((c) => ({ positions: this.inRas(c.positions), offsets: c.offsets, level, streamlines: c.ids.length }));
+  }
+
+  /** Places in the store's coordinates, as RAS millimetres. */
+  private inRas(from: Float32Array): Float32Array {
+    const scale = millimetres(this.info!);
+    const offset = this.info!.coordinateOffset ?? [0, 0, 0];
+    const positions = new Float32Array(from.length);
+    for (let i = 0; i < positions.length; i += 3) for (let k = 0; k < 3; ++k) positions[i + k] = (from[i + k] + (offset[k] ?? 0)) * scale[k];
+    return positions;
   }
 
   /** A group's streamlines at a level, read once and shared (see `curveCache`). */
@@ -3009,8 +3239,20 @@ export class TrackGroups {
       list,
     );
     const regionsCard = card("trackFiltering.regions", "Regions", { open: true, info: regionsInfo(this.nouns()) }, rule, regions, none, add, sizeNote, answer, save);
+    const edit = this.part("edit", (_key: unknown, on) => this.editor.controls(on), { class: "stack" });
+    const editBadge = el("span");
+    const editCard = card(
+      "trackFiltering.edit",
+      "Edit streamlines",
+      { badge: editBadge, info: "Steps done to this bundle's streamlines, in turn, after its regions have chosen them. The file is not changed: each step can be undone, here or with Ctrl+Z, and Save .trk writes what is shown." },
+      edit,
+    );
+    on(() => {
+      const n = this.editing()?.edits?.length ?? 0;
+      editBadge.textContent = n === 0 ? "" : `${n} step${n === 1 ? "" : "s"}`;
+    });
     const outputCard = card("trackFiltering.output", "Density map, files and jobs", {}, output);
-    const cards = el("div", {}, groupsCard, regionsCard, attributesCard, tagsCard, outputCard, statisticsCard);
+    const cards = el("div", {}, groupsCard, regionsCard, attributesCard, tagsCard, editCard, outputCard, statisticsCard);
     host.replaceChildren(empty, cards);
     const title = (of: HTMLElement, text: string) => {
       const e = of.querySelector(".card-title");
@@ -3027,6 +3269,8 @@ export class TrackGroups {
       const editing = this.editing();
       const props = kind === "zarr-vectors" ? this.props : undefined;
       const lines = this.linesGeometry();
+      editCard.hidden = editing === undefined || !lines;
+      edit.update(editing?.id);
       const nouns = this.nouns();
       title(groupsCard, capital(nouns.groups));
       words.update([nouns, this.candidates().map((d) => [d.id, d.name])]);
@@ -3155,7 +3399,7 @@ export class TrackGroups {
     const { cancel, progress, done } = this.savingStatus(group, false, on);
     on(() => {
       trk.disabled = this.saving !== undefined || !exact();
-      trk.textContent = this.trkLevel === 0 ? "Save .trk" : "Save .trk (a sample)";
+      trk.textContent = this.trkLevel === 0 || this.edits(group.id).length > 0 ? "Save .trk" : "Save .trk (a sample)";
     });
     return [el("div", { class: "row" }, trk, csv, cancel), progress, done];
   }
@@ -3189,6 +3433,9 @@ export class TrackGroups {
     // Of these very streamlines, not of the answer before.
     const store = this.groupStores.get(group.id);
     const lengths = store !== undefined && store.mask === r.mask ? store.lengths : undefined;
+    const steps = group.edits?.length ?? 0;
+    const known = steps === 0 ? undefined : this.knownLines(group.id);
+    if (steps > 0 && r.state === "exact") parts.push(known === undefined ? "edited" : `${known.names.length.toLocaleString()} after edits`);
     if (r.count > 0 && r.state !== "preview" && lengths !== undefined && lengths !== null && lengths.n > 0) parts.push(`mean ${mmText(lengths.mean)}${lengths.n < r.count ? " (a sample)" : ""}`);
     return parts.join(" · ");
   }

@@ -15,7 +15,9 @@
  *               { type: "curves", id, level, ids }   whole streamlines of objects
  *               { type: "trk", id, level, ids, space }   the same, as a .trk file, with their lengths
  *               { type: "lengths", id, level, ids, space }   their lengths alone
+ *               { type: "edited", id, level, ids, edits, space, file }   the same after edits (`edits.ts`), with each one's name
  *               { type: "cancel", id }   stops a request between chunks
+ *                 answered as "answer", with what `editedLines` gives
  * Messages out: { type: "opened", info } | { type: "error", id?, message }
  *               { type: "progress", id, done, total }
  *               { type: "result", id, ids, chunks, bytes, ms }
@@ -40,6 +42,7 @@ import { asyncComputationWorker } from "@ngplatform/sdk/workers";
 import { ARRAYS, type VoxelType } from "@ngplatform/sdk/volume_out";
 import { VolumeReader } from "../volume-view/volume_reader.js";
 import { type ChunkEnds, chunkEnds, type ChunkGeometry, compactChunk, IdSet, type MaskSource, type MaskVolume, maskBits, maskBounds, maskKey, type RoiGeometry, roiBounds, scanChunks, testChunk, testChunkMask, testEnds } from "./roi.js";
+import { type EditStep, edited } from "./edits.js";
 import { curveLengths, type TrkSpace, writeTrk } from "./trk.js";
 
 // Compressed arrays (the object manifests, zstd) decode in the platform's
@@ -307,6 +310,27 @@ async function trk(id: number, level: number, ids: BigUint64Array, space: TrkSpa
   }
 }
 
+/** Streamlines after a bundle's edits: them, their names, how many each edit changed, their lengths, and (with `file`) a .trk file. */
+async function editedLines({ ids, offsets, positions, edits, space, file }: { ids: ArrayLike<bigint>; offsets: Uint32Array; positions: Float32Array; edits: EditStep[]; space: TrkSpace; file: boolean }) {
+  const out = await edited({ names: Array.from(ids, String), offsets, positions }, edits, space.scale, maskVolume);
+  const lengths = curveLengths(out, space.scale);
+  const bytes = file ? writeTrk(out, space) : undefined;
+  return { value: { ...out, lengths, bytes }, transfer: [out.offsets.buffer, out.positions.buffer, lengths.buffer, ...(bytes === undefined ? [] : [bytes])] as Transferable[] };
+}
+
+async function editedOf(id: number, { level, ids, edits, space, file }: { level: number; ids: BigUint64Array; edits: EditStep[]; space: TrkSpace; file: boolean }): Promise<void> {
+  const controller = new AbortController();
+  controllers.set(id, controller);
+  try {
+    const out = await readCurves(id, level, ids, controller.signal);
+    if (controller.signal.aborted) return;
+    const { value, transfer } = await editedLines({ ...out, edits, space, file });
+    postMessage({ type: "answer", id, value }, { transfer });
+  } finally {
+    controllers.delete(id);
+  }
+}
+
 /** Small questions about the store, answered with `{type: "answer", id, value}`. */
 const calls: Record<string, (msg: any) => Promise<{ value: unknown; transfer?: Transferable[] }>> = {
   /** Streamlines read in the page (from a file on this computer): their lengths, and (with `file`) a .trk file of them. */
@@ -315,6 +339,8 @@ const calls: Record<string, (msg: any) => Promise<{ value: unknown; transfer?: T
     const bytes = file ? writeTrk({ offsets, positions }, space) : undefined;
     return { value: { bytes, lengths }, transfer: bytes === undefined ? [lengths.buffer] : [bytes, lengths.buffer] };
   },
+  /** The same after a bundle's edits. */
+  edited: editedLines,
   /** A mask's voxels as the region tests read them (for a job on this computer); a copy, sent whole. */
   async maskVolume({ source }: { source: MaskSource }) {
     const mask = await maskVolume(source);
@@ -394,6 +420,8 @@ self.onmessage = (event: MessageEvent) => {
     evaluate(msg.id, msg.level, msg.roi).catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
   } else if (msg.type === "trk" || msg.type === "lengths") {
     trk(msg.id, msg.level, msg.ids, msg.space, msg.type === "trk").catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
+  } else if (msg.type === "edited") {
+    editedOf(msg.id, msg).catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
   } else if (msg.type === "curves") {
     curves(msg.id, msg.level, msg.ids).catch((e) => postMessage({ type: "error", id: msg.id, message: (e as Error).message }));
   } else if (msg.type === "cancel") {
