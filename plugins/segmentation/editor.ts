@@ -49,7 +49,7 @@ import { Splitter } from "./split_client.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
 import { ballReach, ballShape, dabsBetween, fillOutline, floodFill, type ImageBlock, inRange, interpolate, type Paint, paintBall, relabel, sameLabel, type Vec3, voxelIndex } from "./kernels.js";
 import { discard, type KeptInfo, kept, restore, restoreInto, storageUse } from "./keep.js";
-import { CHUNK, LABEL_ARRAYS, LABEL_MAX, type LabelType, LabelVolume } from "./label_volume.js";
+import { type Box, CHUNK, LABEL_ARRAYS, LABEL_MAX, type LabelType, LabelVolume } from "./label_volume.js";
 import { BRUSHING, DRAWING, EDITING, PREVIEWING, SEGMENTATION_PANEL, SELECTING } from "./manifest.js";
 import { Painter, type ViewPoint } from "./painter.js";
 import { maskCount, PreviewOverlay } from "./preview.js";
@@ -61,7 +61,7 @@ import { OrganFlow } from "./organ_flow.js";
 import { suggestedLevel } from "./organ_model.js";
 import { MedSam2Model, medsam2Method } from "./medsam2_model.js";
 import { SamMed3dModel, sammed3dMethod } from "./sammed3d_model.js";
-import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, pruneStore, readEdits, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
+import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, overlapZarr, pruneStore, readEdits, readOverlap, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
 import { SaveWorker } from "./save_client.js";
 import { addGroup, assign, editGroup, groupOf, members, readGroups, removeGroup, type SegmentationSaved, type VolumeGroups } from "./segment_groups.js";
 import { LIST_MAX, nextSegment, nextSegments, type SegmentRow, segmentRows, type SegmentsState, visibility, withVisibility } from "./segments.js";
@@ -327,6 +327,7 @@ export class Editor implements LabelVolumes {
     c.register("segmentation.cycleTool", ({ step }: { step?: number }) => this.setTool(cycle(this.tool, step ?? 1)));
     c.register("segmentation.brushSize", ({ notches }: { notches?: number }) => this.brushSize(notches ?? 1));
     c.register("segmentation.newSegment", () => this.newSegment());
+    c.register("segmentation.newOverlap", () => void this.newOverlap());
     c.register("segmentation.undo", () => this.undo(false));
     c.register("segmentation.redo", () => this.undo(true));
     c.register("segmentation.interpolate", () => this.interpolate());
@@ -710,13 +711,60 @@ export class Editor implements LabelVolumes {
   }
 
   /** A new segment (one more than the largest used) becomes the active one. */
+  /** The label volumes that lie over each other with this one, itself among them. */
+  private overlapping(session: Session): Session[] {
+    return session.overlap === undefined ? [session] : this.sessions.filter((s) => s.overlap === session.overlap);
+  }
+
+  /** The names of the volumes this one overlaps. */
+  overlaps(session: Session): string[] {
+    return this.overlapping(session).filter((s) => s !== session).map((s) => s.layer);
+  }
+
+  /** The numbers segments have, here and in the volumes this one overlaps; edited in place, the largest read from the original so far too. */
+  private usedNumbers(session: Session): number[] {
+    return this.overlapping(session).flatMap((s) => [...s.volume.counts().keys(), ...s.labels.keys(), ...(s.volume instanceof CowVolume ? [s.volume.largestSeen] : [])]);
+  }
+
+  /**
+   * An empty label volume over the current one, on its grid, with a new
+   * segment: what is painted there and what is here can hold the same
+   * voxels.  Their segments' numbers go on from one to the other, and they
+   * are saved together.
+   */
+  async newOverlap(): Promise<void> {
+    const under = this.current;
+    if (under === undefined || this.starting) return;
+    if (this.organ !== undefined) {
+      await this.askEndOrgan();
+      if (this.organ !== undefined) return;
+    }
+    this.starting = true;
+    try {
+      const name = `${this.overlapping(under)[0].layer} (overlapping)`;
+      const session = await Session.open(this.ctx, this.voxels, new LabelVolume(under.volume.size, under.volume.type, under.volume.voxelToRas, name), name);
+      under.overlap ??= under.id;
+      session.overlap = under.overlap;
+      under.changed([]);
+      session.setReference(under.reference);
+      this.adopt(session);
+      this.newSegment();
+      // The format that holds them together.
+      this.saveFormat = "zarr";
+      this.ctx.log.info(`New segmentation layer “${session.layer}”, over “${under.layer}”: a voxel can be in a segment of each. They are saved together as OME-Zarr.`);
+    } catch (e) {
+      this.ctx.ui.toast(`Could not make the overlapping layer: ${(e as Error).message}`, "error");
+    } finally {
+      this.starting = false;
+      this.changed();
+    }
+  }
+
   newSegment(): void {
     const s = this.current;
     if (s === undefined) return;
     s.counts = s.volume.counts();
-    // Edited in place: above every label read from the original so far too.
-    const seen = s.volume instanceof CowVolume ? [s.volume.largestSeen] : [];
-    const v = nextSegment([...s.counts.keys(), ...s.labels.keys(), this.value, ...seen], LABEL_MAX[s.volume.type]);
+    const v = nextSegment([...this.usedNumbers(s), this.value], LABEL_MAX[s.volume.type]);
     if (v === 0) {
       this.ctx.ui.toast(`Every value of a ${s.volume.type} label volume is used.`);
       return;
@@ -1001,6 +1049,7 @@ export class Editor implements LabelVolumes {
     volume.unread = info.unread === true;
     for (const v of info.locked ?? []) volume.locked.add(v);
     const session = await Session.open(this.ctx, this.voxels, volume, info.name, { id: info.id, replace });
+    session.overlap = info.overlap;
     session.palette = info.palette;
     session.copyOf = info.copyOf;
     for (const [value, label] of info.labels) session.labels.set(value, label);
@@ -1017,6 +1066,7 @@ export class Editor implements LabelVolumes {
     for (const v of info.locked ?? []) volume.locked.add(v);
     const session = await Session.open(this.ctx, this.voxels, volume, info.name, { id: info.id, replace });
     for (const [value, label] of info.labels) session.labels.set(value, label);
+    session.overlap = info.overlap;
     await restoreInto(volume, info);
     await this.theirLabels(info.original!.layer, session);
     if (info.reference && this.ctx.viewer.layers().some((l) => l.name === info.reference)) await this.chooseReference(session, info.reference);
@@ -1652,7 +1702,7 @@ export class Editor implements LabelVolumes {
         const to: (number | undefined)[] = [];
         if (what === "separate" || what === "split" || what === "cut") {
           if (sizes.length > MAX_PARTS) return say(`Segment ${value} is in ${sizes.length.toLocaleString()} pieces${where}: remove the small ones first (at most ${MAX_PARTS.toLocaleString()} become segments).`);
-          const numbers = nextSegments([...v.counts().keys(), ...session.labels.keys(), value, ...(inPlace ? [v.largestSeen] : [])], LABEL_MAX[v.type], sizes.length - 1);
+          const numbers = nextSegments([...this.usedNumbers(session), value], LABEL_MAX[v.type], sizes.length - 1);
           if (numbers === undefined) return say(`A ${v.type} label volume has no numbers left for ${plural(sizes.length - 1, "more segment")}: remove small pieces first.`);
           const name = session.labels.get(value)?.name ?? "";
           const added = new Map<number, { name: string; colour: string }>();
@@ -2544,19 +2594,23 @@ export class Editor implements LabelVolumes {
   private async saveSession(session: Session): Promise<void> {
     const volume = session.volume;
     if (volume instanceof CowVolume) return this.saveEdited(session, volume);
-    const box = this.saveCrop ? volume.paintedBox() : undefined;
+    const zarr = this.saveFormat === "zarr";
+    // Those that overlap go together, if the format holds them and none is edited in place (its original is not read whole here).
+    const set = this.overlapping(session);
+    const together = zarr && set.every((s) => !(s.volume instanceof CowVolume)) ? set : [session];
+    const left = set.filter((s) => !together.includes(s)).map((s) => `“${s.layer}”`);
+    const box = this.saveCrop ? together.reduce<Box | undefined>((b, s) => boxRound(b, s.volume.paintedBox()), undefined) : undefined;
     if (this.saveCrop && box === undefined) {
       this.ctx.ui.toast("Nothing is painted yet.");
       return;
     }
     const out = box ? cropped(volume, box) : volume;
-    const zarr = this.saveFormat === "zarr";
     if (!zarr && niftiBytes(out) > MAX_NIFTI) {
       this.ctx.ui.toast("Too large for one NIfTI file: save only the painted box, or as OME-Zarr (which writes only what is painted).", "error");
       this.ctx.ui.showPanel(SEGMENTATION_PANEL);
       return;
     }
-    const base = fileName(session.layer) + (box ? "_box" : "");
+    const base = fileName(together[0].layer) + (box ? "_box" : "");
     const suffix = zarr ? ".ome.zarr" : ".nii.gz";
     const picker = window as unknown as FilePicker;
     let file: FileSystemFileHandle | undefined;
@@ -2570,7 +2624,7 @@ export class Editor implements LabelVolumes {
       throw e;
     }
     const description = `${session.layer}, labels drawn in ngplatform`;
-    const before = session.unsaved;
+    const before = together.map((s) => s.unsaved);
     this.saveProgress("Writing…");
     try {
       const record = await this.record(session, box ? { saved: "the painted box", from_voxel: box.lo, size: out.size } : { saved: "the whole volume", size: out.size });
@@ -2579,24 +2633,26 @@ export class Editor implements LabelVolumes {
       const progress = (done: number, total: number) => this.saveProgress(`Writing: ${Math.round((100 * done) / total)}%`);
       // Compressed in the save worker, and written as made: a large volume is never whole in memory twice.
       const gzip = (bytes: Uint8Array) => this.saver.gzip(bytes);
+      const store = (write: (path: string, bytes: Uint8Array) => Promise<void>) =>
+        together.length > 1
+          ? overlapZarr(together.map((s) => ({ name: fileName(s.layer), volume: box ? cropped(s.volume, box) : s.volume, labels: this.savedLabels(s) })), description, progress, { gzip, attributes, write })
+          : omeZarr(out, description, progress, this.savedLabels(session), { gzip, attributes, write });
       if (zarr && folder) {
         const name = base + suffix;
         const root = await folder.getDirectoryHandle(name, { create: true });
         const written: string[] = [];
-        await omeZarr(out, description, progress, this.savedLabels(session), {
-          gzip,
-          attributes,
-          write: (path, bytes) => {
-            written.push(path);
-            return writeFile(root, path, bytes);
-          },
+        await store((path, bytes) => {
+          written.push(path);
+          return writeFile(root, path, bytes);
         });
         // What an earlier save into the folder left, and this one did not write, goes.
         await pruneStore(root, written);
         where = `${folder.name}/${name}`;
       } else if (zarr) {
         // No folder to write into (outside Chrome and Edge): a zip, built in memory.
-        where = await writeFolder(await omeZarr(out, description, progress, this.savedLabels(session), { gzip, attributes }), undefined, base + suffix);
+        const files = new Map<string, Uint8Array>();
+        await store(async (path, bytes) => void files.set(path, bytes));
+        where = await writeFolder(files, undefined, base + suffix);
       } else {
         const stream = await this.saver.stream(file);
         try {
@@ -2613,8 +2669,9 @@ export class Editor implements LabelVolumes {
           throw e;
         }
       }
-      this.markSaved(session, before, where);
-      this.saved(`Saved ${session.layer} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.${this.guessed(session.layer)}`);
+      together.forEach((s, i) => this.markSaved(s, before[i], where));
+      const apart = left.length ? ` It does not hold ${left.join(", ")}, which overlap${left.length === 1 ? "s" : ""} it: save ${set.some((s) => s.volume instanceof CowVolume) ? "each on its own" : "as OME-Zarr to keep them together"}.` : "";
+      this.saved(`Saved ${together.map((s) => s.layer).join(" and ")} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.${apart}${this.guessed(session.layer)}`);
     } catch (e) {
       this.saveFailed(`Could not save: ${(e as Error).message}`);
     }
@@ -2729,6 +2786,8 @@ export class Editor implements LabelVolumes {
     for (const f of files) byPath.set((f.webkitRelativePath || f.name).split("/").slice(f.webkitRelativePath ? 1 : 0).join("/"), f);
     const folder = files[0]?.webkitRelativePath.split("/")[0] || "the folder";
     try {
+      const over = await readOverlap(byPath);
+      if (over !== undefined) return await this.openOverlap(over, folder);
       const saved = await readEdits(byPath);
       const name = folder.replace(/(_edits)?\.ome\.zarr$/i, "") || `${saved.note.original.layer} (edited)`;
       // Its address was saved without what opens it: a layer showing it now has its sign-in.
@@ -2752,6 +2811,27 @@ export class Editor implements LabelVolumes {
       this.ctx.ui.toast(`Could not open ${folder}: ${(e as Error).message}`, "error");
       return false;
     }
+  }
+
+  /** Label volumes saved together, each opened as a layer again, over each other as they were. */
+  private async openOverlap(saved: NonNullable<Awaited<ReturnType<typeof readOverlap>>>, folder: string): Promise<boolean> {
+    let overlap: string | undefined;
+    for (const { name, volume, labels } of saved) {
+      const session = await Session.open(this.ctx, this.voxels, volume, name);
+      overlap ??= session.id;
+      session.overlap = overlap;
+      for (const l of labels) if (l.name || l.colour) session.labels.set(l.value, { name: l.name ?? "", colour: l.colour ?? session.colour(l.value) });
+      await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
+      session.from = `opened from ${folder}`;
+      this.adopt(session);
+      session.changed(volume.keys());
+      session.applyColours([...session.labels.keys()]);
+      session.refresh();
+    }
+    this.saveFormat = "zarr";
+    this.ctx.log.info(`Opened ${folder}: ${saved.length} label volumes that overlap.`);
+    this.changed();
+    return true;
   }
 
   private saveProgress(text: string): void {
@@ -2794,6 +2874,12 @@ export class Editor implements LabelVolumes {
     this.ctx.log.error(text);
     this.changed();
   }
+}
+
+/** The smallest box round both (either may be none). */
+function boxRound(a: Box | undefined, b: Box | undefined): Box | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  return { lo: a.lo.map((v, k) => Math.min(v, b.lo[k])) as Vec3, hi: a.hi.map((v, k) => Math.max(v, b.hi[k])) as Vec3 };
 }
 
 interface Brushing {

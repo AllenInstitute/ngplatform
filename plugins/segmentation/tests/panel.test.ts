@@ -88,6 +88,7 @@ function fakeEditor(session?: Partial<Session>) {
     quickMethod: () => ({ id: "threshold", title: "Threshold" }),
     canSpread: () => false,
     rows: vi.fn(() => [{ value: 1, name: "", colour: "#ff0000", voxels: 10, visible: true }]),
+    overlaps: () => [],
     groups: () => noGroups(),
     inScene: () => (session ? [session] : []),
     refreshKept: vi.fn(async () => {}),

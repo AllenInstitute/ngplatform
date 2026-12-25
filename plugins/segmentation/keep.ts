@@ -38,6 +38,8 @@ export interface KeptInfo {
   copyOf?: ImageUse;
   /** Whether its segments are coloured from the palette (see `Session.palette`). */
   palette?: boolean;
+  /** Shared by the volumes it overlaps (`Session.overlap`). */
+  overlap?: string;
   /** Segments no tool may change (`LabelVolume.locked`). */
   locked?: number[];
   /** Pieces of what it was made from were refused (`LabelVolume.unread`). */

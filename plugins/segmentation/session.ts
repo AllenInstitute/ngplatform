@@ -55,6 +55,8 @@ export class Session {
   /** The store's http(s) URL, which Neuroglancer's chunk sources name. */
   url = "";
   reference: Reference | undefined;
+  /** What the label volumes that lie over each other on one grid share: their segments' numbers go on from one to the next, and they are saved together. */
+  overlap: string | undefined;
   /** Grow, Shrink, Smooth and Split: by this much here (mm), once chosen. */
   amount: number | undefined;
   /** Voxels of each label (counted a little after strokes stop). */
@@ -191,7 +193,7 @@ export class Session {
     const versions = keys.map((k) => this.volume.versionOf(k));
     const original = this.volume instanceof CowVolume ? this.volume.original : undefined;
     this.keeping = this.keeping.then(async () => {
-      if (await keep(this.volume, { id: this.id, name: this.layer, labels: [...this.labels], reference: this.reference?.layer, original, copyOf: this.copyOf, palette: this.palette }, keys, versions)) {
+      if (await keep(this.volume, { id: this.id, name: this.layer, labels: [...this.labels], reference: this.reference?.layer, original, copyOf: this.copyOf, palette: this.palette, overlap: this.overlap }, keys, versions)) {
         this.volume.keptAt(keys, versions);
         this.keepFailed = false;
         // The first copy kept: ask that the browser not clear it when short of space.

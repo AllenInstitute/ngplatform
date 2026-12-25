@@ -302,7 +302,7 @@ first:
   (`writeWhole`), as a job that can be cancelled: each level a block of
   256 × 256 × 64 voxels of the original at a time, chunks over edits as
   edited or made again; it needs a browser that writes folders.
-- **Opening again**: **Open edits…** reads an edits folder (`readEdits`:
+- **Opening again**: **Open saved…** reads an edits folder (`readEdits`:
   its note, segments and level-0 chunks; coarse chunks are made again),
   opens the original named there and puts the edits over it. A volume
   kept in the browser records its original too, so a reload brings it

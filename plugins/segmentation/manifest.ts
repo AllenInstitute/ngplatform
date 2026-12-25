@@ -45,6 +45,7 @@ export const SEGMENTATION_MANIFEST: Manifest = {
       { id: "segmentation.cycleTool", title: "Next segmentation tool", group: "Segmentation", args: { type: "object", properties: { step: { type: "number", default: 1 } } }, when: EDITING },
       { id: "segmentation.brushSize", title: "Brush size", group: "Segmentation", args: { type: "object", properties: { notches: { type: "number", default: 1 } } } },
       { id: "segmentation.newSegment", title: "New segment", group: "Segmentation", when: EDITING },
+      { id: "segmentation.newOverlap", title: "New segment that may overlap the others", group: "Segmentation", when: EDITING },
       { id: "segmentation.lock", title: "Lock or unlock the active segment", group: "Segmentation", when: EDITING },
       { id: "segmentation.interpolate", title: "Fill the segment between drawn sections", group: "Segmentation", when: EDITING },
       { id: "segmentation.grow", title: "Grow the active segment (dilate)", group: "Segmentation", when: EDITING },

@@ -685,6 +685,8 @@ export class LocalData {
     if (set !== undefined) return set;
     const here = await this.detectAt(id, "", entry.name);
     if (here !== undefined) return [here];
+    const labels = await this.labelImages(id, "");
+    if (labels.length > 0) return labels;
     const subject = await this.freeSurferSubject(id, "");
     if (subject !== undefined) return subject;
     const inFolder = async (dir: string) => {
@@ -717,7 +719,10 @@ export class LocalData {
       const one = parts === undefined ? await this.detectAt(id, child, child) : undefined;
       if (parts !== undefined) found.push(...parts);
       else if (one !== undefined) found.push(one);
-      else found.push(...((await this.freeSurferSubject(id, child)) ?? (await inFolder(child))));
+      else {
+        const labels = await this.labelImages(id, child);
+        found.push(...(labels.length > 0 ? labels : ((await this.freeSurferSubject(id, child)) ?? (await inFolder(child)))));
+      }
     }
     return found;
   }
@@ -802,6 +807,16 @@ export class LocalData {
     }
   }
 
+  /** The label images of an OME-Zarr with no image of its own: those its `labels` group names. */
+  private async labelImages(id: string, path: string): Promise<FoundDataset[]> {
+    const dir = path === "" ? "labels" : `${path}/labels`;
+    const attributes = (await this.json(id, `${dir}/zarr.json`))?.attributes ?? (await this.json(id, `${dir}/.zattrs`));
+    const names: unknown = attributes?.ome?.labels ?? attributes?.labels;
+    if (!Array.isArray(names)) return [];
+    const found = await Promise.all(names.filter((n) => typeof n === "string").map((n) => this.detectAt(id, `${dir}/${n}`, n)));
+    return found.filter((f) => f !== undefined);
+  }
+
   private async detectAt(id: string, path: string, name: string): Promise<FoundDataset | undefined> {
     const at = (file: string) => (path === "" ? file : `${path}/${file}`);
     const url = this.urlOf(id, path === "" ? "" : `${path}/`);
@@ -815,7 +830,8 @@ export class LocalData {
     // The Zarr version named in the source, as it is known here: Neuroglancer then reads only its metadata.
     const zarr = v3 !== undefined ? "zarr3" : "zarr2";
     if ((attributes?.ome ?? attributes)?.multiscales !== undefined) {
-      return { source: `${zarr}://${url}`, name: stem, kind: "image", format: "OME-Zarr image", path };
+      const label = attributes?.ome?.["image-label"] !== undefined || attributes?.["image-label"] !== undefined;
+      return { source: `${zarr}://${url}`, name: stem, kind: label ? "segmentation" : "image", format: label ? "OME-Zarr labels" : "OME-Zarr image", path };
     }
     if (v3?.node_type === "array" || (await this.file(id, at(".zarray"))) !== undefined) {
       return { source: `${zarr}://${url}`, name: stem, kind: "image", format: "Zarr array", path };

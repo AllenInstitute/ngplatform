@@ -58,8 +58,9 @@ answers above make for you:
   large to copy) and **Edit in place** edit the segmentation itself, at its
   finest level, without copying it: see below.
 - **Open NIfTI…** reads a label image from your computer to edit.
-- **Open edits…** opens edits saved earlier (a folder saved with **Save →
-  Edits only**) over the segmentation they were made on.
+- **Open saved…** opens an OME-Zarr folder saved here: segments that overlap,
+  each layer as it was, or edits (**Save → Edits only**) over the
+  segmentation they were made on.
 
 The new layer opens with the tool bar shown and the brush chosen. Each
 scene has its own segmentation layers; the panel shows the scene you are in.
@@ -378,6 +379,15 @@ in its row.
   or more, and the cut is where scikit-image's `watershed` puts it. A smaller
   distance cuts more. Each piece is done whole, so nothing is cut at a
   chunk's border; the box round one piece can hold at most 33 million voxels.
+- **+ Overlapping**, under the list, makes a segment that may hold voxels
+  the others hold too. A label volume has one number in each voxel, so the
+  new segment is in a layer of its own over this one, on the same grid;
+  choose which to work on at the top of the panel. Numbers go on from one
+  layer to the next, so none is used twice. Saved as OME-Zarr, the layers go
+  into one folder (each a label image in its `labels` group, as OME-NGFF
+  has it), and **Open saved…** opens them together again. A NIfTI file
+  holds one layer; the message after saving says which it left out. With one
+  of them edited in place, each is saved on its own.
 - The **Cut** tool (`X`, under Paint) cuts the active segment by hand, in
   any view: **Line**, dragged across it, cuts it in two (the line goes on
   past its ends); **Outline** cuts out what is drawn round. The cut goes all
@@ -452,7 +462,7 @@ A segmentation edited in place saves as OME-Zarr in one of two ways:
 
 - **Edits only**: the changed chunks, on the segmentation's grid and
   levels, and a note of where the segmentation is (its URL). It is small.
-  **Open edits…** (under **New…**) opens it over the segmentation again;
+  **Open saved…** (under **New…**) opens it over the segmentation again;
   if the segmentation is no longer at that URL (or has changed size), it
   says so. On its own, the folder shows the changed chunks and nothing
   else.

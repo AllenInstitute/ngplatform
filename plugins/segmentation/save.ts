@@ -202,7 +202,7 @@ export async function editsZarr(volume: CowVolume, description?: string, progres
       size: volume.size,
       type: volume.type,
       chunks: volume.chunkCount,
-      note: `Only the chunks edited in ngplatform; every chunk not here is ${original.layer}'s (${original.store}). Segmentation's Open edits… edits it over the original again.`,
+      note: `Only the chunks edited in ngplatform; every chunk not here is ${original.layer}'s (${original.store}). Segmentation's Open saved… edits it over the original again.`,
     },
   };
   const files = labelMetadata(volume, description, labels, record === undefined ? { ngplatform: note } : recordAttributes(record, note));
@@ -292,26 +292,95 @@ export interface ReadEdits {
  * coarser ones are made again.  An error if it is not one.
  */
 export async function readEdits(files: Map<string, Blob | Uint8Array>): Promise<ReadEdits> {
-  const bytes = async (b: Blob | Uint8Array) => (b instanceof Uint8Array ? b : new Uint8Array(await b.arrayBuffer()));
   const head = files.get("zarr.json");
   if (head === undefined) throw new Error("no zarr.json: not an OME-Zarr folder");
-  const group = JSON.parse(new TextDecoder().decode(await bytes(head)));
+  const group = await readJson(head);
   const note = (group?.attributes?.ngplatform as EditsNote | undefined)?.edits;
   if (note?.original?.store === undefined) throw new Error("it holds no edits of a segmentation (Save → Edits only writes them)");
+  return { note, labels: readLabels(group), chunks: await readChunks(files, note.type) };
+}
+
+const bytesIn = async (b: Blob | Uint8Array) => (b instanceof Uint8Array ? b : new Uint8Array(await b.arrayBuffer()));
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const readJson = async (b: Blob | Uint8Array): Promise<any> => JSON.parse(new TextDecoder().decode(await bytesIn(b)));
+
+/** The segments' names, colours and groups a label image's metadata gives. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function readLabels(group: any): SavedLabel[] {
   const label = group.attributes.ome?.["image-label"] ?? {};
   const hex = (rgba: number[]) => `#${rgba.slice(0, 3).map((c) => c.toString(16).padStart(2, "0")).join("")}`;
   const colours = new Map<number, string>(((label.colors ?? []) as { "label-value": number; rgba: number[] }[]).map((c) => [c["label-value"], hex(c.rgba)]));
-  const labels: SavedLabel[] = ((label.properties ?? []) as { "label-value": number; name?: string; group?: string }[]).map((p) => ({ value: p["label-value"], name: p.name, colour: colours.get(p["label-value"]), group: p.group }));
-  const Type = LABEL_ARRAYS[note.type];
+  const said = new Map(((label.properties ?? []) as { "label-value": number; name?: string; group?: string }[]).map((p) => [p["label-value"], p]));
+  // (A segment with a colour and no name has no property.)
+  return [...new Set([...said.keys(), ...colours.keys()])].map((value) => ({ value, name: said.get(value)?.name, colour: colours.get(value), group: said.get(value)?.group }));
+}
+
+/** Level 0's chunks among a store's files. */
+async function readChunks(files: Map<string, Blob | Uint8Array>, type: LabelType): Promise<ReadEdits["chunks"]> {
+  const Type = LABEL_ARRAYS[type];
   const chunks: ReadEdits["chunks"] = [];
   for (const [path, blob] of files) {
     const m = /^0\/c\/(\d+)\/(\d+)\/(\d+)$/.exec(path);
     if (m === null) continue;
-    const raw = await gunzip(await bytes(blob));
-    if (raw.byteLength !== CHUNK ** 3 * Type.BYTES_PER_ELEMENT) throw new Error(`chunk ${path} is not a ${note.type} chunk of 64³`);
+    const raw = await gunzip(await bytesIn(blob));
+    if (raw.byteLength !== CHUNK ** 3 * Type.BYTES_PER_ELEMENT) throw new Error(`chunk ${path} is not a ${type} chunk of 64³`);
     chunks.push({ at: [Number(m[3]), Number(m[2]), Number(m[1])], data: new Type(raw.slice().buffer as ArrayBuffer) });
   }
-  return { note, labels, chunks };
+  return chunks;
+}
+
+// ------------------------------------------------------------ volumes over each other
+
+/** What the `labels` group of volumes saved together says of each (its attribute `ngplatform`), to open them to edit again. */
+interface OverlapNote {
+  overlapping: { path: string; name: string; size: Vec3; type: LabelType; voxelToRas: number[] }[];
+}
+
+/**
+ * Label volumes that overlap as one OME-Zarr, each file handed to `write`:
+ * a group with OME-NGFF's `labels` group in it, and in that each volume, a
+ * label image of its own.
+ */
+export async function overlapZarr(
+  parts: { name: string; volume: LabelVolume; labels: SavedLabel[] }[],
+  description: string,
+  progress: (done: number, total: number) => void,
+  out: { write(path: string, bytes: Uint8Array): Promise<void>; gzip?(bytes: Uint8Array): Promise<Uint8Array>; attributes?: Record<string, unknown> },
+): Promise<void> {
+  const group = (attributes: unknown) => new TextEncoder().encode(JSON.stringify({ zarr_format: 3, node_type: "group", attributes }, null, 1));
+  const paths: string[] = [];
+  for (const { name } of parts) {
+    let path = name;
+    for (let i = 2; paths.includes(path); ++i) path = `${name}_${i}`;
+    paths.push(path);
+  }
+  const note: OverlapNote = { overlapping: parts.map(({ name, volume: v }, i) => ({ path: paths[i], name, size: v.size, type: v.type, voxelToRas: Array.from(v.voxelToRas) })) };
+  await out.write("zarr.json", group(out.attributes ?? {}));
+  await out.write("labels/zarr.json", group({ ome: { version: "0.5", labels: paths }, ngplatform: note }));
+  for (const [i, { volume, labels }] of parts.entries()) {
+    await omeZarr(volume, description, (done, total) => progress(i + done / total, parts.length), labels, { gzip: out.gzip, write: (path, bytes) => out.write(`labels/${paths[i]}/${path}`, bytes) });
+  }
+}
+
+/** Volumes saved by `overlapZarr` read back from their files by path; undefined for any other folder. */
+export async function readOverlap(files: Map<string, Blob | Uint8Array>): Promise<{ name: string; volume: LabelVolume; labels: SavedLabel[] }[] | undefined> {
+  const head = files.get("labels/zarr.json");
+  if (head === undefined) return undefined;
+  const { overlapping } = ((await readJson(head)).attributes?.ngplatform ?? {}) as Partial<OverlapNote>;
+  if (!Array.isArray(overlapping)) return undefined;
+  const out = [];
+  for (const { path, name, size, type, voxelToRas } of overlapping) {
+    const volume = new LabelVolume(size, type, Float64Array.from(voxelToRas), name);
+    const own = new Map([...files].filter(([p]) => p.startsWith(`labels/${path}/`)).map(([p, b]) => [p.slice(path.length + 8), b] as const));
+    const image = own.get("zarr.json");
+    if (image === undefined) throw new Error(`labels/${path} is missing`);
+    for (const c of await readChunks(own, type)) {
+      if (c.at.some((v, k) => v * CHUNK >= size[k])) throw new Error(`labels/${path} has a chunk outside its ${size.join(" × ")} voxels`);
+      volume.putChunk(volume.key(...c.at), c.data);
+    }
+    out.push({ name, volume, labels: readLabels(await readJson(image)) });
+  }
+  return out;
 }
 
 // ------------------------------------------------------------ into a folder

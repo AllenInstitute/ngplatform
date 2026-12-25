@@ -135,7 +135,7 @@ export class Panel {
         saveBody.update([s.fileName, v instanceof CowVolume, e.saveInPlace, e.saveFormat, e.saveCrop, niftiBytes(v) > MAX_NIFTI, v.chunkCount, s.unsaved, s.keptHere, s.savedTo, s.savedTo && Math.floor(Date.now() / 60_000), s.from, e.saveStatus?.kind]);
         workBody.update(this.workKey(s, rows.find((r) => r.value === e.value)));
         // A hash of the rows, not the rows: with 100k segments their text alone is megabytes.
-        segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type]);
+        segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type, e.overlaps(s)]);
         tidyBody.update([s.fileName, e.value, e.morphAmount, e.morphScope, e.smallPiece]);
         valuesBody.update([s.fileName, s.reference?.layer, s.reference?.level, readableImages(this.ctx), e.limit, e.low, e.high]);
       }
@@ -338,7 +338,7 @@ export class Panel {
     create.disabled = this.creating || !this.newLayer || levels.length === 0;
     const opens = [
       button("Open NIfTI…", () => e.pickNifti(), "Edit a label image from this computer (.nii, .nii.gz)"),
-      button("Open edits…", () => e.pickEdits(), "Edits of a segmentation saved here (Save → Edits only, an OME-Zarr folder), opened over the original again"),
+      button("Open saved…", () => e.pickEdits(), "An OME-Zarr folder saved here: segments that overlap, or edits of a segmentation (Save → Edits only), opened over the original again"),
     ];
     if (layers.length === 0) return el("div", { class: "row" }, ...opens);
     return el(
@@ -505,7 +505,7 @@ export class Panel {
             { class: "row sg-save" },
             how,
             save,
-            inPlace ? info(`Edits only: the edited chunks, in an OME-Zarr that names ${volume.original.layer}; Open edits… puts them back over it. The whole volume: every chunk, into a folder, as a job in Activity (edits made while it runs may or may not be in it).`, "About saving") : null,
+            inPlace ? info(`Edits only: the edited chunks, in an OME-Zarr that names ${volume.original.layer}; Open saved… puts them back over it. The whole volume: every chunk, into a folder, as a job in Activity (edits made while it runs may or may not be in it).`, "About saving") : null,
           ),
       inPlace || volume.chunkCount === 0
         ? null
@@ -649,8 +649,10 @@ export class Panel {
         { class: "row" },
         button("+ New segment", () => e.newSegment(), "One more than the largest id used (C)"),
         button("+ New group", () => e.newGroup(), "A named group of segments: drag segments onto it"),
+        button("+ Overlapping", () => void e.newOverlap(), "A new segment that may hold voxels these hold too: in a layer of its own over this one, on the same grid, saved with it"),
       ),
       table,
+      e.overlaps(session).length ? el("p", { class: "hint" }, `Lies over ${e.overlaps(session).map((n) => `“${n}”`).join(", ")}, whose segments are its own: choose it at the top. They can hold the same voxels.`) : null,
       session.volume.unread ? el("p", { class: "hint" }, incomplete(true)) : null,
       vg.groups.length
         ? field(`Group of segment ${e.value}`, select([["", "No group"], ...vg.groups.map((g): [string, string] => [g.id, g.name])], groupOf(vg, e.value)?.id ?? "", (v) => e.assignGroup([e.value], v || undefined), "Group of the active segment"))
