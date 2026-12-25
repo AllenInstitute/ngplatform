@@ -34,6 +34,18 @@ The production polish: the work of an audit of every panel and plugin
   other users of the computer can list, and the runner's job folders and
   list of served files can be read by its own account only.
 
+### Warps
+
+- **Registration** opens warp files from ANTs, FSL, SPM and FreeSurfer and
+  bends layers with them: images, labels and precomputed meshes as you view
+  them; tracts, surfaces, neurons, points and drawn annotations as copies with
+  every point moved. It works both ways, and with an OME-Zarr transformation
+  at an address.
+- FSL's `.mat` and FreeSurfer's `register.dat` were read wrongly against an
+  image whose file does not store its voxels along x, y and z (a sagittal
+  scan, say): the image was put in the wrong place. Mended. Transforms saved
+  as LTA now give such a volume's geometry as its file has it.
+
 ### Tools other people made
 
 - **Outside tools**, a new plugin, runs a program made elsewhere on an image,

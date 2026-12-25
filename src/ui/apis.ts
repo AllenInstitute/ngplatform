@@ -23,7 +23,9 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
       name: l.name,
       type: l.type,
       visible: l.visible,
-      sources: l.sources,
+      // (A plugin that read a bent layer's data would find it elsewhere than the layer shows it.)
+      sources: l.bent ? [] : l.sources,
+      ...(l.bent ? { bent: true } : {}),
       ready: l.ready,
       error: l.error,
       dataset: store.datasetOfLayer(l.name)?.id,
@@ -81,6 +83,7 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
       dicomReports: () => wb.localData.dicomReports(),
       close: (source) => wb.localData.close(source),
       sourceFile: async (source) => (await wb.localData.sourceFile(source))?.file,
+      sourceFiles: (source) => wb.localData.sourceFiles(source),
       send: (url, message) => wb.localData.send(url, message),
     },
     computed: {

@@ -8,7 +8,8 @@
 
 Places one layer onto another: automatically, by their brightness; by hand,
 as Freeview's Transform Volume tool; from landmark pairs; or from a
-transform file. Compares the two in the views, then saves the transform, or
+transform file. Bends layers with a warp file from ANTs, FSL, SPM or
+FreeSurfer. Compares the two in the views, then saves the transform, or
 the moved image.
 
 Only 3-D layers can be moved. A 2-D section, an image with channels or a
@@ -119,6 +120,36 @@ have no such known answer: look at them.
 
 Checked against FreeSurfer 7: `lta_convert` reads the transforms, and
 `mri_vol2vol` resamples to the same image.
+
+## Warp files
+
+- **Open warp files…** reads the bending another program found between two
+  images. ANTs: choose `1Warp.nii.gz` and `0GenericAffine.mat` together, or
+  the composite `.h5`. FSL: FNIRT's coefficients (`--cout`) or a field
+  (`--fout`, `convertwarp`); its millimetres are along the voxels of the
+  images, so choose the image that was moved, and for coefficients the one
+  that stayed. SPM: `y_….nii`. FreeSurfer: `.m3z`, or a warp as `.mgz`. The
+  panel says how far it bends, and whether it folds anywhere.
+- **Add warped layers** puts a warped layer beside each one ticked, starting
+  from where that layer is now. Images, labels, and precomputed meshes,
+  skeletons and annotations are bent as you view them, nothing written.
+  Tracts, surfaces, neurons, points and drawn annotations are copied, with
+  every point moved. A box becomes the box round its moved corners.
+- **The other way round** takes layers of the image that stayed (its labels,
+  an atlas) onto the image that moved.
+- **Or an address**: an OME-Zarr transformation on a server, for layers bent
+  as you view them.
+- Tools that read an image's voxels (aligning, filters, segmentation, saving)
+  do not take a layer bent as you view it, for its voxels are elsewhere than
+  it shows them. The copies and the warp last for this visit: open the files
+  again next time.
+- Read against each program's own answer for 1,000 places in one head: within
+  0.0002 mm for ANTs, FSL, SPM 12 and FreeSurfer. That says the files are read
+  rightly, not that the program found the right bending: look at both images
+  (**Check**, with the warped layer as the one that stays).
+- Not read: ANTs' `1InverseWarp` (open `1Warp` and tick the other way round),
+  warps in 2-D, FNIRT's cosine coefficients, TOPUP's and NiftyReg's files. A
+  surface or a table on a server is moved from its own file, not its store.
 
 ## Notes from users
 

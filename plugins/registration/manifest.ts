@@ -14,7 +14,7 @@ export const REGISTRATION_MANIFEST: Manifest = {
   version: "0.3.0",
   kind: "tool",
   enabledByDefault: false,
-  description: "Aligns an image to another by their brightness, by hand (as Freeview's Transform Volume) or from landmark pairs, compares the two in the views, and saves the transform or the moved image.",
+  description: "Aligns an image to another by their brightness, by hand (as Freeview's Transform Volume) or from landmark pairs, compares the two in the views, and saves the transform or the moved image. Bends images, tracts, surfaces and points with a warp file from ANTs, FSL, SPM or FreeSurfer.",
   links: [
     { title: "Freeview's Transform Volume (FreeSurfer)", url: "https://surfer.nmr.mgh.harvard.edu/fswiki/FreeviewGuide/FreeviewTools/TransformVolume" },
     { title: "ngtools (neuroscales)", url: "https://github.com/neuroscales/ngtools" },

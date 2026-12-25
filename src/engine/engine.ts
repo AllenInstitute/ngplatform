@@ -130,6 +130,8 @@ export interface LayerInfo {
   archived: boolean;
   /** Data source URLs, as written in the layer's specification. */
   sources: string[];
+  /** Bent as it is viewed ("transformSource"): shown elsewhere than where its sources put it. */
+  bent?: boolean;
   ready: boolean;
   /** One line describing a load error, when there is one. */
   error?: string;
@@ -775,6 +777,7 @@ export class Engine {
       visible: managed.visible,
       archived: managed.archived,
       sources: layerSources(managed),
+      ...(managed.layer?.dataSources.some((d) => d.spec.transformSource !== undefined) ? { bent: true } : {}),
       ready: managed.isReady() === true,
       error: layerError(managed),
     }));

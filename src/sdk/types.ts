@@ -181,7 +181,10 @@ export interface LayerInfo {
   name: string;
   type: string;
   visible: boolean;
+  /** Data source URLs; none for a layer bent as it is viewed (`bent`), whose data is not where the layer shows it. */
   sources: string[];
+  /** Bent as it is viewed, by a warp. */
+  bent?: boolean;
   ready: boolean;
   error?: string;
   /** The dataset the layer shows. */
@@ -259,6 +262,8 @@ export interface WorkspaceApi {
     close(source: string): void;
     /** The file on this computer a layer's source reads (an image or tractogram opened from it), if any. */
     sourceFile(source: string): Promise<File | undefined>;
+    /** The same, with the files read beside it (a surface's thickness, say), by the names its format asks for them. */
+    sourceFiles(source: string): Promise<{ file: File; related: Record<string, File> } | undefined>;
     /**
      * Sends a message to the store a format's worker serves from a file on
      * this computer (`url` under it), and returns its answer: for stores

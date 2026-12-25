@@ -4,6 +4,7 @@
  * spill file in the origin's private file system (./spill.ts), so memory
  * holds only an index; whole streamlines by id are read from the file.
  */
+import type { Move } from "./bent.js";
 import { currentSpillPlan, NeedsRunner, OpfsSpill, type SpillPlan } from "./spill.js";
 import { CHECKPOINT, type StreamlineInput, StreamlineStore } from "./streamlines.js";
 import { parseTckHeader, readTck, readTckStreamlines } from "./tck.js";
@@ -15,13 +16,29 @@ export { NeedsRunner, RUNNER_HINT } from "./spill.js";
 
 const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`;
 
+/** Streamlines moved (./bent.ts) as they are read, by batch or by id. */
+function movedInput(input: StreamlineInput, move: Move): StreamlineInput {
+  const moved = <T extends { points: Float32Array }>(lines: T): T => {
+    const points = lines.points.slice();
+    move(points);
+    return { ...lines, points };
+  };
+  const { streamlines } = input;
+  return {
+    ...input,
+    read: (onBatch) => input.read((batch) => onBatch(moved(batch))),
+    ...(streamlines === undefined ? {} : { streamlines: async (ids, checkpoints) => moved(await streamlines(ids, checkpoints)) }),
+  };
+}
+
 /**
  * Reads a tractogram whose points take about `bytes` into a store, copying
  * into its spill what the plan allows (`spillPlan`): every streamline, or
  * past the disk budget a sample of them; a NeedsRunner error when not even
  * the sparsest sample fits.
  */
-async function build(input: StreamlineInput, bytes: number): Promise<StreamlineStore> {
+async function build(given: StreamlineInput, bytes: number, move?: Move): Promise<StreamlineStore> {
+  const input = move === undefined ? given : movedInput(given, move);
   const plan: SpillPlan = await currentSpillPlan(bytes);
   if (plan.mode === "none") {
     throw new NeedsRunner(`${input.name} would need about ${gb(plan.wholeBytes)} of this browser's storage to be read here, and even one streamline in 10,000 is past the ${gb(plan.budget)} allowed (Settings › Storage)`);
@@ -33,7 +50,7 @@ async function build(input: StreamlineInput, bytes: number): Promise<StreamlineS
 /** Reports how much of the file has been read, 0 to 1. */
 export type Progress = (fraction: number) => void;
 
-export async function openTrk(file: Blob, name: string, progress?: Progress): Promise<StreamlineStore> {
+export async function openTrk(file: Blob, name: string, progress?: Progress, move?: Move): Promise<StreamlineStore> {
   const header = parseTrkHeader(new Uint8Array(await file.slice(0, TRK_HEADER_SIZE).arrayBuffer()));
   const extent = Math.max(...header.dims.map((d, k) => d * header.voxelSize[k]));
   return build(
@@ -49,6 +66,7 @@ export async function openTrk(file: Blob, name: string, progress?: Progress): Pr
       name,
     },
     file.size,
+    move,
   );
 }
 
@@ -56,7 +74,7 @@ export async function openTrk(file: Blob, name: string, progress?: Progress): Pr
  * An MRtrix .tck: no extent in the header, so the extent of its first
  * streamlines (at least 150 mm, as a brain's), for the cell size.
  */
-export async function openTck(file: Blob, name: string, progress?: Progress): Promise<StreamlineStore> {
+export async function openTck(file: Blob, name: string, progress?: Progress, move?: Move): Promise<StreamlineStore> {
   const header = parseTckHeader(new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer()));
   let extent = 0;
   if (file.size > 64 * 1024 * 1024) {
@@ -83,11 +101,12 @@ export async function openTck(file: Blob, name: string, progress?: Progress): Pr
       name,
     },
     file.size,
+    move,
   );
 }
 
 /** A TRX: its extent from the reference volume (dimensions times voxel sizes). */
-export async function openTrx(file: Blob, name: string, progress?: Progress): Promise<StreamlineStore> {
+export async function openTrx(file: Blob, name: string, progress?: Progress, move?: Move): Promise<StreamlineStore> {
   const info = await openTrxInfo(file);
   const sizes = [0, 1, 2].map((c) => Math.hypot(...[0, 1, 2].map((r) => Number(info.voxelToRas[r]?.[c] ?? 0))));
   const extent = Math.max(0, ...info.dims.map((d, k) => Number(d) * (sizes[k] || 1)));
@@ -106,11 +125,12 @@ export async function openTrx(file: Blob, name: string, progress?: Progress): Pr
       name,
     },
     pointBytes,
+    move,
   );
 }
 
 /** A tractogram read whole (./tracts.ts, ./vtk.ts), as a store. */
-export function openTract(tract: Tract, name: string): Promise<StreamlineStore> {
+export function openTract(tract: Tract, name: string, move?: Move): Promise<StreamlineStore> {
   const lo = [Infinity, Infinity, Infinity];
   const hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < tract.points.length; ++i) {
@@ -131,13 +151,14 @@ export function openTract(tract: Tract, name: string): Promise<StreamlineStore> 
       name,
     },
     tract.points.byteLength,
+    move,
   );
 }
 
 /** A tractogram by its name: .trk, .tck, .trx, .tt.gz or .niml.tract. */
-export async function openTractogram(file: Blob, name: string, progress?: Progress): Promise<StreamlineStore> {
-  if (/\.tck$/i.test(name)) return openTck(file, name.replace(/\.tck$/i, ""), progress);
-  if (/\.trx$/i.test(name)) return openTrx(file, name.replace(/\.trx$/i, ""), progress);
-  if (TRACT_FILE.test(name)) return openTract(await readTract(file, name), name.replace(TRACT_FILE, ""));
-  return openTrk(file, name.replace(/\.trk$/i, ""), progress);
+export async function openTractogram(file: Blob, name: string, progress?: Progress, move?: Move): Promise<StreamlineStore> {
+  if (/\.tck$/i.test(name)) return openTck(file, name.replace(/\.tck$/i, ""), progress, move);
+  if (/\.trx$/i.test(name)) return openTrx(file, name.replace(/\.trx$/i, ""), progress, move);
+  if (TRACT_FILE.test(name)) return openTract(await readTract(file, name), name.replace(TRACT_FILE, ""), move);
+  return openTrk(file, name.replace(/\.trk$/i, ""), progress, move);
 }

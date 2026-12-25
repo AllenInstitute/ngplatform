@@ -196,7 +196,7 @@ export function readRegisterDat(text: string, moving: VolumeGeometry, fixed: Vol
 }
 
 /** FSL's scaled voxel coordinates: voxel sizes along each axis, x reversed when the voxel-to-RAS keeps handedness. */
-function fslVoxelToCoords(g: VolumeGeometry): Mat4 {
+export function fslVoxelToCoords(g: VolumeGeometry): Mat4 {
   const m = g.voxelToRas;
   const d = [0, 1, 2].map((k) => Math.hypot(m[k], m[4 + k], m[8 + k]));
   const det =

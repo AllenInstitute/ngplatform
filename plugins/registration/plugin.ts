@@ -47,6 +47,7 @@ import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { askUnit } from "@ngplatform/sdk/units";
 import { storeOf } from "../volume-view/sources.js";
+import { Warps } from "./warp_panel.js";
 import { neuroglancer } from "../annotations/geometry.js";
 import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
 import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
@@ -299,6 +300,8 @@ export class Registration {
   /** The shown panel's status lines (progress and errors), by part. */
   private lines: Record<Part, StatusLine> | undefined;
   private client: SaveWorker | undefined;
+  /** Warp files, and the layers bent with them. */
+  private readonly warps: Warps;
   /** The landmarks' points (global, as written into their annotation layers) by annotation id, to tell a dragged one. */
   private written = new Map<string, number[]>();
   /** The landmarks as point shapes in the views (`f<id>`, `m<id>`), and what each was made from. */
@@ -319,6 +322,7 @@ export class Registration {
     private readonly makeWorker: () => SaveWorker = () => new SaveClient(),
   ) {
     this.saved = readSaved(ctx.state.get());
+    this.warps = new Warps(ctx);
     // The file formats chosen last, in this browser.
     const formats = ctx.settings.get<{ transform?: string; image?: string }>("formats") ?? {};
     if (formats.transform === "lta" || formats.transform === "itk" || formats.transform === "plain") this.transformFormat = formats.transform;
@@ -391,9 +395,11 @@ export class Registration {
   }
 
   /** Layers that can be moved: 3-D ones, not the landmarks themselves. */
-  candidates(): string[] {
+  candidates(bent = false): string[] {
+    // (A bent layer's placement comes before its bending, so it is not one to be moved.)
     return this.ctx.viewer
       .layers()
+      .filter((l) => bent || l.bent !== true)
       .map((l) => l.name)
       .filter((name) => name !== FIXED_LAYER && name !== MOVING_LAYER && this.ctx.viewer.layerTransform(name)?.rank === 3);
   }
@@ -547,7 +553,7 @@ export class Registration {
   private others(): string[] {
     const images = new Set(this.ctx.viewer.layers().filter((l) => l.type === "image").map((l) => l.name));
     const moving = this.layer();
-    return moving === undefined ? [] : this.candidates().filter((n) => n !== moving && images.has(n));
+    return moving === undefined ? [] : this.candidates(true).filter((n) => n !== moving && images.has(n));
   }
 
   /** The image that stays: the one chosen, else the first other image shown. */
@@ -568,6 +574,7 @@ export class Registration {
     if (stays === undefined) return alone;
     if (this.saved.all && this.followers().includes(stays)) return `“${stays}” moves with it: clear “Apply to all visible volumes” (Exact values) to align to it.`;
     const unread = [name, stays].find((n) => this.storeOf(n) === undefined);
+    if (unread !== undefined && this.ctx.viewer.layers().find((l) => l.name === unread)?.bent) return `“${unread}” is bent as it is viewed, so it cannot be aligned to. It can be compared (Check).`;
     return unread === undefined ? undefined : `“${unread}” cannot be read here for aligning: OME-Zarr, NIfTI, N5 and precomputed images can.`;
   }
 
@@ -1950,11 +1957,13 @@ export class Registration {
         ),
       ),
     );
-    host.append(empty, main);
+    const warps = this.warps.render();
+    host.append(empty, main, warps.element);
 
     /** Brings the panel up to date with the state, the layers and the fit. */
     const sync = () => {
       const { saved } = this;
+      warps.sync();
       const candidates = all();
       const why = notOffered(ctx.viewer.layers().map((l) => ({ name: l.name, type: l.type, rank: ctx.viewer.layerTransform(l.name)?.rank })));
       if (candidates.length === 0) empty.update(why ? `No 3-D layer to move: ${why}.` : "No 3-D layer to move.");
@@ -2090,6 +2099,7 @@ export class Registration {
     return () => {
       if (this.panelUpdate === sync) this.panelUpdate = undefined;
       if (this.lines === lines) this.lines = undefined;
+      this.warps.hide(warps.element);
     };
   }
 }

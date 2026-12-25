@@ -36,7 +36,7 @@ you need them: turn one on in the Plugins panel, or find it by what it does in
 | [Compare labels](compare-labels.md) | tool | two segmentations of one image | One segmentation scored against another (overlap, distance between borders, where they differ), and several people's labels combined into one (STAPLE, most votes). |
 | [Connections](connections.md) | tool | a map of regions, with streamlines or an image over time | How regions are connected: a matrix, measures of the network, and balls and sticks in the 3-D view. |
 | [Segmentation](segmentation.md) | tool | a segmentation (label volume) | Label volumes drawn by hand, as in WebKnossos: a new segmentation layer on an image's grid or a copy of a segmentation, a tool bar over the views, a segment list, saving as NIfTI or OME-Zarr. |
-| [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image. |
+| [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image; bend layers with a warp file (ANTs, FSL, SPM, FreeSurfer). |
 | [Anatomical rendering](anatomical-rendering.md) | tool | an image | Photorealistic, path-traced views of an image on a GPU: this computer, another over SSH, or WebGPU in the page. |
 | [Filters](filters.md) | tool | an image | An image filtered on the fly (mean, median, Gaussian, Frangi vesselness) as a layer of its own. |
 | [Slabs and curves](slices.md) | tool | an image | The brightest or mean value through a thick slab in a section, and a section straightened along a drawn line. |

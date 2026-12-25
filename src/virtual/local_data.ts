@@ -60,6 +60,15 @@ export const FILTER_FORMAT: VirtualFormat = {
   format: "Filtered image",
 };
 
+/** A warp between two images (images/warps.ts), as a transformation for layers rather than a layer. */
+const WARP_FORMAT: VirtualFormat = {
+  ...NIFTI_FORMAT,
+  pattern: /\.vwarp$/i,
+  extensions: [],
+  format: "Warp",
+  source: (url) => `${url}/`,
+};
+
 /** NumPy .npy arrays (2-D to 4-D), read by the same worker (images/npy.ts). */
 export const NPY_FORMAT: VirtualFormat = {
   ...NIFTI_FORMAT,
@@ -226,7 +235,7 @@ export class LocalData {
   readonly base: string;
   private worker: Promise<ServiceWorker | undefined> | undefined;
   /** Files read as virtual stores, and the workers that serve them. */
-  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, HDF_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, ...ZARR_VECTORS_VIRTUAL];
+  private formats: VirtualFormat[] = [NIFTI_FORMAT, MGH_FORMAT, NPY_FORMAT, ...SCAN_FORMATS, HDF_FORMAT, TIFF_FORMAT, DICOM_FORMAT, VZIP_FORMAT, FILTER_FORMAT, WARP_FORMAT, ...ZARR_VECTORS_VIRTUAL];
   private readonly virtualWorkers = new Map<VirtualFormat, Worker>();
   /** Each file's related files (`VirtualFormat.related`), found once: by entry id and path. */
   private readonly relatedFiles = new Map<string, Promise<Record<string, File>>>();
@@ -554,6 +563,15 @@ export class LocalData {
     if (virtual === undefined) return undefined;
     const file = await this.virtualFile(at.id, virtual);
     return file === undefined ? undefined : { file, format: virtual.format };
+  }
+
+  /** The same, with the files read beside it (a surface's values, a header's data), by the names the format asks for them. */
+  async sourceFiles(source: string): Promise<{ file: File; related: Record<string, File> } | undefined> {
+    const found = await this.sourceFile(source);
+    if (found === undefined) return undefined;
+    const at = this.parse(source.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""))!;
+    const { file } = splitVirtual(`${at.path.replace(/\/$/, "")}/`, this.formats)!;
+    return { file: found.file, related: found.format.related === undefined ? {} : await this.related(at.id, file, found.format) };
   }
 
   /** Drops a file opened with openFile, given a URL under it. */

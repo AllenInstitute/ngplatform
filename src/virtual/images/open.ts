@@ -19,6 +19,8 @@ import { openTiff, TIFF_FILE } from "./tiff.js";
 import { BadData } from "../../sdk/data_problems.js";
 import { isWebPage } from "../../sdk/piece_bytes.js";
 import { openVzip } from "../refkv/store.js";
+import { WARP_FILE } from "../warp_field.js";
+import { WarpStore } from "./warps.js";
 
 export const VZIP_FILE = /\.vzip$/i;
 
@@ -43,6 +45,7 @@ export async function openImage(file: Blob & { name: string }, related: Record<s
   if (VZIP_FILE.test(file.name)) return openVzip(file, related);
   if (HDF_FILE.test(file.name) || HDF_PART.test(file.name)) return openHdfImage(file, related);
   if (DICOM_FILE.test(file.name)) return openDicom(file, related);
+  if (WARP_FILE.test(file.name)) return WarpStore.open(file, file.name.replace(WARP_FILE, ""));
   const filtered = FILTER_FILE.exec(file.name);
   if (filtered !== null) {
     // A Blob, not a File: no date of its own, so nothing kept between visits under it.

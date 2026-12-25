@@ -24,10 +24,16 @@ export function gcsReadable(url: string): string {
   return `https://storage.googleapis.com/storage/v1/b/${m[1]}/o/${encodeURIComponent(decodeURIComponent(m[2]))}?alt=media`;
 }
 
-/** A layer's first source as a URL, whatever form its spec gives it in (a string, a list, `{ url }`). */
+/**
+ * A layer's first source as a URL, whatever form its spec gives it in (a
+ * string, a list, `{ url }`).  None for a layer bent as it is viewed
+ * ("transformSource"): the data behind the address is not where the layer
+ * shows it, so a tool that read it would measure another place.
+ */
 export function layerSourceUrl(spec: unknown): string | undefined {
   const source = (spec as { source?: unknown } | undefined)?.source;
   const first = Array.isArray(source) ? source[0] : source;
+  if ((first as { transformSource?: unknown } | undefined)?.transformSource !== undefined) return undefined;
   if (typeof first === "string") return first;
   const url = (first as { url?: unknown } | undefined)?.url;
   return typeof url === "string" ? url : undefined;
