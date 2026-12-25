@@ -913,6 +913,13 @@ export class Panel {
         }, "Shape")),
         e.tool === "brush" ? this.paintOver() : erase(),
       );
+    } else if (e.tool === "cut") {
+      options.append(
+        field("Cut", select([["line", "In two, along a line"], ["outline", "Out what is inside an outline"]], e.cutBy, (v) => {
+          e.cutBy = v as "line" | "outline";
+          e.changed();
+        }, "Cut by"), { info: "Drawn in any view, and all the way through along the line of sight. A line goes on past its ends. The smaller side, or what is inside the outline, becomes a new segment." }),
+      );
     } else if (e.tool === "lasso") {
       options.append(
         field("Inside", select([["paint", "Paint the active segment"], ["erase", "Erase"]], e.lassoErase ? "erase" : "paint", (v) => {
@@ -948,6 +955,7 @@ export class Panel {
       lasso: "Draw round it in a 2-D view · Space: move the view",
       fill: "Click a region · Alt+click: take the segment there",
       pick: "Click a segment to paint with it",
+      cut: "Drag across the active segment in any view, 3-D too · Space: turn or move the view",
       move: "Pick a tool to draw.",
     };
     return el("div", { class: "stack" }, tools, el("p", { class: "hint" }, hint[e.tool] ?? hint.move!), options.childElementCount ? options : null);

@@ -158,6 +158,7 @@ export class Toolbar {
         ),
       ];
     }
+    if (e.tool === "cut") return [tools, either(e.cutBy === "outline", [[false, "Line", "Cut in two along a line, which goes on past its ends"], [true, "Outline", "Cut out what is inside an outline"]], (v) => (e.cutBy = v ? "outline" : "line"))];
     if (e.tool === "lasso") return [tools, either(e.lassoErase, [[false, "Paint", "Paint inside the outline with the active segment"], [true, "Erase", "Erase inside the outline"]], (v) => (e.lassoErase = v))];
     if (e.tool === "fill") return [tools, either(e.fill3d, [[false, "2-D", "Fill the section clicked (F)"], [true, "3-D", "Fill in a box round the click (Shift+F)"]], (v) => (e.fill3d = v))];
     return [tools];

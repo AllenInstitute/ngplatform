@@ -102,6 +102,7 @@ export interface ViewPanel {
    * within its section's thickness).  Undefined behind the camera.
    */
   project(global: ArrayLike<number>): { x: number; y: number; depth: number } | undefined;
+  projection(): (global: ArrayLike<number>) => { x: number; y: number; depth: number } | undefined;
 }
 export type Disposer = () => void;
 export type { ChunkSourceStatistics } from "./view_settings.js";
@@ -1644,20 +1645,20 @@ export class Engine {
       const projection = any.sliceView?.projectionParameters.value ?? any.projectionParameters?.value;
       const element = any.element;
       if (projection?.viewProjectionMat === undefined || element === undefined || !element.isConnected) continue;
-      out.push({
-        kind: any.sliceView !== undefined ? "2d" : "3d",
-        element,
-        project: (global) => {
-          const p = any.sliceView?.projectionParameters.value ?? any.projectionParameters!.value;
-          const { displayDimensionIndices } = p.displayDimensionRenderInfo;
-          const d = [0, 1, 2].map((i) => (displayDimensionIndices[i] === -1 ? 0 : (global[displayDimensionIndices[i]] ?? 0)));
-          const m = p.viewProjectionMat;
-          const c = [0, 1, 2, 3].map((r) => m[r] * d[0] + m[4 + r] * d[1] + m[8 + r] * d[2] + m[12 + r]);
-          if (c[3] <= 0) return undefined;
-          const rect = element.getBoundingClientRect();
-          return { x: ((c[0] / c[3] + 1) / 2) * rect.width, y: ((1 - c[1] / c[3]) / 2) * rect.height, depth: c[2] / c[3] };
-        },
-      });
+      const now = (): ((global: ArrayLike<number>) => { x: number; y: number; depth: number } | undefined) => {
+        const p = any.sliceView?.projectionParameters.value ?? any.projectionParameters!.value;
+        const dims = Array.from(p.displayDimensionRenderInfo.displayDimensionIndices);
+        const m = Float64Array.from(p.viewProjectionMat);
+        const { width, height } = element.getBoundingClientRect();
+        return (global) => {
+          const [x, y, z] = [0, 1, 2].map((i) => (dims[i] === -1 ? 0 : (global[dims[i]] ?? 0)));
+          const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+          if (w <= 0) return undefined;
+          const c = (r: number) => (m[r] * x + m[4 + r] * y + m[8 + r] * z + m[12 + r]) / w;
+          return { x: ((c(0) + 1) / 2) * width, y: ((1 - c(1)) / 2) * height, depth: c(2) };
+        };
+      };
+      out.push({ kind: any.sliceView !== undefined ? "2d" : "3d", element, project: (global) => now()(global), projection: now });
     }
     return out;
   }

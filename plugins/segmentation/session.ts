@@ -55,6 +55,8 @@ export class Session {
   /** The store's http(s) URL, which Neuroglancer's chunk sources name. */
   url = "";
   reference: Reference | undefined;
+  /** Grow, Shrink, Smooth and Split: by this much here (mm), once chosen. */
+  amount: number | undefined;
   /** Voxels of each label (counted a little after strokes stop). */
   counts = new Map<number, number>();
   /** Strokes since the last save. */

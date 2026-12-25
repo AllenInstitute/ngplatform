@@ -37,7 +37,7 @@ describe("the tools", () => {
   });
 
   it("groups the tools: drawing by hand, then segmenting with a model", () => {
-    expect(TOOLS.filter((t) => t.group === "draw").map((t) => t.id)).toEqual(["move", "brush", "erase", "lasso", "fill", "pick", "quick"]);
+    expect(TOOLS.filter((t) => t.group === "draw").map((t) => t.id)).toEqual(["move", "brush", "erase", "lasso", "fill", "cut", "pick", "quick"]);
     expect(TOOLS.filter((t) => t.group === "ai").map((t) => t.id)).toEqual(["ai"]);
     expect(selects("quick") && selects("ai") && !selects("brush")).toBe(true);
   });

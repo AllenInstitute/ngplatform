@@ -52,7 +52,7 @@ function onScan() {
 describe("the jobs", () => {
   it("know their tools: painting has no model and no threshold, and Move belongs to whichever is under way", () => {
     expect(JOBS.map((j) => j.id)).toEqual(["organ", "structure", "paint"]);
-    expect(PAINT_TOOLS.map((t) => t.id)).toEqual(["move", "brush", "erase", "lasso", "fill", "pick"]);
+    expect(PAINT_TOOLS.map((t) => t.id)).toEqual(["move", "brush", "erase", "lasso", "fill", "cut", "pick"]);
     expect(jobOf("move", "organ", false)).toBe("organ");
     expect(jobOf("ai", "paint", false)).toBe("structure");
     expect(jobOf("ai", "paint", true)).toBe("organ");

@@ -9,7 +9,7 @@
  * Neuroglancer's depth range of annotations.
  *
  * Tools draw in the 2-D views only: the 3-D view stays Neuroglancer's (the
- * left button rotates it).  The point under the pointer is found from the
+ * left button rotates it), but for cuts, which are drawn in either.  The point under the pointer is found from the
  * view's own projection (exact, at once, at any zoom).  A ring shows the
  * brush's size, in the colour it paints (dashed when it erases), with the
  * size or the segment's name under it for a moment when either changes; a
@@ -42,6 +42,10 @@ export interface PainterHandler {
   boxDrag(): boolean;
   /** Dragging draws an outline, closed back to its start (the lasso). */
   pathDrag(): boolean;
+  /** Dragging cuts, in any view: along a line, or round an outline; undefined when it does not. */
+  cuts(): "line" | "outline" | undefined;
+  /** A cut drawn: its points in the view's pixels. */
+  cut(panel: ViewPanelInfo, points: { x: number; y: number }[]): void;
   /** Alt+wheel over a 2-D view, in notches (up is positive); returns whether it was used. */
   wheel(notches: number): boolean;
 }
@@ -63,6 +67,8 @@ export class Painter {
   private readonly pathShape: SVGPolygonElement;
   /** The lasso's outline so far, in the overlay's pixels; undefined when not drawing one. */
   private path: [number, number][] | undefined;
+  /** The cut being drawn along `path`. */
+  private cutting: "line" | "outline" | undefined;
   /** The last pointer event over a view, to redraw the ring when the brush changes. */
   private lastMove: MouseEvent | undefined;
   private readonly offs: Disposer[] = [];
@@ -96,7 +102,7 @@ export class Painter {
     // Clicks after a stroke would select segments in Neuroglancer.
     for (const type of ["click", "dblclick"] as const) {
       listen(document, type, (e) => {
-        if (this.on && !this.space && e.button === 0 && this.panelAt(e)?.kind === "2d") {
+        if (this.on && !this.space && e.button === 0 && this.takes(this.panelAt(e))) {
           e.stopPropagation();
           e.preventDefault();
         }
@@ -186,16 +192,29 @@ export class Painter {
     };
   }
 
+  /** Whether the tool takes the left button in a view. */
+  private takes(panel: ViewPanelInfo | undefined): boolean {
+    return panel !== undefined && (panel.kind === "2d" || this.handler.cuts() !== undefined);
+  }
+
   private onDown(e: MouseEvent): void {
     if (!this.on || this.space || e.button !== 0 || e.ctrlKey || e.metaKey) return;
     const panel = this.panelAt(e);
-    if (panel?.kind !== "2d") return;
+    if (panel === undefined || !this.takes(panel)) return;
     e.preventDefault();
     e.stopPropagation();
     // The press is held back from the page, so focus would stay where it was (a field of the tab, say), and
     // keys such as Enter and Escape would go there: the views take it.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused !== document.body && !panel.element.contains(focused)) focused.blur();
+    const cuts = this.handler.cuts();
+    if (cuts !== undefined) {
+      this.dragging = panel;
+      this.cutting = cuts;
+      this.path = [];
+      this.drawPath(e.clientX, e.clientY);
+      return;
+    }
     const p = this.point(panel, e);
     if (p === undefined) return;
     this.dragging = panel;
@@ -222,6 +241,7 @@ export class Painter {
 
   private onMove(e: MouseEvent): void {
     if (!this.on) return;
+    if (this.cutting !== undefined) return this.drawPath(e.clientX, e.clientY);
     const panel = this.dragging ?? this.panelAt(e);
     if (panel?.kind !== "2d" || this.space) {
       this.ringElement.hidden = true;
@@ -265,6 +285,8 @@ export class Painter {
   /** Adds a point to the lasso's outline and draws it, closed back to its start. */
   private drawPath(x: number, y: number): void {
     const base = this.overlay.element.getBoundingClientRect();
+    // A straight cut: from where it began to here.
+    if (this.cutting === "line") this.path!.splice(1);
     this.path!.push([x - base.left, y - base.top]);
     this.pathShape.setAttribute("points", this.path!.map(([a, b]) => `${a},${b}`).join(" "));
     this.pathElement.style.display = "";
@@ -272,7 +294,18 @@ export class Painter {
 
   private onUp(): void {
     if (this.dragging === undefined) return;
+    const panel = this.dragging;
     this.dragging = undefined;
+    if (this.cutting !== undefined) {
+      const base = this.overlay.element.getBoundingClientRect();
+      const r = panel.element.getBoundingClientRect();
+      const points = this.path!.map(([x, y]) => ({ x: x + base.left - r.left, y: y + base.top - r.top }));
+      this.cutting = undefined;
+      this.path = undefined;
+      this.pathElement.style.display = "none";
+      this.handler.cut(panel, points);
+      return;
+    }
     this.boxStart = undefined;
     this.boxElement.hidden = true;
     this.path = undefined;

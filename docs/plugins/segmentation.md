@@ -351,7 +351,8 @@ in its row.
   one, whatever **Paint over** says, until it is unlocked. Undo still takes
   back what was done before. Locks are kept in this browser with the volume.
 - **Grow**, **Shrink** and **Smooth**, under **Tidy up**, change the active
-  segment by **By (mm)**, in **3-D** or in **This section** (the section in
+  segment by **By (mm)** (at first 1 mm, or two voxels where they are finer
+  than half a millimetre), in **3-D** or in **This section** (the section in
   view, across the view last drawn in). Grow (dilate) adds every voxel within
   that distance of the segment, painting over what **Paint over** allows;
   Shrink (erode) takes away every voxel of it within that distance of its
@@ -377,6 +378,13 @@ in its row.
   or more, and the cut is where scikit-image's `watershed` puts it. A smaller
   distance cuts more. Each piece is done whole, so nothing is cut at a
   chunk's border; the box round one piece can hold at most 33 million voxels.
+- The **Cut** tool (`X`, under Paint) cuts the active segment by hand, in
+  any view: **Line**, dragged across it, cuts it in two (the line goes on
+  past its ends); **Outline** cuts out what is drawn round. The cut goes all
+  the way through along the line of sight, so in the 3-D view turn the
+  segment first until the cut is seen edge-on (hold **Space** to turn it
+  while the tool is on). The smaller side, or what is inside, becomes a new
+  segment, and one undo puts it back.
 - A long list (a copied segmentation can have 100,000 segments) draws only
   the rows in view as it scrolls. A layer opened with more than 1,000
   segments keeps Neuroglancer's own colours for them, not one each in the

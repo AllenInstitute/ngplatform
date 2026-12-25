@@ -4,7 +4,7 @@ import { type FakeDom, fakeDocument } from "@ngplatform/sdk/testing";
 import type { Placement } from "../../annotations/geometry.js";
 import type { Voxels } from "../../annotations/voxels.js";
 import { CowVolume } from "../cow_volume.js";
-import { Editor } from "../editor.js";
+import { Editor, usualAmount } from "../editor.js";
 import { type LabelType, LabelVolume, type Vec3 } from "../label_volume.js";
 import { Stroke } from "../history.js";
 import { nextSegments } from "../segments.js";
@@ -154,6 +154,77 @@ describe("a segment's pieces, tidied", () => {
     expect(await run("holes")).toBe("Segment 3 closes in no hole.");
     const away = await editing(new CowVolume([{ size: SIZE, voxelToRas: PLACE }], "uint32", { store: "s", layer: "o" }, read, "edited"), [199, 79, 7]);
     expect(await away.run("largest")).toContain("go to it first");
+  });
+});
+
+describe("a segment cut by hand", () => {
+  /** A view from in front, in perspective: the camera at z = -100, looking along z; 100 pixels a unit at a depth of 100. */
+  const project = (g: ArrayLike<number>) => (g[2] <= -100 ? undefined : { x: (1e4 * (g[0] - 30)) / (g[2] + 100), y: (1e4 * (g[1] - 30)) / (g[2] + 100), depth: 0 });
+  const cube = () => {
+    const v = new LabelVolume([80, 80, 80], "uint8", PLACE, "t");
+    fill(v, [[[10, 10, 10], [70, 50, 70], 3]]);
+    return v;
+  };
+  const drawnOver = async (v: LabelVolume, by: "line" | "outline", points: { x: number; y: number }[]) => {
+    const e = await editing(v, [0, 0, 0]);
+    e.editor.cutBy = by;
+    (e.editor as unknown as { cut(p: unknown, q: unknown): void }).cut({ kind: "3d", project, projection: () => project }, points);
+    await (e.editor as unknown as { queue: Promise<void> }).queue;
+    return e;
+  };
+  /** Where a voxel shows. */
+  const at = (x: number, y: number, z: number) => project([x, y, z])!;
+
+  it("in two along a line in the 3-D view, each voxel by the side it shows on; one undo puts it back", async () => {
+    const v = cube();
+    const [a, b] = [{ x: 500, y: -900 }, { x: 900, y: 1200 }];
+    const { session } = await drawnOver(v, "line", [a, b]);
+    const n = counts(v);
+    expect(n[3] + n[4]).toBe(60 * 40 * 60);
+    expect(n[3]).toBeGreaterThan(n[4]);
+    let wrong = 0;
+    for (let z = 10; z < 70; ++z) for (let y = 10; y < 50; ++y) for (let x = 10; x < 70; ++x) {
+      const p = at(x, y, z);
+      const smaller = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 0;
+      if (v.get(x, y, z) !== (smaller ? 4 : 3)) ++wrong;
+    }
+    expect(wrong).toBe(0);
+    session.history.undo();
+    expect(counts(v)).toEqual({ 3: 60 * 40 * 60 });
+  });
+
+  it("round an outline: what shows inside is cut out, all the way through", async () => {
+    const v = cube();
+    // An L.
+    const outline = [[0, 0], [600, 0], [600, 200], [200, 200], [200, 600], [0, 600]].map(([x, y]) => ({ x: x + 0.5, y: y + 0.5 }));
+    await drawnOver(v, "outline", outline);
+    let wrong = 0;
+    for (let z = 10; z < 70; ++z) for (let y = 10; y < 50; ++y) for (let x = 10; x < 70; ++x) {
+      const { x: X, y: Y } = at(x, y, z);
+      const within = X > 0.5 && Y > 0.5 && ((X < 600.5 && Y < 200.5) || (X < 200.5 && Y < 600.5));
+      if (v.get(x, y, z) !== (within ? 4 : 3)) ++wrong;
+    }
+    expect(wrong).toBe(0);
+    expect(counts(v)[4]).toBeGreaterThan(1000);
+  });
+
+  it("leaves it whole when the line misses it", async () => {
+    const v = cube();
+    const { session } = await drawnOver(v, "line", [{ x: 5000, y: 0 }, { x: 5000, y: 100 }]);
+    expect(counts(v)).toEqual({ 3: 60 * 40 * 60 });
+    expect(session.history.canUndo).toBe(false);
+  });
+});
+
+describe("how far Grow, Shrink, Smooth and Split go", () => {
+  it("starts from the size of the voxels, and is each volume's own once chosen", async () => {
+    expect([1, 0.7, 0.5, 0.01, 0.0034, 3].map(usualAmount)).toEqual([1, 1, 1, 0.02, 0.0068, 3]);
+    const fine = new LabelVolume([64, 64, 64], "uint8", PLACE.map((v, i) => (i < 12 && i % 4 !== 3 ? v * 0.01 : v)), "fine");
+    const { editor } = await editing(fine);
+    expect(editor.morphAmount).toBe(0.02);
+    editor.morphAmount = 0.05;
+    expect(editor.morphAmount).toBe(0.05);
+    expect((await editing(drawn())).editor.morphAmount).toBe(1);
   });
 });
 

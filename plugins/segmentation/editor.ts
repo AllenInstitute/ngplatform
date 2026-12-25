@@ -27,7 +27,7 @@
  * The volume lives in the page (./label_volume.ts) and shows as a
  * segmentation layer that reads it as an OME-Zarr store (./session.ts).
  */
-import type { Disposer, PlatformContext } from "@ngplatform/sdk";
+import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { downloadBlob, el } from "@ngplatform/sdk/dom";
 import { cleanAddress, type ImageUse, makerText, makeRecord, recordAttributes, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
@@ -43,6 +43,7 @@ import { storeOf, withoutStep } from "../volume-view/sources.js";
 import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
+import { cut, type Drawn, type Point } from "./cut.js";
 import { follow, type Run, Runs } from "./pieces.js";
 import { Splitter } from "./split_client.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
@@ -88,6 +89,9 @@ const MAX_FOLLOWED = 2048;
 const MAX_PARTS = 100_000;
 
 const plural = (n: number, what: string) => `${n.toLocaleString()} ${what}${n === 1 ? "" : "s"}`;
+
+/** What Grow, Shrink, Smooth and Split start at (mm): 1 mm for a scan of the body, two voxels where they are finer than half of that, one where coarser. */
+export const usualAmount = (voxel: number): number => +(voxel > 1 ? voxel : Math.min(1, 2 * voxel)).toPrecision(2);
 
 /** The chunks a tool may read at once in a volume edited in place. */
 export function reachChunks(volume: LabelVolume): number {
@@ -212,10 +216,19 @@ export class Editor implements LabelVolumes {
   quickPrompts: { session: Session; method: string; axis: number; index: number; box?: { lo: Vec3; hi: Vec3 }; points: { at: Vec3; positive: boolean }[] } | undefined;
   /** Following a structure goes at most this many sections each way (it stops where the structure ends). */
   spreadCount = 15;
-  /** Grow, Shrink and Smooth: by this much (mm; σ for Smooth), in 3-D or in the section in view. */
-  morphAmount = 1;
+  /** Grow, Shrink, Smooth and Split: by this much (mm; σ for Smooth), each volume its own; until chosen, what suits its voxels. */
+  get morphAmount(): number {
+    const s = this.current;
+    return s?.amount ?? (s === undefined ? 1 : usualAmount(Math.min(...voxelEdges(s.volume.voxelToRas))));
+  }
+  set morphAmount(mm: number) {
+    if (this.current !== undefined) this.current.amount = mm;
+  }
+  /** Those, in 3-D or in the section in view. */
   morphScope: "3d" | "section" = "3d";
   private readonly splitter = new Splitter();
+  /** The Cut tool: in two along a line, or out what is inside an outline. */
+  cutBy: "line" | "outline" = "line";
   /** Pieces of fewer voxels than this are small ones. */
   smallPiece = 100;
   saveFormat: "nii.gz" | "zarr" = "nii.gz";
@@ -264,6 +277,8 @@ export class Editor implements LabelVolumes {
       look: () => ({ colour: this.tool === "erase" || this.current === undefined ? undefined : this.current.colour(this.value) }),
       boxDrag: () => selects(this.tool),
       pathDrag: () => this.tool === "lasso",
+      cuts: () => (this.tool === "cut" ? this.cutBy : undefined),
+      cut: (panel, points) => this.cut(panel, points),
       wheel: (notches) => {
         if (!brushes(this.tool)) return false;
         this.brushSize(notches);
@@ -1567,18 +1582,35 @@ export class Editor implements LabelVolumes {
     });
   }
 
+  /** The active segment cut by what was drawn over a view: the smaller side, or what is inside, a segment of its own. */
+  private cut(panel: ViewPanelInfo, points: Point[]): void {
+    const session = this.current;
+    const placed = session?.placement();
+    if (session === undefined || placed === undefined) return;
+    const [a, b] = [points[0], points[points.length - 1]];
+    if (this.cutBy === "line" ? Math.hypot(b.x - a.x, b.y - a.y) < 4 : points.length < 3) {
+      this.ctx.ui.toast(this.cutBy === "line" ? "Drag across the segment to cut it." : "Draw round the part to cut out: hold the button down and come back near the start.");
+      return;
+    }
+    const position = (this.ctx.viewer.getState() as { position?: number[] }).position ?? [];
+    // The view as it is now: it may be turned before the cut is done.
+    const project = panel.projection?.() ?? ((g: ArrayLike<number>) => panel.project(g));
+    const shows = (x: number, y: number, z: number) => project(toGlobal(placed, [x, y, z], position));
+    this.tidyPieces("cut", { shows, drawn: this.cutBy === "line" ? { line: [a, b] } : { outline: points } });
+  }
+
   /**
    * The active segment's pieces (pieces.ts), in 3-D or in the section in view: each a segment of its own, the
    * largest kept as it is (`separate`); all but the largest taken away (`largest`), or those under `smallPiece`
    * voxels (`small`); every object in it a segment, those that touch cut apart where the segment is narrower
    * between them by `morphAmount` mm (`split`, split.ts); or what it closes in painted (`holes`), over what Paint over allows. One undoable stroke.
    */
-  tidyPieces(what: "separate" | "split" | "largest" | "small" | "holes"): void {
+  tidyPieces(what: "separate" | "split" | "cut" | "largest" | "small" | "holes", by?: { shows: (x: number, y: number, z: number) => Point | undefined; drawn: Drawn }): void {
     const session = this.current;
     if (session === undefined || this.isLocked(session, this.value)) return;
     const { value, smallPiece: least, morphAmount: neck } = this;
     const only = this.overwrite === "empty" ? 0 : undefined;
-    const axis = this.morphScope === "section" ? this.axis : undefined;
+    const axis = this.morphScope === "section" && what !== "cut" ? this.axis : undefined;
     const placed = session.placement();
     const position = (this.ctx.viewer.getState() as { position?: number[] }).position ?? [];
     const here = placed && toVoxel(placed, position).map(voxelIndex);
@@ -1611,13 +1643,14 @@ export class Editor implements LabelVolumes {
         done = `Filled ${plural(holes.count, "hole")} of segment ${value}${where}: ${plural(stroke.changes, "voxel")}${only === 0 ? " (empty ones only)" : ""}.`;
       } else {
         if (what === "split" && runs.voxels > 2e6) say(`Splitting segment ${value}…`);
-        const objects = what === "split" ? await this.splitter.objects(runs, v.size, voxelEdges(v.voxelToRas), neck, section) : undefined;
+        const objects = what === "split" ? await this.splitter.objects(runs, v.size, voxelEdges(v.voxelToRas), neck, section)  : by !== undefined ? cut(runs, by.shows, by.drawn) : undefined;
         const { sizes, of } = objects ?? runs.pieces();
+        if (what === "cut" && sizes.includes(0)) return say(`The cut does not go through segment ${value}, the active one.`);
         if (sizes.length === 1 && what === "split") return say(`Segment ${value} is one object${where}: nothing in it is narrower than what it joins by ${neck} mm. Try a smaller distance.`);
         if (sizes.length === 1 && what !== "small") return say(`Segment ${value} is in one piece${where}.`);
         // What each piece becomes: undefined, as it is.
         const to: (number | undefined)[] = [];
-        if (what === "separate" || what === "split") {
+        if (what === "separate" || what === "split" || what === "cut") {
           if (sizes.length > MAX_PARTS) return say(`Segment ${value} is in ${sizes.length.toLocaleString()} pieces${where}: remove the small ones first (at most ${MAX_PARTS.toLocaleString()} become segments).`);
           const numbers = nextSegments([...v.counts().keys(), ...session.labels.keys(), value, ...(inPlace ? [v.largestSeen] : [])], LABEL_MAX[v.type], sizes.length - 1);
           if (numbers === undefined) return say(`A ${v.type} label volume has no numbers left for ${plural(sizes.length - 1, "more segment")}: remove small pieces first.`);
@@ -1655,7 +1688,9 @@ export class Editor implements LabelVolumes {
         await runs.paint(v, moved, (x, y, z, i) => stroke.set(x, y, z, becomes[i]), ready);
         give?.();
         done =
-          what === "separate" || what === "split"
+          what === "cut"
+            ? `Cut segment ${value} in two: ${plural(sizes[0], "voxel")} stay, ${plural(sizes[1], "voxel")} are segment ${to[1]}.`
+            : what === "separate" || what === "split"
             ? `Segment ${value} is ${sizes.length.toLocaleString()} segments now${where}: it keeps the largest, ${plural(sizes[0], "voxel")}.`
             : `Removed ${plural(gone, "piece")} of segment ${value}${where}: ${plural(stroke.changes, "voxel")}. ${gone < sizes.length ? `${plural(sizes.length - gone, "piece")} left.` : "Nothing of it is left."}`;
       }

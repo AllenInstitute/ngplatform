@@ -6,7 +6,7 @@
  * tools it needs.
  */
 
-export type Tool = "move" | "brush" | "erase" | "lasso" | "fill" | "pick" | "quick" | "ai";
+export type Tool = "move" | "brush" | "erase" | "lasso" | "fill" | "cut" | "pick" | "quick" | "ai";
 
 export interface ToolInfo {
   id: Tool;
@@ -24,6 +24,7 @@ export const TOOLS: ToolInfo[] = [
   { id: "erase", group: "draw", title: "Erase", key: "E", hint: "Paint 0; Alt+wheel or [ and ] change the size" },
   { id: "lasso", group: "draw", title: "Lasso", key: "L", hint: "Draw a closed outline in a 2-D view: inside it is painted with the active segment (or erased), in that section" },
   { id: "fill", group: "draw", title: "Fill", key: "F", hint: "Fill the region clicked with the active segment, in its section (2-D) or a box round it (3-D)" },
+  { id: "cut", group: "draw", title: "Cut", key: "X", hint: "Drag across the active segment in any view, 3-D too: it is cut in two there, all the way through; or draw round a part to cut it out. Hold Space to turn the view" },
   { id: "pick", group: "draw", title: "Pick segment", key: "I", hint: "The segment clicked becomes the active one" },
   { id: "quick", group: "draw", title: "Quick select", key: "Q", hint: "Drag a box round a structure in a 2-D view, or click it: by threshold" },
   { id: "ai", group: "ai", title: "AI segment", key: "A", hint: "Segment with a model: a box or clicks in a 2-D view; a section, a section tracked through the volume, or 3-D at once" },

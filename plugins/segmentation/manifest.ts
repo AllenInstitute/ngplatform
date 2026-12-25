@@ -68,6 +68,7 @@ export const SEGMENTATION_MANIFEST: Manifest = {
       tool("l", "lasso"),
       { key: "f", command: "segmentation.tool", args: { tool: "fill", fill3d: false }, when: EDITING },
       { key: "shift+f", command: "segmentation.tool", args: { tool: "fill", fill3d: true }, when: EDITING },
+      tool("x", "cut"),
       tool("i", "pick"),
       tool("q", "quick"),
       tool("a", "ai"),

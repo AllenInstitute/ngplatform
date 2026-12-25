@@ -615,6 +615,8 @@ export interface ViewPanelInfo {
    * within its section's thickness).  Undefined behind the camera.
    */
   project(global: ArrayLike<number>): { x: number; y: number; depth: number } | undefined;
+  /** `project` as the view is now, whatever it does next; quick enough for millions of positions. */
+  projection?(): (global: ArrayLike<number>) => { x: number; y: number; depth: number } | undefined;
 }
 
 // ---------------------------------------------------------- in-view tools
