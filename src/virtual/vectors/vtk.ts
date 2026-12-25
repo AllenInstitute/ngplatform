@@ -6,7 +6,8 @@
  * https://docs.vtk.org/en/latest/design_documents/VTKFileFormats.html
  *
  * VTK does not say which way its axes run.  3D Slicer writes `SPACE=LPS`
- * or `SPACE=RAS` in the title, which is followed; others are taken as RAS.
+ * or `SPACE=RAS` in the title, which is followed; others are taken as RAS
+ * (as in ./mesh_files.ts).
  */
 import type { MeshData } from "./mesh_files.js";
 import type { Tract } from "./tracts.js";

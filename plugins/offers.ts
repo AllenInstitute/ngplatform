@@ -125,6 +125,11 @@ export const OFFERS: Record<string, Offer> = {
     toast: false,
     applies: (scene) => scene.layers.some((l) => l.type === "segmentation") && "list",
   },
+  "org.ngplatform.compare-labels": {
+    pitch: "score one segmentation against another, or combine several people's",
+    toast: false,
+    applies: (scene) => labelVolumes(scene).length > 1 && "list",
+  },
   "org.ngplatform.annotations": {
     pitch: "a table of annotations, with groups, values and comments",
     toast: true,

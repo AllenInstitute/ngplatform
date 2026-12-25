@@ -54,6 +54,16 @@ The production polish: the work of an audit of every panel and plugin
 - Large structures are told in millimetres, and a search may leave a column's
   unit out (`size>200`).
 
+### Scores and agreement
+
+- **Compare labels**, a new plugin, scores one segmentation against another:
+  Dice, Jaccard, and the mean, 95 % and largest distance between their
+  borders, label by label, with a layer of where they differ. The numbers are
+  those of MONAI and SimpleITK.
+- It also combines several people's labels of an image into one, by STAPLE or
+  by most votes, says how each person did, and makes a map of how likely a
+  label is at each voxel.
+
 ### Files that open
 
 - Scans saved by 3D Slicer, ITK-SNAP, MRtrix3, AFNI and the MINC tools open
@@ -92,6 +102,14 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Segmentation
 
+- **3-D surface**: a painted segment's surface, shown in the 3-D view or saved
+  as PLY, STL or OBJ. It is closed and holds the volume of the segment's
+  voxels, however much it is smoothed.
+- **Probability map**: an image of how likely each voxel is to be a segment is
+  kept with it. It moves with the labels, is saved with them as OME-Zarr, and
+  can set the segment's border.
+- Mesh files say that they are in RAS, which 3D Slicer needs to place them,
+  and those that say LPS, as 3D Slicer's do, open the right way round.
 - A segment's holes are filled, stray pieces removed, and pieces made segments
   of their own. **Split touching** parts objects drawn as one; **Cut** parts one
   by hand along a line or an outline.

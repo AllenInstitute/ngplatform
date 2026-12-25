@@ -1,7 +1,8 @@
 /**
  * Writing geometry to files: tractograms as TrackVis .trk, TRX and MRtrix .tck,
  * meshes as OBJ, binary STL and binary PLY, points as CSV.  Coordinates are
- * RAS millimetres, as the platform's readers give them.
+ * RAS millimetres, as the platform's readers give them.  A mesh says so as 3D
+ * Slicer does (`SPACE=RAS`), which takes one that does not for LPS.
  */
 import { zipStore } from "../../core/zip.js";
 import type { MeshData } from "../vectors/mesh_files.js";
@@ -152,7 +153,7 @@ export function tckFile(curves: Curves): Uint8Array {
 
 /** Wavefront OBJ: vertices, then each object's faces under its name (1-based indices). */
 export function objFile(mesh: MeshData): Uint8Array {
-  const lines: string[] = [];
+  const lines = ["# SPACE=RAS"];
   const p = mesh.positions;
   for (let i = 0; i < p.length; i += 3) lines.push(`v ${p[i]} ${p[i + 1]} ${p[i + 2]}`);
   for (let o = 0; o < mesh.objects.length; ++o) {
@@ -170,7 +171,7 @@ export function stlFile(mesh: MeshData): Uint8Array {
   const n = t.length / 3;
   const out = new Uint8Array(84 + 50 * n);
   const view = new DataView(out.buffer);
-  ascii(view, 0, "binary STL written by ngplatform");
+  ascii(view, 0, "binary STL written by ngplatform, SPACE=RAS");
   view.setUint32(80, n, true);
   for (let f = 0, at = 84; f < n; ++f, at += 50) {
     const v = [0, 1, 2].map((c) => [p[3 * t[3 * f + c]], p[3 * t[3 * f + c] + 1], p[3 * t[3 * f + c] + 2]]);
@@ -188,7 +189,7 @@ export function stlFile(mesh: MeshData): Uint8Array {
 export function plyFile(mesh: MeshData): Uint8Array {
   const vertices = mesh.positions.length / 3;
   const faces = mesh.triangles.length / 3;
-  const header = `ply\nformat binary_little_endian 1.0\ncomment written by ngplatform\nelement vertex ${vertices}\nproperty float x\nproperty float y\nproperty float z\nelement face ${faces}\nproperty list uchar int vertex_indices\nend_header\n`;
+  const header = `ply\nformat binary_little_endian 1.0\ncomment written by ngplatform\ncomment SPACE=RAS\nelement vertex ${vertices}\nproperty float x\nproperty float y\nproperty float z\nelement face ${faces}\nproperty list uchar int vertex_indices\nend_header\n`;
   const out = new Uint8Array(header.length + 12 * vertices + 13 * faces);
   const view = new DataView(out.buffer);
   ascii(view, 0, header);

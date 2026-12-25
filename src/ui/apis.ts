@@ -156,9 +156,10 @@ export function createPlatformApis(wb: Workbench): { workspace: WorkspaceApi; vi
     askUnit: (layers) => wb.units.ask(layers),
     layerBounds: (layer) => engine.layerBounds(layer),
     renderedLevel: (layer) => engine.renderedLevel(layer),
-    setLayerTransform: (layer, matrix) => {
+    setLayerTransform: (layer, matrix, options = {}) => {
+      if (options.quiet) return store.quietly(() => engine.setLayerTransform(layer, matrix));
       engine.setLayerTransform(layer, matrix);
-      store.scheduleSettle();
+      store.layerMoved();
     },
     onRendered: (callback) => engine.onRendered(callback),
     thumbnail: (width, height, view) => engine.thumbnail(width, height, view),

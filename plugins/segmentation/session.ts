@@ -14,7 +14,7 @@
 import { Superpixels } from "./superpixels.js";
 import type { PlatformContext } from "@ngplatform/sdk";
 import type { ImageUse } from "@ngplatform/sdk/record";
-import { between, multiply, type Placement, placement } from "../annotations/geometry.js";
+import { between, multiply, type Placement, placement, voxelVolume } from "../annotations/geometry.js";
 import { space } from "../annotations/scene.js";
 import type { ImageLevel, Voxels } from "../annotations/voxels.js";
 import { History } from "./history.js";
@@ -331,6 +331,17 @@ export class Session {
   /** The reference image's levels' voxel sizes (mm), finest first; none without a reference. */
   referenceLevels(): number[] {
     return this.reference?.levels.map((l) => l.voxelSize) ?? [];
+  }
+
+  /** Of another image's levels, the one nearest the labels' voxels in size, and the labels' voxels to its; undefined when it is not placed in the same dimensions. */
+  nearestLevel(layer: string, levels: ImageLevel[]): { level: number; affine: Float64Array } | undefined {
+    const own = this.placement();
+    const side = Math.cbrt(voxelVolume(this.volume.voxelToRas));
+    const off = (l: ImageLevel) => Math.abs(Math.log(l.voxelSize / side));
+    const level = levels.reduce((best, l, i) => (off(l) < off(levels[best]) - 1e-6 ? i : best), 0);
+    const theirs = placement(this.ctx.viewer.layerTransform(layer), levels[level].voxelToRas, space(this.ctx));
+    const affine = own && theirs && between(own, theirs);
+    return affine && { level, affine };
   }
 
   /**

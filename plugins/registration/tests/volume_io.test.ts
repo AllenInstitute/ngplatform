@@ -133,7 +133,8 @@ describe("OME-Zarr", () => {
       expect(group.attributes.ome.version).toBe(what.startsWith("along") ? "0.5" : "0.6");
       // Halved until no more than 64 a side: 150 → 75 → 38.
       expect([...files.keys()].filter((k) => k.endsWith("/zarr.json"))).toEqual(["0/zarr.json", "1/zarr.json", "2/zarr.json"]);
-      const base = "https://example.org/t.ome.zarr/";
+      // (An address of its own: what was found at one is kept for some seconds.)
+      const base = `https://example.org/${what.slice(0, 5)}.ome.zarr/`;
       serve(files, base);
       const reader = new VolumeReader();
       const { levels } = await reader.open([base], undefined);

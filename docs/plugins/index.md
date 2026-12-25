@@ -32,6 +32,7 @@ you need them: turn one on in the Plugins panel, or find it by what it does in
 | [Proofreading](proofreading.md) | tool | a store set up for proofreading, or a graphene segmentation | Skeletons corrected a node at a time, as in CATMAID; segments merged and split, as in CAVE; with other people, a history and undo. |
 | [Annotations](annotations.md) | tool | an annotation layer | Labels on the views for figures, measurements, and statistics in a region. |
 | [Object table](object-table.md) | tool | a segmentation or Zarr Vectors layer | A row for each object of a layer, or of your own CSV or Parquet table: measure size, shape and brightness, find, sort, plot, go to one, show only some, colour by any column. |
+| [Compare labels](compare-labels.md) | tool | two segmentations of one image | One segmentation scored against another (overlap, distance between borders, where they differ), and several people's labels combined into one (STAPLE, most votes). |
 | [Segmentation](segmentation.md) | tool | a segmentation (label volume) | Label volumes drawn by hand, as in WebKnossos: a new segmentation layer on an image's grid or a copy of a segmentation, a tool bar over the views, a segment list, saving as NIfTI or OME-Zarr. |
 | [Registration](registration.md) | tool | two images | Move a layer by hand (as Freeview) or by landmarks; save the transform or the moved image. |
 | [Anatomical rendering](anatomical-rendering.md) | tool | an image | Photorealistic, path-traced views of an image on a GPU: this computer, another over SSH, or WebGPU in the page. |

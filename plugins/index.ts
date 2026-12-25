@@ -11,6 +11,7 @@ import type { Manifest, PluginModule, VirtualFormat } from "@ngplatform/sdk";
 import { ANATOMICAL_RENDERING_MANIFEST } from "./anatomical-rendering/manifest.js";
 import { ANNOTATIONS_MANIFEST } from "./annotations/manifest.js";
 import { DICOM_MANIFEST } from "./dicom/manifest.js";
+import { COMPARE_LABELS_MANIFEST } from "./compare-labels/manifest.js";
 import { OBJECT_TABLE_MANIFEST } from "./object-table/manifest.js";
 import { ATLAS_MANIFEST } from "./atlas/manifest.js";
 import { COLLECTIONS_MANIFEST } from "./collections/manifest.js";
@@ -206,6 +207,14 @@ export const CATALOGUE: CatalogueEntry[] = [
     summary: "A row for each object of a layer, or of your own table: find, sort, plot, go to one, show only some, colour by any column.",
     group: "labels",
     offer: offer(OBJECT_TABLE_MANIFEST.id),
+  },
+  {
+    manifest: COMPARE_LABELS_MANIFEST,
+    guide: async () => (await import("./compare-labels/guide.js")).GUIDE,
+    load: async () => (await import("./compare-labels/plugin.js")).plugin,
+    summary: "Scores one segmentation against another, shows where they differ, and combines several people's labels into one.",
+    group: "labels",
+    offer: offer(COMPARE_LABELS_MANIFEST.id),
   },
   {
     manifest: ANNOTATIONS_MANIFEST,

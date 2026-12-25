@@ -203,6 +203,17 @@ export class WorkspaceStore {
     this.settleTimer = setTimeout(() => this.settle(), this.options.settleDelay ?? 400);
   }
 
+  /**
+   * A layer was moved by the user, through a plugin.  Neuroglancer writes
+   * transforms of its own as sources load, so one alone is no edit
+   * (`editSignature`): this says that the next settle has one.
+   */
+  layerMoved(): void {
+    this.moved = true;
+    this.scheduleSettle();
+  }
+  private moved = false;
+
   /** Records a settled state: one undo step, and the address bar updated. */
   settle(): void {
     if (this.settleTimer !== undefined) clearTimeout(this.settleTimer);
@@ -216,7 +227,7 @@ export class WorkspaceStore {
     // current undo entry instead of adding one.
     const editKey = editSignature(workspace);
     const echo = performance.now() - this.quietSince < QUIET_ECHO_MS && this.lastInput < this.quietSince;
-    if (this.amend || echo || !this.inputSinceOpen || (this.lastEditKey !== undefined && editKey === this.lastEditKey && !this.history.isAdopting)) {
+    if (this.amend || echo || !this.inputSinceOpen || (!this.moved && this.lastEditKey !== undefined && editKey === this.lastEditKey && !this.history.isAdopting)) {
       this.history.replaceCurrent(snapshot);
     } else {
       const step = describeStep(this.lastWorkspace, workspace);
@@ -226,6 +237,7 @@ export class WorkspaceStore {
     this.lastWorkspace = workspace;
     this.lastEditKey = editKey;
     this.amend = false;
+    this.moved = false;
     if (!this.options.framed) {
       const hash = "#!" + encodeFragment(JSON.stringify(workspace));
       if (hash !== this.lastHash) {

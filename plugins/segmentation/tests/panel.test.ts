@@ -81,6 +81,8 @@ function fakeEditor(session?: Partial<Session>) {
     saveStatus: undefined as { kind: "progress" | "error"; text: string } | undefined,
     keptHere: [] as KeptInfo[],
     masks: { list: () => [] as { layer: string; labels?: string; value: number }[], status: undefined, remove: vi.fn() },
+    surfaces: { smooth: 10, format: "ply", busy: undefined, said: undefined, state: () => "none", show: vi.fn(), save: vi.fn() },
+    maps: { border: 0.5, status: undefined, of: () => undefined, images: () => [], set: vi.fn() },
     storage: {},
     sam: new SamModel(),
     medsam2: new MedSam2Model(),

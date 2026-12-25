@@ -508,8 +508,8 @@ export interface ViewerApi {
    * Resolves to `hasUnit(layers)` after; at once when there is nothing to ask.
    */
   askUnit?(layers?: readonly string[]): Promise<boolean>;
-  /** Sets a layer's transform matrix (same form as `layerTransform`'s), as one undo step. */
-  setLayerTransform(layer: string, matrix: Float64Array): void;
+  /** Sets a layer's transform matrix (same form as `layerTransform`'s), as one undo step; with `quiet`, as part of the current one (a layer that follows another). */
+  setLayerTransform(layer: string, matrix: Float64Array, options?: { quiet?: boolean }): void;
   /**
    * Where a layer's data lies in the global space, how fine it is, and its
    * pyramid's levels: undefined until it has loaded (or for a layer with

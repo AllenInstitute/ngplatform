@@ -35,6 +35,8 @@ export interface SegmentationSaved {
   hidden?: Record<string, number[]>;
   /** Images shown through a mask, by their masked store's address (see masks.ts). */
   masks?: Record<string, MaskSaved>;
+  /** Segments' probability maps: by label volume id and segment, the layer (see maps.ts). */
+  maps?: Record<string, Record<string, string>>;
 }
 
 /** Colours for new groups, distinct from the segment palette's first ones. */

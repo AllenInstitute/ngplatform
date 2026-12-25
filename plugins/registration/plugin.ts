@@ -47,6 +47,7 @@ import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { WorkerRpc } from "@ngplatform/sdk/worker_rpc";
 import { askUnit } from "@ngplatform/sdk/units";
 import { storeOf } from "../volume-view/sources.js";
+import { neuroglancer } from "../annotations/geometry.js";
 import { ALIGN_MODELS, type AlignFailure, type AlignModel, type Placement } from "./align.js";
 import { COMPARE_MODES, type CompareMode, compared, DEFAULT_SQUARE, modeOf, SPLIT, SQUARE, uncompared } from "./compare.js";
 import { apply4, describe, fit, type Fit, identity4, invert4, type Mat4, MINIMUM, type Model, multiply4, type Vec3 } from "./fit.js";
@@ -177,18 +178,6 @@ export function physical(t: LayerTransform, matrix: ArrayLike<number> = t.matrix
     p[4 * r + 3] = sout[r] * matrix[12 + r];
   }
   return p;
-}
-
-/** A physical matrix back in Neuroglancer's form (column-major). */
-export function neuroglancer(t: LayerTransform, p: Mat4): Float64Array {
-  const sout = [0, 1, 2].map((r) => mm(t.output.scales[r], t.output.units[r]));
-  const m = new Float64Array(16);
-  m[15] = 1;
-  for (let r = 0; r < 3; ++r) {
-    for (let c = 0; c < 3; ++c) m[4 * c + r] = p[4 * r + c];
-    m[12 + r] = p[4 * r + 3] / sout[r];
-  }
-  return m;
 }
 
 const fmt = (v: number) => (Math.abs(v) >= 100 ? v.toFixed(1) : v.toFixed(2));

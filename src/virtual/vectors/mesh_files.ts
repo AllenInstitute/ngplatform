@@ -23,6 +23,12 @@ export interface MeshData {
   values?: { name: string; values: Float32Array }[];
 }
 
+/** What a mesh file says of its axes, as 3D Slicer writes it (`SPACE=LPS`): turned to RAS. Others are taken as they are. */
+function toRas(positions: Float32Array, said: string): Float32Array {
+  if (/SPACE=LPS/.test(said)) for (let i = 0; i < positions.length; ++i) if (i % 3 !== 2) positions[i] = -positions[i];
+  return positions;
+}
+
 /** One object: every triangle is object 0. */
 function single(positions: Float32Array, triangles: Uint32Array, name: string): MeshData {
   return { positions, triangles, triangleObject: new Uint32Array(triangles.length / 3), objects: [name] };
@@ -70,7 +76,7 @@ export function parseStl(bytes: Uint8Array, name = "mesh"): MeshData {
     if (values.length % 9 !== 0) throw new Error("an ASCII STL whose facets do not have three vertices each");
     corners = Float32Array.from(values);
   }
-  const { positions, triangles } = mergeCorners(corners);
+  const { positions, triangles } = mergeCorners(toRas(corners, new TextDecoder("latin1").decode(bytes.subarray(0, 80))));
   return single(positions, triangles, name);
 }
 
@@ -115,7 +121,7 @@ export function parseObj(text: string, name = "mesh"): MeshData {
     }
   }
   if (objects.length === 0) objects.push(name);
-  return { positions: Float32Array.from(positions), triangles: Uint32Array.from(triangles), triangleObject: Uint32Array.from(triangleObject), objects };
+  return { positions: toRas(Float32Array.from(positions), text.slice(0, 4096)), triangles: Uint32Array.from(triangles), triangleObject: Uint32Array.from(triangleObject), objects };
 }
 
 const PLY_TYPES: Record<string, [number, string]> = {
@@ -223,9 +229,9 @@ export function parsePly(bytes: Uint8Array, name = "mesh"): MeshData {
         }
       }
     }
-    return single(positions, out.slice(0, length), name);
+    return single(toRas(positions, head.slice(0, end)), out.slice(0, length), name);
   }
-  return single(positions, Uint32Array.from(triangles), name);
+  return single(toRas(positions, head.slice(0, end)), Uint32Array.from(triangles), name);
 }
 
 /** Surfaces in no anatomical space: left where the file puts them. */

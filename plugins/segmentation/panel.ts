@@ -29,6 +29,7 @@ import { MEDSAM2, type MedSam2Model, medsam2Base } from "./medsam2_model.js";
 import { niftiBytes } from "./save.js";
 import { groupOf, grouped } from "./segment_groups.js";
 import { type SegmentRow, segmentName } from "./segments.js";
+import { MESH_FORMATS, type MeshFormat, SMOOTHING } from "./segment_surface.js";
 import type { Session } from "./session.js";
 import { edges } from "./toolbar.js";
 import { brushes, type Job, JOBS, PAINT_TOOLS, type Tool, wayName, WAYS } from "./tools.js";
@@ -44,6 +45,10 @@ const OVERSCAN = 8;
 const ORGAN_INFO = `A 3-D mask of everything that is not background, from ${MOBILE_SAM.name} (${MOBILE_SAM.licence}, ${(MODEL_BYTES / 1e6).toFixed(1)} MB, downloaded on first use and kept in this browser), run in this page. It looks at 24 sections in each of the three directions of a coarse level and puts their masks together. The mask is worked out at about 1/200 of the image's length whatever the label volume's level: a finer level gives a smoother edge, not a more exact one. It takes tissue to be brighter than what surrounds it.`;
 
 const MASK_INFO = `Shows an image only inside a segment, as Freeview does: in the sections, and in renders made in this browser. The rest is hidden, not deleted: untick it to see the whole image again. The image keeps its name, colours and render settings, and the mask follows later edits of the segment. It can be any image that lies in the same place, not only the one drawn on.`;
+
+const MAP_INFO = "An image of how likely each voxel is to be this segment, from 0 to 1 (or any other scale): from Compare labels, a network or an atlas. It stays with the segment: it moves when the labels are moved, is remembered in the link, and is saved with them as OME-Zarr. It can set the segment's border, and set it again elsewhere.";
+
+const SURFACE_INFO = "The active segment as a closed surface of triangles: a layer of its own in the 3-D view, or a file for 3D Slicer, Blender, MeshLab or a 3-D printer. It holds the same volume as the segment's voxels, however much it is smoothed, and no point is moved by more than about half a voxel. It does not follow later edits: make it again.";
 
 /** A volume in the unit that suits its size: cm³ from 1 cm³ up. */
 export const volumeText = (mm3: number): string => (mm3 >= 1000 ? `${fmt(mm3 / 1000)} cm³` : physical(mm3, 3));
@@ -101,6 +106,8 @@ export class Panel {
     const workBody = region(() => (e.current ? this.work(e.current) : []));
     const newBody = region(() => this.newForm());
     const maskBody = region(() => this.mask());
+    const mapBody = region(() => (e.current ? this.map(e.current) : []));
+    const surfaceBody = region(() => (e.current ? this.surface(e.current) : []));
     const segmentsBody = region(() => (e.current ? this.segmentList(e.current) : []));
     const tidyBody = region(() => (e.current ? this.tidy(e.current) : []));
     const valuesBody = region(() => (e.current ? this.intensity(e.current) : []));
@@ -108,10 +115,12 @@ export class Panel {
     const newCard = card("segmentation.other", "Choose the grid, or open a file", {}, newBody);
     const segmentsCard = card("segmentation.segments", "Segments", { open: true, badge: " " }, segmentsBody);
     const maskCard = card("segmentation.mask", "Use as a mask", { open: true, badge: " ", info: MASK_INFO }, maskBody);
+    const surfaceCard = card("segmentation.surface", "3-D surface", { info: SURFACE_INFO }, surfaceBody);
+    const mapCard = card("segmentation.map", "Probability map", { info: MAP_INFO }, mapBody);
     const tidyCard = card("segmentation.tidy", "Tidy up", {}, tidyBody);
     const valuesCard = card("segmentation.values", "Image values", { info: "Limits what is painted to a range of the image's values." }, valuesBody);
     const keptCard = card("segmentation.kept", "Kept in this browser", { badge: " ", info: "Copies of label volumes as drawn, kept by this browser so a reload or a closed tab does not lose them. They are not saved files: save a volume to keep it." }, keptBody);
-    host.append(el("div", { class: "sg" }, head, status, saveBody, start, newCard, workBody, segmentsCard, maskCard, tidyCard, valuesCard, keptCard));
+    host.append(el("div", { class: "sg" }, head, status, saveBody, start, newCard, workBody, segmentsCard, surfaceCard, mapCard, maskCard, tidyCard, valuesCard, keptCard));
     const badge = (c: HTMLElement, text: string) => (c.querySelector(".card-badge")!.textContent = text);
 
     const draw = () => {
@@ -128,6 +137,8 @@ export class Panel {
       if (!maskCard.hidden) maskBody.update([s?.fileName, s?.layer, e.value, s?.labels.get(e.value)?.name, s && [s.counts.size, (s.counts.get(e.value) ?? 0) > 0], images, this.maskAll, e.masks.status, masked]);
       for (const c of [saveBody, workBody, segmentsCard, valuesCard]) c.hidden = s === undefined;
       tidyCard.hidden = s === undefined || s.volume.chunkCount === 0;
+      mapCard.hidden = s === undefined;
+      surfaceCard.hidden = tidyCard.hidden && !(s?.volume instanceof CowVolume);
       if (s !== undefined) {
         const rows = e.rows();
         badge(segmentsCard, String(rows.length));
@@ -136,6 +147,9 @@ export class Panel {
         workBody.update(this.workKey(s, rows.find((r) => r.value === e.value)));
         // A hash of the rows, not the rows: with 100k segments their text alone is megabytes.
         segmentsBody.update([s.fileName, rowsHash(rows), rows.length, e.value, e.groups(s), s.volume.type, e.overlaps(s)]);
+        mapBody.update([s.fileName, e.value, s.labels.get(e.value)?.name, e.maps.of(s, e.value), e.maps.images(), e.maps.border, e.maps.status]);
+        const { smooth, format, busy, said } = e.surfaces;
+        surfaceBody.update([s.fileName, e.value, s.labels.get(e.value)?.name, e.surfaces.state(s, e.value), smooth, format, busy, said]);
         tidyBody.update([s.fileName, e.value, e.morphAmount, e.morphScope, e.smallPiece]);
         valuesBody.update([s.fileName, s.reference?.layer, s.reference?.level, readableImages(this.ctx), e.limit, e.low, e.high]);
       }
@@ -666,6 +680,81 @@ export class Panel {
       vg.groups.length
         ? field(`Group of segment ${e.value}`, select([["", "No group"], ...vg.groups.map((g): [string, string] => [g.id, g.name])], groupOf(vg, e.value)?.id ?? "", (v) => e.assignGroup([e.value], v || undefined), "Group of the active segment"))
         : null,
+    );
+  }
+
+  /** The active segment's probability map, and its border by it. */
+  private map(session: Session): HTMLElement {
+    const e = this.editor;
+    const { maps } = e;
+    const kept = maps.of(session, e.value);
+    const row = e.rows().find((r) => r.value === e.value);
+    const options: [string, string][] = [["", "None"], ...maps.images().map((l): [string, string] => [l, l])];
+    if (kept?.gone) options.push([kept.layer, `${kept.layer} (not in the scene)`]);
+    const set = button("Set the border", () => e.borderFromMap(maps.border), "Make the segment the voxels whose value in the map is this or more; undo puts it back");
+    set.disabled = kept === undefined || kept.gone || maps.status !== undefined;
+    return el(
+      "div",
+      { class: "stack" },
+      el("span", { class: "faint" }, row === undefined ? `Segment ${e.value}` : segmentName(row)),
+      field("Map", select(options, kept?.layer ?? "", (v) => {
+        maps.set(session, e.value, v || undefined);
+        e.changed();
+      }, "The segment's probability map")),
+      kept === undefined
+        ? null
+        : el(
+            "div",
+            { class: "row" },
+            field("Border at", numberInput(maps.border, (v) => {
+              if (!Number.isFinite(v)) return;
+              maps.border = v;
+              e.changed();
+            }, { step: 0.05, "aria-label": "Border at" })),
+            set,
+          ),
+      maps.status ? el("p", { class: "hint", role: "status" }, maps.status) : null,
+    );
+  }
+
+  /** The active segment's surface: shown in the 3-D view, or saved as a mesh. */
+  private surface(session: Session): HTMLElement {
+    const e = this.editor;
+    const { surfaces: s } = e;
+    const row = e.rows().find((r) => r.value === e.value);
+    const name = row === undefined ? `Segment ${e.value}` : segmentName(row);
+    const state = s.state(session, e.value);
+    const busy = s.busy !== undefined;
+    const show = button(state === "old" ? "Update in 3-D" : "Show in 3-D", () => void s.show(session, e.value, name, row?.colour ?? "#ffffff"), state === "old" ? "The labels, or the smoothing, changed since its surface was made: make it again" : "Make its surface and add it to the scene, as a layer of its own");
+    show.disabled = busy || state === "shown";
+    const save = button("Save…", () => void s.save(session, e.value, name), "Save its surface as a mesh file, in RAS millimetres");
+    save.disabled = busy;
+    const status = statusLine();
+    if (s.busy !== undefined) status.progress(s.busy);
+    else if (s.said?.failed) status.error(s.said.text);
+    return el(
+      "div",
+      { class: "stack" },
+      el("span", { class: "faint" }, name),
+      field(
+        "Smoothing",
+        select(SMOOTHING, String(s.smooth), (v) => {
+          s.smooth = Number(v);
+          e.changed();
+        }, "Smoothing of the surface"),
+      ),
+      el("div", { class: "row" }, show),
+      el(
+        "div",
+        { class: "row" },
+        select(MESH_FORMATS, s.format, (v) => {
+          s.format = v as MeshFormat;
+          e.changed();
+        }, "Mesh file format"),
+        save,
+      ),
+      status,
+      !busy && s.said && !s.said.failed ? el("p", { class: "hint", role: "status" }, s.said.text) : null,
     );
   }
 

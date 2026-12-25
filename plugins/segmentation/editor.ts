@@ -31,6 +31,7 @@ import type { Disposer, PlatformContext, ViewPanelInfo } from "@ngplatform/sdk";
 import { UNKNOWN_SIZE } from "@ngplatform/sdk/format";
 import { downloadBlob, el } from "@ngplatform/sdk/dom";
 import type { DicomSource } from "@ngplatform/sdk/dicom";
+import { incomplete } from "@ngplatform/sdk/pieces";
 import { cleanAddress, type ImageUse, makerText, makeRecord, recordAttributes, type ResultRecord, saveRecord, voxelSizeOf } from "@ngplatform/sdk/record";
 import { layerSourceUrl } from "@ngplatform/sdk/sources";
 import { askUnit } from "@ngplatform/sdk/units";
@@ -41,6 +42,7 @@ import { type ImageLevel, layerStore, readableImages, type Voxels } from "../ann
 import { zipFiles } from "../registration/volume_io.js";
 import { originalSource } from "../volume-view/masked.js";
 import { storeOf, withoutStep } from "../volume-view/sources.js";
+import { ProbabilityMaps } from "./maps.js";
 import { Masks } from "./masks.js";
 import { CowVolume, type Original } from "./cow_volume.js";
 import { chooseUndo, Stroke } from "./history.js";
@@ -65,6 +67,7 @@ import { MedSam2Model, medsam2Method } from "./medsam2_model.js";
 import { SamMed3dModel, sammed3dMethod } from "./sammed3d_model.js";
 import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, overlapZarr, pruneStore, readEdits, readOverlap, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
 import { holds } from "./superpixels.js";
+import { SegmentSurfaces } from "./segment_surface.js";
 import { SaveWorker } from "./save_client.js";
 import { addGroup, assign, editGroup, groupOf, members, readGroups, removeGroup, type SegmentationSaved, type VolumeGroups } from "./segment_groups.js";
 import { LIST_MAX, nextSegment, nextSegments, type SegmentRow, segmentRows, type SegmentsState, visibility, withVisibility } from "./segments.js";
@@ -157,6 +160,10 @@ export class Editor implements LabelVolumes {
   readonly sessions: Session[] = [];
   /** The images shown only inside a label volume (masks.ts). */
   readonly masks: Masks;
+  /** Segments' surfaces, in the 3-D view and as files. */
+  readonly surfaces: SegmentSurfaces;
+  /** Segments' probability maps, and the borders they set. */
+  readonly maps: ProbabilityMaps;
   current: Session | undefined;
   /** The current volume is being edited: the tool bar shows and the tools' keys work. */
   editing = false;
@@ -277,6 +284,8 @@ export class Editor implements LabelVolumes {
     private readonly voxels: Voxels,
   ) {
     this.masks = new Masks(ctx, () => this.sessions, () => this.changed());
+    this.surfaces = new SegmentSurfaces(ctx, () => this.changed());
+    this.maps = new ProbabilityMaps(ctx, this.voxels, () => this.sessions);
     this.painter = new Painter(ctx, {
       down: (p, e) => this.down(p, e),
       drag: (p) => this.drag(p),
@@ -472,6 +481,8 @@ export class Editor implements LabelVolumes {
     this.previewOverlay.dispose();
     this.organ?.end();
     this.masks.dispose();
+    this.surfaces.dispose();
+    this.maps.dispose();
     this.sam.dispose();
     this.medsam2.dispose();
     this.sammed3d.dispose();
@@ -1185,6 +1196,7 @@ export class Editor implements LabelVolumes {
       if (spec.copy) {
         session.copyOf = { layer: spec.layer, source: layerSourceUrl(this.ctx.viewer.layerSpec(spec.layer)), level: index, voxelSize: level.voxelSize };
         await this.copyLabels(spec.layer, session);
+        await this.maps.find(spec.layer, session);
         this.ctx.viewer.setLayerVisible(spec.layer, false);
         await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
         session.changed(volume.keys());
@@ -1216,6 +1228,7 @@ export class Editor implements LabelVolumes {
     const volume = await this.overOriginal(original, spec.name);
     const session = await Session.open(this.ctx, this.voxels, volume, spec.name);
     await this.theirLabels(spec.layer, session);
+    await this.maps.find(spec.layer, session);
     this.ctx.viewer.setLayerVisible(spec.layer, false);
     await this.chooseReference(session, readableImages(this.ctx).find((l) => l !== session.layer));
     this.adopt(session);
@@ -1690,6 +1703,60 @@ export class Editor implements LabelVolumes {
           : `Segment ${value} is unchanged by ${amount} mm ${where}${op === "grow" && only === 0 ? " (Paint over: empty voxels only)" : ""}.`,
       );
       this.commit(stroke, session, value);
+    });
+  }
+
+  /** The active segment made the voxels its probability map gives at least `border`, over the whole volume. */
+  borderFromMap(border: number): void {
+    const session = this.current;
+    if (session === undefined || this.isLocked(session, this.value)) return;
+    const { value } = this;
+    const only = this.overwrite === "empty" ? 0 : undefined;
+    this.enqueue(async () => {
+      const v = session.volume;
+      const size = v.size as Vec3;
+      try {
+        const map = await this.maps.reader(session, value);
+        if (map === undefined) return;
+        const stroke = new Stroke(v);
+        const side = 128;
+        const total = size.map((n) => Math.ceil(n / side)).reduce((a, b) => a * b, 1);
+        let [done, into, out] = [0, 0, 0];
+        for (let z = 0; z < size[2]; z += side) {
+          for (let y = 0; y < size[1]; y += side) {
+            for (let x = 0; x < size[0]; x += side) {
+              const lo: Vec3 = [x, y, z];
+              const n = lo.map((l, k) => Math.min(side, size[k] - l)) as Vec3;
+              const p = await map.block(lo, n);
+              const release = await this.ready(session, lo, lo.map((l, k) => l + n[k]) as Vec3, "Its border");
+              if (release === undefined) return;
+              try {
+                for (let k = 0, i = 0; k < n[2]; ++k) {
+                  for (let j = 0; j < n[1]; ++j) {
+                    for (let h = 0; h < n[0]; ++h, ++i) {
+                      const now = v.get(x + h, y + j, z + k);
+                      if (p[i] >= border) {
+                        if (now !== value && (only === undefined || now === only) && stroke.set(x + h, y + j, z + k, value)) ++into;
+                      } else if (now === value && stroke.set(x + h, y + j, z + k, 0)) ++out;
+                    }
+                  }
+                }
+              } finally {
+                release();
+              }
+              this.maps.status = `Setting its border: ${Math.round((100 * ++done) / total)} %`;
+              this.changed();
+            }
+          }
+        }
+        this.ctx.ui.toast(stroke.changes ? `Segment ${value} is where its map is ${border} or more: ${into.toLocaleString()} voxels in, ${out.toLocaleString()} out.${map.unread.count ? ` ${incomplete(map.unread.count)}` : ""}` : `Segment ${value} already is where its map is ${border} or more.`);
+        this.commit(stroke, session, value);
+      } catch (e) {
+        this.ctx.ui.toast(`Could not set the border: ${(e as Error).message}`, "error");
+      } finally {
+        this.maps.status = undefined;
+        this.changed();
+      }
     });
   }
 
@@ -2692,7 +2759,9 @@ export class Editor implements LabelVolumes {
     this.saveProgress("Writing…");
     try {
       const record = await this.record(session, box ? { saved: "the painted box", from_voxel: box.lo, size: out.size } : { saved: "the whole volume", size: out.size });
-      const attributes = recordAttributes(record);
+      // A segmentation's probability maps go with it.
+      const { maps, left: without } = zarr && together.length === 1 ? this.maps.saving(session, out.size) : { maps: [], left: [] };
+      const attributes = recordAttributes(record, maps.length ? { maps } : {});
       let where: string;
       const progress = (done: number, total: number) => this.saveProgress(`Writing: ${Math.round((100 * done) / total)}%`);
       // Compressed in the save worker, and written as made: a large volume is never whole in memory twice.
@@ -2705,17 +2774,21 @@ export class Editor implements LabelVolumes {
         const name = base + suffix;
         const root = await folder.getDirectoryHandle(name, { create: true });
         const written: string[] = [];
-        await store((path, bytes) => {
+        const write = (path: string, bytes: Uint8Array) => {
           written.push(path);
           return writeFile(root, path, bytes);
-        });
+        };
+        await store(write);
+        for (const map of maps) await this.maps.write(session, map, out, box?.lo ?? [0, 0, 0], write);
         // What an earlier save into the folder left, and this one did not write, goes.
         await pruneStore(root, written);
         where = `${folder.name}/${name}`;
       } else if (zarr) {
         // No folder to write into (outside Chrome and Edge): a zip, built in memory.
         const files = new Map<string, Uint8Array>();
-        await store(async (path, bytes) => void files.set(path, bytes));
+        const write = async (path: string, bytes: Uint8Array) => void files.set(path, bytes);
+        await store(write);
+        for (const map of maps) await this.maps.write(session, map, out, box?.lo ?? [0, 0, 0], write);
         where = await writeFolder(files, undefined, base + suffix);
       } else {
         const stream = await this.saver.stream(file);
@@ -2735,7 +2808,7 @@ export class Editor implements LabelVolumes {
       }
       together.forEach((s, i) => this.markSaved(s, before[i], where));
       const apart = left.length ? ` It does not hold ${left.join(", ")}, which overlap${left.length === 1 ? "s" : ""} it: save ${set.some((s) => s.volume instanceof CowVolume) ? "each on its own" : "as OME-Zarr to keep them together"}.` : "";
-      this.saved(`Saved ${together.map((s) => s.layer).join(" and ")} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.${apart}${this.guessed(session.layer)}`);
+      this.saved(`Saved ${together.map((s) => s.layer).join(" and ")} as ${where}${box ? `: the painted box, ${out.size.join(" × ")} from voxel ${box.lo.join(", ")}` : ""}.${apart}${maps.length ? ` With ${maps.length === 1 ? "its probability map" : `${maps.length} probability maps`}.` : ""}${without.length ? ` Without the map${without.length === 1 ? "" : "s"} ${without.map((n) => `“${n}”`).join(", ")}: too large, or not in the scene.` : ""}${this.guessed(session.layer)}`);
     } catch (e) {
       this.saveFailed(`Could not save: ${(e as Error).message}`);
     }

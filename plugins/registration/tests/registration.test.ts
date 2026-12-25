@@ -87,7 +87,8 @@ describe("transform files", () => {
 });
 
 describe("Neuroglancer's transform, in millimetres", async () => {
-  const { physical, neuroglancer } = await import("../plugin.js");
+  const { physical } = await import("../plugin.js");
+  const { neuroglancer } = await import("../../annotations/geometry.js");
   // A source in 2 µm voxels placed in a global space of 1 mm, shifted 3 mm in y.
   const t = {
     rank: 3,

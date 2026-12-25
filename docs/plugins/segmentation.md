@@ -422,8 +422,8 @@ in its row.
   any view: **Line**, dragged across it, cuts it in two (the line goes on
   past its ends); **Outline** cuts out what is drawn round. The cut goes all
   the way through along the line of sight: choose the 2-D view in which the
-  join is seen from its side. (A segment painted here has no body in the 3-D
-  view, only its sections.) The smaller side, or what is inside, becomes a new
+  join is seen from its side. (A segment painted here shows as sections in the
+  3-D view until you [make its surface](#3-d-surface).) The smaller side, or what is inside, becomes a new
   segment, and one undo puts it back.
 - A long list (a copied segmentation can have 100,000 segments) draws only
   the rows in view as it scrolls. A layer opened with more than 1,000
@@ -447,6 +447,44 @@ in its row.
 - Groups belong to the scene, are kept in the link, and can be undone like
   other changes. A saved OME-Zarr keeps each segment's group, with its
   name and colour; a NIfTI file has no place for them.
+
+## 3-D surface
+
+What is painted shows in the 3-D view as sections. **3-D surface** makes the
+active segment's surface, from its voxels, as triangles:
+
+- **Show in 3-D** adds it to the scene as a layer of its own, in the segment's
+  colour. It does not follow later edits: the button then says **Update in
+  3-D**. It is in this tab only; make it again after a reload.
+- **Save…** writes it as PLY, STL (for printing) or OBJ, in RAS millimetres,
+  for 3D Slicer, MeshLab or Blender, with a record beside it.
+- **Smoothing** takes away the steps of the voxels: none, light or strong. No
+  point is moved by more than about half a voxel, so that thin parts stay.
+
+The surface is closed (every edge has two triangles, all facing outwards) and
+holds the segment's own volume, counted in voxels, to a thousandth, however it
+is smoothed. A segment whose box is over 300 million voxels is made from
+coarser ones, and the panel says so.
+
+3D Slicer takes a mesh file for LPS unless it says otherwise; these say
+`SPACE=RAS`, and it follows that. Files that say `SPACE=LPS`, as Slicer's own
+do, are turned the right way round when opened here.
+
+## Probability map
+
+A segment can have an image of how likely each voxel is to be it, on any
+scale: from [Compare labels](compare-labels.md) (how sure several people's
+labels are), a network, or an atlas. Choose it under **Probability map**.
+
+- **Set the border** makes the segment the voxels whose value is **Border at**
+  or more, over the whole volume. Undo puts the old border back, and another
+  value sets it elsewhere. It paints over what **Paint over** allows.
+- The map moves when the labels' layer is moved, for example by the
+  Registration plugin.
+- Which map is whose is kept in the link, and with OME-Zarr the maps are
+  saved in the labels' folder (`maps/3` for segment 3, up to 134 million
+  voxels each). **Correct** on such a folder brings them back, hidden. A NIfTI
+  file has no place for them.
 
 ## Tool settings and image values
 

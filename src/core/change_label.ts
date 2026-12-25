@@ -5,7 +5,7 @@
  * one, whoever made it.
  */
 import type { StepInfo } from "./history.js";
-import { datasetKey, type Json } from "./workspace.js";
+import { datasetKey, type Json, sourceUrls } from "./workspace.js";
 
 interface Workspace {
   ng: Json;
@@ -79,7 +79,9 @@ function layerChanges(before: Json[], after: Json[]): { words: string[]; touched
     }
     const keys = [...new Set([...Object.keys(was), ...Object.keys(l)])].filter((k) => !same(was[k], l[k]));
     const map = keys.includes("shader") ? colourMap(l.shader) : undefined;
-    const word = (k: string) => (k === "shader" && map !== undefined && map !== colourMap(was.shader) ? `colour map ${map}` : (LAYER_WORDS[k] ?? humanise(k).toLowerCase()));
+    // (The same data, somewhere else.)
+    const place = same(sourceUrls(was.source), sourceUrls(l.source));
+    const word = (k: string) => (k === "source" && place ? "place" : k === "shader" && map !== undefined && map !== colourMap(was.shader) ? `colour map ${map}` : (LAYER_WORDS[k] ?? humanise(k).toLowerCase()));
     const words = [...new Set(keys.map(word))];
     out.push(`${n}: ${words.slice(0, 2).join(", ")}`);
   }

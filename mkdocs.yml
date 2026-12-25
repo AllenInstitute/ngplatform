@@ -56,6 +56,7 @@ nav:
       - Proofreading: plugins/proofreading.md
       - Annotations: plugins/annotations.md
       - Object table: plugins/object-table.md
+      - Compare labels: plugins/compare-labels.md
       - Segmentation: plugins/segmentation.md
       - "Drawing labels: a survey": plugins/segmentation-survey.md
       - Registration: plugins/registration.md

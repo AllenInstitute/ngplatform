@@ -70,6 +70,18 @@ export function physical(t: LayerTransform, matrix: ArrayLike<number> = t.matrix
   return p;
 }
 
+/** A physical matrix back in Neuroglancer's form (column-major): the inverse of `physical`. */
+export function neuroglancer(t: LayerTransform, p: Mat4): Float64Array {
+  const sout = [0, 1, 2].map((r) => mmOf(t.output.scales[r], t.output.units[r]));
+  const m = new Float64Array(16);
+  m[15] = 1;
+  for (let r = 0; r < 3; ++r) {
+    for (let c = 0; c < 3; ++c) m[4 * c + r] = p[4 * r + c];
+    m[12 + r] = p[4 * r + 3] / sout[r];
+  }
+  return m;
+}
+
 /** A grid of voxels placed in the global space: which global dimensions it spans, and voxels to their coordinates and back. */
 export interface Placement {
   /** For the matrices' rows 0..2: the global dimension each is. */
@@ -78,6 +90,13 @@ export interface Placement {
   globalToVoxel: Mat4;
   /** Voxel indices to global millimetres (the same rows): for lengths and volumes. */
   voxelToMm: Mat4;
+}
+
+/** A placement's matrix (its rows in the order of the output axes' names, often z y x) as x, y and z, for a file. */
+export function asXyz(m: Mat4, names: string[]): Mat4 {
+  const out = m.slice();
+  axisOrder(names).forEach((from, to) => out.set(m.subarray(4 * from, 4 * from + 4), 4 * to));
+  return out;
 }
 
 /**

@@ -258,6 +258,25 @@ describe("quiet changes", () => {
   });
 });
 
+describe("moving a layer", () => {
+  it("is an undo step when a plugin did it for the user, and none when Neuroglancer wrote it as it loaded; a layer that follows joins it", () => {
+    const { store, engine } = setup();
+    const moved = (names: string[], x: number) => ({ ...engine.ng, layers: ["a", "b"].map((name) => ({ name, source: { url: name === "a" ? IMAGE : `${IMAGE}2`, transform: { matrix: [[1, 0, 0, names.includes(name) ? x : 0]] } } })) });
+    store.open({ ng: { layers: [{ name: "a", source: IMAGE }, { name: "b", source: `${IMAGE}2` }] }, app: {} }, "test");
+    store.noteInput();
+    engine.setState(moved([], 0));
+    store.settle();
+    expect(store.historyRows()).toHaveLength(1);
+    engine.setState(moved(["a"], 5));
+    store.layerMoved();
+    store.quietly(() => engine.setState(moved(["a", "b"], 5)));
+    store.settle();
+    expect(store.historyRows().map((r) => r.label)).toEqual(["Opened", "a: place"]);
+    expect(store.undo()).toBe(true);
+    expect(JSON.stringify(engine.ng.layers)).toBe(JSON.stringify(moved([], 0).layers));
+  });
+});
+
 describe("opening", () => {
   it("counts what follows opening on its own as part of opening, until the user acts", () => {
     const { store, engine } = setup();
