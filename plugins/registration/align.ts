@@ -66,7 +66,7 @@ export interface Placement {
   after: number;
   /** The share of the points that fall in both images. */
   overlap: number;
-  /** How far apart (mm, root mean square over the moving image) the two last searches ended. */
+  /** How far apart (mm, root mean square over the moving image) the two last searches ended (with a third and fourth, the farther of those). */
   repeat: number;
   /** What the move does: how far it takes the image's middle (mm), how much it turns it (degrees), and its size after as a multiple. */
   shifted: number;
@@ -703,7 +703,9 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
     if (s * 1.5 > across / 24) break;
   }
   const stages = spacing.length;
-  const points = (i: number) => (i === 0 ? 2500 : i === 1 ? 12000 : i === stages - 1 ? 60000 : 30000);
+  // (Between two people's heads the right place matches only half a per cent better than places 5 mm from it: with a
+  // third of these points it is lost in the noise.)
+  const points = (i: number) => (i === 0 ? 2500 : i === 1 ? 12000 : 150000);
   const stageAt = (i: number, seed: number) => makeStage(inMoving ? m : f, inMoving ? f : m, spacing[i], points(i), seed);
   const frame: Frame = { centre: em.centre, radius: Math.max(across / 2, 1e-9), model };
   const placed = (stage: Stage, move: Mat4) => match(stage, inMoving ? move : invert4(move));
@@ -793,21 +795,31 @@ export async function align(fixed: AlignVolume, moving: AlignVolume, options: Al
   const best = found[0];
 
   // ---- once more, from elsewhere and with other points
-  const check = stageAt(stages - 1, 1000);
-  const settled = async (c: Candidate, free: number): Promise<Placement> => {
-    const again: Candidate = { p: c.p.slice(), turn: c.turn, score: 0 };
-    const away = random(77);
-    for (let k = 0; k < free; ++k) again.p[k] += (away() < 0.5 ? -1 : 1) * (k < 6 ? 0.04 : 0.01) * across;
-    for (let i = Math.max(0, stages - 3); i < stages; ++i) {
-      // (Its turn and place first, as in the first search.)
-      await run(climb(scorer(stageAt(i, 101 + i), again.turn), again.p, i < stages - 2 ? 6 : free, spacing[i], (i === stages - 1 ? 0.02 : 0.1) * spacing[i], 5));
-    }
-    const move = moveFor(c);
-    const { score, overlap } = placed(check, move);
-    return { move, ...change(move, em.centre), after: score, overlap, repeat: apart(move, moveFor(again), em.corners), resized: free > FREE.rigid };
-  };
   /** Farther apart than this, two placements are not one found twice. */
   const same = 2 * finest + 0.005 * across;
+  const check = stageAt(stages - 1, 1000);
+  const settled = async (c: Candidate, free: number): Promise<Placement> => {
+    const move = moveFor(c);
+    /** How far from it a search begun elsewhere ends. */
+    const again = async (seed: number): Promise<number> => {
+      const other: Candidate = { p: c.p.slice(), turn: c.turn, score: 0 };
+      const away = random(seed);
+      for (let k = 0; k < free; ++k) other.p[k] += (away() < 0.5 ? -1 : 1) * (k < 6 ? 0.04 : 0.01) * across;
+      for (let i = Math.max(0, stages - 3); i < stages; ++i) {
+        // (Its turn and place first, as in the first search.)
+        await run(climb(scorer(stageAt(i, seed + 24 + i), other.turn), other.p, i < stages - 2 ? 6 : free, spacing[i], (i === stages - 1 ? 0.02 : 0.1) * spacing[i], 5));
+      }
+      return apart(move, moveFor(other), em.corners);
+    };
+    let repeat = await again(77);
+    if (repeat > same) {
+      // One may have stopped on its way: two more, and both must end at this place.
+      const two = Math.max(await again(277), await again(477));
+      if (two <= same) repeat = two;
+    }
+    const { score, overlap } = placed(check, move);
+    return { move, ...change(move, em.centre), after: score, overlap, repeat, resized: free > FREE.rigid };
+  };
   let applied = await settled(best, FREE[model]);
   options.progress?.(0.92);
   let more: Pick<AlignResult, "other" | "apart" | "within"> = {};

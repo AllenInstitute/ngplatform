@@ -647,7 +647,8 @@ export class LocalData {
     const out = new Map<string, string>();
     for (const source of sources) {
       const at = this.parse(source.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""));
-      if (at === undefined || this.entries.has(at.id) || out.has(at.id)) continue;
+      // (A file the page made itself, since let go, is no file of the user's: what made it makes it again.)
+      if (at === undefined || at.id.startsWith(DERIVED_PREFIX) || this.entries.has(at.id) || out.has(at.id)) continue;
       for (const entry of this.list()) {
         if (await this.holds(entry.id, at.path)) {
           out.set(at.id, entry.id);

@@ -18,6 +18,7 @@
 import { changeType, otherType } from "../as_labels.js";
 import { shortFailure } from "../../core/load_failure.js";
 import { told } from "../../sdk/data_problems.js";
+import { DERIVED_LOCAL } from "../../core/workspace.js";
 import { evaluateWhen } from "../../core/when.js";
 import type { LayerInfo } from "../../engine/engine.js";
 import { checkbox, emptyState, type OnOff } from "../../sdk/dom.js";
@@ -142,7 +143,7 @@ export function renderDatasetsPanel(host: HTMLElement, wb: Workbench): () => voi
     const lost = wb.localData.restored
       ? engine.layers().filter((l) => l.sources.some((s) => {
           const at = wb.localData.parse(s.replace(/^[a-z0-9+]+:\/\/(?=https?:)/, ""));
-          return at !== undefined && !wb.localData.has(at.id);
+          return at !== undefined && !DERIVED_LOCAL.test(s) && !wb.localData.has(at.id);
         }))
       : [];
     gone.hidden = lost.length === 0;

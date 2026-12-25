@@ -611,7 +611,9 @@ export class Registration {
       const now = this.ctx.viewer.layerTransform(name);
       const place = this.ctx.viewer.layerTransform(stays);
       if (!result.ok) {
-        const next = result.failure === "blank" ? "" : ` Put it roughly in place by hand or from a few pairs, then align again${request.near ? ", or search every way round" : ", searching near where it is"}.`;
+        const next = result.failure === "blank" ? "" : request.near
+          ? " Put it closer by hand or from a few pairs, then align again. If it may be turned another way, search every way round."
+          : " Put it roughly in place by hand or from a few pairs, then align again near where it is.";
         this.problem("align", `${left}, because ${whyNot(result.failure, answer)}.${next}`);
       } else if (name !== this.layer() || stays !== this.stays() || now === undefined || place === undefined || !samePlace(now.matrix, moving.t.matrix) || !samePlace(place.matrix, fixed.t.matrix)) {
         this.problem("align", "Not applied: the images, or where they are, changed meanwhile. Align again from where they are.");

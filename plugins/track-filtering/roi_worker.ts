@@ -142,10 +142,8 @@ function chunk(level: number, coords: number[], bridges = false): Promise<ChunkG
   if (hit !== undefined) return hit;
   const pipeline = pipelineOf(level);
   // Reads are shared between requests, so none is cancelled with one.  The
-  // segments crossing into neighbouring chunks are left out unless asked
-  // for: they need the neighbours' vertices, and a solid region meets the
-  // segments either side of one anyway.  A disk is a plane, which may lie
-  // on a chunk boundary, where only those segments cross it.
+  // segments crossing into neighbouring chunks need the neighbours' vertices;
+  // only the lines' ends are found without them (by their links).
   const pending = pipeline.download(coords, new AbortController().signal, { bridges }).then((data) => {
     if (data === undefined) {
       remember(key, 0);
@@ -211,25 +209,34 @@ async function evaluate(id: number, level: number, roi: RoiGeometry): Promise<vo
   const started = performance.now();
   try {
     const { chunkShape } = store.levels[level];
-    // Segments are short beside a chunk; a small margin catches one that
-    // starts just outside the region's bounds and ends inside.
-    const margin = Math.min(...chunkShape) / 16;
     const mask = roi.maskSource === undefined ? undefined : await maskVolume(roi.maskSource);
-    const { lo, hi } = mask === undefined ? roiBounds(roi, margin) : (({ lo, hi }) => ({ lo: lo.map((v) => v - margin), hi: hi.map((v) => v + margin) }))(maskBounds(mask));
+    const { lo, hi } = mask === undefined ? roiBounds(roi) : maskBounds(mask);
     if (mask !== undefined && mask.hi.every((v) => v === 0)) {
       // An empty mask: nothing passes through it.
       const none = new BigUint64Array(0);
       postMessage({ type: "result", id, ids: none, chunks: 0, bytes: 0, ms: performance.now() - started }, { transfer: [none.buffer] });
       return;
     }
-    const coords: number[][] = [];
-    const from = lo.map((v, k) => Math.floor(v / chunkShape[k]));
-    const to = hi.map((v, k) => Math.floor(v / chunkShape[k]));
-    for (let x = from[0]; x <= to[0]; ++x) {
-      for (let y = from[1]; y <= to[1]; ++y) {
-        for (let z = from[2]; z <= to[2]; ++z) coords.push([x, y, z]);
+    const asked = new Set<string>();
+    /** The chunks within `margin` of the region that have not been read for it yet. */
+    const within = (margin: number): number[][] => {
+      const coords: number[][] = [];
+      const from = lo.map((v, k) => Math.floor((v - margin) / chunkShape[k]));
+      const to = hi.map((v, k) => Math.floor((v + margin) / chunkShape[k]));
+      for (let x = from[0]; x <= to[0]; ++x) {
+        for (let y = from[1]; y <= to[1]; ++y) {
+          for (let z = from[2]; z <= to[2]; ++z) {
+            const key = `${x},${y},${z}`;
+            if (!asked.has(key)) coords.push([x, y, z]);
+            asked.add(key);
+          }
+        }
       }
-    }
+      return coords;
+    };
+    let margin = Math.min(...chunkShape) / 16;
+    let longest = 0;
+    let coords = within(margin);
     // Nearest the region's centre first: the likeliest to hold its objects.
     const centre = roi.center.map((c, k) => c / chunkShape[k] - 0.5);
     const distance = (c: number[]) => c.reduce((s, v, k) => s + (v - centre[k]) ** 2, 0);
@@ -241,13 +248,13 @@ async function evaluate(id: number, level: number, roi: RoiGeometry): Promise<vo
     // Between chunks: stopped when cancelled, or when the store was opened again since.
     const opened = generation;
     const stale = () => controller.signal.aborted || generation !== opened;
-    const finished = await scanChunks(
+    const scan = () => scanChunks(
       coords,
       CONCURRENCY,
-      // Thin regions (a disk, a mask's voxels) can lie on a chunk boundary, crossed only by the segments joining chunks.
-      (c) => (roi.ends === undefined ? chunk(level, c, roi.shape === "disk" || mask !== undefined) : ends(level, c)),
+      (c) => (roi.ends === undefined ? chunk(level, c, true) : ends(level, c)),
       (data) => {
         if (data === undefined) return;
+        longest = Math.max(longest, (data as Partial<ChunkGeometry>).longest ?? 0);
         if (roi.ends !== undefined) testEnds(data as ChunkEnds, roi, endCounts, mask);
         else if (mask !== undefined) testChunkMask(data as ChunkGeometry, mask, hits);
         else testChunk(data as ChunkGeometry, roi, hits);
@@ -256,10 +263,18 @@ async function evaluate(id: number, level: number, roi: RoiGeometry): Promise<vo
       stale,
       (done, total) => postMessage({ type: "progress", id, done, total }),
     );
-    if (!finished) return;
+    if (!(await scan())) return;
+    // A segment into the region has both its ends within its own length of it, and either end's chunk may be the one
+    // that holds it: the chunks that near too (at most a chunk away, whatever a stray jump measures).
+    const reach = Math.min(longest, ...chunkShape);
+    if (reach > margin) {
+      margin = reach;
+      coords = within(margin);
+      if (!(await scan())) return;
+    }
     for (const [key, count] of endCounts) if (roi.ends === "either" || count >= 2) hits.addKey(key);
     const ids = hits.toArray();
-    postMessage({ type: "result", id, ids, chunks: coords.length, bytes, ms: performance.now() - started }, { transfer: [ids.buffer] });
+    postMessage({ type: "result", id, ids, chunks: asked.size, bytes, ms: performance.now() - started }, { transfer: [ids.buffer] });
   } finally {
     controllers.delete(id);
   }

@@ -30,7 +30,7 @@ import { type Attrs, button, card, checkbox, type Child, downloadBlob, el, empty
 import { mmText } from "@ngplatform/sdk/format";
 import { type ImageUse, makeRecord, makerText, type ResultRecord, saveRecord } from "@ngplatform/sdk/record";
 import { labelOf } from "@ngplatform/sdk/selected_value";
-import { precomputedUrl } from "@ngplatform/sdk/sources";
+import { DERIVED_LOCAL, precomputedUrl } from "@ngplatform/sdk/sources";
 import { asJob } from "@ngplatform/sdk/work";
 import { FollowSelection } from "@ngplatform/sdk/follow";
 import { boxBetween, boxPicker, uprightOf } from "@ngplatform/sdk/boxes";
@@ -618,8 +618,10 @@ export class TrackGroups {
         const editing = saved.groups.some((g) => g.id === this.saved.editing) ? this.saved.editing : saved.editing;
         const next = { ...saved, editing };
         // Undoing something else hands back the same groups: keep their answers.
-        if (JSON.stringify(next) === JSON.stringify(this.saved)) return;
+        const same = JSON.stringify(next) === JSON.stringify(this.saved);
         this.saved = next;
+        this.reattachGroupStores();
+        if (same) return;
         this.evaluateAll();
         this.refresh();
       }),
@@ -2370,6 +2372,15 @@ export class TrackGroups {
     return true;
   }
 
+  /** After an undo or a redo: a layer that reads a store made for its group before, since let go, reads the present one. */
+  private reattachGroupStores(): void {
+    for (const { id, layer } of this.saved.groups) {
+      const made = (this.layerInfo(layer)?.sources ?? []).filter((s) => DERIVED_LOCAL.test(s));
+      const own = this.groupStores.get(id)?.source;
+      if (made.length > 0 && !(own !== undefined && made.some((s) => s.includes(own)))) this.attachGroupStore(id);
+    }
+  }
+
   /**
    * Points a group's layer at its own store (or back at the dataset's
    * selection, without one).  The dataset's source stays first, with nothing
@@ -3539,7 +3550,8 @@ export class TrackGroups {
     // Of these very streamlines, not of the answer before.
     const store = this.groupStores.get(group.id);
     const lengths = store !== undefined && store.mask === r.mask ? store.lengths : undefined;
-    const steps = group.edits?.length ?? 0;
+    // (As it is now: the row that asks may have been drawn before the last edit.)
+    const steps = this.edits(group.id).length;
     const known = steps === 0 ? undefined : this.knownLines(group.id);
     if (steps > 0 && r.state === "exact") parts.push(known === undefined ? "edited" : `${known.names.length.toLocaleString()} after edits`);
     if (r.count > 0 && r.state !== "preview" && lengths !== undefined && lengths !== null && lengths.n > 0) parts.push(`mean ${mmText(lengths.mean)}${lengths.n < r.count ? " (a sample)" : ""}`);

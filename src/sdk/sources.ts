@@ -1,6 +1,9 @@
 /** Recognising data sources by their URL, for plugins (light: no readers). */
 import type { LayerTransform } from "./types.js";
 
+/** Finds, in a source, the address of a file the page made itself (`workspace.local.open` with `derived`). */
+export { DERIVED_LOCAL } from "../core/workspace.js";
+
 /** The http(s) URL, ending in "/", of a `precomputed://` source; undefined for other sources. */
 export function precomputedUrl(source: string | undefined): string | undefined {
   const m = /^precomputed:\/\/(.+)$/i.exec(source?.trim() ?? "");

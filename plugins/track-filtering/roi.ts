@@ -119,7 +119,7 @@ function invert3x4(m: ArrayLike<number>): Float64Array {
 
 /** Adds the ids of the objects with a segment (or, for points, a vertex) through the mask's voxels. */
 export function testChunkMask(geometry: ChunkGeometry, mask: MaskVolume, hits: IdSet): void {
-  const { positions: p, idLow, idHigh, next, extra, hasSegments } = geometry;
+  const { positions: p, idLow, idHigh, next, extra } = geometry;
   const n = idLow.length;
   const m = mask.storeToVoxel;
   const [nx, ny, nz] = mask.size;
@@ -135,11 +135,8 @@ export function testChunkMask(geometry: ChunkGeometry, mask: MaskVolume, hits: I
     let a: number;
     let b: number;
     if (s < n) {
-      if (hasSegments) {
-        if (next[s] === 0) continue;
-        a = s;
-        b = s + 1;
-      } else a = b = s;
+      a = s;
+      b = next[s] === 0 ? s : s + 1;
     } else {
       a = extra[2 * (s - n)];
       b = extra[2 * (s - n) + 1];
@@ -233,8 +230,8 @@ export interface ChunkGeometry {
   next: Uint8Array;
   /** Segments that are not between consecutive vertices, as index pairs. */
   extra: Uint32Array;
-  /** Whether the chunk has segments at all (points have none). */
-  hasSegments: boolean;
+  /** Its longest segment. */
+  longest: number;
   bytes: number;
 }
 
@@ -262,13 +259,19 @@ export function compactChunk(positions: Float32Array, segmentIds: Uint32Array, e
     else extra.push(a, b);
   }
   const packed = Uint32Array.from(extra);
+  let far = 0;
+  for (let e = 0; e < edges.length; e += 2) {
+    const [a, b] = [3 * edges[e], 3 * edges[e + 1]];
+    const d = (positions[a] - positions[b]) ** 2 + (positions[a + 1] - positions[b + 1]) ** 2 + (positions[a + 2] - positions[b + 2]) ** 2;
+    if (d > far) far = d;
+  }
   return {
     positions,
     idLow,
     idHigh,
     next,
     extra: packed,
-    hasSegments: edges.length > 0,
+    longest: Math.sqrt(far),
     bytes: positions.byteLength + idLow.byteLength + (idHigh?.byteLength ?? 0) + next.byteLength + packed.byteLength,
   };
 }
@@ -279,7 +282,7 @@ export function compactChunk(positions: Float32Array, segmentIds: Uint32Array, e
  * centre.  Box: the segment meets the box.
  */
 export function testChunk(geometry: ChunkGeometry, roi: RoiGeometry, hits: IdSet): void {
-  const { positions: p, idLow, idHigh, next, extra, hasSegments } = geometry;
+  const { positions: p, idLow, idHigh, next, extra } = geometry;
   const n = idLow.length;
   const { lo, hi } = roiBounds(roi);
   const [lx, ly, lz] = lo;
@@ -292,19 +295,15 @@ export function testChunk(geometry: ChunkGeometry, roi: RoiGeometry, hits: IdSet
   const [u, v] = [0, 1, 2].filter((k) => k !== axis);
   const cosLimit = roi.angle === undefined ? -1 : Math.cos((Math.min(90, Math.max(0, roi.angle)) * Math.PI) / 180);
   // The segments: consecutive vertices flagged in `next`, then the `extra`
-  // pairs; for points, each vertex as a segment of length zero.
+  // pairs; a vertex joined to no next one as a segment of length zero.
   const extraPairs = extra.length / 2;
   for (let j = 0; j < n + extraPairs; ++j) {
     let a: number;
     let b: number;
     if (j < n) {
-      if (hasSegments) {
-        if (next[j] === 0) continue;
-        a = j;
-        b = j + 1;
-      } else {
-        a = b = j;
-      }
+      // (The last vertex of a run too: it may be all there is of its line here.)
+      a = j;
+      b = next[j] === 0 ? j : j + 1;
     } else {
       a = extra[2 * (j - n)];
       b = extra[2 * (j - n) + 1];
