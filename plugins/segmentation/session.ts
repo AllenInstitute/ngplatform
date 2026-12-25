@@ -11,6 +11,7 @@
  * place, ./cow_volume.ts, answers its unedited chunks from its original,
  * which it may have to read first.)
  */
+import { Superpixels } from "./superpixels.js";
 import type { PlatformContext } from "@ngplatform/sdk";
 import type { ImageUse } from "@ngplatform/sdk/record";
 import { between, multiply, type Placement, placement } from "../annotations/geometry.js";
@@ -59,6 +60,8 @@ export class Session {
   overlap: string | undefined;
   /** Grow, Shrink, Smooth and Split: by this much here (mm), once chosen. */
   amount: number | undefined;
+  /** The image's superpixels, for the brush that paints them. */
+  superpixels = new Superpixels((lo, hi) => this.imageBlock(lo, hi));
   /** Voxels of each label (counted a little after strokes stop). */
   counts = new Map<number, number>();
   /** Strokes since the last save. */
@@ -253,6 +256,7 @@ export class Session {
   /** Sets the reference image; its level is the one nearest the label volume's voxel size. */
   setReference(reference: Reference | undefined): void {
     this.reference = reference;
+    this.superpixels = new Superpixels((lo, hi) => this.imageBlock(lo, hi));
     this.blocks.clear();
     ++this.blockGeneration;
   }

@@ -82,6 +82,7 @@ with WebKnossos.
 | `pieces.ts` | A segment's pieces and holes (pure): read as runs along rows across the chunks, joined where they touch; followed chunk by chunk in a volume edited in place |
 | `split.ts`, `split_client.ts`, `split_worker.ts` | Touching objects cut apart (watershed on the depth), piece by piece, in a worker |
 | `edge.ts`, `edge_method.ts`, `edge_worker.ts` | **To its edge**: a structure grown from clicks (a flood by brightness, an active contour, a random walk between clicks wanted and not), as a Quick select method, in a worker |
+| `superpixels.ts` | The section's superpixels (SLIC), a tile at a time, for the brush that paints them (pure) |
 | `cut.ts` | A segment cut by a line or an outline drawn over a view, by where each voxel shows (pure) |
 | `sammed3d.ts` | SAM-Med3D's cube, image, points and mask back on the label grid (pure) |
 | `sammed3d_worker.ts` | SAM-Med3D's worker: its files, the cubes' embeddings, the decoder with the last mask fed back |

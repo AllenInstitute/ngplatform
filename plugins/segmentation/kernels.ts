@@ -361,6 +361,21 @@ export function signedDistance(mask: Uint8Array, w: number, h: number): Float64A
   return out;
 }
 
+/** Paints a mask's voxels (those in the volume); returns those changed. */
+export function paintVoxels(stroke: Stroke, mask: { lo: Vec3; size: Vec3; data: Uint8Array }, paint: Paint): number {
+  let changed = 0;
+  let i = 0;
+  for (let z = 0; z < mask.size[2]; ++z) {
+    for (let y = 0; y < mask.size[1]; ++y) {
+      for (let x = 0; x < mask.size[0]; ++x, ++i) {
+        const [a, b, c] = [mask.lo[0] + x, mask.lo[1] + y, mask.lo[2] + z];
+        if (mask.data[i] && allowed(stroke.volume, paint, a, b, c) && stroke.set(a, b, c, paint.value)) ++changed;
+      }
+    }
+  }
+  return changed;
+}
+
 /**
  * Fills the sections between labelled ones (shape-based interpolation, as
  * WebKnossos's and ITK-SNAP's): along `axis`, where a label is drawn in

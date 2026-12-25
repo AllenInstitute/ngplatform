@@ -48,7 +48,7 @@ import { EdgeSelect } from "./edge_method.js";
 import { follow, type Run, Runs } from "./pieces.js";
 import { Splitter } from "./split_client.js";
 import { halo, MAX_HALO, type MorphOp, type MorphTile, morphTile, readMask, tiles } from "./morphology.js";
-import { ballReach, ballShape, dabsBetween, fillOutline, floodFill, type ImageBlock, inRange, interpolate, type Paint, paintBall, relabel, sameLabel, type Vec3, voxelIndex } from "./kernels.js";
+import { ballReach, ballShape, dabsBetween, fillOutline, floodFill, type ImageBlock, inRange, interpolate, type Paint, paintBall, paintVoxels, relabel, sameLabel, type Vec3, voxelIndex } from "./kernels.js";
 import { discard, type KeptInfo, kept, restore, restoreInto, storageUse } from "./keep.js";
 import { type Box, CHUNK, LABEL_ARRAYS, LABEL_MAX, type LabelType, LabelVolume } from "./label_volume.js";
 import { BRUSHING, DRAWING, EDITING, PREVIEWING, SEGMENTATION_PANEL, SELECTING } from "./manifest.js";
@@ -63,6 +63,7 @@ import { suggestedLevel } from "./organ_model.js";
 import { MedSam2Model, medsam2Method } from "./medsam2_model.js";
 import { SamMed3dModel, sammed3dMethod } from "./sammed3d_model.js";
 import { cropped, editsZarr, niftiBytes, niftiParts, omeZarr, overlapZarr, pruneStore, readEdits, readOverlap, type SavedLabel, writeFile, writeStore, writeWhole } from "./save.js";
+import { holds } from "./superpixels.js";
 import { SaveWorker } from "./save_client.js";
 import { addGroup, assign, editGroup, groupOf, members, readGroups, removeGroup, type SegmentationSaved, type VolumeGroups } from "./segment_groups.js";
 import { LIST_MAX, nextSegment, nextSegments, type SegmentRow, segmentRows, type SegmentsState, visibility, withVisibility } from "./segments.js";
@@ -185,7 +186,7 @@ export class Editor implements LabelVolumes {
   unit: "mm" | "µm" | "voxels" = "voxels";
   /** The radius is still the one chosen for the volume's size (none set by hand). */
   private autoRadius = true;
-  shape: "ball" | "disc" = "disc";
+  shape: "ball" | "disc" | "patch" = "disc";
   overwrite: "all" | "empty" = "all";
   eraseOnly = false;
   /** The lasso paints the active segment, or erases (as Erase does: any segment, or the active one only). */
@@ -292,6 +293,11 @@ export class Editor implements LabelVolumes {
         const organ = this.organ?.session === this.current ? this.organ : undefined;
         const q = organ ? organ.marks : this.quickPrompts?.session === this.current ? this.quickPrompts : undefined;
         const boxes = organ?.state === "boxes" ? organ.boxes : undefined;
+        const under = this.under;
+        if (p === undefined && q === undefined && !boxes?.length && under !== undefined && under.session === this.current && brushes(this.tool) && this.shape === "patch") {
+          const placement = under.session.placement();
+          return placement && { mask: under.mask, faint: true, placement, colour: under.session.colour(this.value) };
+        }
         const placement = this.current?.placement();
         if ((p === undefined && q === undefined && !boxes?.length) || placement === undefined) return undefined;
         return { mask: boxes ? undefined : p?.mask, faint: organ !== undefined, boxes, placement, colour: this.current!.colour(this.value), points: q && { axis: q.axis, index: q.index, points: q.points } };
@@ -1399,6 +1405,7 @@ export class Editor implements LabelVolumes {
 
   private ring(p: ViewPoint): number | undefined {
     if (!brushes(this.tool) || this.current === undefined) return undefined;
+    if (this.shape === "patch") void this.outline(p);
     const sp = spaceOf(this.ctx);
     // Pixels per millimetre in the view's plane.
     let perMm = 0;
@@ -1452,14 +1459,54 @@ export class Editor implements LabelVolumes {
       // On with no image chosen: each dab finds no values, paints nothing, and says so.
       range: this.limit ? [this.low, this.high] : undefined,
       disc: this.shape === "disc",
+      patch: this.shape === "patch",
     };
+  }
+
+  /** The superpixel at a point of a section (across the axis nearest `normal`), about as wide as the brush. */
+  private patchAt(session: Session, at: Vec3, normal: Vec3 | undefined, reach: Vec3): Promise<Mask | undefined> {
+    const axis = normal === undefined ? this.axis : normal.map(Math.abs).indexOf(Math.max(...normal.map(Math.abs)));
+    return session.superpixels.at(at.map(voxelIndex) as Vec3, axis, reach.map((r) => 2 * r) as Vec3);
+  }
+
+  /** The superpixel under the pointer, which a click would paint: drawn round before it is. */
+  private under: { session: Session; mask: Mask; q: string } | undefined;
+  private outlining = false;
+
+  /** Finds the superpixel under the pointer, if it is another than the last (one at a time: a move meanwhile is caught up with by the next). */
+  private async outline(p: ViewPoint): Promise<void> {
+    const session = this.current;
+    if (this.outlining || session?.placement() === undefined || session.reference === undefined) return;
+    const where = this.locate(p);
+    if (where === undefined) return;
+    const shape = this.shapeQ();
+    const q = shape.join();
+    if (this.under?.session === session && this.under.q === q && holds(this.under.mask, where.voxel.map(voxelIndex) as Vec3)) return;
+    this.outlining = true;
+    try {
+      const mask = await this.patchAt(session, where.voxel, where.normal, ballReach(shape));
+      this.under = mask && { session, mask, q };
+      this.previewOverlay.draw();
+    } catch {
+      // The image cannot be read there: painting says so.
+    } finally {
+      this.outlining = false;
+    }
   }
 
   private async dab(b: Brushing, at: Vec3, normal: Vec3 | undefined): Promise<void> {
     const reach = ballReach(b.q);
     const paint: Paint = { ...b.paint };
-    const lo = at.map((v, k) => Math.floor(v - reach[k]) - 1) as Vec3;
-    const hi = at.map((v, k) => Math.ceil(v + reach[k]) + 2) as Vec3;
+    let lo = at.map((v, k) => Math.floor(v - reach[k]) - 1) as Vec3;
+    let hi = at.map((v, k) => Math.ceil(v + reach[k]) + 2) as Vec3;
+    let patch: Mask | undefined;
+    if (b.patch) {
+      // Still over the one just painted.
+      if (b.painted !== undefined && holds(b.painted, at.map(voxelIndex) as Vec3)) return;
+      patch = await this.patchAt(b.session, at, normal, reach);
+      if (patch === undefined) return b.session.reference === undefined ? this.noRange() : undefined;
+      [lo, hi] = [patch.lo, patch.lo.map((v, k) => v + patch!.size[k]) as Vec3];
+    }
     if (b.range !== undefined) {
       const block = await b.session.imageBlock(lo, hi);
       // Asked to keep within a range whose values cannot be read: paint nothing rather than everything.
@@ -1469,7 +1516,11 @@ export class Editor implements LabelVolumes {
     const release = await this.ready(b.session, lo, hi, "The brush");
     if (release === undefined) return;
     try {
-      paintBall(b.stroke, at, b.q, paint, b.disc ? normal : undefined);
+      if (patch !== undefined) {
+        paintVoxels(b.stroke, patch, paint);
+        b.painted = patch;
+      }
+      else paintBall(b.stroke, at, b.q, paint, b.disc ? normal : undefined);
     } finally {
       release();
     }
@@ -2895,6 +2946,9 @@ interface Brushing {
   /** The image range it is limited to. */
   range: [number, number] | undefined;
   disc: boolean;
+  /** Superpixels rather than its own shape; and the last painted. */
+  patch: boolean;
+  painted?: Mask;
 }
 
 /**

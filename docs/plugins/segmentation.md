@@ -406,6 +406,12 @@ in its row.
   has it), and **Open saved…** opens them together again. A NIfTI file
   holds one layer; the message after saving says which it left out. With one
   of them edited in place, each is saved on its own.
+- The brush's (and eraser's) **Shape** can be **Patches along edges**: a
+  click or a stroke then paints whole patches of the section that follow the
+  image's edges (superpixels, made with SLIC), and the one under the pointer
+  is drawn round first. A patch is about as wide as the brush, 3 to 64
+  voxels: make the brush smaller, with Alt+wheel, for finer detail. It
+  needs **Image values**.
 - The **Cut** tool (`X`, under Paint) cuts the active segment by hand, in
   any view: **Line**, dragged across it, cuts it in two (the line goes on
   past its ends); **Outline** cuts out what is drawn round. The cut goes all

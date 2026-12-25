@@ -909,8 +909,8 @@ export class Panel {
     if (brushes(e.tool)) {
       options.append(
         field("Radius", el("div", { class: "sg-inline" }, numberInput(e.radius, (v) => e.setRadius(Math.max(0.01, v)), { min: 0.01, step: "any", "aria-label": "Radius" }), select([["voxels", "voxels"], ["mm", "mm"], ["µm", "µm"]], e.unit, (v) => e.setUnit(v as "mm" | "µm" | "voxels"), "Unit"))),
-        field("Shape", select([["disc", "Disc in the section"], ["ball", "Ball"]], e.shape, (v) => {
-          e.shape = v as "ball" | "disc";
+        field("Shape", select([["disc", "Disc in the section"], ["ball", "Ball"], ["patch", "Patches along edges"]], e.shape, (v) => {
+          e.shape = v as "ball" | "disc" | "patch";
           e.changed();
         }, "Shape")),
         e.tool === "brush" ? this.paintOver() : erase(),
