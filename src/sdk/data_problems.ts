@@ -26,7 +26,7 @@ export interface Problem {
   /** What the description says, and what the files hold. */
   said?: string;
   found?: string;
-  /** How many more files have it. */
+  /** How many more files or cells have it. */
   more?: number;
   /** The other way the image could be read, to choose. */
   offer?: Choices;
@@ -49,7 +49,7 @@ export const PROBLEM_CODES: readonly string[] = Object.keys(PROBLEMS);
 export function told(problem: Problem): Told {
   const listed = PROBLEMS[problem.code] ?? PROBLEMS.unknown;
   const fill = (text: string) => text.replace(/\{(where|said|found)\}/g, (_, name: "where" | "said" | "found") => problem[name] ?? "?");
-  const more = problem.more ? ` So do ${problem.more.toLocaleString("en-GB")} more files.`.replace("So do 1 more files", "So does 1 more file") : "";
+  const more = problem.more ? ` The same is true of ${problem.more.toLocaleString("en-GB")} more.` : "";
   return {
     level: listed.level as ProblemLevel,
     what: fill(listed.what) + more,

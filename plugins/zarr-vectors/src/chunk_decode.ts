@@ -46,7 +46,7 @@ import { KIND_CAPABILITIES } from "./geometry_kind.js";
 import type { LevelCells } from "./level_cells.js";
 import { boundaryTriangles } from "./elements.js";
 import { intraLinksPath } from "./links.js";
-import { warnOnce } from "./util.js";
+import { tellDamaged, warnOnce } from "./util.js";
 
 export interface DecodedChunk {
   numVertices: number;
@@ -381,8 +381,42 @@ export interface DecodeChunkOptions {
   skipObjectValues?: boolean;
 }
 
-/** Decodes the chunk at `chunkKey`, or `undefined` if it is empty. */
+/**
+ * Decodes the chunk at `chunkKey`, or `undefined` if it is empty. One whose
+ * files are damaged fails, and is told of (`tellDamaged`); so is one the
+ * store lists and does not have, which reads as empty.
+ */
 export async function decodeChunk(
+  ...args: Parameters<typeof decodeCells>
+): Promise<DecodedChunk | undefined> {
+  const [cells, , cell, signal] = args;
+  const tell = (gone: boolean) => {
+    if (cells.storeUrl !== undefined) {
+      tellDamaged({ store: cells.storeUrl, level: cells.levelPath, cell, gone });
+    }
+  };
+  try {
+    const decoded = await decodeCells(...args);
+    if (decoded === undefined) {
+      const reader = await cells.reader("vertices");
+      const at = cell.split(".").map(Number);
+      if (
+        reader?.array.nonemptyCells?.has(cell) &&
+        !(await reader.isStored(at, signal))
+      ) {
+        tell(true);
+      }
+    }
+    return decoded;
+  } catch (e) {
+    // (A read that failed has the server's status, or 0 for the network.)
+    const read = typeof (e as { status?: unknown } | null)?.status === "number";
+    if (!read && !signal.aborted) tell(false);
+    throw e;
+  }
+}
+
+async function decodeCells(
   cells: LevelCells,
   description: ZarrVectorsGeometryDescription,
   chunkKey: string,

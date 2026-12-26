@@ -64,6 +64,24 @@ export function warnOnce(message: string, store?: string) {
   sink?.(store === undefined ? { message } : { store, message });
 }
 
+/** A cell whose files are damaged, or not there though the store lists the cell. */
+export interface DamagedCell {
+  store: string;
+  /** The level's path, and the cell's key (`"i.j.k"`). */
+  level: string;
+  cell: string;
+  gone: boolean;
+}
+
+let damageSink: ((cell: DamagedCell) => void) | undefined;
+
+/** Where cells that cannot be drawn are told of; set by the application in its workers. */
+export function setDamageSink(next: ((cell: DamagedCell) => void) | undefined) {
+  damageSink = next;
+}
+
+export const tellDamaged = (cell: DamagedCell) => damageSink?.(cell);
+
 /**
  * Whether a failed read may work when tried again (the network, a server
  * error, too many requests), rather than saying the data is not there or

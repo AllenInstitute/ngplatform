@@ -347,6 +347,18 @@
       "done": "Those parts are drawn as 0.",
       "todo": "Copy the file again."
     },
+    "cell-damaged": {
+      "level": "missing",
+      "what": "The files of cell {where} at level {said} are damaged, or do not fit together.",
+      "done": "What lies in that cell is not shown.",
+      "todo": "Copy the data again."
+    },
+    "cell-gone": {
+      "level": "missing",
+      "what": "The data lists cell {where} at level {said}, but the cell's file is not there.",
+      "done": "What lies in that cell is not shown.",
+      "todo": "Copy the data again."
+    },
     "unknown": {
       "level": "stopped",
       "what": "The image could not be read.",

@@ -39,7 +39,7 @@ class Problem:
         return (_words().get(self.code) or _words()["unknown"])["level"]
 
     def __str__(self) -> str:
-        more = "" if not self.more else " So does 1 more file." if self.more == 1 else f" So do {self.more:,} more files."
+        more = "" if not self.more else f" The same is true of {self.more:,} more."
         return " ".join(t for t in (self._text("what") + more, self._text("done"), self._text("todo")) if t)
 
     def as_dict(self) -> dict[str, Any]:

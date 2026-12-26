@@ -104,6 +104,7 @@ import {
 import type { RPC } from "neuroglancer/unstable/worker_rpc.js";
 import { registerRPC, registerSharedObject } from "neuroglancer/unstable/worker_rpc.js";
 import { setWarningSink } from "./util.js";
+export { setDamageSink } from "./util.js";
 import { ChangedSurfaces, type SurfaceLevel } from "./changed_surfaces.js";
 import { fragmentStep } from "./draco_cells.js";
 

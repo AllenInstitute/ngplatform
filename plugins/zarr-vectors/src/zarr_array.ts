@@ -886,6 +886,14 @@ export class ZarrArrayReader {
     return nonemptyCells.has(Array.prototype.join.call(cell, "."));
   }
 
+  /** Whether the store has the chunk a cell is in: asks for a byte of it. */
+  async isStored(cell: ArrayLike<number>, signal?: AbortSignal): Promise<boolean> {
+    const element = this.cellToElement(cell);
+    const location = element && (await this.locate(this.vlenElement(element).chunkIndex, signal));
+    if (location === undefined) return false;
+    return (await this.read(location.key, { signal, byteRange: location.range ?? { offset: 0, length: 1 } })) !== undefined;
+  }
+
   private storedKey(storedIndex: number[]) {
     const { array } = this;
     return joinPath(
