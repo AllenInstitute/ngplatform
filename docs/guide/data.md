@@ -86,6 +86,11 @@ story, and to copy a report for whoever keeps the data.
   seen this way.
 - A NIfTI file says so when its placement cannot be used, or when it does not
   say which side is left.
+- A TIFF file says so when it ends too early, holds another number of images
+  than its description gives, or is damaged in places. What can be read is
+  shown; damaged parts are 0.
+- Zarr Vectors data (streamlines, points, meshes) says which cells are damaged,
+  or are listed and have no file.
 - A render computer checks the images it reads in the same way, and what it
   finds shows on the same mark.
 

@@ -321,6 +321,8 @@ The production polish: the work of an audit of every panel and plugin
   read says so. Before, a file cut in half opened as if it were whole, and a
   damaged LZW tile was drawn as noise; it is now 0, and the rest is right.
 - TIFFs compressed with zstd, and of 16-bit floats, are read.
+- Zarr Vectors data with a damaged cell, or one that is listed and has no file,
+  says which. Before, what lay there was left out without a word.
 - A tool that cannot use a file on your computer says what is wrong with the
   file, not "422".
 - The mark opens a sheet with what was found, how the image is read, which you
