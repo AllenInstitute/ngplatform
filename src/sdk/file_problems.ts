@@ -10,7 +10,12 @@ const HEADER = "x-ngplatform-problem";
 /** The header of an answer that says what is wrong. */
 export const problemHeader = (problem: unknown): Record<string, string> => (problem === undefined ? {} : { [HEADER]: encodeURIComponent(JSON.stringify(problem)) });
 
-const FILE = /^.*\/local\/[^/]+\/.*?\.(nii|nii\.gz|hdr|mg[hz]|npy|nrrd|nhdr|mh[ad]|mif|mif\.gz|mih|head|mnc|mnc\.gz|mrcs?|rec|st|ali|map|h5|hdf5|he5|nwb|ims|hdfimage|tiff?|vfilter)(~labels)?(?=\/)/i;
+/** The kinds of file on this computer that are read as stores: images, then streamlines, surfaces, points and graphs. */
+const KINDS = [
+  "nii|nii\\.gz|hdr|mg[hz]|npy|nrrd|nhdr|mh[ad]|mif|mif\\.gz|mih|head|mnc|mnc\\.gz|mrcs?|rec|st|ali|map|h5|hdf5|he5|nwb|ims|hdfimage|tiff?|ptiff?|svs|ndpi|vfilter",
+  "trk|tck|trx|tt|tt\\.gz|tract|vt[kp]|obj|stl|ply|gii|mz3|swc|csv|tsv|xyz|las|laz|parquet|feather|arrow|graphml|h5ad|vbent",
+].join("|");
+const FILE = new RegExp(`^.*\\/local\\/[^/]+\\/.*?\\.(${KINDS})(~labels)?(?=\\/)`, "i");
 
 /** What an error says when a file's bytes ran out, or do not unpack, in the words of each browser; not one for want of memory. */
 const DAMAGE = /^$|outside the bounds|out of (range|bounds)|start offset|should be a multiple|invalid (typed )?array( buffer)? length|compressed (input|data)|corrupt|incorrect (header|data)|unexpected end|invalid character|not correctly encoded/i;

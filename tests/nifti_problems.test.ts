@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { problemOf, told } from "../src/sdk/data_problems.js";
+import { storeFiles } from "../src/sdk/examined.js";
 import { madeFromFile, problemHeader, problemIn } from "../src/sdk/file_problems.js";
 import { type NiftiHeader, type NiftiStore, niftiProblems, openNifti, parseNiftiHeader } from "../src/virtual/images/nifti.js";
 
@@ -88,5 +89,15 @@ describe("what is wrong with a file, on its way to the page", () => {
     expect(problemIn("https://a.org/data/brain.zarr/0/c/0/0/0", answer)).toBeUndefined();
     expect(madeFromFile("https://a.org/app/local/x1/scans/brain.nii.gz/0/c/0/0/0")).toBe("https://a.org/app/local/x1/scans/brain.nii.gz");
     expect(madeFromFile("https://a.org/app/local/x1/brain.ome.zarr/0/c/0")).toBeUndefined();
+    for (const name of ["a.tif", "slide.svs", "cut.tck", "tracts.tt.gz", "lh.ico.surf.gii", "cells.csv"]) expect(madeFromFile(`https://a.org/local/x1/${name}/0/vertices/c/0/0/0`)).toBe(`https://a.org/local/x1/${name}`);
+    expect(madeFromFile("https://a.org/data/cut.tck/0/c/0")).toBeUndefined();
+  });
+
+  it("damaged in part is read all the same by the tools", async () => {
+    const base = "https://a.org/local/x1/cells.tif/";
+    const headers = problemHeader({ code: "tiff-damaged", where: "3", found: "one place" });
+    const files = (status: number) => storeFiles(base, async () => new Response("abc", { status, headers }));
+    expect((await files(200)("0/c/0/0/0", {}))!.bytes).toHaveLength(3);
+    expect(problemOf(await files(422)("0/c/0/0/0", {})!.catch((e: unknown) => e))?.code).toBe("tiff-damaged");
   });
 });

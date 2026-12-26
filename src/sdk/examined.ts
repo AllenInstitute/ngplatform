@@ -18,7 +18,8 @@ export function storeFiles(base: string, fetcher: typeof fetch = fetch): Files {
     const init: RequestInit = head === undefined ? { signal } : { signal, headers: { Range: `bytes=0-${head - 1}` }, cache: "no-store" };
     const read = await readFile(url, init, async () => {
       const response = await fetcher(url, init);
-      const problem = problemIn(base, response);
+      // (A good answer may say that part of the file is damaged: the rest is read.)
+      const problem = response.ok ? undefined : problemIn(base, response);
       if (problem !== undefined) throw new BadData(problem);
       return { response, body: async () => new Uint8Array(await response.arrayBuffer()) };
     });
