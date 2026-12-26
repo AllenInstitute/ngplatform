@@ -314,10 +314,11 @@ magma, inferno, plasma, cividis, turbo, cubehelix and a diverging red-blue.
 ### Lookup tables
 
 A segmentation layer's **Display → Colour → Lookup table** names and colours
-its labels from an atlas's table: FreeSurfer (all labels, Desikan-Killiany,
-Destrieux, Yeo networks), Harvard-Oxford, Schaefer 2018 (100 to 1000
-parcels, 7 or 17 networks), and the Allen Mouse CCFv3 (2017) structures,
-which are fetched from the Allen Institute when chosen. **File…** loads a
+its labels from an atlas's table. The first two are the defaults: SynthSeg,
+and the Allen Mouse CCFv3 (2017) structures, which are fetched from the Allen
+Institute when used. Then FreeSurfer (all labels, Desikan-Killiany, Destrieux,
+Yeo networks), Harvard-Oxford and Schaefer 2018 (100 to 1000 parcels, 7 or 17
+networks). **File…** loads a
 table from your computer: FreeSurfer's format (`index name R G B A`),
 FSLeyes and ITK-SNAP tables, FSL atlas XML, the Allen structure graph
 (JSON), or a plain `index name` list (colours are made up). The colours
@@ -326,6 +327,16 @@ become the layer's segment colours; the names show in the Segments tab
 link, a table from your computer included. **None** takes them off again.
 Where each table comes from, and its licence:
 [`data/lookup-tables/`](https://github.com/AllenInstitute/ngplatform/tree/main/data/lookup-tables).
+
+A label image you add, or an image you show as labels, is given its table by
+itself when its values clearly fit one: SynthSeg's or the Allen Institute's
+where they fit, otherwise the atlas that does (an aparc+aseg is given
+FreeSurfer's). A message says which, with **Take them off**; it is one step
+for Undo. The image stays as it is when no table clearly fits (cells
+numbered from 1, a mask, a list of 48 regions that several atlases could
+have), when it has names or colours of its own, and in a scene opened from a
+link. A file opens as labels when its name says so: `aseg`, `aparc`, `dseg`,
+`seg`, `synthseg`, `labels`, `parcellation`, `annotation` and the like.
 
 ### Colour by code
 

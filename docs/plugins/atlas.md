@@ -39,6 +39,8 @@ of your own, and counts the cells in each region.
      structures are compared with **Download and compare** (from the Allen
      Institute); a table of your own is read in the layer's Rendering tab,
      **File…** beside *Lookup table*.
+     (A label image you add is given its table without asking when one
+     [clearly fits](../guide/interface.md#lookup-tables).)
    - A mask or a few objects (one or two values) are not compared.
 
    **Names from** chooses a table yourself at any time (the same as Rendering

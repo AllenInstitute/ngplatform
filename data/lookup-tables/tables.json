@@ -1,5 +1,23 @@
 [
   {
+    "id": "SynthSeg",
+    "title": "SynthSeg",
+    "group": "Default",
+    "file": "SynthSeg.txt",
+    "description": "The brain regions SynthSeg finds, and the 34 cortical regions a side it adds with --parc, in FreeSurfer's names and colours",
+    "source": "FreeSurfer (MGH); the labels SynthSeg writes, Billot et al. 2023",
+    "licence": "FreeSurfer licence (redistributable, research use; see LICENSE-FreeSurfer.txt)"
+  },
+  {
+    "id": "AllenCCF2017",
+    "title": "Allen Mouse CCFv3 (2017) structures",
+    "group": "Default",
+    "url": "https://api.brain-map.org/api/v2/structure_graph_download/1.json",
+    "description": "The Allen Mouse Brain Common Coordinate Framework's 1,327 structures, acronyms and full names, fetched from the Allen Institute when chosen",
+    "source": "Allen Institute for Brain Science, api.brain-map.org",
+    "licence": "Allen Institute Terms of Use (fetched, not shipped)"
+  },
+  {
     "id": "FreeSurferColorLUT",
     "title": "FreeSurfer: all labels (FreeSurferColorLUT)",
     "group": "FreeSurfer",
@@ -219,14 +237,5 @@
     "file": "Schaefer2018_1000Parcels_17Networks.txt",
     "source": "CBIG, Schaefer et al. 2018",
     "licence": "MIT (CBIG)"
-  },
-  {
-    "id": "AllenCCF2017",
-    "title": "Allen Mouse CCFv3 (2017) structures",
-    "group": "Mouse",
-    "url": "https://api.brain-map.org/api/v2/structure_graph_download/1.json",
-    "description": "The Allen Mouse Brain Common Coordinate Framework's 1,327 structures, acronyms and full names, fetched from the Allen Institute when chosen",
-    "source": "Allen Institute for Brain Science, api.brain-map.org",
-    "licence": "Allen Institute Terms of Use (fetched, not shipped)"
   }
 ]

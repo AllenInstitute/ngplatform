@@ -326,6 +326,34 @@ describe("sign-ins", () => {
     expect(store.datasets()).toHaveLength(2);
   });
 
+  it("looks for the names of a label image that is added or shown as labels, not of one a link or a plugin's quiet edit brings", () => {
+    const { store, engine } = setup();
+    const asked: string[] = [];
+    Object.assign(engine, { tableWhenLoaded: (name: string) => asked.push(name) });
+    store.open({ ng: { layers: [{ name: "sent", type: "segmentation", source: IMAGE }, { name: "img", type: "image", source: IMAGE }] }, app: {} }, "test");
+    expect(asked).toEqual([]);
+    const mine = store.addDataset({ source: "gs://b/labels", name: "mine", kind: "segmentation" });
+    store.showDataset(mine, { name: "made" }, { quiet: true });
+    store.setLayerType("img", "segmentation", IMAGE, "Show as labels");
+    store.setLayerType("img", "image", IMAGE, "Show as an image");
+    expect(asked).toEqual(["mine", "img"]);
+  });
+
+  it("makes one undo step of a change that takes time", async () => {
+    const { store, engine } = setup();
+    store.open({ ng: { layers: [{ name: "a", type: "segmentation", source: IMAGE }] }, app: {} }, "test");
+    store.noteInput();
+    const before = store.historyRows().length;
+    await store.step("Names and colours from SynthSeg", async () => {
+      await Promise.resolve();
+      engine.setState({ layers: [{ name: "a", type: "segmentation", source: [IMAGE, "lut://SynthSeg"] }] });
+    });
+    expect(store.historyRows()).toHaveLength(before + 1);
+    expect(store.historyRows().at(-1)?.label).toBe("Names and colours from SynthSeg");
+    store.undo();
+    expect((engine.ng.layers as Json[])[0].source).toBe(IMAGE);
+  });
+
   it("gives sources their rule's sign-in before the layers open, as part of opening or adding", () => {
     const { store, engine } = setup();
     store.sourceRules = (source) => (typeof source === "string" ? source.replace("gs://b/", "gs+google://b/") : source);

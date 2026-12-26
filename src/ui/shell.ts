@@ -345,6 +345,17 @@ export class Shell {
       framed,
       log: (message, level) => log.add(message, level),
     });
+    engine.giveTable = (layer) =>
+      void Promise.all([import("./default_tables.js"), import("../engine/lookup_tables.js")])
+        .then(([{ giveDefaultTable }, { catalogueUrl, loadLookupTable, LOOKUP_TABLES }]) =>
+          giveDefaultTable(layer, {
+            engine,
+            step: (label, change) => store.step(label, change),
+            tables: LOOKUP_TABLES.map((t) => ({ url: catalogueUrl(t), title: t.title, fetched: t.url !== undefined })),
+            load: loadLookupTable,
+          }),
+        )
+        .catch((e: Error) => log.add(`Which names fit ${layer}: ${e.message}`));
     const units = new ImageUnits(engine, store, localStorage, async (about) => (await unitDialog()).askUnit(about));
     const wb: Workbench = {
       engine,

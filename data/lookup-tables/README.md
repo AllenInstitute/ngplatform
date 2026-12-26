@@ -13,6 +13,9 @@ segmentation layer's **Render → Lookup table** gives the layer these colours
 (as its segment colours, kept in the link) and names (through a `lut://`
 source, which the Segments tab, the hover values and the segment search
 read). The files are bundled with the app, so they work offline.
+SynthSeg's and the Allen Institute's come first, under **Default**, and a label
+image you add is given the table its values clearly fit, those two before any
+other (`src/core/default_table.ts`).
 [`tables.json`](tables.json) is the catalogue the menu shows;
 [`make_tables.py`](make_tables.py) records how each file was made from its
 publisher's.
@@ -25,13 +28,15 @@ repository's Apache-2.0 licence. Each file's header says where it is from.
 | File | What | Source | Licence |
 |---|---|---|---|
 | `FreeSurferColorLUT.txt` | Every FreeSurfer label (1,813): aseg, aparc (Desikan-Killiany), aparc.a2009s (Destrieux), white-matter parcels, thalamic and amygdala nuclei and more | [freesurfer/freesurfer](https://github.com/freesurfer/freesurfer/blob/dev/distribution/FreeSurferColorLUT.txt), `dev` at 18761d3 (15 April 2026), unchanged | FreeSurfer Software License Agreement 1.0 (MGH): redistribution allowed with the licence attached; research use. See [`LICENSE-FreeSurfer.txt`](LICENSE-FreeSurfer.txt). |
+| `SynthSeg.txt` | The labels SynthSeg writes: 32 brain regions, white-matter lesions (77, WMH-SynthSeg), and with `--parc` 34 cortical regions a side (1001–1035, 2001–2035) | a subset of `FreeSurferColorLUT.txt` | as above |
 | `FreeSurfer_DesikanKilliany.txt` | aparc+aseg: the labels below 256 and the Desikan-Killiany cortex (1000–1035, 2000–2035) | a subset of `FreeSurferColorLUT.txt` (marked as modified in its header) | as above |
 | `FreeSurfer_Destrieux.txt` | aparc.a2009s+aseg: the labels below 256 and the Destrieux cortex (11100–11175, 12100–12175) | a subset of `FreeSurferColorLUT.txt` | as above |
 | `Yeo2011_7Networks.txt`, `Yeo2011_17Networks.txt` | Yeo et al. (2011) resting-state networks | FreeSurfer, `distribution/average/Yeo_JNeurophysiol11_MNI152/` | as above |
 | `Schaefer2018_<N>Parcels_<7\|17>Networks.txt` (N = 100 … 1000) | Schaefer et al. (2018) local-global parcellations, in MNI space, ordered by network; a `0 Background` line added | [ThomasYeoLab/CBIG](https://github.com/ThomasYeoLab/CBIG/tree/master/stable_projects/brain_parcellation/Schaefer2018_LocalGlobal/Parcellations/MNI/freeview_lut), c874d05 | MIT, Copyright (c) 2016 CBIG. See [`LICENSE-CBIG.txt`](LICENSE-CBIG.txt). |
 | `HarvardOxford_Cortical.txt`, `HarvardOxford_Subcortical.txt` | FSL's Harvard-Oxford maximum-probability atlases, 48 cortical and 21 subcortical regions (values 1…N); names with underscores | names from the atlas as FSL releases it; colours from [FSLeyes](https://github.com/pauldmccarthy/fsleyes/tree/main/fsleyes/assets/luts) (b8889f8) | Names: CC BY-SA 4.0 (FSL: "The Cerebellum and Harvard-Oxford atlases … are released under the CC BY-SA 4.0 licence"), so these files are CC BY-SA 4.0. Colours: Apache-2.0, Copyright 2016–2023 University of Oxford. |
 
-Cite the atlases you use: Desikan et al. (2006) NeuroImage 31:968; Destrieux
+Cite the atlases you use: Billot et al. (2023) Med Image Anal 86:102789
+(SynthSeg); Desikan et al. (2006) NeuroImage 31:968; Destrieux
 et al. (2010) NeuroImage 53:1; Yeo et al. (2011) J Neurophysiol 106:1125;
 Schaefer et al. (2018) Cereb Cortex 28:3095; for Harvard-Oxford, Makris et
 al. (2006), Frazier et al. (2005), Desikan et al. (2006), Goldstein et al.

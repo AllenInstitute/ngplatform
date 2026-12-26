@@ -1100,6 +1100,23 @@ export class Engine {
     });
   }
 
+  /** What gives a label image its table, in the app (src/ui/default_tables.ts). */
+  giveTable: ((name: string) => void) | undefined;
+
+  tableWhenLoaded(name: string): void {
+    this.whenLoaded(name, () => true, () => {
+      if (this.plainLabels(name)) this.giveTable?.(name);
+    });
+  }
+
+  /** Whether a layer is a segmentation with no table, names or colours of its own. */
+  plainLabels(name: string): boolean {
+    const layer = this.segmentationLayer(name);
+    if (layer === undefined || layerLookupSource(layer) !== undefined) return false;
+    const { segmentPropertyMap, segmentStatedColors, segmentDefaultColor } = layer.displayState as unknown as { segmentPropertyMap: { value: unknown }; segmentStatedColors: { value: { size: number } }; segmentDefaultColor: { value: unknown } };
+    return segmentPropertyMap.value === undefined && segmentStatedColors.value.size === 0 && segmentDefaultColor.value === undefined;
+  }
+
   /** Runs `run` once layer `name` is ready and `also` holds, if within `timeout` ms. */
   private whenLoaded(name: string, also: () => boolean, run: () => void | Promise<void>, timeout = 120_000): void {
     const v = this.viewer;

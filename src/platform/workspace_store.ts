@@ -71,6 +71,8 @@ export interface EngineLike {
   overWhenLoaded?(name: string): void;
   /** Draws a new layer's bounding box in the views' outline grey once loaded (src/core/view_defaults.ts). */
   outlineWhenLoaded?(name: string): void;
+  /** Gives a label image without names or colours the table its values fit, once loaded (src/ui/default_tables.ts). */
+  tableWhenLoaded?(name: string): void;
 }
 
 export interface StoreOptions {
@@ -541,6 +543,7 @@ export class WorkspaceStore {
     this.engine.contrastWhenLoaded?.(name);
     if (spec.type === "auto") this.engine.overWhenLoaded?.(name);
     this.engine.outlineWhenLoaded?.(name);
+    if (!options.quiet) this.engine.tableWhenLoaded?.(name);
     this.amend = options.quiet === true;
     this.settle();
     this.options.log(`Added “${dataset.name}” to the scene.`, "ok");
@@ -683,6 +686,15 @@ export class WorkspaceStore {
     const after = datasetKey(spec);
     if (!layers.some((l) => l !== spec && datasetKey(l) === before)) this.platform = { ...this.platform, datasets: this.platform.datasets.map((d) => (d.key === before ? { ...d, source, key: after, kind: type } : d)) };
     this.engine.setState(ng);
+    this.nextLabel = label;
+    this.settle();
+    if (type === "segmentation") this.engine.tableWhenLoaded?.(name);
+  }
+
+  /** Runs a change of the layers that takes time as one undo step named `label`. */
+  async step(label: string, change: () => Promise<void>): Promise<void> {
+    if (this.settleTimer !== undefined) this.settle();
+    await change();
     this.nextLabel = label;
     this.settle();
   }

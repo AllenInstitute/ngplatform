@@ -61,6 +61,15 @@ write_fs(
     ["Desikan-Killiany cortical parcellation with the subcortical labels (aparc+aseg).", modified, "Desikan et al. (2006) NeuroImage 31(3):968-980."],
     aseg + [r for r in fs if 1000 <= r[0] <= 1035 or 2000 <= r[0] <= 2035],
 )
+# What SynthSeg writes: its 32 brain regions, the lesions of WMH-SynthSeg (77), and with --parc the 34 cortical regions a side.
+SYNTHSEG = {0, 2, 3, 4, 5, 7, 8, *range(10, 19), 24, 26, 28, 41, 42, 43, 44, 46, 47, *range(49, 55), 58, 60, 77} | {
+    side + k for side in (1000, 2000) for k in range(1, 36) if k != 4
+}
+write_fs(
+    "SynthSeg.txt",
+    ["The labels SynthSeg writes, with FreeSurfer's names and colours.", modified, "Billot et al. (2023) Medical Image Analysis 86:102789."],
+    [r for r in fs if r[0] in SYNTHSEG],
+)
 write_fs(
     "FreeSurfer_Destrieux.txt",
     ["Destrieux cortical parcellation with the subcortical labels (aparc.a2009s+aseg).", modified, "Destrieux et al. (2010) NeuroImage 53(1):1-15."],

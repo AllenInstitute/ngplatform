@@ -13,14 +13,15 @@ export const VIRTUAL_FILE = /^(?!.*\.(d|p)(scalar|label|tseries|conn|fiber)\.nii
 /** TIFF images, and the slide scanners' files that are TIFF inside (Aperio, Hamamatsu). */
 export const TIFF_FILE = /\.(tiff?|ptiff?|svs|ndpi)$/i;
 
-/**
- * Names of label images (segmentations, parcellations, atlases): FreeSurfer's
- * aseg, aparc+aseg and wmparc, BIDS's dseg, and the usual words.
- */
 /** At the end of a file's name in its address: read as labels, whatever it is called. */
 export const AS_LABELS = /~labels$/;
 
-export const LABEL_NAME = /(^|[._+-])(aseg|aparc|wmparc|dseg|seg|segmentation|labels?|parcellation|parc)([._+-]|$)/i;
+/**
+ * Names of label images (segmentations, parcellations, atlases): FreeSurfer's
+ * aseg, aparc+aseg and wmparc, BIDS's dseg, the Allen
+ * Institute's annotation, brainreg's registered_atlas, and the usual words.
+ */
+export const LABEL_NAME = /(^|[._+-])(aseg|aparc|wmparc|dseg|seg|synthseg|segmentation|labels?|parcellation|parc|annotation|registered_atlas)([._+-]|$)/i;
 
 export interface VirtualStore {
   /** The bytes of `key`, or undefined when the store has no such key. */

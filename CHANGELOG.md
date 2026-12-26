@@ -34,6 +34,21 @@ The production polish: the work of an audit of every panel and plugin
   other users of the computer can list, and the runner's job folders and
   list of served files can be read by its own account only.
 
+### Names and colours for label images
+
+- **SynthSeg** has a lookup table, for its output with and without `--parc`.
+  It and the Allen Mouse CCFv3 come first in every list of tables, under
+  *Default*.
+- A label image you add, or an image you show as labels, is given the names
+  and colours of the table its values clearly fit: SynthSeg's or the Allen
+  Institute's where they fit, otherwise the atlas that does. A message says
+  which, with **Take them off**, and Undo takes them off too. Nothing is
+  given when it would be a guess, and scenes opened from a link stay as they
+  were sent. The Allen Institute is asked for its table only when an image
+  has its region numbers.
+- Files called `synthseg`, `annotation_25` or `registered_atlas` open as
+  labels.
+
 ### Atlases and cells
 
 - **Atlas** fits an atlas to your own brain image: an atlas that BrainGlobe
