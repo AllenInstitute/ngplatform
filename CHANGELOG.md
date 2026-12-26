@@ -373,6 +373,11 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Pieces of an image that could not be read
 
+- A file on your computer, or an image a tool makes, no longer now and then
+  opens blank just after the app's first start or an update. The process
+  that reads images could be started before the part of the app that hands it
+  local files was in charge of it, was told by the web server that there
+  were no such files, and drew every piece as empty. It now asks the page.
 A lost connection or a server in trouble is no longer taken for an empty
 piece of the image. It is asked again, then Activity says which image has
 parts missing and how many, with **Try again**. Numbers and saved images made

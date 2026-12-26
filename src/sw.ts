@@ -49,6 +49,7 @@
  * tells the pages its version (`sw-version`).
  */
 import { relay } from "chunkmirage-web/relay";
+import { markAnswer } from "./core/own_files.js";
 import type { GoogleTokenTable } from "./core/sign_in_rules.js";
 import { ask, type AwsSignAnswer, awsRouteParts, cacheName, googleTokensFor, isParentProbe, prefixesOf, parseRange, type Range, routeOf, shellPageKey, shellRequest, staleCaches } from "./sw_parts.js";
 import { problemHeader } from "./sdk/file_problems.js";
@@ -189,10 +190,10 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   const route = routeOf(url.pathname, PREFIXES);
   const reads = request.method === "GET" || request.method === "HEAD";
-  if (route === "google" && reads) event.respondWith(google(request, url, event.clientId));
-  else if (route === "aws" && reads) event.respondWith(aws(request, url));
-  else if (route === "local" && reads) event.respondWith(local(request, url));
-  else if (route === "virtual") event.respondWith(computed(request, url));
+  if (route === "google" && reads) event.respondWith(google(request, url, event.clientId).then(markAnswer));
+  else if (route === "aws" && reads) event.respondWith(aws(request, url).then(markAnswer));
+  else if (route === "local" && reads) event.respondWith(local(request, url).then(markAnswer));
+  else if (route === "virtual") event.respondWith(computed(request, url).then(markAnswer));
   else if (request.method === "GET" && !request.headers.has("range")) {
     const shell = shellRequest(url, self.registration.scope, request.mode);
     if (shell === "page") event.respondWith(page(request, url));

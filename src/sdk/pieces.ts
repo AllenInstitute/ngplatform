@@ -16,7 +16,9 @@
  * not read ({@link passOnPieces}), for the page to say so by image
  * (src/ui/unread.ts).
  */
+import { answerWorker, isOwnFile, readingOwn } from "../core/own_files.js";
 import type { Problem } from "./data_problems.js";
+
 /** How many times a failed read is tried again, and the wait before the first of them (doubled each time). */
 export const TRIES = { again: 3, waitMs: 300 };
 
@@ -131,6 +133,14 @@ async function trying<T>(url: string, signal: AbortSignal | null | undefined, on
   }
 }
 
+/** A request made by `fetcher`; in a worker, one for the app's own files by way of the page when it has to be (src/core/own_files.ts). */
+function fromApp(fetcher: typeof fetch, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const here = (globalThis as { location?: { origin?: string } }).location?.origin;
+  const url = typeof input === "string" || input instanceof URL ? String(input) : input.url;
+  if (!inWorker || !isOwnFile(url, here)) return fetcher(input, init);
+  return readingOwn(fetcher, (message, transfer) => (globalThis as unknown as { postMessage(m: unknown, t: Transferable[]): void }).postMessage(message, transfer), input, init);
+}
+
 /** A request's answer, its body still to be read. */
 export interface Asked {
   response: Response;
@@ -146,7 +156,7 @@ const rangeOf = (headers: HeadersInit | undefined): string | null => new Headers
  * `ask` makes the request, `init`'s by default.
  */
 export async function readFile(url: string, init: RequestInit = {}, ask?: () => Promise<Asked>): Promise<{ response: Response; bytes: Uint8Array } | undefined> {
-  const request = ask ?? (() => fetch(url, init).then((response) => ({ response, body: async () => new Uint8Array(await response.arrayBuffer()) })));
+  const request = ask ?? (() => fromApp(fetch, url, init).then((response) => ({ response, body: async () => new Uint8Array(await response.arrayBuffer()) })));
   const key = pieceKey(url, rangeOf(init.headers));
   const description = isDescription(url);
   try {
@@ -191,12 +201,13 @@ export function readingPieces(fetcher: typeof fetch): typeof fetch {
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
     if ((method !== "GET" && method !== "HEAD") || !/^https?:/i.test(url)) return fetcher(input, init);
     const { origin, pathname } = new URL(url);
-    if (origin === own && /\/(local|virtual|assets)\//.test(pathname)) return fetcher(input, init);
+    if (origin === own && /\/(local|virtual)\//.test(pathname)) return fromApp(fetcher, input, init);
+    if (origin === own && /\/assets\//.test(pathname)) return fetcher(input, init);
     const signal = init?.signal ?? request?.signal;
     const key = pieceKey(url, rangeOf(init?.headers ?? request?.headers));
     const counted = !isDescription(url);
     const once = async (): Promise<Response> => {
-      const response = await fetcher(input, init);
+      const response = await fromApp(fetcher, input, init);
       if (PASSING.has(response.status) && !BUSY.has(response.status)) throw new PassingError(response);
       return response;
     };
@@ -368,10 +379,11 @@ function noteFailure(error: unknown, key: string): void {
   else if (error instanceof RefusedError) note("refused", key);
 }
 
-/** On the page: passes a worker's notes on as events on `window` (and to no other listener of the worker's). Returns the worker. */
+/** On the page: passes a worker's notes on as events on `window` (and to no other listener of the worker's), and makes its requests for the app's own files when it cannot. Returns the worker. */
 export function passOnPieces(worker: Worker): Worker {
   // (A test's stand-in may have no listeners.)
   worker.addEventListener?.("message", (event: MessageEvent) => {
+    if (answerWorker(event)) return event.stopImmediatePropagation();
     if ((event.data as { type?: unknown } | null)?.type !== PIECES_MESSAGE) return;
     event.stopImmediatePropagation();
     window.dispatchEvent(new CustomEvent(PIECES_MESSAGE, { detail: (event.data as { notes: PieceNotes }).notes }));
