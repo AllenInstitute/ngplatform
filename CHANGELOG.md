@@ -307,9 +307,6 @@ The production polish: the work of an audit of every panel and plugin
 
 ### Data with something wrong
 
-- Label images opened from this computer, and other segmentations, were now
-  and then drawn with holes and their files called damaged when they were not:
-  the first pieces could be sent for packing before the packer had loaded.
 - Every image is checked against its own files as it opens. A wrong number
   type, compression, order of axes, or place for the numbers of a vector or a
   colour is put right when the files show plainly what is right, and a mark on
@@ -368,6 +365,18 @@ The production polish: the work of an audit of every panel and plugin
 - Movies rendered with `--streaming` and no size give the image its share of
   the GPU's memory. They took the least there is, and drew every frame in
   many tiles.
+- Neuroglancer precomputed images are streamed too, sharded or not, so a movie
+  can go from a whole EM volume to its finest voxels.
+- What a streamed view needs of the GPU's memory no longer grows with the
+  image: the list of pieces it asks for took 20 GB for an EM volume of
+  5·10¹⁴ voxels, and takes 64 MB.
+- The first pieces of a streamed image stay in the GPU's memory. On a busy GPU
+  the emptying of that memory could run after they were loaded, and the image was
+  drawn dark, or from its coarse level, until the session was opened again.
+- A streamed movie that has faded its image out draws its objects alone. It went
+  on looking for the image's finest pieces, and such frames took many times longer.
+- A movie asked to stream an image that cannot be streamed stops and says why.
+  It drew every frame from the coarse level alone.
 - The runner installed with pip has the parts for streaming and splats.
 
 ### The same place and value in every reader

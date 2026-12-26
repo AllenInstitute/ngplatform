@@ -154,15 +154,32 @@ class Shards:
         self._minishards: dict[tuple[str, int], dict[int, tuple[int, int]]] = {}
         self._lock = threading.Lock()
 
+    def place(self, key: int) -> tuple[int, int]:
+        """The shard and the minishard within it that hold a key."""
+        h = key >> int(self.sh["preshift_bits"])
+        if self.sh.get("hash", "identity") != "identity":
+            h = murmurhash3_x86_128_64(h)
+        return (h >> self.mbits) & ((1 << self.sbits) - 1), h & ((1 << self.mbits) - 1)
+
+    def file(self, shard: int) -> str:
+        return f"{shard:0{-(-self.sbits // 4)}x}.shard" if self.sbits else "0.shard"
+
+    def minishard_index(self, stored: bytes) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """A minishard's index as stored: its keys in order, and where each one's chunk starts (from the file's start)
+        and its length in bytes."""
+        m = gzip.decompress(stored) if self.sh.get("minishard_index_encoding", "raw") == "gzip" else stored
+        t = np.frombuffer(m, "<u8").reshape(3, -1).astype(np.uint64)
+        starts = np.cumsum(t[1]) + np.concatenate([[0], np.cumsum(t[2])[:-1]]).astype(np.uint64) + np.uint64(self.index_bytes)
+        return np.cumsum(t[0]), starts, t[2]
+
+    def decode(self, stored: bytes) -> bytes:
+        """A chunk's bytes, its data encoding undone."""
+        return gzip.decompress(stored) if self.sh.get("data_encoding", "raw") == "gzip" else stored
+
     def locate(self, key: int) -> tuple[str, int, int] | None:
         """The shard file a key is in, and its chunk's [start, end) bytes there (from the file's start); None when absent."""
-        sh = self.sh
-        h = key >> int(sh["preshift_bits"])
-        if sh.get("hash", "identity") != "identity":
-            h = murmurhash3_x86_128_64(h)
-        minishard = h & ((1 << self.mbits) - 1)
-        shard = (h >> self.mbits) & ((1 << self.sbits) - 1)
-        name = f"{shard:0{-(-self.sbits // 4)}x}.shard" if self.sbits else "0.shard"
+        shard, minishard = self.place(key)
+        name = self.file(shard)
         url = f"{self.base}/{name}"
         with self._lock:
             known = name in self._shard_index
@@ -183,19 +200,14 @@ class Shards:
                 m = _get(url, self.index_bytes + int(a), self.index_bytes + int(b))
                 if m is None:
                     return None
-                if sh.get("minishard_index_encoding", "raw") == "gzip":
-                    m = gzip.decompress(m)
-                t = np.frombuffer(m, "<u8").reshape(3, -1).astype(np.uint64)
-                ids = np.cumsum(t[0])
-                starts = np.cumsum(t[1]) + np.concatenate([[0], np.cumsum(t[2])[:-1]]).astype(np.uint64)
-                for i, s0, n in zip(ids.tolist(), starts.tolist(), t[2].tolist()):
+                for i, s0, n in zip(*(v.tolist() for v in self.minishard_index(m))):
                     entries[int(i)] = (int(s0), int(n))
             with self._lock:
                 self._minishards[mk] = entries
         hit = entries.get(key)
         if hit is None:
             return None
-        return url, self.index_bytes + hit[0], self.index_bytes + hit[0] + hit[1]
+        return url, hit[0], hit[0] + hit[1]
 
     def read(self, key: int) -> bytes | None:
         """A key's chunk, its data encoding undone."""
@@ -203,9 +215,7 @@ class Shards:
         if at is None:
             return None
         raw = _get(*at)
-        if raw is not None and self.sh.get("data_encoding", "raw") == "gzip":
-            raw = gzip.decompress(raw)
-        return raw
+        return None if raw is None else self.decode(raw)
 
 
 class PrecomputedArray:
@@ -246,11 +256,21 @@ class PrecomputedArray:
         a = np.frombuffer(raw, self.dtype, count=fx * fy * fz)
         return a.reshape(fz, fy, fx)  # Fortran order x, y, z read as C order z, y, x
 
-    def _unsharded(self, g: tuple[int, int, int]) -> bytes | None:
+    def file_of(self, g: tuple[int, int, int]) -> str:
+        """The name of an unsharded chunk's file (its place in the grid: x, y, z)."""
         lo = [self.offset[d] + g[d] * self.chunk_xyz[d] for d in range(3)]
         hi = [min(lo[d] + self.chunk_xyz[d], self.offset[d] + self.size_xyz[d]) for d in range(3)]
-        name = "_".join(f"{a}-{b}" for a, b in zip(lo, hi))
-        raw = _get(f"{self.base}/{self.key}/{name}")
+        return "_".join(f"{a}-{b}" for a, b in zip(lo, hi))
+
+    def decode_stored(self, stored: bytes, zyx: tuple[int, int, int]) -> np.ndarray:
+        """A chunk's stored bytes as its voxels (z, y, x; shorter at the image's edge)."""
+        g = zyx[::-1]
+        full = tuple(min(self.chunk_xyz[d], self.size_xyz[d] - g[d] * self.chunk_xyz[d]) for d in range(3))
+        raw = self._shards.decode(stored) if self._shards else (gzip.decompress(stored) if stored[:2] == b"\x1f\x8b" else stored)
+        return self._decode(raw, full)
+
+    def _unsharded(self, g: tuple[int, int, int]) -> bytes | None:
+        raw = _get(f"{self.base}/{self.key}/{self.file_of(g)}")
         if raw is not None and raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)
         return raw

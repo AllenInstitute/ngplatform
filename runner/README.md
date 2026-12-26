@@ -479,9 +479,10 @@ every level (the box of detail too).
   settings, shared by its sessions and jobs and counted once as
   `gpu_bytes` (listed in `/info` as an upload of kind `pages`). Each
   renderer drawing on it also counts its own part:
-  `renderer.streamed_renderer_bytes`, 272 bytes a slot, a bit a page of
-  every paged level, and 4 bytes a coarse brick (193 MB for a 2 GB pool on
-  the 8 µm heart). Stored chunks are kept on disk
+  `renderer.streamed_renderer_bytes`, 272 bytes a slot, the table of
+  pages asked for (64 MB, whatever the image's size) and 4 bytes a coarse
+  brick. The pool's page tables take 4 bytes for every 512 pages of the
+  paged levels: 1.3 GB for the MICrONS EM (5·10¹⁴ voxels at 8 nm). Stored chunks are kept on disk
   (`~/.cache/ngplatform/chunks`, 20 GB; `NGP_STREAM_DISK_CACHE`,
   `NGP_STREAM_DISK_CACHE_GB`), and pages in RAM up to `host_bytes`.
   Decoded chunks are kept, 8 GB a level (`NGP_STREAM_MEMO_GB`): a find's
@@ -500,9 +501,11 @@ every level (the box of detail too).
   own numpy calls, few pages to a chunk in a find's rounds, held the GIL
   longer than its copies took.
 - **Limits.** Levels must be sharded zarr v3, zarr v2 or N5 (a chunk an
-  object, one request each: the Human Organ Atlas's stores), with chunks
-  of whole pages (multiples of 16), else the box is used and
-  `detail.streaming_error` says why. `volume.cylinder` is cut in every
+  object, one request each: the Human Organ Atlas's stores), or
+  Neuroglancer precomputed (sharded or not; one channel), with chunks of
+  whole pages (multiples of 16), else the box is used and
+  `detail.streaming_error` says why; a movie asked to stream stops there
+  and says so. `volume.cylinder` is cut in every
   page as it is built (a page wholly outside it is empty).
   Moving frames use exact tracking (no fast mode), and samples cost 4–5
   times the loaded level's alone.

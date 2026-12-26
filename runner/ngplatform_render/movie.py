@@ -716,6 +716,11 @@ def render_plan(plan: dict[str, Any], out: Path, device: int = 0, gpu_budget: st
         if session.status != "ready":
             raise RuntimeError(f"the scene did not open: {session.error or session.message}")
         say(f"scene open: {session.message}")
+        if spec["volume"].get("streaming") and session.pool_share is None:
+            # Said before hours of drawing: without its pages every frame would show the level read whole alone.
+            if session.stream_error != server.NOTHING_FINER:
+                raise RuntimeError(f"the finer levels cannot be streamed: {session.stream_error}")
+            say(f"nothing to stream: {session.stream_error}")
         said: set[str] = set()
 
         def tell_problems() -> None:

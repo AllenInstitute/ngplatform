@@ -43,6 +43,8 @@ TILE_ROUNDS = int(_os.environ.get("NGP_STREAM_TILE_ROUNDS", 8))
 #: Tiles: before a tile samples, the next tile's first find round, its pages built into RAM while this one samples
 #: (PagePool.prefetch). Env NGP_STREAM_PREFETCH=0: not.
 PREFETCH_TILES = _os.environ.get("NGP_STREAM_PREFETCH", "1") != "0"
+#: Places in the table of pages asked for between two takes (kernels: request); 8 bytes each.
+STREAM_WANTED = 1 << 23
 
 
 def _cupy():
@@ -779,7 +781,7 @@ class Renderer:
         out = (self._params, self._tex, self._tf, self._maj, lab, self._lut, self._lutflags, self._env_tex, det, dmaj) + geo
         if self.streamed is not None:
             g, t = self._sg, self.streamed.pool.tables
-            out += (self.streamed.pool.atlas.tex, t.top, t.sub, t.top_offset, t.top_dims, g["cmaj"], g["slv"], g["req"], g["boff"], g["smaj"], g["miss"], g["redo"])
+            out += (self.streamed.pool.atlas.tex, t.top, t.sub, t.top_offset, t.top_dims, g["cmaj"], g["slv"], g["req"], g["smaj"], g["miss"], g["redo"])
         return out
 
     def _geo_args(self):
@@ -978,12 +980,8 @@ class Renderer:
             pool = streamed.pool
             dims = [tuple(int(v) for v in pool.sources[k].pages) if k < len(pool.sources) and pool.sources[k] is not None
                     and streamed.world_from_voxel[k] is not None else (0, 0, 0) for k in range(streamed.coarse)]
-            counts = [math.prod(d) for d in dims]
-            boff = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int64)
-            words = max(1, -(-int(sum(counts)) // 32))
             self._sg = {
-                "dims": dims, "boff_host": boff,
-                "boff": cp.asarray(boff), "req": cp.zeros(words, cp.uint32),
+                "dims": dims, "req": cp.zeros(STREAM_WANTED, cp.uint64),
                 "slv": cp.zeros(max(1, streamed.coarse) * 32, cp.float32),
                 "cmaj": cp.zeros(pool.atlas.slots * 64, cp.float32),
                 "smaj": cp.zeros(max(1, self._bmin.size if self._bmin is not None else 1), cp.float32),
@@ -1063,7 +1061,7 @@ class Renderer:
             g["smaj"] = cp.zeros(self._maj.size, cp.float32)
         g["smaj"][...] = self._maj
         below = pool.empty_below
-        if SEEK_MARGIN > 0 and below is not None:
+        if SEEK_MARGIN > 0 and below is not None and self._state.preset.density > 0:  # an image not shown has nothing to look for
             # Bricks the coarse level shows as empty, but only just: rays look into them (kernels: seek), for what is too
             # thin for that level.
             g["smaj"][(self._maj <= 0) & (self._bmax * 65535.0 >= below - SEEK_MARGIN)] = 1e-20
@@ -1076,23 +1074,16 @@ class Renderer:
         self._stream_version = key
 
     def take_requests(self) -> np.ndarray:
-        """The pages the passes since the last call asked for: (k, 4) int64 (level, px, py, pz); the bits cleared."""
+        """The pages the passes since the last call asked for: (k, 4) int64 (level, px, py, pz); the table cleared."""
         cp = self.cp
         with self.lock, self.device:
             g = self._sg
             req = g["req"]
-            idx = cp.flatnonzero(req)
-            words = cp.asnumpy(idx).astype(np.int64)
-            vals = cp.asnumpy(req[idx]) if len(words) else np.zeros(0, np.uint32)
+            names = np.sort(cp.asnumpy(req[cp.flatnonzero(req)])).astype(np.int64)  # by level, then place: as the store lies
             req.fill(0)
-        if len(words) == 0:
+        if len(names) == 0:
             return np.zeros((0, 4), np.int64)
-        bits = np.unpackbits(vals.astype("<u4").view(np.uint8), bitorder="little").reshape(-1, 32)
-        w, b = np.nonzero(bits)
-        gidx = words[w] * 32 + b
-        boff = g["boff_host"]
-        lv = np.searchsorted(boff, gidx, side="right") - 1
-        local = gidx - boff[lv]
+        lv, local = (names >> 56) - 1, names & ((1 << 56) - 1)
         dims = np.asarray(g["dims"], np.int64)[lv]
         px = local % dims[:, 0]
         py = (local // dims[:, 0]) % dims[:, 1]
@@ -1473,8 +1464,7 @@ class Renderer:
         coarser level)."""
         cp = self.cp
         with self.lock, self.device:
-            popc = cp.ElementwiseKernel("uint32 x", "uint64 y", "y = __popc(x)", "ngp_popc")
-            return int(popc(self._sg["req"]).sum())
+            return int(cp.count_nonzero(self._sg["req"]))
 
     def check_majorants(self, points: np.ndarray, levels: np.ndarray) -> np.ndarray:
         """For tests: at world points (n, 3), each read at a level (n,), the extinction, the majorant tracking takes for it
@@ -1497,16 +1487,15 @@ def pool_bytes(slots: int, page_dims: list[tuple[int, int, int]]) -> int:
     return Atlas.bytes_for(slots) + top + 4096 * TOP ** 3 * 4
 
 
-def streamed_renderer_bytes(slots: int, page_dims: list[tuple[int, int, int]], coarse_shape) -> int:
+def streamed_renderer_bytes(slots: int, coarse_shape) -> int:
     """The GPU memory one renderer drawing from a pool takes of its own: its cells' majorants and a key a slot, the
-    request bits (one a page of every level) and the coarse bricks' raised majorants."""
-    pages = sum(math.prod(int(v) for v in d) for d in page_dims)
-    return slots * (64 * 4 + 16) + pages // 8 + 4 * bricks(coarse_shape)
+    table of pages asked for and the coarse bricks' raised majorants."""
+    return slots * (64 * 4 + 16) + 8 * STREAM_WANTED + 4 * bricks(coarse_shape)
 
 
 def streamed_bytes(slots: int, page_dims: list[tuple[int, int, int]], coarse_shape) -> int:
     """A pool and one renderer drawing from it (pool_bytes + streamed_renderer_bytes)."""
-    return pool_bytes(slots, page_dims) + streamed_renderer_bytes(slots, page_dims, coarse_shape)
+    return pool_bytes(slots, page_dims) + streamed_renderer_bytes(slots, coarse_shape)
 
 
 def slots_for(gpu_bytes: int, page_dims: list[tuple[int, int, int]]) -> int:

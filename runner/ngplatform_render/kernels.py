@@ -367,8 +367,7 @@ struct Scene {
   const int* stdims;         // per level: top cells along x, y, z
   const float* cmaj;         // per slot: its 4^3 cells' majorants (extinction per display unit)
   const float* slv;          // per level: SLV floats (STREAM_SOURCE)
-  unsigned int* sreq;        // pages asked for: one bit a page of every level
-  const long long* sboff;    // per level: its first bit
+  u64* sreq;                 // pages asked for: a hash table of STREAM_WANTED names (see request), 0 where there is none
   const float* smaj;         // per coarse brick: the larger of its own majorant and its pages'
   unsigned char* smiss;      // per pixel: 1 when its samples missed a page
   Foot* foot;
@@ -1240,13 +1239,22 @@ __device__ __forceinline__ float atlasval(const Scene& S, int e, V3 l) {
   return tex3D<float>(S.atlas, bx * 18.f + l.x + 1.5f, by * 18.f + l.y + 1.5f, bz * 18.f + l.z + 1.5f);
 }
 
-// Asks for page pg of level k (its bit; read first, so a page many paths want is written once a warp or so).
+// Asks for page pg of level k: its name put in the table of pages asked for (looked for first, so a page many paths want is
+// written once a warp or so). A table of names, not a bit a page: an image of 5 x 10^14 voxels has 10^11 pages (20 GB of bits),
+// of which a view wants thousands. Where its places are taken the page is left out: the path is marked as one that lacked a
+// page all the same, so it is drawn, and asks, again.
+#define STREAM_WANTED (1u << 23)  // renderer.STREAM_WANTED
+#define STREAM_PROBES 64
 __device__ __forceinline__ void request(const Scene& S, int k, long long pg) {
-  long long b = S.sboff[k] + pg;
-  unsigned int m = 1u << (b & 31);
-  unsigned int* w = S.sreq + (b >> 5);
-  if (!(*w & m)) atomicOr(w, m);
+  u64 name = ((u64)(k + 1) << 56) | (u64)pg;
+  unsigned int h = (unsigned int)((name * 0x9E3779B97F4A7C15ull) >> 41);  // the top 23 bits
   S.foot->missed = 1;
+  for (int i = 0; i < STREAM_PROBES; ++i) {
+    u64* w = S.sreq + ((h + i) & (STREAM_WANTED - 1));
+    u64 v = *(volatile u64*)w;
+    if (v == 0) v = atomicCAS(w, 0ull, name);
+    if (v == 0 || v == name) return;
+  }
 }
 
 // The texture value at world point w (the coarse level's voxel point v) from level k's page, or the nearest coarser
@@ -1340,11 +1348,11 @@ __device__ __forceinline__ void foothit(const Scene& S, V3 w, bool fresh) {
 }
 
 #define STREAM_ARGS , cudaTextureObject_t satlas, const int* stop_, const int* ssub, const int* stoff, const int* stdims, \
-  const float* cmaj, const float* slv, unsigned int* sreq, const long long* sboff, const float* smaj, unsigned char* smiss, \
+  const float* cmaj, const float* slv, u64* sreq, const float* smaj, unsigned char* smiss, \
   const int* sredo
 #define STREAM_INIT(S) Foot foot_; foot_.o = v3(0.f, 0.f, 0.f); foot_.f0 = 0.f; foot_.spread = 0.f; foot_.u = 1.f; foot_.hold = 0.f; foot_.k = -1; foot_.kmin = 0; foot_.kc = 0; \
   foot_.missed = 0; foot_.ck = -1; foot_.ce = 0; foot_.cpg = -1; S.foot = &foot_; S.atlas = satlas; S.stop = stop_; S.ssub = ssub; S.stoff = stoff; S.stdims = stdims; S.cmaj = cmaj; \
-  S.slv = slv; S.sreq = sreq; S.sboff = sboff; S.smaj = smaj; S.smiss = smiss
+  S.slv = slv; S.sreq = sreq; S.smaj = smaj; S.smiss = smiss
 #define FOOT_CAMERA(S, o_) do { (S).foot->o = (o_); (S).foot->u = -1.f; (S).foot->f0 = (S).P[P_STREAM_ANGLE] * len3((o_) - pv((S).P, P_STREAM_EYE)); \
   (S).foot->spread = (S).P[P_STREAM_ANGLE]; (S).foot->hold = 0.f; (S).foot->k = -1; (S).foot->kmin = 0; } while (0)
 #define FOOTPRINT(S, t_) ((S).foot->f0 + (S).foot->spread * (t_))

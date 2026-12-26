@@ -146,6 +146,10 @@ def side(v: Any, name: str) -> int:
     return max(MIN_SIDE, min(MAX_SIDE, int(round(number(v, name)))))
 
 
+#: Why an image is not streamed when there is nothing to stream (no fault).
+NOTHING_FINER = "no level finer than the one loaded"
+
+
 def denoise_strength_of(v) -> float:
     """A view's denoise_strength (renderer.RenderState.denoise_strength): 0 (the default) to 1."""
     r = number(v if v is not None else 0.0, "denoise_strength")
@@ -774,7 +778,7 @@ class Session:
     def _start_streaming(self, url: str, L, v: dict[str, Any]) -> None:
         """The levels finer than L as pages (streaming.pages.PagePool), shared with every session and job showing the
         same image asked for alike (volume.cylinder's cut made in every page); counted against the budget once. A store
-        the pages cannot be read from (zarr v3 without shards, chunks not whole pages): the box of detail instead, and
+        the pages cannot be read from (zarr v3 without shards, chunks not whole pages of 16): the box of detail instead, and
         the reason kept (info()["detail"])."""
         from . import detail, renderer, volumes
         from .streaming import pages, reader
@@ -784,7 +788,7 @@ class Session:
         coarse_vs = detail.voxel_size(L.affine)
         finer = [(i, lv) for i, lv in enumerate(ms.levels) if detail.voxel_size(lv.affine) < 0.95 * coarse_vs]
         if not finer:
-            self.stream_error = "no level finer than the one loaded"
+            self.stream_error = NOTHING_FINER
             return
         if [i for i, _ in finer] != list(range(len(finer))):
             self.stream_error = "the store's levels are not ordered finest first"
@@ -819,7 +823,7 @@ class Session:
         self.stream_coarse = len(finer)
         self.stream_finest = finest
         # The live view's own part: its cells' majorants, request bits and raised coarse majorants.
-        own = renderer.streamed_renderer_bytes(self.pool_share.upload.atlas.slots, dims, L.data.shape)
+        own = renderer.streamed_renderer_bytes(self.pool_share.upload.atlas.slots, L.data.shape)
         if self.reservation is not None:
             self.reservation.resize(self.reservation.bytes + own)
             self.need["stream"] = own
@@ -1683,7 +1687,7 @@ class Job:
         # Streamed detail: the session's pool (shared), and this renderer's own part of it.
         self.streams = self.streams and session.pool_share is not None and session.pool_share.upload is not None
         if self.streams:
-            self.gpu_need += rmod.streamed_renderer_bytes(session.pool_share.upload.atlas.slots, session.stream_dims, shape)
+            self.gpu_need += rmod.streamed_renderer_bytes(session.pool_share.upload.atlas.slots, shape)
         self.stream_found: dict[str, Any] | None = None
         self._froze = False
         # Mesh pieces of its own (Session.objects_for), when its views need others than the session draws; what was chosen.
