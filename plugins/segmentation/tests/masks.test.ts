@@ -40,6 +40,11 @@ describe("a mask on an image's grid", () => {
   });
 
   it("keeps every coarse voxel that touches it, and none two mask voxels away", () => {
+    // Each place's answer once, as far past the mask as is looked: it is asked for again by every voxel near it.
+    const margin = 10, [w, h2, d] = N.map((v) => v + 2 * margin);
+    const inBall = new Uint8Array(w * h2 * d);
+    for (let z = 0, i = 0; z < d; ++z) for (let y = 0; y < h2; ++y) for (let x = 0; x < w; ++x, ++i) inBall[i] = ball(x - margin, y - margin, z - margin) ? 1 : 0;
+    const inside = (x: number, y: number, z: number) => inBall[x + margin + w * (y + margin + h2 * (z + margin))] === 1;
     // A level 2 or 3 or 5 times coarser: its voxel covers that many of the mask's.
     for (const f of [2, 3, 5]) {
       const n = N.map((v) => Math.ceil(v / f)) as V3;
@@ -47,7 +52,7 @@ describe("a mask on an image's grid", () => {
       let cut = 0, far = 0;
       for (let z = 0, i = 0; z < n[2]; ++z) for (let y = 0; y < n[1]; ++y) for (let x = 0; x < n[0]; ++x, ++i) {
         let own = false, near = false;
-        for (let k = -f; k < 2 * f; ++k) for (let j = -f; j < 2 * f; ++j) for (let h = -f; h < 2 * f; ++h) if (ball(x * f + h, y * f + j, z * f + k)) {
+        for (let k = -f; k < 2 * f; ++k) for (let j = -f; j < 2 * f; ++j) for (let h = -f; h < 2 * f; ++h) if (inside(x * f + h, y * f + j, z * f + k)) {
           near = true;
           if (Math.min(h, j, k) >= 0 && Math.max(h, j, k) < f) own = true;
         }
