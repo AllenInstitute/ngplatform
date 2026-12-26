@@ -1,4 +1,4 @@
-let un;function Zn(r){un=r}function Qn(){return un}function Kn(r,e={}){return JSON.stringify(e.revalidate?{plugins:r,revalidate:!0}:{plugins:r})}function es(r){return new Worker(new URL(""+new URL("async_worker-rwkfQadq.js",import.meta.url).href,import.meta.url),{type:"module",name:Kn(r)})}/**
+let un;function Zn(r){un=r}function Qn(){return un}function Kn(r,e={}){return JSON.stringify(e.revalidate?{plugins:r,revalidate:!0}:{plugins:r})}function es(r){return new Worker(new URL(""+new URL("async_worker-BC-kIe7b.js",import.meta.url).href,import.meta.url),{type:"module",name:Kn(r)})}/**
  * @license
  * Copyright 2026 Google Inc.
  * Licensed under the Apache License, Version 2.0 (the "License");
