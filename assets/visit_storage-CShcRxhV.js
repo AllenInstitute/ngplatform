@@ -1,0 +1,1 @@
+function r(){const e=new Map;return{getItem:t=>e.get(t)??null,setItem:(t,n)=>void e.set(t,String(n)),removeItem:t=>void e.delete(t),key:t=>[...e.keys()][t]??null,get length(){return e.size}}}let o;function i(){try{const e=globalThis.sessionStorage;if(e!==void 0&&e.length>=0)return e}catch{}return o??=r()}export{i as v};

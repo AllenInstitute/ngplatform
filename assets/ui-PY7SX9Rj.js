@@ -1,0 +1,1 @@
+import{t as r}from"./dom-ZBvVIgCg.js";function i(t,e=4){if(!Number.isFinite(t))return"–";if(t===0)return"0";const n=Math.abs(t);return n>=1e6||n<.001?t.toExponential(e-1):String(Number(t.toPrecision(e)))}const o=t=>r(t,"annotations");export{o as a,i as f};

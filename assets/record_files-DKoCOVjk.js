@@ -1,0 +1,1 @@
+const e="ngplatform.recordFiles";function r(){try{return globalThis.localStorage?.getItem(e)!=="0"}catch{return!0}}function o(t){try{t?globalThis.localStorage?.removeItem(e):globalThis.localStorage?.setItem(e,"0")}catch{}}export{r,o as s};

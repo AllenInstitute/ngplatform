@@ -1,0 +1,1 @@
+function u(s,n,e,i){return s.jobs.run(n,r=>(r.signal.aborted?e.abort():r.signal.addEventListener("abort",()=>e.abort(),{once:!0}),i((t,a,g)=>r.progress(a>0?t/a:void 0,g))),{signal:e.signal})}export{u as a};

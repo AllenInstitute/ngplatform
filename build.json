@@ -1,10 +1,10 @@
 {
   "version": "0.2.0",
-  "commit": "2988df5d621c",
-  "date": "2026-12-26T00:27:21.523Z",
+  "commit": "8e0c90e0e4b7+changes",
+  "date": "2026-12-26T13:04:30.345Z",
   "neuroglancer": {
-    "commit": "2a12b947feca",
-    "pin": "2a12b947feca"
+    "commit": "9c1f5e5119cf",
+    "pin": "9c1f5e5119cf"
   },
-  "runnerApi": 1
+  "runnerApi": 2
 }

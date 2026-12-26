@@ -1,0 +1,1 @@
+var n={version:"0.2.0",commit:"8e0c90e0e4b7+changes",date:"2026-12-26T13:04:30.345Z",neuroglancer:{commit:"9c1f5e5119cf",pin:"9c1f5e5119cf"}};const e={version:"0.0.0",commit:"unknown",date:"",neuroglancer:{commit:"unknown",pin:"unknown"}};function o(){return typeof n=="object"&&n!==null?n:e}export{o as b};
