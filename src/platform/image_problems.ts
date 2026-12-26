@@ -6,7 +6,7 @@
  */
 import { addressOf } from "../core/image_address.js";
 import { type Choices, noteChoices } from "../sdk/choices.js";
-import { type Problem, sentence, sorted, told, worst } from "../sdk/data_problems.js";
+import { keepProblemsIn, type Problem, sentence, sorted, told, worst } from "../sdk/data_problems.js";
 import type { Examined } from "../sdk/examine.js";
 import type { PieceNotes } from "../sdk/pieces.js";
 import { Described } from "./described.js";
@@ -52,6 +52,7 @@ export class ImageProblems {
     } catch {
       // Nothing remembered.
     }
+    keepProblemsIn((source) => this.of(source));
     this.described = new Described(plain, {
       choicesFor: (base) => this.remembered[addressOf(base)]?.choices,
       found: (base, seen) => {

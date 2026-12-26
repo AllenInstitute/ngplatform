@@ -4,6 +4,8 @@
  * and what its own metadata says of its DOI, licence and citation; and how
  * it is kept: beside a file, or in a PNG.
  */
+import { noteChoices } from "../src/sdk/choices.js";
+import { keepProblemsIn, told } from "../src/sdk/data_problems.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordFiles, setRecordFiles } from "../src/core/record_files.js";
 import { crc32 } from "../src/core/zip.js";
@@ -78,6 +80,23 @@ describe("makeRecord", () => {
     expect(local.images![0].address).toBe("sub 1/brain.nii.gz (a file on this computer)");
     const computed = await makeRecord(context({ smooth: "zarr3://http://localhost:3000/virtual/ngp/abc/" }, { pipeline: { source: "https://h.org/x.zarr?sig=5ECRET", ops: [{ op: "gaussian", sigma: 2 }], chunk: [64, 64, 64] } }), { tool: "t", images: [{ layer: "smooth" }] });
     expect(computed.images![0]).toMatchObject({ name: "smooth", address: "https://h.org/x.zarr", computed: { ops: [{ op: "gaussian", sigma: 2 }] } });
+  });
+
+  it("says what was put right in an image, and how someone chose to have it read; not what is only a remark", async () => {
+    web({});
+    const problem = { code: "nifti-short", said: "1,312", found: "832" };
+    keepProblemsIn((source) => (source === BRAIN ? [problem] : []));
+    noteChoices(BRAIN, { axes: ["c", "z", "y", "x"] });
+    const { images } = await makeRecord(context({ brain: BRAIN, other: "zarr3://https://data.example.org/other.zarr/" }), { tool: "t", images: [{ layer: "brain" }, { layer: "other" }] });
+    const { images: made } = await makeRecord(context({ smooth: "zarr3://http://localhost:3000/virtual/ngp/abc/" }, { pipeline: { source: BRAIN, ops: [] } }), { tool: "t", images: [{ layer: "smooth" }] });
+    keepProblemsIn(() => []);
+    noteChoices(BRAIN, undefined);
+    // (A filtered image: its source's.)
+    expect(made![0].problems).toHaveLength(1);
+    const { what, done } = told(problem);
+    expect(images![0]).toMatchObject({ problems: [done === undefined ? what : `${what} ${done}`], read_as: { axes: ["c", "z", "y", "x"] } });
+    expect(images![1]).not.toHaveProperty("problems");
+    expect(images![1]).not.toHaveProperty("read_as");
   });
 
   it("lists an image read several times once, and gives a voxel's size along the image's own axes", () => {

@@ -58,6 +58,13 @@ export function told(problem: Problem): Told {
   };
 }
 
+/** What is known to be wrong with the images open (src/platform/image_problems.ts); nothing where no one keeps it, as in a worker. */
+let known: (source: string) => Problem[] = () => [];
+export function keepProblemsIn(of: (source: string) => Problem[]): void {
+  known = of;
+}
+export const problemsOf = (source: string): Problem[] => known(source);
+
 /** A problem in one line. */
 export function sentence(problem: Problem): string {
   const { what, done, todo } = told(problem);

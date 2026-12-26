@@ -314,6 +314,10 @@ The production polish: the work of an audit of every panel and plugin
   cannot be read says why in words.
 - A damaged file is left out, named and counted. Before, the views left it
   blank and said "Ready", and did not look at the checksums Zarr stores.
+- The record saved with a result says what was wrong with each image's files,
+  what was done about it, and how you chose to have the image read.
+- A tool that cannot use a file on your computer says what is wrong with the
+  file, not "422".
 - The mark opens a sheet with what was found, how the image is read, which you
   can change, a check of more of its files, and a report to copy. The image's
   own files are never changed.

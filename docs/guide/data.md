@@ -315,7 +315,8 @@ What can be saved today, and where:
 Each file saved has a record of what made it: the version of ngplatform, the
 time (UTC), the tool and its settings, and for each image its name, address,
 the level read, the voxel size and, when the store's own metadata says, its
-DOI, licence and citation. An address never has its sign-in, a token or a
+DOI, licence and citation. If its files had something wrong, the record says
+what, what was done about it, and how you chose to have the image read. An address never has its sign-in, a token or a
 signed ending; a file on your computer is given by its name.
 
 - **OME-Zarr**: in the store's attributes, as `ngplatform.record`.

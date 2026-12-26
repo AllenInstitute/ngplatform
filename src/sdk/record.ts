@@ -27,6 +27,8 @@ import { cleanAddress, cleanValue } from "../core/clean_address.js";
 import { recordFiles } from "../core/record_files.js";
 import { crc32 } from "../core/zip.js";
 import { buildInfo } from "../platform/build_info.js";
+import { type Choices, choicesOf } from "./choices.js";
+import { problemsOf, told } from "./data_problems.js";
 import { downloadBlob } from "./dom.js";
 import { gcsReadable, layerSourceUrl } from "./sources.js";
 import type { PlatformContext, ViewerApi, WorkspaceApi } from "./types.js";
@@ -83,6 +85,10 @@ export interface ImageRecord extends Citation {
   voxel_size_mm?: number | number[];
   /** The steps (filters, a warp) its voxels were computed through from the image at `address`. */
   computed?: unknown;
+  /** What was wrong with its files as it was read, and what was done about it. */
+  problems?: string[];
+  /** How it was read where someone chose that. */
+  read_as?: Choices;
 }
 
 export interface ResultRecord {
@@ -198,6 +204,14 @@ function resolution(ctx: RecordContext, use: ImageUse): Pick<ImageRecord, "level
   return level === undefined || level === 0 ? { level, voxel_size_mm: finest.map(mm) } : { level };
 }
 
+/** What was put right in an image, or could not be read of it, and how someone chose to have it read. */
+function asRead(source: string): Pick<ImageRecord, "problems" | "read_as"> {
+  // (Not what to do about it: that was for whoever looked at the image.)
+  const problems = problemsOf(source).map(told).filter((t) => t.level !== "note").map(({ what, done }) => (done === undefined ? what : `${what} ${done}`));
+  const choices = choicesOf(source);
+  return { ...(problems.length === 0 ? {} : { problems }), ...(choices === undefined ? {} : { read_as: choices }) };
+}
+
 /** Where an image is: its address, cleaned; for a file on this computer, its name (its address opens in this tab only). */
 function whereIs(ctx: RecordContext, source: string): string {
   if (attempt(() => ctx.workspace.local.locate(source)) !== undefined) {
@@ -211,7 +225,7 @@ function imageOf(ctx: RecordContext, use: ImageUse): Promise<ImageRecord> {
   // Read now: the scene may change while the store answers.
   const source = use.source ?? (use.layer === undefined ? undefined : attempt(() => layerSourceUrl(ctx.viewer.layerSpec(use.layer!))));
   const name = use.name ?? use.layer;
-  const read = resolution(ctx, use);
+  const read = { ...resolution(ctx, use), ...(source === undefined ? {} : attempt(() => asRead(source))) };
   return (async () => {
     if (source === undefined) return { name, ...read };
     const pipeline = await attempt(() => ctx.workspace.computed.pipelineOf(source))?.catch(() => undefined);
@@ -221,7 +235,7 @@ function imageOf(ctx: RecordContext, use: ImageUse): Promise<ImageRecord> {
       name,
       address: whereIs(ctx, from),
       ...read,
-      ...(pipeline === undefined ? {} : { computed: cleanValue({ ops, warp, select }) }),
+      ...(pipeline === undefined ? {} : { computed: cleanValue({ ops, warp, select }), ...attempt(() => asRead(from)) }),
       ...(await readCitation(from)),
     };
   })();
