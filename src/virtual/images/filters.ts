@@ -280,6 +280,10 @@ export class FilteredStore implements VirtualStore {
     this.factors = scales.map((s) => (s[0] + s[1] + s[2]) / 3 / ((scales[0]?.[0] + scales[0]?.[1] + scales[0]?.[2]) / 3 || 1));
   }
 
+  met() {
+    return this.source.met?.();
+  }
+
   static async open(source: VirtualStore, filter: FilterSpec, name: string): Promise<FilteredStore> {
     const bytes = await source.get("zarr.json");
     if (bytes === undefined) throw new Error("the source image has no zarr.json");

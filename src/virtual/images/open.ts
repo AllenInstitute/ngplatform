@@ -64,7 +64,11 @@ async function openUnfiltered(file: Blob & { name: string }, related: Record<str
   const label = asked || LABEL_NAME.test(file.name);
   if (TIFF_FILE.test(file.name)) {
     const name = file.name.replace(/(\.ome)?\.\w+$/i, "");
-    const slide = label ? undefined : await slideOf(file);
+    const slide = label ? undefined : await slideOf(file).catch((error: unknown) => {
+      // (A file that ends too early: said in words when it is opened as a stack.)
+      if (error instanceof RangeError) return undefined;
+      throw error;
+    });
     return slide === undefined ? openTiff(file, name, { label }) : new SlideStore(slide, name);
   }
   if (NPY_FILE.test(file.name)) return openNpy(file, file.name.replace(NPY_FILE, ""), { label });

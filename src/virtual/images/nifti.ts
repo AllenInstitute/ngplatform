@@ -547,6 +547,8 @@ export class NiftiStore implements VirtualStore {
       slabBytes?: number;
       /** What was wrong with the file (niftiProblems), for the page to tell. */
       problems?: Problem[];
+      /** What reading it has shown to be wrong with it since. */
+      met?: () => Problem | undefined;
     } = {},
   ) {
     const h = header;
@@ -585,6 +587,10 @@ export class NiftiStore implements VirtualStore {
     this.affine = niftiAffine(h);
     this.levels = this.pyramid();
     if (h.intentCode === NIFTI_INTENT_SYMMATRIX && this.holdsTensors()) this.tensors = "dipy";
+  }
+
+  met(): Problem | undefined {
+    return this.options.met?.();
   }
 
   /** Whether coarser levels can be tensor means: six float components a voxel, each chunk holding all six. */

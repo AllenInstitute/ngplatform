@@ -316,6 +316,11 @@ The production polish: the work of an audit of every panel and plugin
   blank and said "Ready", and did not look at the checksums Zarr stores.
 - The record saved with a result says what was wrong with each image's files,
   what was done about it, and how you chose to have the image read.
+- A TIFF that ends too early, holds fewer images than it says, holds images of
+  several sizes, is damaged in places or is in a compression that cannot be
+  read says so. Before, a file cut in half opened as if it were whole, and a
+  damaged LZW tile was drawn as noise; it is now 0, and the rest is right.
+- TIFFs compressed with zstd, and of 16-bit floats, are read.
 - A tool that cannot use a file on your computer says what is wrong with the
   file, not "422".
 - The mark opens a sheet with what was found, how the image is read, which you

@@ -134,6 +134,19 @@ async function trying<T>(url: string, signal: AbortSignal | null | undefined, on
   }
 }
 
+/** What was last told of each file read in part. */
+const toldOf = new Map<string, string>();
+
+/** Tells the page of what a good answer says is wrong with the file it was read from, when that is new. */
+function tellOfFile(url: string, response: Response): void {
+  const problem = response.ok ? problemIn(url, response) : undefined;
+  const text = JSON.stringify(problem);
+  const file = problem && madeFromFile(url);
+  if (file === undefined || toldOf.get(file) === text) return;
+  toldOf.set(file, text);
+  noteProblem(file, problem!);
+}
+
 /** A request made by `fetcher`; in a worker, one for the app's own files by way of the page when it has to be (src/core/own_files.ts). */
 function fromApp(fetcher: typeof fetch, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const here = (globalThis as { location?: { origin?: string } }).location?.origin;
@@ -176,6 +189,7 @@ export async function readFile(url: string, init: RequestInit = {}, ask?: () => 
           if (file !== undefined) throw new Error(`${decodeURIComponent(file.split("/").pop()!)}: its content cannot be used`);
         }
         if (!response.ok) throw new Error(`${bare(url)}: ${response.status} ${response.statusText}`);
+        tellOfFile(url, response);
         return { response, bytes: await body() };
       },
       fetch,
@@ -208,7 +222,11 @@ export function readingPieces(fetcher: typeof fetch): typeof fetch {
     const method = (init?.method ?? request?.method ?? "GET").toUpperCase();
     if ((method !== "GET" && method !== "HEAD") || !/^https?:/i.test(url)) return fetcher(input, init);
     const { origin, pathname } = new URL(url);
-    if (origin === own && /\/(local|virtual)\//.test(pathname)) return fromApp(fetcher, input, init);
+    if (origin === own && /\/(local|virtual)\//.test(pathname)) {
+      const response = await fromApp(fetcher, input, init);
+      tellOfFile(url, response);
+      return response;
+    }
     if (origin === own && /\/assets\//.test(pathname)) return fetcher(input, init);
     const signal = init?.signal ?? request?.signal;
     const key = pieceKey(url, rangeOf(init?.headers ?? request?.headers));

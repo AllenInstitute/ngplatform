@@ -197,6 +197,23 @@ describe("a file on this computer whose content cannot be used", () => {
     expect(error.message).not.toMatch(/422|https?:/);
   });
 
+  it("read in part, tells the page once of each thing found, by the workers' own reader and the tools'", async () => {
+    const told: PieceNotes["problems"] = [];
+    sendPieceNotes((notes) => void told.push(...notes.problems));
+    const damaged = { code: "tiff-damaged", where: "3", found: "one place" };
+    const more = { ...damaged, found: "2 places" };
+    const tiff = "https://app.org/local/x1/cells.tif";
+    let now = damaged;
+    vi.stubGlobal("fetch", async () => new Response("abc", { headers: problemHeader(now) }));
+    vi.stubGlobal("location", { origin: "https://app.org" });
+    await readFile(`${tiff}/0/c/0/0/0`);
+    await readFile(`${tiff}/0/c/0/0/1`);
+    now = more;
+    const response = await readingPieces(fetch)(`${tiff}/0/c/0/0/2`);
+    expect(await response.text()).toBe("abc");
+    await vi.waitFor(() => expect(told).toEqual([[tiff, damaged], [tiff, more]]), { timeout: 5000 });
+  });
+
   it("says so in words when the answer does not say what", async () => {
     answer({});
     expect(((await readFile(url).catch((e: unknown) => e)) as Error).message).toBe("brain.nii.gz: its content cannot be used");

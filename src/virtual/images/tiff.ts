@@ -6,7 +6,7 @@
  * Read: classic TIFF and BigTIFF, either byte order; one sample per pixel,
  * 8 to 64 bits (unsigned, signed or float), or 8- or 16-bit RGB and RGBA (served
  * packed in one uint32 a pixel, which the app shows in colour); strips or
- * tiles; no compression, LZW, deflate or PackBits, with the horizontal or
+ * tiles; no compression, LZW, deflate, zstd or PackBits, with the horizontal or
  * floating-point predictor; JPEG (8 bits) and JPEG 2000.  A large picture in
  * colour (a pathology slide) is read tile by tile instead (./slide.ts).  Pixel sizes come
  * from OME-XML (PhysicalSizeX/Y/Z) or ImageJ's description (spacing, unit)
@@ -20,11 +20,16 @@
  * series' levels.  They halve x and y (not z); coarser levels past the
  * file's own are computed from the coarsest of them.  A lone thumbnail, or
  * reduced pages that do not line up with every plane, are skipped.
+ *
+ * What is wrong with a file is said when it is opened (tiffProblems) or,
+ * for a damaged strip or tile, once that is read.
  */
 import { decodeJpeg2000 } from "./codecs/jpeg2000.js";
 import { decodeJpegPixels, jpegHead, yccToRgb } from "./codecs/jpeg_rgb.js";
 import { cacheKeyOf, type FileLevel, NiftiStore, type NiftiHeader } from "./nifti.js";
 import { type ByteSource, Lru } from "./store.js";
+import { BadData, type Problem } from "../../sdk/data_problems.js";
+import { isWebPage } from "../../sdk/piece_bytes.js";
 
 export { TIFF_FILE } from "./store.js";
 
@@ -62,6 +67,10 @@ interface Stack {
    * pages that follow it), all the same size.
    */
   levels: Page[][];
+  /** Pages left out: of another size or type than the first. */
+  others: number;
+  /** Whether the file ends before its last page, or inside one. */
+  cut: boolean;
 }
 
 const TYPE_SIZE: Record<number, number> = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 6: 1, 7: 1, 8: 2, 9: 4, 10: 8, 11: 4, 12: 8, 13: 4, 16: 8, 17: 8, 18: 8 };
@@ -71,7 +80,12 @@ export async function bytesAt(file: Blob, start: number, end: number): Promise<U
 }
 
 /** Compressions decoded here. */
-const READ_COMPRESSION = new Set([1, 5, 7, 8, 32946, 32773, 33003, 33004, 33005, 34712]);
+const READ_COMPRESSION = new Set([1, 5, 7, 8, 32946, 32773, 33003, 33004, 33005, 34712, 50000]);
+/** The names of those that are not. */
+const COMPRESSION: Record<number, string> = { 2: "CCITT fax", 3: "CCITT fax", 4: "CCITT fax", 6: "the old form of JPEG", 34887: "LERC", 34892: "lossy DNG JPEG", 34925: "LZMA", 50001: "WebP", 50002: "JPEG XL", 52546: "JPEG XL" };
+
+/** A strip or tile whose bytes are not what its compression makes. */
+class DamagedBlock extends Error {}
 
 export interface Ifd {
   /** The values of a tag (numbers; rationals as their quotient). */
@@ -211,13 +225,16 @@ export function ownLevels(pages: Page[], reduced: Page[][]): Page[][] {
 
 /** Every full-resolution page's layout, following the IFD chain; and the file's own coarser levels. */
 export async function readTiffStack(file: Blob): Promise<Stack> {
-  const head = await bytesAt(file, 0, 16);
+  const where = (file as Partial<File>).name ?? "";
+  const head = await bytesAt(file, 0, 256);
+  if (isWebPage(head)) throw new BadData({ code: "web-page", where });
   const order = String.fromCharCode(head[0], head[1]);
-  if (order !== "II" && order !== "MM") throw new Error("not a TIFF file");
+  if (order !== "II" && order !== "MM") throw new BadData({ code: "file-other", where, said: "TIFF" });
   const little = order === "II";
   const hv = new DataView(head.buffer);
+  if (head.length < 8) throw new BadData({ code: "file-cut", where });
   const version = hv.getUint16(2, little);
-  if (version !== 42 && version !== 43) throw new Error("not a TIFF file");
+  if (version !== 42 && version !== 43) throw new BadData({ code: "file-other", where, said: "TIFF" });
   const big = version === 43;
   let next = big ? Number(hv.getBigUint64(8, little)) : hv.getUint32(4, little);
   const pages: Page[] = [];
@@ -226,7 +243,9 @@ export async function readTiffStack(file: Blob): Promise<Stack> {
   let description = "";
   let resolution: [number, number, number] | undefined;
   const seen = new Set<number>();
-  while (next !== 0 && !seen.has(next) && next < file.size) {
+  let others = 0;
+  let cut = false;
+  const readPage = async () => {
     seen.add(next);
     const ifd = await readIfd(file, next, little, big);
     next = ifd.next;
@@ -237,14 +256,15 @@ export async function readTiffStack(file: Blob): Promise<Stack> {
         const page = await pageOf(ifd, false);
         if (page !== undefined) last.push(page);
       }
-      continue;
+      return;
     }
     const page = (await pageOf(ifd, true))!;
     if (pages.length === 0) {
       description = (await ifd.text(270)) ?? "";
       if (ifd.has(282)) resolution = [await ifd.one(282, 1), await ifd.one(283, 1), await ifd.one(296, 2)];
     } else if (page.width !== pages[0].width || page.height !== pages[0].height || page.bits !== pages[0].bits || page.format !== pages[0].format) {
-      continue;
+      ++others;
+      return;
     }
     pages.push(page);
     // SubIFDs (OME-TIFF's and tifffile's pyramids): the page's reduced versions, finest first.
@@ -256,7 +276,20 @@ export async function readTiffStack(file: Blob): Promise<Stack> {
       subs.push(sub);
     }
     reduced.push(Object.assign(subs, { subifds: subs.length > 0 }));
+  };
+  while (next !== 0 && !seen.has(next) && !cut) {
+    if (next >= file.size) cut = true;
+    else {
+      await readPage().catch((error: unknown) => {
+        // (A description that ends with the file.)
+        if (!(error instanceof RangeError)) throw error;
+        cut = true;
+      });
+    }
   }
+  // (One whose own description was read, its smaller versions not.)
+  reduced.length = Math.min(reduced.length, pages.length);
+  if (pages.length === 0 && cut) throw new BadData({ code: "file-cut", where });
   if (pages.length === 0) throw new Error("a TIFF without a full-resolution page");
   // ImageJ writes stacks over 4 GB with one page, the images one after another, uncompressed.
   const images = Number(/^images=(\d+)$/m.exec(description)?.[1]);
@@ -265,12 +298,36 @@ export async function readTiffStack(file: Blob): Promise<Stack> {
     const plane = only.width * only.height * (only.bits / 8);
     const start = only.offsets[0];
     const contiguous = only.offsets.every((o, i) => i === 0 || o === only.offsets[i - 1] + only.counts[i - 1]);
-    if (contiguous && start + images * plane <= file.size) {
-      for (let i = 1; i < images; ++i) pages.push({ ...only, offsets: only.offsets.map((o) => o + i * plane) });
+    // (Of a file that ends too early, those it holds whole.)
+    const held = Math.min(images, Math.floor((file.size - start) / plane));
+    if (contiguous && held > 1) {
+      cut = held < images;
+      for (let i = 1; i < held; ++i) pages.push({ ...only, offsets: only.offsets.map((o) => o + i * plane) });
       reduced.length = 0;
     }
   }
-  return { littleEndian: little, pages, description, resolution, levels: ownLevels(pages, reduced) };
+  return { littleEndian: little, pages, description, resolution, levels: ownLevels(pages, reduced), others, cut };
+}
+
+/** What is wrong with a stack of `size` bytes, and what is done about it. Throws {@link BadData} for one that cannot be read. */
+export function tiffProblems(stack: Stack, size: number): Problem[] {
+  const { pages, description, others } = stack;
+  const unread = pages.find((p) => !READ_COMPRESSION.has(p.compression))?.compression;
+  if (unread !== undefined) throw new BadData({ code: "tiff-packing", said: COMPRESSION[unread] ?? `method ${unread}, which has no name here` });
+  const problems: Problem[] = [];
+  const images = (n: number) => `${n.toLocaleString("en-GB")} image${n === 1 ? "" : "s"}`;
+  const { samples } = pages[0];
+  const pixels = /<Pixels\b[^>]*>/.exec(description)?.[0];
+  const ome = (name: string) => Number(new RegExp(`\\s${name}="(\\d+)"`).exec(pixels!)?.[1] ?? 1);
+  // (A colour picture's red, green and blue are OME's channels, in one image.)
+  const said = pixels !== undefined ? Math.ceil((ome("SizeZ") * ome("SizeC") * ome("SizeT")) / samples) : /ImageJ=/.test(description) ? Number(/^images=(\d+)$/m.exec(description)?.[1] ?? 1) : undefined;
+  const whole = pages.filter((p) => p.offsets.every((at, i) => at + p.counts[i] <= size)).length;
+  if (stack.cut || whole < pages.length) {
+    const all = Math.max(said ?? 0, pages.length + others);
+    problems.push({ code: "tiff-short", found: all > whole ? `${whole.toLocaleString("en-GB")} of ${images(all)}` : images(whole) });
+  } else if (said !== undefined && said !== pages.length + others) problems.push({ code: "tiff-count", said: images(said), found: images(pages.length + others) });
+  if (others > 0) problems.push({ code: "tiff-sizes", found: images(others) });
+  return problems;
 }
 
 /** TIFF's LZW (MSB-first codes, 9 to 12 bits, early change). */
@@ -306,11 +363,11 @@ export function lzwDecode(input: Uint8Array, expected: number): Uint8Array {
     }
     let entry: Uint8Array;
     if (code < table.length) entry = table[code];
-    else if (previous !== undefined) {
+    else if (previous !== undefined && code === table.length) {
       entry = new Uint8Array(previous.length + 1);
       entry.set(previous);
       entry[previous.length] = previous[0];
-    } else throw new Error("broken LZW data");
+    } else throw new DamagedBlock("broken LZW data");
     out.set(entry.subarray(0, Math.min(entry.length, expected - outAt)), outAt);
     outAt += entry.length;
     if (previous !== undefined) {
@@ -343,9 +400,45 @@ export function packBitsDecode(input: Uint8Array, expected: number): Uint8Array 
   return out;
 }
 
-async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+/** `expected` bytes of deflated ones; what follows them (some writers leave a few) is of no matter. */
+async function inflate(bytes: Uint8Array, expected: number): Promise<Uint8Array> {
+  const reader = new Blob([bytes as BlobPart]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+  const out = new Uint8Array(expected);
+  let at = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || at >= expected) break;
+      out.set(value.subarray(0, expected - at), at);
+      at += value.length;
+    }
+  } catch (error) {
+    if (at < expected) throw new DamagedBlock("broken deflate data", { cause: error });
+  }
+  void reader.cancel().catch(() => {});
+  return out;
+}
+
+async function unzstd(bytes: Uint8Array): Promise<Uint8Array> {
+  const { decompress } = await import("fzstd");
+  try {
+    return decompress(bytes);
+  } catch (error) {
+    throw new DamagedBlock("broken zstd data", { cause: error });
+  }
+}
+
+/** 16-bit floats (little-endian), which no view draws, as 32-bit ones: every one of them exactly. */
+export function widened(half: Uint8Array): Uint8Array {
+  const n = half.length >> 1;
+  const from = new DataView(half.buffer, half.byteOffset, half.byteLength);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; ++i) {
+    const v = from.getUint16(2 * i, true);
+    const [e, m] = [(v >> 10) & 31, v & 1023];
+    out[i] = (v & 0x8000 ? -1 : 1) * (e === 31 ? (m === 0 ? Infinity : NaN) : e === 0 ? m * 2 ** -24 : (1024 + m) * 2 ** (e - 25));
+  }
+  return new Uint8Array(out.buffer);
 }
 
 /** A JPEG or JPEG 2000 block's samples, little-endian, at the block's size (what the picture inside lacks is left 0). */
@@ -390,9 +483,10 @@ export async function decodeBlock(stack: Pick<Stack, "littleEndian">, page: Page
     case 7: case 33003: case 33004: case 33005: case 34712: return decodePicture(page, raw, width, rows);
     case 1: data = raw; break;
     case 5: data = lzwDecode(raw, expected); break;
-    case 8: case 32946: data = await inflate(raw); break;
+    case 8: case 32946: data = await inflate(raw, expected); break;
     case 32773: data = packBitsDecode(raw, expected); break;
-    default: throw new Error(`TIFF compression ${page.compression} is not read (none, LZW, deflate, PackBits, JPEG and JPEG 2000 only)`);
+    case 50000: data = await unzstd(raw); break;
+    default: throw new Error(`TIFF compression ${page.compression} is not read (none, LZW, deflate, zstd, PackBits, JPEG and JPEG 2000 only)`);
   }
   if (data.byteLength < expected) {
     const padded = new Uint8Array(expected);
@@ -476,16 +570,19 @@ async function readBlocks(file: Blob, page: Page, indices: number[]): Promise<Ui
 /**
  * The stack as one array, planes, y, x, little-endian (plane p being page
  * `pageOf(p)`): rows are decoded from their strips or tiles as they are
- * read, the decoded blocks kept for a while.
+ * read, the decoded blocks kept for a while.  One that is damaged is 0, and
+ * `damaged` told of its page.
  */
-export function tiffSource(file: Blob, stack: Pick<Stack, "pages" | "littleEndian">, pageOf: (plane: number) => number = (p) => p, planes = stack.pages.length): ByteSource {
+export function tiffSource(file: Blob, stack: Pick<Stack, "pages" | "littleEndian">, pageOf: (plane: number) => number = (p) => p, planes = stack.pages.length, damaged: (page: number) => void = () => {}): ByteSource {
   const first = stack.pages[0];
   // RGB(A) is served packed, 4 bytes a pixel (alpha 255 for RGB); 16-bit samples by their top 8 bits.
-  const size = first.samples > 1 ? 4 : first.bits / 8;
+  const half = first.format === 3 && first.bits === 16 && first.samples === 1;
+  const size = first.samples > 1 || half ? 4 : first.bits / 8;
   const sampleBytes = first.bits / 8;
   const rowBytes = first.width * size;
   const planeBytes = rowBytes * first.height;
   const rgba = (pixels: Uint8Array, samples: number) => {
+    if (half) return widened(pixels);
     if (samples === 1 || (samples === 4 && sampleBytes === 1)) return pixels;
     const n = pixels.length / (samples * sampleBytes);
     const out = new Uint8Array(4 * n);
@@ -500,7 +597,16 @@ export function tiffSource(file: Blob, stack: Pick<Stack, "pages" | "littleEndia
   const blocks = new Lru<Uint8Array>(BLOCK_CACHE);
   const decodedSize = (d: Uint8Array) => d.byteLength;
   const stripRows = (page: Page, b: number) => Math.min(page.blockHeight, page.height - b * page.blockHeight);
-  const decodeStrip = async (page: Page, b: number, raw: Uint8Array) => rgba(await decodeBlock(stack, page, raw, page.width, stripRows(page, b)), page.samples);
+  const decoded = async (page: Page, raw: Uint8Array, width: number, rows: number) => {
+    try {
+      return rgba(await decodeBlock(stack, page, raw, width, rows), page.samples);
+    } catch (error) {
+      if (!(error instanceof DamagedBlock)) throw error;
+      damaged(stack.pages.indexOf(page));
+      return new Uint8Array(width * rows * size);
+    }
+  };
+  const decodeStrip = (page: Page, b: number, raw: Uint8Array) => decoded(page, raw, page.width, stripRows(page, b));
   /** Strips read at once: as many as make about READ_AHEAD bytes (small strips cost a read each), in aligned groups. */
   const perRead = (page: Page) => (page.tiled ? 1 : Math.max(1, Math.min(64, Math.floor(READ_AHEAD / Math.max(1, rowBytes * page.blockHeight)))));
   /** Rows [b·blockHeight, …) of a page, the whole width: one strip, or one row of tiles. */
@@ -527,7 +633,7 @@ export function tiffSource(file: Blob, stack: Pick<Stack, "pages" | "littleEndia
         const raws = await readBlocks(file, page, Array.from({ length: across }, (_, t) => b * across + t));
         await Promise.all(
           raws.map(async (raw, t) => {
-            const tile = rgba(await decodeBlock(stack, page, raw, page.blockWidth, page.blockHeight), page.samples);
+            const tile = await decoded(page, raw, page.blockWidth, page.blockHeight);
             const x0 = t * page.blockWidth;
             const w = Math.min(page.blockWidth, page.width - x0);
             for (let r = 0; r < rows; ++r) out.set(tile.subarray(r * page.blockWidth * size, (r * page.blockWidth + w) * size), (r * page.width + x0) * size);
@@ -651,7 +757,7 @@ export async function channelsOf(file: Blob): Promise<number> {
   return Number(/<Pixels\b[^>]*\sSizeC="(\d+)"/.exec(d)?.[1] ?? (/ImageJ=/.test(d) ? /channels=(\d+)/.exec(d)?.[1] : undefined) ?? 1);
 }
 
-const NIFTI_TYPE: Record<string, number> = { "1/8": 2, "2/8": 256, "1/16": 512, "2/16": 4, "1/32": 768, "2/32": 8, "3/32": 16, "3/64": 64, "1/64": 1280, "2/64": 1024 };
+const NIFTI_TYPE: Record<string, number> = { "1/8": 2, "2/8": 256, "1/16": 512, "2/16": 4, "1/32": 768, "2/32": 8, "3/16": 16, "3/32": 16, "3/64": 64, "1/64": 1280, "2/64": 1024 };
 
 /**
  * A TIFF stack as an OME-Zarr store (the NIfTI store's), through a header
@@ -659,11 +765,12 @@ const NIFTI_TYPE: Record<string, number> = { "1/8": 2, "2/8": 256, "1/16": 512, 
  */
 export async function openTiff(file: Blob, name: string, options: { label?: boolean } = {}): Promise<NiftiStore> {
   const stack = await readTiffStack(file);
+  const problems = tiffProblems(stack, file.size);
   const first = stack.pages[0];
   const rgb = first.samples > 1;
   // RGB(A): packed uint32 (768), its pyramid by the nearest pixel, as for labels (intent 1002).
   const datatype = rgb ? 768 : NIFTI_TYPE[`${first.format}/${first.bits}`];
-  if (datatype === undefined) throw new Error(`a TIFF of ${first.bits}-bit ${first.format === 3 ? "floats" : "integers"} is not read`);
+  if (datatype === undefined) throw new BadData({ code: "type-unread", said: `${first.bits}-bit ${first.format === 3 ? "floats" : "integers"}` });
   const { size } = tiffSpacing(stack);
   const layout = tiffLayout(stack);
   if (layout.c > 1 && layout.t > 1) throw new Error("TIFF stacks with both channels and time points are not read yet");
@@ -682,7 +789,7 @@ export async function openTiff(file: Blob, name: string, options: { label?: bool
     magic: "n+1",
     dim: layout.c > 1 ? [5, first.width, first.height, layout.z, 1, layout.c, 1, 1] : [layout.t > 1 ? 4 : 3, first.width, first.height, layout.z, layout.t, 1, 1, 1],
     datatype,
-    bitpix: rgb ? 32 : first.bits,
+    bitpix: rgb || datatype === 16 ? 32 : first.bits,
     pixdim: [1, size[0], size[1], size[2], 0, 0, 0, 0],
     voxOffset: 0,
     sclSlope: 0,
@@ -699,14 +806,22 @@ export async function openTiff(file: Blob, name: string, options: { label?: bool
     description: `TIFF stack, ${stack.pages.length} pages`,
   };
   const planes = layout.z * layout.c * layout.t;
-  const source = tiffSource(file, stack, pageOf, planes);
+  /** Damaged parts met so far, and the first page that has one. */
+  let holes = 0;
+  let page = Infinity;
+  const damaged = (at: number) => {
+    ++holes;
+    page = Math.min(page, at);
+  };
+  const source = tiffSource(file, stack, pageOf, planes, damaged);
   // The file's own levels: the same planes, each from its page's reduced version.
   const levels: FileLevel[] = stack.levels.map((pages) => {
-    const level = tiffSource(file, { littleEndian: stack.littleEndian, pages }, pageOf, planes);
+    const level = tiffSource(file, { littleEndian: stack.littleEndian, pages }, pageOf, planes, damaged);
     const factor = [first.width / pages[0].width, first.height / pages[0].height, 1].map(nominal);
     return { size: [pages[0].width, pages[0].height, layout.z], factor, read: () => Promise.resolve(level) };
   });
-  return new NiftiStore(header, () => Promise.resolve(source), name, { rgb, label: options.label === true && !rgb, levels, ...(layout.c > 1 ? { channels: tiffChannels(stack.description, layout.c) } : {}), cacheKey: cacheKeyOf(file) });
+  const met = (): Problem | undefined => (holes === 0 ? undefined : { code: "tiff-damaged", where: String(page + 1), found: holes === 1 ? "one place" : `${holes.toLocaleString("en-GB")} places` });
+  return new NiftiStore(header, () => Promise.resolve(source), name, { problems, met, rgb, label: options.label === true && !rgb, levels, ...(layout.c > 1 ? { channels: tiffChannels(stack.description, layout.c) } : {}), cacheKey: cacheKeyOf(file) });
 }
 
 /** A level's scale: the power of two it is within 5 % of (1023 → 512 pixels is 2), else the ratio itself. */

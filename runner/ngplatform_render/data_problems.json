@@ -314,6 +314,39 @@
       "what": "The file ends too early: {found} of {said} bytes.",
       "todo": "Copy the file again."
     },
+    "file-cut": {
+      "level": "stopped",
+      "what": "The file {where} ends before its first image.",
+      "todo": "Copy the file again."
+    },
+    "tiff-short": {
+      "level": "missing",
+      "what": "The file ends too early: {found} could be read whole.",
+      "done": "What is missing is left out or drawn as 0.",
+      "todo": "Copy the file again."
+    },
+    "tiff-count": {
+      "level": "unsure",
+      "what": "The file's description says {said}; the file holds {found}.",
+      "done": "They are shown as one stack, in the file's order.",
+      "todo": "If the image was saved as several files, the others are not shown."
+    },
+    "tiff-sizes": {
+      "level": "changed",
+      "what": "The file also holds {found} of another size or number type than its first.",
+      "done": "Only those like the first are shown."
+    },
+    "tiff-packing": {
+      "level": "stopped",
+      "what": "The file is compressed with {said}, which cannot be read here.",
+      "todo": "Save it again with LZW, deflate, zstd or no compression."
+    },
+    "tiff-damaged": {
+      "level": "missing",
+      "what": "The file is damaged in {found}, the first in image {where}, and cannot be unpacked there.",
+      "done": "Those parts are drawn as 0.",
+      "todo": "Copy the file again."
+    },
     "unknown": {
       "level": "stopped",
       "what": "The image could not be read.",

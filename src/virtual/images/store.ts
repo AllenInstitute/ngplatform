@@ -6,6 +6,7 @@
  * The local-data worker serves these under the file's own URL, so
  * Neuroglancer and the plugins read the file as an OME-Zarr image.
  */
+import type { Problem } from "../../sdk/data_problems.js";
 
 /** Files read as virtual Zarr, by name: NIfTI images. */
 /** NIfTI and Analyze files; not CIFTI (`.dscalar.nii` and the like: values on surfaces, read with them). */
@@ -38,6 +39,8 @@ export interface VirtualStore {
    * series on a surface serves.
    */
   message?(body: unknown): unknown;
+  /** What reading its file has shown to be wrong with it since it was opened (src/sdk/data_problems.ts). */
+  met?(): Problem | undefined;
   /** Lets go of what the store keeps (a spill file), when its file changes or closes. */
   close?(): void;
 }

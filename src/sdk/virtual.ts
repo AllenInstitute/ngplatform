@@ -131,7 +131,8 @@ export function serveVirtualStores(open: (file: File, related: Record<string, Fi
         }
         const store = await pending;
         const reply = await answer(request.key.startsWith(ZYX_PREFIX) ? zyxOf(store) : store, request.key, request.range, request.head ?? false);
-        port.postMessage(reply, reply.body ? [reply.body] : []);
+        // (Also with a good answer: part of it may be 0 for want of anything better.)
+        port.postMessage({ ...reply, problem: store.met?.() }, reply.body ? [reply.body] : []);
       } catch (e) {
         // (422, its content cannot be used: asking again would not help.)
         const problem = problemOf(e);

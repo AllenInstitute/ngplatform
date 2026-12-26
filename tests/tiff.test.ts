@@ -96,7 +96,7 @@ describe("TIFF stacks", () => {
 
 describe("a TIFF of channels", () => {
   it("in centimetres without a unit in ImageJ's words is read in micrometres, its sections as far apart as its pixels", () => {
-    const stack = (description: string, resolution?: [number, number, number]) => ({ littleEndian: true, pages: [], levels: [], description, resolution });
+    const stack = (description: string, resolution?: [number, number, number]) => ({ littleEndian: true, pages: [], levels: [], others: 0, cut: false, description, resolution });
     const { size } = tiffSpacing(stack("ImageJ=1.11a\nimages=120\nchannels=2\nslices=60", [500000 / 13, 500000 / 13, 3]));
     size.forEach((v) => expect(v).toBeCloseTo(0.26, 9));
     expect(tiffSpacing(stack("ImageJ=1.53\nunit=um\nspacing=0.5", [4, 4, 1])).size).toEqual([0.25, 0.25, 0.5]);
