@@ -120,6 +120,9 @@ export class Pictures {
   }
 }
 
+/** Kept in ordinary memory: reading a canvas back from the graphics card waits for all the views have asked it to draw, and the page with it. */
+const IN_MEMORY: CanvasRenderingContext2DSettings = { willReadFrequently: true };
+
 /** A section as a square picture: `width` × `height` mm fitted into it, y up as the views show it. */
 function draw(grey: Uint8Array, nx: number, ny: number, width: number, height: number, flipX: boolean, flipY: boolean): string {
   const pixels = new Uint8ClampedArray(4 * nx * ny);
@@ -130,10 +133,10 @@ function draw(grey: Uint8Array, nx: number, ny: number, width: number, height: n
   const own = document.createElement("canvas");
   own.width = nx;
   own.height = ny;
-  own.getContext("2d")!.putImageData(new ImageData(pixels, nx, ny), 0, 0);
+  own.getContext("2d", IN_MEMORY)!.putImageData(new ImageData(pixels, nx, ny), 0, 0);
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = DRAWN;
-  const g = canvas.getContext("2d")!;
+  const g = canvas.getContext("2d", IN_MEMORY)!;
   g.fillStyle = "#000";
   g.fillRect(0, 0, DRAWN, DRAWN);
   const scale = DRAWN / Math.max(width, height);

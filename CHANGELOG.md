@@ -325,6 +325,8 @@ The production polish: the work of an audit of every panel and plugin
   under another name says so. Streamlines, point clouds and graphs that end too
   early open with what they hold, and say how much that is.
 - Why something did not load is said once, without its address.
+- Opening Collections over a scene of many streamlines no longer freezes the page
+  where drawing is slow.
 - Zarr Vectors data with a damaged cell, or one that is listed and has no file,
   says which. Before, what lay there was left out without a word.
 - A tool that cannot use a file on your computer says what is wrong with the
