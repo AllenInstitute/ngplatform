@@ -8,6 +8,7 @@
  */
 import type { PointTable } from "./point_files.js";
 import { CellStore } from "./points.js";
+import { fileShort, type Problem } from "../../sdk/data_problems.js";
 
 export interface Graph {
   /** x y z per node. */
@@ -17,6 +18,8 @@ export interface Graph {
   /** Other numeric values per node. */
   columns: PointTable["columns"];
   unit?: string;
+  /** What was found wrong with the file. */
+  problem?: Problem;
 }
 
 const AXES = ["x", "y", "z"];
@@ -72,7 +75,7 @@ export function parseGraphml(text: string): Graph {
     .filter((n) => !axes.includes(n))
     .map((name) => ({ name: name.replace(/[^A-Za-z0-9_]/g, "_"), values: Float32Array.from(values, (v) => Number(v.get(name) ?? 0)) }))
     .filter((c) => c.values.every(Number.isFinite));
-  return { positions, edges: Int32Array.from(edges), columns };
+  return { positions, edges: Int32Array.from(edges), columns, ...(/<\/graphml>\s*$/i.test(text.slice(-256)) ? {} : { problem: fileShort(values.length, 0, "node") }) };
 }
 
 /** A delimited table with a header row: its column names and rows of text. */
@@ -175,7 +178,7 @@ export function graphStore(graph: Graph, name: string): CellStore {
     links[e + 1] = rowOf[edges[e + 1]];
     edgeCount[componentOf.get(find(edges[e]))!] += 1;
   }
-  return new CellStore(
+  const store = new CellStore(
     {
       kind: "graph",
       positions,
@@ -190,4 +193,6 @@ export function graphStore(graph: Graph, name: string): CellStore {
     },
     name,
   );
+  store.problem = graph.problem;
+  return store;
 }

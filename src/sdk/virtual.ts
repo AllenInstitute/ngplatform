@@ -12,7 +12,8 @@
  * undefined when it has no such key.  Keys under `zyx/` are answered for
  * every store: an image's axes put in the order z, y, x (../virtual/images/zyx.ts).
  */
-import { problemOf } from "./data_problems.js";
+import { sentence } from "./data_problems.js";
+import { faultOf } from "./file_problems.js";
 import { answer, type Range, type VirtualStore } from "../virtual/images/store.js";
 import { withZyxView, ZYX_PREFIX } from "../virtual/images/zyx.js";
 
@@ -135,8 +136,8 @@ export function serveVirtualStores(open: (file: File, related: Record<string, Fi
         port.postMessage({ ...reply, problem: store.met?.() }, reply.body ? [reply.body] : []);
       } catch (e) {
         // (422, its content cannot be used: asking again would not help.)
-        const problem = problemOf(e);
-        if (problem !== undefined) return port.postMessage({ status: 422, message: (e as Error).message, problem });
+        const problem = await faultOf(e, request.file);
+        if (problem !== undefined) return port.postMessage({ status: 422, message: sentence(problem), problem });
         port.postMessage({ status: 500, message: `${request.file.name}: ${e instanceof Error ? e.message : String(e)}` });
       }
     })();

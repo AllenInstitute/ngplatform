@@ -987,8 +987,9 @@ async function readLevel(
   }
   if (vertices?.node_type !== "array") {
     throw new Error(
-      `${path}/vertices is not a zarr array; stores written before ` +
-        "zarr-vectors 0.9.0 must be rewritten",
+      `${path}/vertices has no description that can be read (its zarr.json ` +
+        "is missing or damaged), or the store was written before " +
+        "zarr-vectors 0.9.0 and must be written again",
     );
   }
   parseZarrArrayMetadata(`${path}/vertices`, vertices);
@@ -1070,8 +1071,9 @@ export async function openZarrVectorsStore(
   ]);
   if (level0Vertices?.node_type !== "array") {
     throw new Error(
-      `${paths[0]}/vertices is not a zarr array; stores written before ` +
-        "zarr-vectors 0.9.0 must be rewritten",
+      `${paths[0]}/vertices has no description that can be read (its zarr.json ` +
+        "is missing or damaged), or the store was written before " +
+        "zarr-vectors 0.9.0 and must be written again",
     );
   }
   const declaredWidth = Number(family?.attributes?.link_width);

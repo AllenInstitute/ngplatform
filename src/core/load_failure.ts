@@ -9,10 +9,16 @@ import { fetchableUrl } from "./state_io.js";
 /** Messages that say only that nothing was read; any other names the fault itself (a missing axis, say). */
 const NOT_READ = /no format detected|failed to fetch|networkerror|load failed|fetching .* failed|HTTP error|connection was lost|asked \d+ times|server refused access/i;
 
-/** A failure in a few words, for a layer's row. */
+/** A failure in a few words, for a layer's row: without the address, which is beside it, and nothing said twice. */
 export function shortFailure(message: string): string {
-  return NOT_READ.test(message) ? "No data could be read at this address" : message;
+  if (NOT_READ.test(message)) return "No data could be read at this address";
+  // (An error and the one that caused it, joined: often the same words.)
+  const said = message.replace(/^[a-z][a-z0-9+.-]*:\/\/\S+: (?=\S)/i, "").replace(/^(.+?): \1$/s, "$1");
+  return said.charAt(0).toUpperCase() + said.slice(1);
 }
+
+/** Whether a line of Neuroglancer's is of the failure `message`, which it may write with its cause after it. */
+export const isOfFailure = (line: string, message: string | undefined): boolean => message !== undefined && (line === message || line.startsWith(`${message}: `));
 
 /** The web address a source is read at; undefined for one read with a sign-in, from this computer, or in no way a page can ask. */
 export function probeUrl(source: string): string | undefined {

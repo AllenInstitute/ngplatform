@@ -35,6 +35,7 @@
  */
 import { cacheBudget, MemorySpill, type Spill, type SpillPlan } from "./spill.js";
 import type { TrkBatch } from "./trk.js";
+import type { Problem } from "../../sdk/data_problems.js";
 
 const MAGIC = 0x5a564647;
 const MANIFEST_ROWS = 16384;
@@ -704,6 +705,12 @@ class CellCache {
 }
 
 export class StreamlineStore {
+  /** What was found wrong with its file as it was read. */
+  problem?: Problem;
+  met(): Problem | undefined {
+    return this.problem;
+  }
+
   private readonly levels: Level[];
   private readonly count: number;
   private readonly lo: number[];

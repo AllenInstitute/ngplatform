@@ -30,6 +30,7 @@
 import { meshUnit } from "./meshes.js";
 import type { PointTable, SwcNode } from "./point_files.js";
 import { fragmentIndex } from "./streamlines.js";
+import type { Problem } from "../../sdk/data_problems.js";
 
 const MANIFEST_ROWS = 16384;
 const COLUMN_ROWS = 65536;
@@ -104,6 +105,12 @@ export interface CellStoreSpec {
 }
 
 export class CellStore {
+  /** What was found wrong with its file as it was read. */
+  problem?: Problem;
+  met(): Problem | undefined {
+    return this.problem;
+  }
+
   private readonly vertices: Float32Array;
   private readonly offset: number[];
   private readonly chunk: number;
@@ -546,7 +553,7 @@ export function pointStore(table: PointTable, name: string): CellStore {
     }
     extent = Math.max(extent, hi - lo);
   }
-  return new CellStore(
+  const store = new CellStore(
     {
       kind: "point_cloud",
       positions: table.positions,
@@ -561,4 +568,6 @@ export function pointStore(table: PointTable, name: string): CellStore {
     },
     name,
   );
+  store.problem = table.problem;
+  return store;
 }

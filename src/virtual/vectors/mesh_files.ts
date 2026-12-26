@@ -120,6 +120,7 @@ export function parseObj(text: string, name = "mesh"): MeshData {
       }
     }
   }
+  if (positions.length === 0) throw new Error("not an OBJ file, or one without vertices");
   if (objects.length === 0) objects.push(name);
   return { positions: toRas(Float32Array.from(positions), text.slice(0, 4096)), triangles: Uint32Array.from(triangles), triangleObject: Uint32Array.from(triangleObject), objects };
 }

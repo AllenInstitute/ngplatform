@@ -41,12 +41,12 @@ function floatsOf(bytes: Uint8Array, little: boolean): Float32Array {
   return out;
 }
 
-/** Reads every streamline, `slice` bytes at a time; resolves to how many there were. */
+/** Reads every streamline, `slice` bytes at a time; resolves to how many there were. `unfinished`: the file has no end mark. */
 export async function readTck(
   file: Blob,
   header: TckHeader,
   onBatch: (batch: TrkBatch) => void | Promise<void>,
-  options: { slice?: number; signal?: AbortSignal; progress?: (done: number, total: number) => void } = {},
+  options: { slice?: number; signal?: AbortSignal; progress?: (done: number, total: number) => void; unfinished?: () => void } = {},
 ): Promise<number> {
   const slice = Math.max(12, Math.floor((options.slice ?? 8 * 1024 * 1024) / 12) * 12);
   const little = header.littleEndian;
@@ -128,6 +128,7 @@ export async function readTck(
       carry = grown;
     }
   }
+  if (!done) options.unfinished?.();
   // A file cut short of its end marker: keep the last streamline.
   if (carry.length > 0) {
     streamlines += 1;

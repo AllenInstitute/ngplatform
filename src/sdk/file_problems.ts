@@ -3,7 +3,7 @@
  * store made from it: in a header of the answer (422), from the worker that
  * reads the file, through the service worker, to the page or a reader of its.
  */
-import type { Problem } from "./data_problems.js";
+import { type Problem, problemOf } from "./data_problems.js";
 
 const HEADER = "x-ngplatform-problem";
 
@@ -11,6 +11,25 @@ const HEADER = "x-ngplatform-problem";
 export const problemHeader = (problem: unknown): Record<string, string> => (problem === undefined ? {} : { [HEADER]: encodeURIComponent(JSON.stringify(problem)) });
 
 const FILE = /^.*\/local\/[^/]+\/.*?\.(nii|nii\.gz|hdr|mg[hz]|npy|nrrd|nhdr|mh[ad]|mif|mif\.gz|mih|head|mnc|mnc\.gz|mrcs?|rec|st|ali|map|h5|hdf5|he5|nwb|ims|hdfimage|tiff?|vfilter)(~labels)?(?=\/)/i;
+
+/** What an error says when a file's bytes ran out, or do not unpack, in the words of each browser; not one for want of memory. */
+const DAMAGE = /^$|outside the bounds|out of (range|bounds)|start offset|should be a multiple|invalid (typed )?array( buffer)? length|compressed (input|data)|corrupt|incorrect (header|data)|unexpected end|invalid character|not correctly encoded/i;
+
+/**
+ * What is wrong with a file on this computer that could not be read: as its
+ * reader says; or, where `error` is of no more than bytes that ran out or do
+ * not unpack, what the file itself shows.  Undefined for any other error.
+ */
+export async function faultOf(error: unknown, file: Blob & { name: string }): Promise<Problem | undefined> {
+  const where = file.name;
+  if (file.size === 0) return { code: "file-empty", where };
+  const said = problemOf(error);
+  if (said !== undefined) return said;
+  const start = await file.slice(0, 256).text().catch(() => "");
+  if (/^\ufeff?\s*<(!doctype html|html)\b/i.test(start)) return { code: "web-page", where };
+  const { name, message } = (error ?? {}) as Partial<Error>;
+  return /^(Range|Type|InvalidCharacter)Error$/.test(name ?? "") && DAMAGE.test(message ?? "") ? { code: "file-cut", where } : undefined;
+}
 
 /** The store made from a file on this computer that an address is of, or is in; undefined for any other. */
 export const madeFromFile = (address: string): string | undefined => FILE.exec(address.endsWith("/") ? address : `${address}/`)?.[0];

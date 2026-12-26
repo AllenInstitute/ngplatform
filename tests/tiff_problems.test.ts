@@ -27,7 +27,7 @@ const wrong = (got: Uint16Array, pages = got.length / 384) => Array.from({ lengt
 
 describe("a TIFF file with something wrong", () => {
   it.each([
-    ["cut.tif", [3], { code: "tiff-short", found: "3 of 6 images" }],
+    ["cut.tif", [3], { code: "file-short", found: "3 of 6 images" }],
     ["count.ome.tif", [6], { code: "tiff-count", said: "9 images", found: "6 images" }],
     ["sizes.tif", [2], { code: "tiff-sizes", found: "1 image" }],
   ])("%s says so when it is opened", async (name, [pages], problem) => {
@@ -50,7 +50,7 @@ describe("a TIFF file with something wrong", () => {
   it("one that ends inside a page is read up to there", async () => {
     const store = await open("cut_page.tif");
     const [problem] = await problems(store);
-    expect(problem.code).toBe("tiff-short");
+    expect(problem.code).toBe("file-short");
     expect(wrong(await values(store)).slice(0, 4)).toEqual([0, 0, 0, 0]);
   });
 
@@ -67,8 +67,8 @@ describe("a TIFF file with something wrong", () => {
     ["lerc.tif", undefined, "tiff-packing", /LERC/],
     ["page.tif", "<!DOCTYPE html><html><body>Sign in</body></html>", "web-page", /page\.tif is a web page/],
     ["picture.tif", "\x89PNG\r\n\x1a\n and so on", "file-other", /picture\.tif is not a TIFF/],
-    ["empty.tif", "", "file-other", /empty\.tif/],
-    ["start.tif", "II*\0\x08\0\0\0", "file-cut", /start\.tif ends before/],
+    ["empty.tif", "", "file-empty", /empty\.tif is empty/],
+    ["start.tif", "II*\0\x08\0\0\0", "file-cut", /start\.tif ends too early/],
   ])("%s is not opened, and says why", async (name, text, code, words) => {
     const error = await open(name, text === undefined ? undefined : Buffer.from(text, "latin1")).catch((e: unknown) => e);
     expect(problemOf(error)?.code).toBe(code);
@@ -77,7 +77,7 @@ describe("a TIFF file with something wrong", () => {
 
   it("every one is told in whole words", () => {
     for (const problem of [
-      { code: "tiff-short", found: "1 of 6 images" },
+      { code: "file-short", found: "1 of 6 images" },
       { code: "tiff-count", said: "9 images", found: "6 images" },
       { code: "tiff-sizes", found: "1 image" },
       { code: "tiff-damaged", where: "3", found: "one place" },

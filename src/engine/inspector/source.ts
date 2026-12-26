@@ -6,7 +6,7 @@
  * and removed.
  */
 import { omeBase, summariseOme } from "./ome.js";
-import { shortFailure, whyNotLoaded } from "../../core/load_failure.js";
+import { isOfFailure, shortFailure, whyNotLoaded } from "../../core/load_failure.js";
 import {
   type CoordinateSpace,
   DataType,
@@ -79,7 +79,7 @@ export function sourceTab(scope: Scope, layer: UserLayer): HTMLElement[] {
     focusNext = layer.addDataSource(undefined);
   }, "Another source of data for this layer (each with its own transform)");
   // A source that did not load says so in its own card, once.
-  const layerMessages = messagesView(scope, layer.messages as never, (text) => layer.dataSources.some((s) => failureOf(s) === text));
+  const layerMessages = messagesView(scope, layer.messages as never, (text) => layer.dataSources.some((s) => isOfFailure(text, failureOf(s))));
   return [list, el("div", { class: "ins-actions" }, add), layerMessages];
 }
 
@@ -97,7 +97,7 @@ function sourceCard(scope: Scope, layer: UserLayer, source: LayerDataSource): { 
   const remove = button("Remove", () => {
     source.spec = { ...source.spec, url: "" };
   }, "Remove this data source from the layer", "outline ins-remove");
-  element.append(el("div", { class: "ins-section-head" }, el("h4", { class: "ins-section-title" }, "Data source"), el("div", { class: "ins-head-tools" }, remove)), url.element, status, messagesView(scope, source.messages as never, (text) => failureOf(source) === text), body);
+  element.append(el("div", { class: "ins-section-head" }, el("h4", { class: "ins-section-title" }, "Data source"), el("div", { class: "ins-head-tools" }, remove)), url.element, status, messagesView(scope, source.messages as never, (text) => isOfFailure(text, failureOf(source))), body);
 
   let loadedFor: unknown = null;
   let loadedScope: Scope | undefined;

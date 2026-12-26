@@ -6,6 +6,7 @@
  * reads them, except that a table's x, y and z are found by name.
  */
 import { axesOf, NameColumn, pointsOf, type RawColumn, readDelimited } from "./columns.js";
+import { fileShort, type Problem } from "../../sdk/data_problems.js";
 
 export interface SwcNode {
   id: number;
@@ -80,6 +81,8 @@ export interface PointTable {
    * `colours`, a colour the table gives each name (0xRRGGBB).
    */
   columns: { name: string; values: Float32Array; names?: string[]; colours?: number[] }[];
+  /** What was found wrong with the file. */
+  problem?: Problem;
   /** The positions' unit, when the x, y, z columns' names say it (x_um, x_mm, x_nm); "": known to have none. */
   unit?: string;
 }
@@ -164,7 +167,8 @@ export function parseLas(bytes: Uint8Array): PointTable {
   let count = view.getUint32(107, true);
   // LAS 1.4 keeps a 64-bit count, and leaves the old one 0 when it does not fit.
   if (headerSize >= 375) count = Number(view.getBigUint64(247, true)) || count;
-  count = Math.min(count, Math.floor((bytes.byteLength - offset) / length));
+  const said = count;
+  count = Math.min(count, Math.max(0, Math.floor((bytes.byteLength - offset) / length)));
   const scale = [0, 1, 2].map((k) => view.getFloat64(131 + 8 * k, true));
   const shift = [0, 1, 2].map((k) => view.getFloat64(155 + 8 * k, true));
   const positions = new Float64Array(3 * count);
@@ -183,5 +187,6 @@ export function parseLas(bytes: Uint8Array): PointTable {
       { name: "intensity", values: intensity },
       { name: "classification", values: classification },
     ],
+    ...(count < said ? { problem: fileShort(count, said, "point") } : {}),
   };
 }

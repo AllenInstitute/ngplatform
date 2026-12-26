@@ -57,12 +57,25 @@ function numbers(bytes: Uint8Array, at: number, count: number, type: string, lit
   return out;
 }
 
+const UNFIT = "the VTK file's lines or faces do not fit its points: it was damaged";
+
+/** The same, once its lines and faces are known to be of points it has. */
+function checked(poly: VtkPoly): VtkPoly {
+  const points = poly.points.length / 3;
+  for (const { offsets, connectivity } of [poly.lines, poly.polygons, poly.strips]) {
+    if (!offsets.every((o, i) => o >= (i === 0 ? 0 : offsets[i - 1]) && o <= connectivity.length)) throw new Error(UNFIT);
+    if (!connectivity.every((p) => p < points)) throw new Error(UNFIT);
+  }
+  return poly;
+}
+
 /** A legacy file's cells, each its count and then its points, as offsets and connectivity. */
 function counted(raw: Float64Array, cells: number): VtkCells {
   const offsets = new Float64Array(cells + 1);
   const connectivity = new Uint32Array(Math.max(0, raw.length - cells));
   for (let c = 0, at = 0, n = 0; c < cells; ++c) {
     const count = raw[at++];
+    if (!(Number.isInteger(count) && count >= 0 && at + count <= raw.length)) throw new Error(UNFIT);
     for (let k = 0; k < count; ++k) connectivity[n++] = raw[at++];
     offsets[c + 1] = n;
   }
@@ -271,7 +284,7 @@ export async function parseVtp(bytes: Uint8Array): Promise<VtkPoly> {
 
 export async function parseVtk(bytes: Uint8Array): Promise<VtkPoly> {
   const start = new TextDecoder("latin1").decode(bytes.subarray(0, 512));
-  const poly = /^\s*<(\?xml|VTKFile)/.test(start) ? await parseVtp(bytes) : parseLegacyVtk(bytes);
+  const poly = /^\s*<(\?xml|VTKFile)/.test(start) ? checked(await parseVtp(bytes)) : checked(parseLegacyVtk(bytes));
   if (/SPACE=LPS/.test(poly.title)) for (let i = 0; i < poly.points.length; ++i) if (i % 3 !== 2) poly.points[i] = -poly.points[i];
   return poly;
 }

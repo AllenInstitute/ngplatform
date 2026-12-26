@@ -321,6 +321,10 @@ The production polish: the work of an audit of every panel and plugin
   read says so. Before, a file cut in half opened as if it were whole, and a
   damaged LZW tile was drawn as noise; it is now 0, and the rest is right.
 - TIFFs compressed with zstd, and of 16-bit floats, are read.
+- Every kind of file on your computer that is empty, damaged or a web page
+  under another name says so. Streamlines, point clouds and graphs that end too
+  early open with what they hold, and say how much that is.
+- Why something did not load is said once, without its address.
 - Zarr Vectors data with a damaged cell, or one that is listed and has no file,
   says which. Before, what lay there was left out without a word.
 - A tool that cannot use a file on your computer says what is wrong with the

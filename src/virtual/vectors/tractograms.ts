@@ -11,6 +11,7 @@ import { parseTckHeader, readTck, readTckStreamlines } from "./tck.js";
 import { parseTrkHeader, readTrk, readTrkStreamlines, TRK_HEADER_SIZE } from "./trk.js";
 import { handOn, pick, readTract, type Tract, TRACT_FILE } from "./tracts.js";
 import { openTrxInfo, readTrx, readTrxStreamlines, trxInPlace } from "./trx.js";
+import { fileShort, type Problem } from "../../sdk/data_problems.js";
 
 export { NeedsRunner, RUNNER_HINT } from "./spill.js";
 
@@ -53,9 +54,14 @@ export type Progress = (fraction: number) => void;
 export async function openTrk(file: Blob, name: string, progress?: Progress, move?: Move): Promise<StreamlineStore> {
   const header = parseTrkHeader(new Uint8Array(await file.slice(0, TRK_HEADER_SIZE).arrayBuffer()));
   const extent = Math.max(...header.dims.map((d, k) => d * header.voxelSize[k]));
-  return build(
+  let problem: Problem | undefined;
+  const store = await build(
     {
-      read: (onBatch) => readTrk(file, header, onBatch, { progress: (done, total) => progress?.(done / total) }),
+      read: async (onBatch) => {
+        const n = await readTrk(file, header, onBatch, { progress: (done, total) => progress?.(done / total) });
+        if (n < header.count) problem = fileShort(n, header.count, "streamline");
+        return n;
+      },
       streamlines: (ids, checkpoints) => readTrkStreamlines(file, header, ids, checkpoints, CHECKPOINT),
       scalarNames: header.scalarNames,
       propertyNames: header.propertyNames,
@@ -68,6 +74,8 @@ export async function openTrk(file: Blob, name: string, progress?: Progress, mov
     file.size,
     move,
   );
+  store.problem = problem;
+  return store;
 }
 
 /**
@@ -89,9 +97,16 @@ export async function openTck(file: Blob, name: string, progress?: Progress, mov
     }).catch(() => 0);
     extent = Math.max(150, ...hi.map((h, k) => h - lo[k]).filter(Number.isFinite));
   }
-  return build(
+  let problem: Problem | undefined;
+  const store = await build(
     {
-      read: (onBatch) => readTck(file, header, onBatch, { progress: (done, total) => progress?.(done / total) }),
+      read: async (onBatch) => {
+        let whole = true;
+        const n = await readTck(file, header, onBatch, { progress: (done, total) => progress?.(done / total), unfinished: () => (whole = false) });
+        // (MRtrix ends a file with a mark, and writes the count last.)
+        if (!whole) problem = fileShort(n, header.count, "streamline");
+        return n;
+      },
       streamlines: (ids, checkpoints) => readTckStreamlines(file, header, ids, checkpoints, CHECKPOINT),
       scalarNames: [],
       propertyNames: [],
@@ -103,6 +118,8 @@ export async function openTck(file: Blob, name: string, progress?: Progress, mov
     file.size,
     move,
   );
+  store.problem = problem;
+  return store;
 }
 
 /** A TRX: its extent from the reference volume (dimensions times voxel sizes). */

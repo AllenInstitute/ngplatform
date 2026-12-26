@@ -28,7 +28,7 @@ import { decodeJpeg2000 } from "./codecs/jpeg2000.js";
 import { decodeJpegPixels, jpegHead, yccToRgb } from "./codecs/jpeg_rgb.js";
 import { cacheKeyOf, type FileLevel, NiftiStore, type NiftiHeader } from "./nifti.js";
 import { type ByteSource, Lru } from "./store.js";
-import { BadData, type Problem } from "../../sdk/data_problems.js";
+import { BadData, fileShort, type Problem } from "../../sdk/data_problems.js";
 import { isWebPage } from "../../sdk/piece_bytes.js";
 
 export { TIFF_FILE } from "./store.js";
@@ -226,6 +226,7 @@ export function ownLevels(pages: Page[], reduced: Page[][]): Page[][] {
 /** Every full-resolution page's layout, following the IFD chain; and the file's own coarser levels. */
 export async function readTiffStack(file: Blob): Promise<Stack> {
   const where = (file as Partial<File>).name ?? "";
+  if (file.size === 0) throw new BadData({ code: "file-empty", where });
   const head = await bytesAt(file, 0, 256);
   if (isWebPage(head)) throw new BadData({ code: "web-page", where });
   const order = String.fromCharCode(head[0], head[1]);
@@ -324,7 +325,7 @@ export function tiffProblems(stack: Stack, size: number): Problem[] {
   const whole = pages.filter((p) => p.offsets.every((at, i) => at + p.counts[i] <= size)).length;
   if (stack.cut || whole < pages.length) {
     const all = Math.max(said ?? 0, pages.length + others);
-    problems.push({ code: "tiff-short", found: all > whole ? `${whole.toLocaleString("en-GB")} of ${images(all)}` : images(whole) });
+    problems.push(fileShort(whole, all, "image"));
   } else if (said !== undefined && said !== pages.length + others) problems.push({ code: "tiff-count", said: images(said), found: images(pages.length + others) });
   if (others > 0) problems.push({ code: "tiff-sizes", found: images(others) });
   return problems;

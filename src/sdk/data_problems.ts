@@ -58,6 +58,12 @@ export function told(problem: Problem): Told {
   };
 }
 
+/** A file that ends before all it says it holds: `read` of `said` things (0: it does not say) called `what`. */
+export function fileShort(read: number, said: number, what: string): Problem {
+  const things = (n: number) => `${n.toLocaleString("en-GB")} ${what}${n === 1 ? "" : "s"}`;
+  return { code: "file-short", found: said > read ? `${read.toLocaleString("en-GB")} of ${things(said)}` : things(read) };
+}
+
 /** What is known to be wrong with the images open (src/platform/image_problems.ts); nothing where no one keeps it, as in a worker. */
 let known: (source: string) => Problem[] = () => [];
 export function keepProblemsIn(of: (source: string) => Problem[]): void {

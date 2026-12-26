@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { probeUrl, shortFailure, whyNotLoaded } from "../src/core/load_failure.js";
+import { isOfFailure, probeUrl, shortFailure, whyNotLoaded } from "../src/core/load_failure.js";
 
 const NONE = 'Failed to auto-detect data source for "https://x.org/a.zarr/": no format detected';
 const answers = (status: number, type = "") => (async () => new Response(null, { status, headers: { "content-type": type } })) as typeof fetch;
@@ -36,5 +36,16 @@ describe("why data did not load", () => {
   it("is short on a layer's row", () => {
     expect(shortFailure(NONE)).toBe("No data could be read at this address");
     expect(shortFailure("Expected 3 axes, got 2")).toBe("Expected 3 axes, got 2");
+  });
+
+  it("is said once, without the address", () => {
+    const fault = "0/vertices is not a zarr array";
+    const message = `http://127.0.0.1:4271/zv/a.zarrvectors/: ${fault}`;
+    expect(shortFailure(message)).toBe(fault);
+    expect(shortFailure(`${message}: ${fault}`)).toBe(fault);
+    expect(shortFailure("cell 1: no index: no index")).toBe("Cell 1: no index: no index");
+    expect(isOfFailure(`${message}: ${fault}`, message)).toBe(true);
+    expect(isOfFailure("Unknown axis", message)).toBe(false);
+    expect(isOfFailure(message, undefined)).toBe(false);
   });
 });

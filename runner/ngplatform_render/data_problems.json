@@ -316,13 +316,18 @@
     },
     "file-cut": {
       "level": "stopped",
-      "what": "The file {where} ends before its first image.",
+      "what": "The file {where} ends too early or was damaged, and cannot be read.",
       "todo": "Copy the file again."
     },
-    "tiff-short": {
+    "file-empty": {
+      "level": "stopped",
+      "what": "The file {where} is empty.",
+      "todo": "Copy the file again, or make it again."
+    },
+    "file-short": {
       "level": "missing",
       "what": "The file ends too early: {found} could be read whole.",
-      "done": "What is missing is left out or drawn as 0.",
+      "done": "What is missing is left out, or drawn as 0.",
       "todo": "Copy the file again."
     },
     "tiff-count": {
