@@ -7,6 +7,8 @@
 import { HttpError, isNotFoundError } from "neuroglancer/unstable/util/http_request.js";
 import { fetchOk } from "neuroglancer/unstable/util/http_request.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { problemOf } from "../src/sdk/data_problems.js";
+import { problemHeader } from "../src/sdk/file_problems.js";
 import { passOnPieces, type PieceNotes, PIECES_MESSAGE, readFile, readingPieces, RefusedError, sendPieceNotes, TRIES } from "../src/sdk/pieces.js";
 
 const wait = TRIES.waitMs;
@@ -180,5 +182,23 @@ describe("what a worker tells its page", () => {
     worker.dispatchEvent(new MessageEvent("message", { data: { type: PIECES_MESSAGE, notes } }));
     worker.dispatchEvent(new MessageEvent("message", { data: { functionName: "ready" } }));
     expect(seen).toEqual([notes, { functionName: "ready" }]);
+  });
+});
+
+describe("a file on this computer whose content cannot be used", () => {
+  const url = "https://app.org/local/x1/brain.nii.gz/0/c/0/0/0";
+  const answer = (headers: Record<string, string>) => vi.stubGlobal("fetch", async () => new Response("", { status: 422, statusText: "", headers }));
+
+  it("is told of in the words for what is wrong with it, not as a status", async () => {
+    answer(problemHeader({ code: "nifti-short", said: "1,312", found: "832" }));
+    const error = (await readFile(url).catch((e: unknown) => e)) as Error;
+    expect(problemOf(error)?.code).toBe("nifti-short");
+    expect(error.message).toContain("832");
+    expect(error.message).not.toMatch(/422|https?:/);
+  });
+
+  it("says so in words when the answer does not say what", async () => {
+    answer({});
+    expect(((await readFile(url).catch((e: unknown) => e)) as Error).message).toBe("brain.nii.gz: its content cannot be used");
   });
 });

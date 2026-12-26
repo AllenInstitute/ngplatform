@@ -17,7 +17,8 @@
  * (src/ui/unread.ts).
  */
 import { answerWorker, isOwnFile, readingOwn } from "../core/own_files.js";
-import type { Problem } from "./data_problems.js";
+import { BadData, type Problem } from "./data_problems.js";
+import { madeFromFile, problemIn } from "./file_problems.js";
 
 /** How many times a failed read is tried again, and the wait before the first of them (doubled each time). */
 export const TRIES = { again: 3, waitMs: 300 };
@@ -168,6 +169,12 @@ export async function readFile(url: string, init: RequestInit = {}, ask?: () => 
         if (PASSING.has(response.status)) throw new PassingError(response);
         if (response.status === 404 || (response.status === 403 && description)) return undefined;
         if (response.status === 403) throw new RefusedError(url);
+        if (response.status === 422) {
+          const problem = problemIn(url, response);
+          if (problem !== undefined) throw new BadData(problem);
+          const file = madeFromFile(url);
+          if (file !== undefined) throw new Error(`${decodeURIComponent(file.split("/").pop()!)}: its content cannot be used`);
+        }
         if (!response.ok) throw new Error(`${bare(url)}: ${response.status} ${response.statusText}`);
         return { response, bytes: await body() };
       },
