@@ -11,6 +11,12 @@ you are using.
 The production polish: the work of an audit of every panel and plugin
 (`plans/`), from the crashes up to the release process.
 
+### Label images drawn whole
+
+- A label image no longer opens with holes, its pieces called damaged. The
+  part of the app that decodes images said it was ready before all of it had
+  loaded, and what was asked of it in between failed.
+
 ### Security
 
 - Luxar's segment meshes send a CAVE (middleauth) token only to the data
